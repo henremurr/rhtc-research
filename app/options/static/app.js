@@ -11,7 +11,7 @@ function changeText(value,unit){const n=Number(value);if(value===null||value===u
 function parseMaxSpend(value){const raw=String(value??'').replace(/[$,\s]/g,'');return raw===''?NaN:Number(raw)}
 function formatMaxSpend(value){return '$'+Math.round(value).toLocaleString('en-US')}
 function quantityForPrice(price){const spend=parseMaxSpend($('#max-spend').value);const ceiling=spend/100;const last=Number(price);return Number.isFinite(ceiling)&&Number.isFinite(last)&&last>0?Math.trunc(ceiling/last):1}
-function incomeForRow(row){const bid=Number(row.bid),ask=Number(row.ask);if(row.error||!Number.isFinite(bid)||!Number.isFinite(ask))return null;return ((bid+ask)/2)*100*quantityForPrice(row.price)}
+function incomeForRow(row, quantity = screenerQuantity(row)){const bid=Number(row.bid),ask=Number(row.ask);if(row.error||!Number.isFinite(bid)||!Number.isFinite(ask))return null;return ((bid+ask)/2)*100*quantity}
 function contractLabel(r){const expiry=String(r.expiry||'').replaceAll('-','');const strike=Number(r.strike);if(/^\d{8}$/.test(expiry)&&Number.isFinite(strike)){let value=String(strike);if(value.includes('e'))value=strike.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');if(!value.includes('.'))value+='.0';return `${expiry}-${value}`}return r.contract||`${r.symbol} ${r.expiry} $${r.strike} C`}
 function safe(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function cleanAnalysisText(text){return String(text??'').replace(/\[([^\]]+)\]\(https?:\/\/[^)\s]+\)/g,'$1').replace(/https?:\/\/[^\s<>]+/gi,url=>{let raw=url,suffix='';while(/[.,;:!?)]$/.test(raw)){suffix=raw.slice(-1)+suffix;raw=raw.slice(0,-1)}try{return new URL(raw).host+suffix}catch{return 'source'+suffix}}).replace(/\bwww\.[^\s<>]+/gi,url=>{let raw=url,suffix='';while(/[.,;:!?)]$/.test(raw)){suffix=raw.slice(-1)+suffix;raw=raw.slice(0,-1)}try{return new URL('https://'+raw).host+suffix}catch{return 'source'+suffix}}).replace(/[\u00a0\u2007\u202f]/g,' ').replace(/[\u2010-\u2014\u2212]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/\u2026/g,'...').replace(/\u2248/g,'~').replace(/\u2264/g,'<=').replace(/\u2265/g,'>=').replace(/\u00d7/g,'x')}
@@ -168,6 +168,22 @@ function openFullscreenModal(backdrop,modal,toggle=null){modal.classList.add('is
 function resetFullscreenModal(backdrop,modal,toggle=null){modal.classList.remove('is-fullscreen');backdrop.classList.remove('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Enter full screen');toggle.title='Enter full screen';toggle.setAttribute('aria-pressed','false')}}
 function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError();$('#symbol-filter').value='';$('#symbol-peak-filter').value='Holdings';$('#symbol-order-by').value='expy';if(prefillTicker){clearNewSymbolForm();$('#new-symbol').value=prefillTicker}renderSymbolList();const backdrop=$('#symbols-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'));if(prefillTicker)requestAnimationFrame(()=>$('#new-symbol').focus())}
 function drawPeakBars(){$('#screened-total').textContent=`${state.rows.length} SCREENED`;const counts={'AI/I':0,'EFM/I':0,'DS/I':0,'Other':0};state.rows.forEach(r=>counts[r.peak]=(counts[r.peak]||0)+1);const max=Math.max(...Object.values(counts));$('#peak-bars').innerHTML=Object.entries(counts).map(([p,n])=>{let m=peakMeta[p];return `<div class="peak-bar-row"><span class="peak-bar-label">${m.label}</span><div class="bar-track"><div class="bar-fill ${m.cls}" style="width:${Math.max(2,n/max*100)}%"></div></div><span class="bar-num">${n}</span></div>`}).join('')}
+const screenerQuantityOverrides = new Map();
+
+function screenerCallKey(row) {
+  return JSON.stringify([row.symbol, row.expiry, row.strike, row.contract, row.historyAt]);
+}
+
+function boundedScreenerQuantity(value, ceiling) {
+  if (value === '' || !Number.isFinite(Number(value))) return ceiling;
+  return Math.min(ceiling, Math.max(0, Math.trunc(Number(value))));
+}
+
+function screenerQuantity(row) {
+  const ceiling = Math.max(0, quantityForPrice(row.price));
+  return boundedScreenerQuantity(screenerQuantityOverrides.get(screenerCallKey(row)), ceiling);
+}
+
 const checkedScreenerCalls = new Set();
 
 function updateCheckedCallTotals() {
@@ -182,6 +198,14 @@ function updateCheckedCallTotals() {
 
 $('#rows').addEventListener('change', event => {
   const checkbox = event.target;
+  if (checkbox.matches('.screener-call-qty')) {
+    const ceiling = Number(checkbox.max);
+    const quantity = boundedScreenerQuantity(checkbox.value, ceiling);
+    if (quantity === ceiling) screenerQuantityOverrides.delete(checkbox.dataset.callKey);
+    else screenerQuantityOverrides.set(checkbox.dataset.callKey, quantity);
+    renderRows();
+    return;
+  }
   if (!checkbox.matches('.screener-call-check')) return;
   if (checkbox.checked) checkedScreenerCalls.add(checkbox.value);
   else checkedScreenerCalls.delete(checkbox.value);
@@ -207,10 +231,16 @@ function renderRows(){
   let stockValue=0,premiumCents=0;
   const visibleCalls = new Set();
   $('#rows').innerHTML=subset.flatMap(row=>[row,...(row.alternative_calls||[]).map(call=>({...row,...call,alternative:true}))]).map(r=>{
-    const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?quantityForPrice(r.price):null,qty=noListedExpiration||qtyValue===null?'—':qtyValue.toLocaleString(),income=incomeForRow(r),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
+    const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?screenerQuantity(r):null,income=incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
     let checkbox = '';
+    let qty = noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
     if (income !== null && qtyValue !== null) {
-      const key = JSON.stringify([r.symbol, r.expiry, r.strike, r.contract, r.historyAt]);
+      const key = screenerCallKey(r);
+      const ceiling = Math.max(0, quantityForPrice(r.price));
+      qty = `<input class="screener-call-qty" type="number" inputmode="numeric" min="0" max="${ceiling}" step="1"
+        value="${qtyValue}" data-call-key="${safe(key)}"
+        aria-label="Quantity for ${safe(r.symbol)} ${safe(contractLabel(r))}, maximum ${ceiling}"
+        title="Maximum ${ceiling} contracts"${ceiling === 0 ? ' readonly' : ''}>`;
       visibleCalls.add(key);
       const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
       checkbox = `<label class="screener-call-check-target"><input class="screener-call-check" type="checkbox"
@@ -1230,7 +1260,7 @@ function hasAnalyzableCallData(row){
 function analysisScreenForRow(row){
   const screen=Object.fromEntries(['price','change','change_pct','strike','expiry','dte','bid','ask','premium_yield','delta','iv','open_interest','volume','bid_size','ask_size','quote_time','source'].filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));
   screen.contract=contractLabel(row);
-  screen.quantity=quantityForPrice(row.price);
+  screen.quantity=screenerQuantity(row);
   screen.estimated_income=incomeForRow(row);
   screen.ask_yield=Number(row.price)>0&&Number(row.ask)>0?Number(row.ask)/Number(row.price)*100:null;
   return screen;

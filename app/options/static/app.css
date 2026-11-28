@@ -2021,3 +2021,17 @@ body.news-mode .checked-call-totals { display: none; }
 @media (max-width: 760px) {
   .checked-call-totals { display: flex; justify-content: space-between; flex-wrap: wrap; }
 }
+
+.screener-call-qty {
+  width: 5ch;
+  min-height: 28px;
+  box-sizing: content-box;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+.screener-call-qty[readonly] { border-color: transparent; }
