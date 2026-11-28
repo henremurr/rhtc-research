@@ -207,7 +207,7 @@ def integration_checks():
         ("Stock Analysis",api.analyze_stock,["ticker_context","prediction"]),
         ("Buffett Model",api.buffett_screen,["ticker_context","prediction_market_context"]),
         ("CEO Risk",api.assess_ceo_risk,["ticker_context","prediction_market_context"]),
-        ("Covered Call Analysis",api.analyze_symbol,["ticker_context","expiry"]),
+        ("Covered Call Analysis",api.analyze_call_contract,["ticker_context","expiry"]),
     ]:
         source=inspect.getsource(fn)
         checks.append(check(label+" wiring","pass" if all(m in source for m in markers) else "fail","Deployed source inspected; live model inference not exercised"))
