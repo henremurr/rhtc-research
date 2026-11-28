@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import inspect
 import json
 import logging
 import math
@@ -94,6 +95,8 @@ def workflow(label):
                 return await fn(*args, **kwargs)
             finally:
                 _scope.reset(token)
+        # Resolve postponed annotations in the original module, not this wrapper.
+        wrapped.__signature__ = inspect.signature(fn, eval_str=True)
         return wrapped
     return decorate
 
@@ -518,14 +521,16 @@ def aggregate(period, now=None):
             FROM metric_resources WHERE stamp>=? AND stamp<=? GROUP BY 1 ORDER BY 1""",(step,step,start,now))]
         traffic = [dict(r) for r in db.execute("""SELECT (bucket/?)*? stamp,provider,SUM(requests) requests,
             SUM(errors) errors,SUM(input_tokens+output_tokens) tokens,SUM(latency_sum)/NULLIF(SUM(requests),0) avg_ms,
-            SUM(reported_usd) reported_usd,SUM(estimated_usd) estimated_usd
+            SUM(reported_usd) reported_usd,SUM(estimated_usd) estimated_usd,
+            SUM(reported_count) reported_count,SUM(estimated_count) estimated_count,SUM(token_known) token_known
             FROM metric_events WHERE bucket>=? AND bucket<=? GROUP BY 1,2 ORDER BY 1""",(step,step,start,now))]
         audit = db.execute("SELECT stamp,payload FROM metric_audits WHERE stamp<=? ORDER BY stamp DESC LIMIT 1",(now,)).fetchone()
+        audit_history = [{"stamp":r["stamp"], **json.loads(r["payload"])} for r in db.execute("""SELECT stamp,payload FROM metric_audits WHERE stamp IN (SELECT MAX(stamp) FROM metric_audits WHERE stamp>=? AND stamp<=? GROUP BY stamp/?) ORDER BY stamp""",(start,now,step))]
         dropped = db.execute("SELECT value FROM metric_collector WHERE key='dropped_events'").fetchone()
         return {"period":period,"start":start,"end":now,"collection_started":earliest,
                 "bucket_seconds":BUCKET,"chart_bucket_seconds":step,"providers":providers,
                 "models":models,"routes":routes,"resource":resource,"resource_summary":resource_summary,
-                "resource_history":history,"traffic_history":traffic,
+                "resource_history":history,"traffic_history":traffic,"audit_history":audit_history,
                 "prediction":dict(stamp=audit["stamp"],**json.loads(audit["payload"])) if audit else None,
                 "dropped_events":dropped[0] if dropped else 0,"queue_depth":_events.qsize(),
                 "provider_names":list(PROVIDERS),
