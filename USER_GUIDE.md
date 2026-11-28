@@ -256,7 +256,7 @@ The screener selects a single nearest expiration and nearest out-of-the-money ca
 
 ## Customize and synchronize the dashboard menu
 
-Open the **☰ dashboard menu** in the header. The **Reporting** group contains brokerage importing and financial reports; **Documentation** contains Open User Guide, Update User Guide, Create PDF · View / Print, and Download PDF. Connect to YouTube and Infrastructure audit are available as separate actions.
+Open the **☰ dashboard menu** in the header. The **Reporting** group contains brokerage importing and financial reports; **Documentation** contains **Application User Guide**, **Application Data Model (PDF)** and **Application Use Calendar (PDF)**. Choose **Application User Guide**, then **Preview report** to build a fresh PDF. The preview provides Close preview, Return to dashboard, Full screen, and print or PDF-saving controls. Connect to YouTube and Infrastructure audit are available as separate actions.
 
 To customize the menu:
 

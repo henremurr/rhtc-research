@@ -2632,6 +2632,15 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
   for(const item of ['open-long-game-report','open-uncertainty-report','open-prediction-markets']){
    data=addDefaultMenuItem(data,item,'group:other-reports','Other Reports');
   }
+  const oldGuideLinks=new Set([
+   'link:https://github.com/henremurr/rhtc-research/blob/main/USER_GUIDE.md',
+   'link:https://github.com/henremurr/rhtc-research/edit/main/USER_GUIDE.md',
+   'link:/options/api/user-guide/pdf',
+   'link:/options/api/user-guide/pdf?download=true'
+  ]);
+  const removeOldGuideLinks=keys=>keys.filter(key=>!oldGuideLinks.has(key));
+  data={...data,root:removeOldGuideLinks(data.root),groups:data.groups.map(group=>({...group,children:removeOldGuideLinks(group.children||[])}))};
+  data=addDefaultMenuItem(data,'open-application-user-guide','group:documentation','Documentation');
   data=addDefaultMenuItem(data,'open-application-data-model','group:documentation','Documentation');
   data=addDefaultMenuItem(data,'open-application-use-calendar','group:documentation','Documentation');
   for(const key of itemDefaults.keys()){
