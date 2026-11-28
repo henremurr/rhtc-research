@@ -2622,15 +2622,17 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
   if(label&&label!==original)itemLabels.set(key,label);
   else itemLabels.delete(key);
  };
- function addLongGameMenuItem(data,item='open-long-game-report'){
-  const key='group:other-reports';
+ function addDefaultMenuItem(data,item,key,label){
   if(data.root.includes(item)||data.groups.some(group=>group.children?.includes(item)))return data;
-  const existing=data.groups.find(group=>group.key===key||String(group.label||'').trim().toLowerCase()==='other reports');
+  const existing=data.groups.find(group=>group.key===key||String(group.label||'').trim().toLowerCase()===label.toLowerCase());
   if(existing)return {...data,groups:data.groups.map(group=>group===existing?{...group,children:[...(group.children||[]),item]}:group)};
-  return {...data,root:[...data.root,key],groups:[...data.groups,{key,label:'Other Reports',native:true,children:[item]}]};
+  return {...data,root:[...data.root,key],groups:[...data.groups,{key,label,native:true,children:[item]}]};
  }
  const restore=data=>{if(!data||!Array.isArray(data.root)||!Array.isArray(data.groups))return false;
-  data=addLongGameMenuItem(addLongGameMenuItem(addLongGameMenuItem(data),'open-uncertainty-report'),'open-prediction-markets');
+  for(const item of ['open-long-game-report','open-uncertainty-report','open-prediction-markets']){
+   data=addDefaultMenuItem(data,item,'group:other-reports','Other Reports');
+  }
+  data=addDefaultMenuItem(data,'open-application-data-model','group:documentation','Documentation');
   for(const key of itemDefaults.keys()){
    const label=data.item_labels?.[key];
    if(itemLabels.has(key)||(typeof label==='string'&&label.trim()))nameItem(key,typeof label==='string'?label.trim():'');
@@ -2640,7 +2642,10 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
   for(const g of data.groups){
    if(map.has(g.key))continue;
    if(g.native===false)root.append(customGroup(g.key,g.label||'New group'));
-   else if(g.key==='group:other-reports')root.append(group(otherHead,otherBody,g.key,g.label));
+   else {
+    const definition=native.find(item=>item.key===g.key);
+    if(definition)root.append(group(definition.head,definition.body,g.key,g.label));
+   }
   }
   for(const g of data.groups){
    const head=map.get(g.key)?.querySelector('.guide-menu-parent');
