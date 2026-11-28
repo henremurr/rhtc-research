@@ -10,6 +10,8 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=market-clock-gap-20261127">
   <style>
+    #main-page { min-height: 36px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); padding: .25rem .4rem; font: 11px var(--mono); cursor: pointer; }
+    :root[data-theme="dark"] #main-page { color-scheme: dark; }
     .watchlist-loading { color: var(--gold-dark); font-weight: 700; }
     @media (prefers-reduced-motion: no-preference) {
       .watchlist-loading { animation: watchlist-gold-pulse 1.5s ease-in-out infinite alternate; }
@@ -39,7 +41,7 @@
       
 
       <section class="content-card">
-        <div class="chain-pager main-pager" id="main-pager"><div class="main-page-controls"><button id="main-prev" type="button" aria-label="Previous expiration set">‹ Previous</button><span id="main-page" aria-live="polite">0–7 DTE</span><button id="main-next" type="button" aria-label="Next expiration set">Next ›</button></div><span class="screener-total" title="Displayed quantity × 100 × last price">Stock value <strong id="screen-stock-value">—</strong></span><span class="screener-total" title="Sum of the displayed Income column">Total premium <strong id="screen-premium">—</strong></span><div class="batch-analysis-actions"><button id="analyze-displayed-stocks-btn" class="batch-analysis-button" type="button" title="Runs a current-source stock analysis for every displayed symbol and updates Stock / 5.">Analyze stocks</button><button id="analyze-displayed-btn" class="batch-analysis-button" type="button" title="Runs a current-source analysis for each displayed covered call and uses OpenAI API credits.">Analyze calls</button></div><span id="batch-analysis-status" class="batch-analysis-status" role="status" aria-live="polite"></span></div>
+        <div class="chain-pager main-pager" id="main-pager"><div class="main-page-controls"><button id="main-prev" type="button" aria-label="Previous expiration set">‹ Previous</button><select id="main-page" aria-label="Days to expiration range" disabled><option value="1">0–7 DTE</option></select><button id="main-next" type="button" aria-label="Next expiration set">Next ›</button></div><span class="screener-total" title="Displayed quantity × 100 × last price">Stock value <strong id="screen-stock-value">—</strong></span><span class="screener-total" title="Sum of the displayed Income column">Total premium <strong id="screen-premium">—</strong></span><div class="batch-analysis-actions"><button id="analyze-displayed-stocks-btn" class="batch-analysis-button" type="button" title="Runs a current-source stock analysis for every displayed symbol and updates Stock / 5.">Analyze stocks</button><button id="analyze-displayed-btn" class="batch-analysis-button" type="button" title="Runs a current-source analysis for each displayed covered call and uses OpenAI API credits.">Analyze calls</button></div><span id="batch-analysis-status" class="batch-analysis-status" role="status" aria-live="polite"></span></div>
         <div class="table-wrap"><table class="screener-table"><thead><tr><th>TICKER</th><th>PEAK</th><th title="Latest stock analysis rating: 1 Avoid · 2 Sell · 3 Watch · 4 Grow · 5 Bargain">STOCK</th><th>CALL</th><th title="Combined stock and call scores, each out of 5">RHTC</th><th>LAST</th><th>CALL CONTRACT</th><th>DTE</th><th>QTY</th><th>BID/ASK</th><th>YIELD</th><th title="Estimated premium: bid/ask midpoint × 100 × quantity">INCOME</th><th>VOLUME</th><th>OI/VOL</th></tr></thead><tbody id="rows"><tr><td colspan="14" class="loading"><span class="watchlist-loading" role="status">Loading watchlist…</span></td></tr></table></div>
         <div class="table-footer"><span id="showing">—</span><span>Yield uses bid premium ÷ underlying share price. Review quote freshness and liquidity before acting.</span></div>
       </section>
@@ -185,7 +187,7 @@
 <label class="youtube-review-label"><input id="youtube-review-confirm" type="checkbox"> I reviewed the full MP3, title, description, and selected artwork.</label>
 <div class="youtube-publish-actions"><button id="youtube-publish-btn" type="button" disabled>▶ Publish to YouTube + X</button><span id="youtube-publish-status" role="status" aria-live="polite"></span></div>
 </section></div></div></div>
-<script src="/options/static/app.js?v=gold-watchlist-loading-20261128"></script>
+<script src="/options/static/app.js?v=dte-range-dropdown-20261128"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
