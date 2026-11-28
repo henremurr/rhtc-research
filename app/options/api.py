@@ -4924,7 +4924,14 @@ async def search_ticker_news(data: TickerNewsInput):
         "Exclude generic sector commentary and unrelated companies with similar names. Summarize up to five distinct "
         "items, each with its publication date, what happened, and why it may matter. Clearly state when no material "
         "recent items are found. Distinguish reported facts from analysis. Use citations for every item and keep the "
-        "answer concise."
+        "answer concise. Assess each item's likely net impact on this company's operations, earnings, cash flow, "
+        "financial position, or material risks using the cited facts. Use Positive when the evidence supports a "
+        "net benefit, Negative when it supports net harm, and Neutral when the net impact is mixed, immaterial, "
+        "or too uncertain to determine. Base the label on company impact, independent of headline tone or short-term "
+        "share-price movement. Explain the impact mechanism and uncertainty in the 'Why it may matter' bullet. "
+        "Begin each story on its own line, without numbering or Markdown formatting, using exactly one of "
+        "'[Positive] Story title', '[Negative] Story title', or '[Neutral] Story title'. Follow that heading "
+        "with the dated facts and impact analysis as bullets."
     )
     try:
         from openai import AsyncOpenAI

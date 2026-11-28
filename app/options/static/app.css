@@ -1160,6 +1160,13 @@ body.news-mode .workspace-toolbar-heading{gap:8px}
 #ticker-news-content ol{padding-left:28px;list-style-position:outside}
 #ticker-news-content ol>li::marker{color:#80652e;font-weight:700}
 :root[data-theme="dark"] #ticker-news-content ol>li::marker{color:#f0d78d}
+.ticker-news-story-heading{font-size:1em}
+.ticker-news-impact{display:inline-block;margin-right:.4em;font-weight:700;color:#525f6f}
+.ticker-news-impact.positive{color:#176746}
+.ticker-news-impact.negative{color:#a52e34}
+:root[data-theme="dark"] .ticker-news-impact{color:#acb8c6}
+:root[data-theme="dark"] .ticker-news-impact.positive{color:#70d4a1}
+:root[data-theme="dark"] .ticker-news-impact.negative{color:#ff9398}
 
 /* Saved stock analysis report history */
 .stock-score-report-link{appearance:none;-webkit-appearance:none;cursor:pointer;text-align:center}
