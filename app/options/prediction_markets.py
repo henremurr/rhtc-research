@@ -71,6 +71,7 @@ def connect():
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
+    db.execute(prediction_storage.CLEANUP_STATS_SCHEMA)
     db.execute("CREATE TABLE IF NOT EXISTS scans (stamp TEXT PRIMARY KEY, count INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS snapshots (stamp TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(stamp,id))")
     db.execute('CREATE TABLE IF NOT EXISTS market_research (id TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(id,fingerprint))')
@@ -213,12 +214,6 @@ def finish_checkpoint(cp):
         db.execute("INSERT INTO scans VALUES (?,?)",(cp["stamp"],count))
         db.execute("DELETE FROM scan_cursors WHERE stamp=?",(cp["stamp"],))
         db.execute("DELETE FROM scan_checkpoint WHERE id=1")
-        # Retain 35 days of scan history; never delete the current or incomplete scan.
-        cutoff = (datetime.now(timezone.utc)-timedelta(days=35)).isoformat()
-        db.execute("DELETE FROM snapshots WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<? AND stamp<>?)",(cutoff,cp["stamp"]))
-        db.execute("DELETE FROM market_catalog WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<?)",(cp["stamp"],))
-        db.execute("DELETE FROM market_catalog_state WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<?)",(cp["stamp"],))
-        db.execute("DELETE FROM scans WHERE stamp<? AND stamp<>?",(cutoff,cp["stamp"]))
         return count
 
 async def fetch_page(client,cursor):
@@ -284,8 +279,7 @@ async def scheduler():
         await asyncio.sleep(900)
 
 def maintain_database():
-    # Non-destructive maintenance; expired completed snapshots are already
-    # pruned on completion. Do not VACUUM an active production database.
+    # Keep normal maintenance online and allow ingestion to reuse freed pages.
     with closing(connect()) as db:
         db.execute("PRAGMA optimize")
         db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()

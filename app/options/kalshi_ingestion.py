@@ -25,6 +25,7 @@ def connect():
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
+    db.execute(prediction_storage.CLEANUP_STATS_SCHEMA)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS scans(stamp TEXT PRIMARY KEY, count INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS market_metadata(key TEXT PRIMARY KEY,payload BLOB NOT NULL);
@@ -156,12 +157,6 @@ def finish(cp):
             db.execute("INSERT INTO scans VALUES(?,?)", (cp["stamp"], count))
             db.execute("DELETE FROM cursors WHERE stamp=?", (cp["stamp"],))
             db.execute("DELETE FROM checkpoint WHERE id=1")
-            cutoff = (now() - timedelta(days=35)).isoformat()
-            db.execute("DELETE FROM market_catalog WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<?)",(cp["stamp"],))
-            db.execute("DELETE FROM market_catalog_state WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<?)",(cp["stamp"],))
-            db.execute("DELETE FROM snapshots WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<? AND stamp<>?)",
-                       (cutoff, cp["stamp"]))
-            db.execute("DELETE FROM scans WHERE stamp<? AND stamp<>?", (cutoff, cp["stamp"]))
         db.execute("DELETE FROM scan_settings WHERE stamp=?",(cp["stamp"],))
     if not count:
         raise ValueError("Empty Kalshi scan; prior completed scan retained")

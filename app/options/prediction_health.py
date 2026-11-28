@@ -56,12 +56,25 @@ def live_progress():
 def storage_metrics():
     from app.options.api import watchlist_db_path
     base=watchlist_db_path().parent
-    result={}
-    for name,file in (("Polymarket","rhtc_prediction_markets.sqlite3"),("Kalshi","rhtc_kalshi.sqlite3")):
-        path=base/file
-        result[name]=sum(p.stat().st_size for p in (path,Path(str(path)+"-wal"),Path(str(path)+"-shm")) if p.exists())/1048576
-    disk=shutil.disk_usage(base)
-    return {"database_mib":result,"free_mib":disk.free/1048576,"used_pct":100*(1-disk.free/disk.total)}
+    from app.options import kalshi_ingestion, prediction_storage
+    result, cleanup = {}, {}
+    for name, file, connect in (
+        ("Polymarket", "rhtc_prediction_markets.sqlite3", pm.connect),
+        ("Kalshi", "rhtc_kalshi.sqlite3", kalshi_ingestion.connect),
+    ):
+        path = base / file
+        result[name] = sum(p.stat().st_size for p in (path, Path(str(path)+"-wal"), Path(str(path)+"-shm")) if p.exists()) / 1048576
+        if path.exists():
+            with closing(connect()) as db:
+                cleanup[name] = prediction_storage.cleanup_metrics(db)
+                if name == "Polymarket":
+                    cleanup[name]["low_relevance_reviews"] = db.execute("""
+                        SELECT COUNT(*) FROM market_research
+                        WHERE json_extract(payload, '$.relevance') = 0
+                    """).fetchone()[0]
+    disk = shutil.disk_usage(base)
+    return {"database_mib": result, "cleanup": cleanup,
+            "free_mib": disk.free / 1048576, "used_pct": 100 * (1 - disk.free / disk.total)}
 
 
 _benchmark = None

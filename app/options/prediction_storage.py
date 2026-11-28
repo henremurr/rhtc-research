@@ -1,6 +1,6 @@
 """Retire superseded prediction catalogs without accumulating full snapshots."""
 from contextlib import closing
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 # Leave time for discovery before analytical consumers reject 12-hour-old data.
 FULL_REFRESH_INTERVAL = timedelta(hours=10)
@@ -20,10 +20,24 @@ def publish_rolling_scan(db, stamp):
     db.execute("INSERT INTO rolling_prediction_scans(stamp) VALUES (?)", (stamp,))
 
 
+def queue_expired_scans(db):
+    """Respect the existing retention policy and always keep the last complete catalog."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=35)).isoformat()
+    db.execute("""
+        INSERT OR IGNORE INTO rolling_prediction_scans(stamp, retired)
+        SELECT stamp, 1 FROM scans WHERE stamp < ? AND stamp <> (SELECT MAX(stamp) FROM scans)
+    """, (cutoff,))
+    db.execute("DELETE FROM scans WHERE stamp IN (SELECT stamp FROM rolling_prediction_scans WHERE retired=1)")
+
+
 def reclaim_rolling_pages(connect, batch_size=1000, batches=500):
     """Recycle SQLite pages in bounded transactions, resuming after a restart."""
     removed = 0
+    indexes = 0
     with closing(connect()) as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            queue_expired_scans(db)
         for _ in range(batches):
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -31,7 +45,17 @@ def reclaim_rolling_pages(connect, batch_size=1000, batches=500):
                     "SELECT stamp FROM rolling_prediction_scans WHERE retired=1 ORDER BY stamp LIMIT 1"
                 ).fetchone()
                 if row is None:
-                    break
+                    stale_index = db.execute("""
+                        SELECT stamp FROM scans
+                        WHERE stamp < (SELECT MAX(stamp) FROM scans)
+                        AND (EXISTS (SELECT 1 FROM market_catalog WHERE market_catalog.stamp=scans.stamp)
+                             OR EXISTS (SELECT 1 FROM market_catalog_state WHERE market_catalog_state.stamp=scans.stamp))
+                        ORDER BY stamp LIMIT 1
+                    """).fetchone()
+                    if stale_index is None:
+                        break
+                    indexes += remove_catalog_batch(db, stale_index[0], batch_size)
+                    continue
                 stamp = row[0]
                 deleted = db.execute(
                     """DELETE FROM snapshots WHERE stamp=? AND id IN (
@@ -41,12 +65,47 @@ def reclaim_rolling_pages(connect, batch_size=1000, batches=500):
                 removed += deleted
                 if deleted:
                     continue
-                index_deleted = db.execute(
-                    """DELETE FROM market_catalog WHERE stamp=? AND id IN (
-                        SELECT id FROM market_catalog WHERE stamp=? ORDER BY id LIMIT ?
-                    )""", (stamp, stamp, batch_size),
-                ).rowcount
+                index_deleted = remove_catalog_batch(db, stamp, batch_size)
+                indexes += index_deleted
                 if not index_deleted:
-                    db.execute("DELETE FROM market_catalog_state WHERE stamp=?", (stamp,))
                     db.execute("DELETE FROM rolling_prediction_scans WHERE stamp=?", (stamp,))
+        if removed or indexes:
+            with db:
+                db.execute("INSERT INTO prediction_cleanup_stats VALUES (1,?,?,?) "
+                           "ON CONFLICT(id) DO UPDATE SET snapshots=snapshots+excluded.snapshots, "
+                           "indexes=indexes+excluded.indexes, last_run=excluded.last_run",
+                           (removed, indexes, datetime.now(timezone.utc).isoformat()))
     return removed
+
+
+def remove_catalog_batch(db, stamp, batch_size):
+    deleted = db.execute("""
+        DELETE FROM market_catalog WHERE stamp=? AND id IN (
+            SELECT id FROM market_catalog WHERE stamp=? ORDER BY id LIMIT ?
+        )
+    """, (stamp, stamp, batch_size)).rowcount
+    if not deleted:
+        db.execute("DELETE FROM market_catalog_state WHERE stamp=?", (stamp,))
+    return deleted
+
+
+CLEANUP_STATS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS prediction_cleanup_stats (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        snapshots INTEGER NOT NULL,
+        indexes INTEGER NOT NULL,
+        last_run TEXT NOT NULL
+    )
+"""
+
+
+def cleanup_metrics(db):
+    row = db.execute("SELECT snapshots,indexes,last_run FROM prediction_cleanup_stats WHERE id=1").fetchone()
+    page_size = db.execute("PRAGMA page_size").fetchone()[0]
+    pages = db.execute("PRAGMA freelist_count").fetchone()[0]
+    return {
+        "snapshots_removed": row[0] if row else 0,
+        "index_rows_removed": row[1] if row else 0,
+        "last_cleanup": row[2] if row else None,
+        "reusable_mib": pages * page_size / 1048576,
+    }

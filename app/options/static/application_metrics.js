@@ -93,6 +93,12 @@ function render(d){
  const latest=samples.at(-1), anchor=latest&&samples.filter(x=>x.stamp<=latest.stamp-86400).at(-1);
  if(anchor)card($("prediction"),"Prediction database growth",fmt((storageSize(latest)-storageSize(anchor))*86400/(latest.stamp-anchor.stamp),1)+" MiB/day","Observed from audit samples");
  card($("prediction"),"Infrastructure audit",pred.state||"Unavailable",fmt(pred.check_count)+" checks · "+date(pred.stamp),pred.state==="pass"?"green":pred.state==="fail"?"red":"amber");
+ for(const [provider,cleanup] of Object.entries(st.cleanup||{})){
+  card($("prediction"),provider+" reusable space",fmt(cleanup.reusable_mib,1)+" MiB",
+    fmt(cleanup.snapshots_removed)+" snapshot rows and "+fmt(cleanup.index_rows_removed)+" index rows removed");
+ }
+ const candidates=st.cleanup?.Polymarket?.low_relevance_reviews;
+ if(candidates!=null)card($("prediction"),"Zero-relevance review candidates",fmt(candidates),"Review records identified for inspection");
  const ingest=Object.entries(pred.ingestion||{}).map(([name,x])=>{const b=pred.benchmark?.providers?.[name]||{};return [name,x.state||"—",label(x,"completed_count"),label(x,"pages"),x.last_completed||"—",fmt(b.page_read_ms,2),label(b,"sample_payload_bytes"),fmt(st.database_mib?.[name],2)]});
  table($("ingestion"),["Provider","State","Records","Pages","Last completed (UTC)","100-row read ms","Sample bytes","Database MiB"],ingest);
  table($("databases"),["Database and sidecars","MiB"],Object.entries(r.database_sizes||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,fmt(v,2)]));
