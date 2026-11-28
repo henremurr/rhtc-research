@@ -799,7 +799,14 @@ function renderTickerNews(text){
   const sections=String(text||'').replace(/\r/g,'').split(
     /^\s*(?:#{1,6}\s+)?(?:\d+[.)]\s+)?\[ *(Positive|Negative|Neutral) *\] +([^\n]+)$/gim
   );
-  const html=[renderAnalysis(sections[0])];
+  const intro=sections[0];
+  const summary=intro.match(/^[ \t]*(?:#{1,6}[ \t]+)?\[Summary\][ \t]*$/im);
+  const summaryText=summary?intro.slice(summary.index+summary[0].length).trim():'';
+  const html=summaryText?[
+    renderAnalysis(intro.slice(0,summary.index)),
+    '<section class="ticker-news-summary" aria-label="News summary"><h3>Summary</h3>'
+    +renderAnalysis(summaryText)+'</section>'
+  ]:[renderAnalysis(summary?intro.slice(0,summary.index):intro)];
   for(let index=1;index<sections.length;index+=3){
     const impact=sections[index].toLowerCase();
     const label=impact[0].toUpperCase()+impact.slice(1);

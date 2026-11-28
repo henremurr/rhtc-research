@@ -1160,6 +1160,9 @@ body.news-mode .workspace-toolbar-heading{gap:8px}
 #ticker-news-content ol{padding-left:28px;list-style-position:outside}
 #ticker-news-content ol>li::marker{color:#80652e;font-weight:700}
 :root[data-theme="dark"] #ticker-news-content ol>li::marker{color:#f0d78d}
+.ticker-news-summary{margin:0 0 1rem;padding:.65rem .85rem;border-inline-start:3px solid var(--gold);background:var(--bg);border-radius:4px}
+.ticker-news-summary h3{margin:0 0 .3rem;color:var(--gold-dark);font-size:1em}
+.ticker-news-summary p:last-child{margin-bottom:0}
 .ticker-news-story-heading{font-size:1em}
 .ticker-news-impact{display:inline-block;margin-right:.4em;font-weight:700;color:#525f6f}
 .ticker-news-impact.positive{color:#176746}
