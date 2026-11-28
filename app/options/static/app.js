@@ -1311,8 +1311,64 @@ function closeBuffettReportViewer(){$('#buffett-report-modal').classList.remove(
 
 let activeStockReportSymbol='',activeStockReportOffset=0,activeStockReportCount=0,activeStockReportId=null;
 
+let stockReportContext;
+
+function openStockReportContext(symbol){
+  const context={symbol};
+  stockReportContext=context;
+  $('#stock-report-ceo-content').replaceChildren();
+  $('#stock-report-news-content').replaceChildren();
+  $('#stock-report-news-status').textContent='Current news is separate from the saved analysis date.';
+  $('#stock-report-load-news').disabled=false;
+  void loadStockReportCeo(context);
+}
+
+async function loadStockReportCeo(context){
+  const status=$('#stock-report-ceo-status'),content=$('#stock-report-ceo-content');
+  status.textContent='Loading latest saved CEO Risk assessment…';
+  try{
+    const response=await fetch('/options/api/ceo-risk/reports/'+encodeURIComponent(context.symbol)+'?offset=0',{cache:'no-store'});
+    if(stockReportContext!==context)return;
+    if(response.status===404){
+      status.textContent='No saved CEO Risk assessment. Use CEO on the Stock Quote screen to create one.';
+      return;
+    }
+    const data=await response.json();
+    if(stockReportContext!==context)return;
+    if(!response.ok)throw Error(data.detail||'CEO Risk is unavailable.');
+    const report=data.report;
+    status.textContent='Latest saved assessment · '+newsTimestamp(report.created_at)+' · separate from the selected Stock Analysis.';
+    content.innerHTML='<p><b>'+safe(report.risk_rating||'Unrated')+' · '+safe(report.risk_score??'—')+'/100</b></p>'
+      +ceoRiskReportMarkup(report)+reportCitationsMarkup(report.citations);
+  }catch(error){
+    if(stockReportContext===context)status.textContent=error.message||'CEO Risk is unavailable.';
+  }
+}
+
+$('#stock-report-load-news').addEventListener('click',async event=>{
+  const context=stockReportContext;
+  if(!context)return;
+  const button=event.currentTarget,status=$('#stock-report-news-status'),content=$('#stock-report-news-content');
+  button.disabled=true;
+  status.textContent='Searching current news…';
+  try{
+    const data=await reportJson('/options/api/ticker-news',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol:context.symbol})
+    });
+    if(stockReportContext!==context)return;
+    status.textContent='Current news · '+newsTimestamp(new Date().toISOString())+' · separate from the saved analysis.';
+    content.innerHTML=renderImpactAnalysis(data.summary||'No current news summary was returned.',{includeSummary:true})
+      +reportCitationsMarkup(data.citations);
+  }catch(error){
+    if(stockReportContext===context)status.textContent=error.message||'Ticker news is unavailable.';
+  }finally{
+    if(stockReportContext===context)button.disabled=false;
+  }
+});
+
 async function viewStockReports(symbol,offset=0){
   const modal=$('#stock-report-modal'),status=$('#stock-report-status');
+  if(stockReportContext?.symbol!==symbol)openStockReportContext(symbol);
   activeStockReportSymbol=symbol;
   modal.classList.add('open');
   modal.querySelector('.stock-report-modal').scrollTop=0;
@@ -1406,6 +1462,7 @@ async function deleteAllStockReports(){
   }catch(error){status.textContent=error.message;button.disabled=false}
 }
 function closeStockReportViewer(){
+  stockReportContext=undefined;
   const backdrop=$('#stock-report-modal');
   resetFullscreenModal(backdrop,backdrop.querySelector('.stock-report-modal'),$('#stock-report-fullscreen'));
 }
