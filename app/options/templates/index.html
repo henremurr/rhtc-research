@@ -299,7 +299,14 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  #preview-pages tfoot{display:table-row-group}
 }
 </style>
-<style>@media print{.active-lot-delete-tools,.active-lot-select{display:none!important}}</style><dialog id="trade-preview" aria-modal="true" aria-labelledby="preview-title">
+<style>
+.transaction-heading,.transaction-remove-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.transaction-select{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;vertical-align:middle;cursor:pointer}
+.transaction-select input{width:20px;height:20px;accent-color:#987c38}
+.transaction-remove-tools button:disabled{opacity:.5;cursor:default}
+.transaction-remove-tools .transaction-purge{background:#a32c32;color:white}
+@media print{.active-lot-delete-tools,.active-lot-select,.transaction-remove-tools,.transaction-select{display:none!important}}
+</style><dialog id="trade-preview" aria-modal="true" aria-labelledby="preview-title">
 <nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Income Detail view" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><select id="preview-trade-ticker" class="trade-action" aria-label="Transaction ticker" hidden><option value="">All tickers</option></select><span id="preview-print-status" role="status"></span></nav>
 <div id="preview-pages" hidden></div></dialog>
 <dialog id="trade-report-dialog" aria-labelledby="trade-title" style="width:min(60rem,94vw);max-height:88vh;box-sizing:border-box;background:#171c21;color:#eef2f5;border:1px solid #847450;border-radius:12px;padding:1rem">
@@ -594,6 +601,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    incomeParams=undefined;
    tradeTicker.hidden=true;
    tradeTicker.onchange=null;
+   tradeTicker.disabled=false;
    incomeGrouping.hidden=true;
    printRequest?.abort();
    printRequest=undefined;
@@ -717,12 +725,105 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   }
   showReport(results,params,(grouping==='weekly'?'Weeks 1–'+periods.length+' by closing date':'Grouped by closing '+periodHeading.toLowerCase())+' · All tickers',true);
  }
+ async function transactionRemovalRequest(path,params,payload){
+   const response=await fetch('/options/api/trade-report/'+path+(params?'?'+new URLSearchParams(params):''),{
+     cache:'no-store',
+     ...(payload?{method:'POST',headers:{'Content-Type':'application/json','X-RHTC-Confirm':'remove-transactions'},body:JSON.stringify(payload)}:{})
+   });
+   if(response.status===401)throw Error('Sign in again to manage transactions.');
+   const result=await response.json();
+   if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Unable to remove transactions.');
+   return result;
+ }
+ function showTransactionPreview(params,data,ticker=''){
+   const tickers=Object.keys(data.groups).sort((a,b)=>a.localeCompare(b));
+   tradeTicker.replaceChildren(new Option('All tickers',''),...tickers.map(value=>new Option(value,value)));
+   tradeTicker.value=tickers.includes(ticker)?ticker:'';
+   tradeTicker.onchange=()=>showTransactions({...params,ticker:tradeTicker.value},data);
+   tradeTicker.onchange();
+ }
+ function transactionRemovalTools(params,heading){
+   const tools=document.createElement('div');tools.className='transaction-remove-tools';
+   const deleteButton=document.createElement('button'),purgeButton=document.createElement('button');
+   for(const button of [deleteButton,purgeButton]){
+     button.type='button';button.className='trade-action';tools.append(button);
+   }
+   purgeButton.classList.add('transaction-purge');purgeButton.textContent='Purge ticker';
+   const selected=new Map(),checks=[];
+   let busy=false;
+   const isCurrent=()=>preview.open&&heading.isConnected;
+   function update(){
+     deleteButton.disabled=busy||!selected.size;
+     deleteButton.textContent='Delete selected'+(selected.size?' ('+selected.size+')':'');
+     purgeButton.disabled=busy;
+     for(const check of checks)check.disabled=busy;
+   }
+   async function remove(operation){
+     if(busy||(operation==='delete'&&!selected.size))return;
+     const {account,ticker,year}=params;
+     const scope={account,ticker};
+     busy=true;tradeTicker.disabled=true;update();
+     let deleted=0;
+     try{
+       let payload={...scope,operation};
+       if(operation==='purge'){
+         const {count,snapshot}=await transactionRemovalRequest('purge-preview',scope);
+         if(!isCurrent())return;
+         if(!count)throw Error('No transactions remain for this account and ticker. Reopen the report.');
+         if(!confirm('Permanently purge all '+count+' transactions for '+ticker+' in account '+account+' across all years? This includes stock, options, and other activity recorded with this ticker.'))return;
+         payload.snapshot=snapshot;
+       }else{
+         if(!confirm('Permanently delete '+selected.size+' selected transactions for '+ticker+' in account '+account+'?'))return;
+         payload={...payload,year:Number(year),ids:[...selected.values()]};
+       }
+       ({deleted}=await transactionRemovalRequest('remove',null,payload));
+       if(!isCurrent())return;
+       const reportParams={account,year};
+       const refreshed=await request('?'+new URLSearchParams({...reportParams,selection:'true'}));
+       if(isCurrent()){
+         showTransactionPreview(reportParams,refreshed,ticker);
+         tradeTicker.disabled=false;
+         printStatus.textContent=deleted+' transactions removed from '+account+' · '+ticker+'.';
+       }
+     }catch(error){
+       if(isCurrent()){
+         if(deleted){
+           closePreview();
+           status.textContent=deleted+' transactions removed. Choose Preview report to reload the listing.';
+         }else printStatus.textContent=error.message;
+       }
+     }finally{
+       if(isCurrent())tradeTicker.disabled=false;
+       busy=false;update();
+     }
+   }
+   deleteButton.onclick=()=>remove('delete');
+   purgeButton.onclick=()=>remove('purge');
+   update();
+   return {tools,checkbox(key,values){
+     const label=document.createElement('label');label.className='transaction-select';
+     const check=document.createElement('input');check.type='checkbox';
+     check.setAttribute('aria-label','Select '+values[1]+' '+values[2]+' on '+values[0]);
+     check.addEventListener('change',()=>{
+       if(check.checked)selected.set(check,key);
+       else selected.delete(check);
+       update();
+     });
+     checks.push(check);label.append(check);return label;
+   }};
+ }
  function showTransactions(params,data){
    const results=document.createElement('div');
    let count=0;
    for(const [ticker,rows] of Object.entries(data.groups)){
     if(params.ticker&&ticker!==params.ticker)continue;
-    const title=document.createElement('h3');title.textContent=ticker+' ('+rows.length+')';results.append(title);
+    const title=document.createElement('h3');title.textContent=ticker+' ('+rows.length+')';
+    const heading=document.createElement('div');heading.className='transaction-heading';heading.append(title);
+    const keys=data.row_ids?.[ticker];
+    const removal=params.ticker&&ticker!=='Unspecified ticker'&&keys?.length===rows.length
+      ?transactionRemovalTools(params,heading):null;
+    if(removal)heading.append(removal.tools);
+    results.append(heading);
     for(const line of data.summaries[ticker].filter(line=>line.endsWith(' | OPEN'))){const summary=document.createElement('p');summary.textContent=line;results.append(summary);}
     const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.className='transaction-columns';table.style.cssText='width:100%;min-width:620px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);
     const header=table.createTHead().insertRow();for(const label of ['Date','Action','Security','Quantity','Price ($)','Amount ($)']){const th=document.createElement('th');th.textContent=label;header.append(th);}
@@ -730,7 +831,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
     const dollars = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
     let totalCents = 0;
     let amountCount = 0;
-    for (const values of rows) {
+    for (const [rowIndex,values] of rows.entries()) {
       count++;
       const row = body.insertRow();
       const labels = ['Date','Action','Security','Quantity','Price ($)','Amount ($)'];
@@ -740,6 +841,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
         const missing = value == null || value === '';
         const monetary = index === 4 || index === 5;
         cell.textContent = missing ? '—' : monetary ? dollars.format(value) : value;
+        if(index===0&&removal)cell.prepend(removal.checkbox(keys[rowIndex],values));
         if (monetary) cell.style.textAlign = 'right';
         if (index === 5 && !missing) {
           const amount = Number(value);
@@ -773,7 +875,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    if(isWeekly())params.weekly_income='true';
    if(reportMode==='weekly-detail')params.weekly_detail='true';
    if(reportMode==='ticker-tax')params.ticker=tickerInput.value.trim().toUpperCase();
-   const data=await request('?'+new URLSearchParams(params));if(next!==sequence||!dialog.open)return;
+   const data=await request('?'+new URLSearchParams(reportMode==='trade'?{...params,selection:'true'}:params));if(next!==sequence||!dialog.open)return;
    if(isCash()){
     const labels=['Date','Transaction','Ticker','Description','Amount'];
     const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
@@ -845,10 +947,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
     showReport(results,params,rows.length?rows.length+' completed tax lots. Matched FIFO using the full account history; open lots are omitted.':'No completed tax lots match the selected filters.',Boolean(rows.length));
     return;
    }
-   const tickers=Object.keys(data.groups).sort((a,b)=>a.localeCompare(b));
-   tradeTicker.replaceChildren(new Option('All tickers',''),...tickers.map(ticker=>new Option(ticker,ticker)));
-   tradeTicker.onchange=()=>showTransactions({...params,ticker:tradeTicker.value},data);
-   showTransactions(params,data);
+   showTransactionPreview(params,data);
   }catch(error){
    if(next===sequence&&dialog.open)status.textContent=error.message;
   }finally{
