@@ -2,8 +2,8 @@
 
 **For:** RHTC internal research users<br>
 **Stable release:** v2026.11.22<br>
-**Last checked:** November 22, 2026
-**Documentation update:** November 28, 2026 (dual-provider catalog optimization supplement)<br>
+**Last checked against source:** November 28, 2026, through PR #306<br>
+**Documentation update:** November 28, 2026<br>
 **Application:** Covered Call Screener / Income Engine and RHTC News Feed
 
 ## Table of contents
@@ -117,7 +117,7 @@ The screener estimates covered-call candidates for symbols in the watchlist.
 | **Invest** | Sets the approximate maximum dollars allocated per 100-share call position. The suggested quantity is the whole-number count of 100-share units under Invest divided by the stock price. |
 | **Order by** | Sorts by estimated income, combined RHTC score, stock score, call score, bid yield, expiration timing, open interest, implied volatility, or ticker. |
 
-The **Previous / Next** controls page through expiration windows (such as 0–7 DTE). The screener chooses the nearest listed expiration on or after today and the closest out-of-the-money call above the share price for each symbol in the selected window.
+Use the **DTE dropdown** between **Previous** and **Next** to jump to any of the 11 existing expiration windows, from **0–7 DTE** through **70+ DTE**. Previous and Next step through the same ranges, and selecting a range refreshes the displayed results. **Loading watchlist…** pulses gold while quotes load and stays steady gold with Reduce Motion enabled. The screener chooses the nearest listed expiration on or after today and the closest out-of-the-money call above the share price for each symbol in the selected window.
 
 ### Read the screener columns
 
@@ -256,7 +256,7 @@ The screener selects a single nearest expiration and nearest out-of-the-money ca
 
 ## Customize and synchronize the dashboard menu
 
-Open the **☰ dashboard menu** in the header. The **Reporting** group contains brokerage importing and financial reports; **Documentation** contains **Application User Guide**, **Application Data Model (PDF)** and **Application Use Calendar (PDF)**. Choose **Application User Guide**, then **Preview report** to build a fresh PDF. The preview provides Close preview, Return to dashboard, Full screen, and print or PDF-saving controls. Connect to YouTube and Infrastructure audit are available as separate actions.
+Open the **☰ dashboard menu** in the header. The **Reporting** group contains brokerage importing and financial reports; **Documentation** contains **Application User Guide**, **Application Data Model (PDF)** and **Application Use Calendar (PDF)**. Choose **Application User Guide**, then **Preview report** to build a fresh PDF from the guide shipped with the application. The preview provides **Close preview**, **Return to dashboard**, **Full screen**, and print or PDF-saving controls. **Application Data Model (PDF)** opens the source-pinned schema reference with a relationship diagram, table definitions, and clickable source links. **Application Use Calendar (PDF)** opens the suggested daily, weekly, monthly, quarterly, and annual workflows. Both references open in a new tab. Connect to YouTube and Infrastructure audit are available as separate actions.
 
 To customize the menu:
 
@@ -311,6 +311,13 @@ Financial PDFs use RHTC-branded report headings, formatted tables, and page-numb
 
 Open **Reporting → Transaction report** and select an account and reporting year. The report organizes imported stock and option transaction records by underlying ticker and shows **Date, Action, Security, Quantity, Price ($), and Amount ($)**. Ticker groups provide grouped details and open-position summaries where applicable.
 
+### Filter, print, or remove transactions
+
+- Choose **Preview report**, then use the ticker dropdown in the preview toolbar. It lists the tickers present for the selected account and year. Choosing a ticker shows that ticker’s stock and option transactions with its count and net amount subtotal. **All tickers** restores the full listing. The printed or saved report uses the current ticker selection.
+- With a named ticker selected, check the boxes beside the dates and choose **Delete selected** beside the ticker heading. Confirm the selection to permanently remove those rows from the chosen account, ticker, and report year.
+- **Purge ticker** shows a count before confirmation. It permanently removes the selected account’s transactions recorded under that ticker across **all years**, including associated options and other ticker-linked activity. Compare the count and scope with the original broker records before confirming.
+- The preview refreshes after a removal. Review affected tax-lot, income, and cash activity reports again when the removed rows affect their inputs. If the same account ID is shared across brokerages, the application blocks removal until the account IDs are distinct.
+
 The report uses transaction quantities—not dollar balances—to determine whether a stock or option position remains open. It distinguishes stock buys/sells from written or repurchased calls and applies ordering rules for activities occurring on the same day (including purchases before relevant sales). Use it to reconcile purchases, disposals, and closing trades. Option contracts may be represented with a leading hyphen in ticker-based views.
 
 The report is a reconstruction from imported history, not an independently verified current brokerage position statement. Missing opening history, assignments, exercises, or corporate actions can affect remaining-position calculations.
@@ -352,7 +359,7 @@ Open **Reporting → Weekly Income Summary Report**. The report shows each repor
 
 ### Weekly Income Detail Report
 
-Open **Reporting → Weekly Income Detail Report** to expand the summary by tax-lot records. Each week shows acquisition and sale dates, proceeds, basis, code, adjustments, and net gain/loss. Related stock and option records are organized by underlying ticker within each week, with **lightly shaded ticker subtotal rows**. Use the detail to explain which completed positions contributed to each week's result.
+Open **Reporting → Weekly Income Detail Report** to expand the summary by tax-lot records. Each week shows acquisition and sale dates, proceeds, basis, code, adjustments, and net gain/loss. Related stock and option records are organized by underlying ticker within each week, with **lightly shaded ticker subtotal rows**. Use the detail to explain which completed positions contributed to each week's result. The preview toolbar switches between **Weekly**, **Monthly**, and **Quarterly** within the selected tax year. Select a month to expand its weeks, or select a quarter to expand its months and then a month to see its weeks. Use the PDF controls to export the selected grouping.
 
 ## Open tax lot report
 
@@ -494,7 +501,7 @@ Open **Dashboard menu → Other Reports → Prediction Market Intelligence** (lo
 
 The current implementation is designed to scan active, non-closed markets approximately every six hours using cursor pagination. Each retrieved page and its cursor are stored atomically in SQLite on persistent storage. Interrupted scans resume from a saved checkpoint where the provider cursor remains valid. Completed snapshots retain a rolling 35-day history. Historical 1-, 7- and 30-day comparisons require sufficiently close saved observations; unavailable comparisons are not fabricated.
 
-A separate semantic research worker prioritizes economically relevant markets and reserves processing capacity for unclassified markets. Unchanged questions and resolution rules reuse cached analysis. Discovery is comprehensive by design, but semantic coverage is progressive and not guaranteed to be complete at any given time. AI usage is tracked by UTC day, with defaults of 100 requests and a 1,000,000-token threshold per day. Semantic batches start at 10 markets and shrink on transient failure; successful records persist and failed records may be retried or deferred. A final request can exceed the token threshold. The persistent request ledger separates in-flight, completed, explicitly rejected and unresolved requests, preventing double-counting. Historical unresolved aggregate usage cannot be reconstructed from counts alone. Estimated dollar costs require configured model pricing and are unavailable when usage is unknown. Research prioritizes direct holdings exposure, liquidity and probability movement while reserving capacity for unclassified markets. Database maintenance runs at startup and approximately daily; persistent volume headroom warnings and discovery safeguards protect against excessive storage growth.
+When enabled, a separate semantic research worker prioritizes economically relevant markets and reserves processing capacity for unclassified markets. The recovery release pauses semantic research by default. Use **Infrastructure Audit** to check the running deployment’s worker state. Unchanged questions and resolution rules reuse cached analysis. Discovery is comprehensive by design, but semantic coverage is progressive and not guaranteed to be complete at any given time. AI usage is tracked by UTC day, with defaults of 100 requests and a 1,000,000-token threshold per day. The default semantic batch size is 16 markets, with smaller batches on transient failure; successful records persist and failed records may be retried or deferred. A final request can exceed the token threshold. The persistent request ledger separates in-flight, completed, explicitly rejected and unresolved requests, preventing double-counting. Historical unresolved aggregate usage cannot be reconstructed from counts alone. Estimated dollar costs require configured model pricing and are unavailable when usage is unknown. Research prioritizes direct holdings exposure, liquidity and probability movement while reserving capacity for unclassified markets. Database maintenance runs at startup and approximately daily; persistent volume headroom warnings and discovery safeguards protect against excessive storage growth.
 
 Indexed catalog retrieval supports database-side pagination for non-text dashboard filters after incremental indexing completes. During incomplete indexing, or when full-text search is requested, the existing full-catalog retrieval remains available. Report evidence retrieval selects cached research candidates and validates snapshot fingerprints. Historical probability queries use targeted indexed reads for small selections. Storage and latency improvements require measurement against production workloads.
 
@@ -513,7 +520,7 @@ PR #276 adds execution fixtures for News Summary, The Long Game, Stock Analysis,
 **Validation status (November 27, 2026):** PR #275 passed automated regression checks and deployed successfully. PR #276 passed the seven execution fixture checks in GitHub Actions (run 46086169517) and merged; production audit execution must be verified separately. The stable release remains v2026.11.22 until explicitly promoted after validation. See [PR #275](https://github.com/henremurr/rhtc-research/pull/275), [PR #276](https://github.com/henremurr/rhtc-research/pull/276) and [the successful regression run](https://github.com/henremurr/rhtc-research/actions/runs/46086169517).
 
 
-### Dual-provider catalog optimization release candidate
+### Dual-provider catalog optimization and recovery
 
 - New Kalshi full scans use up to 1,000 records per page; existing 100-record checkpoints retain their original page size. Six-hour full reconciliation remains authoritative.
 - Standard catalog filters and sorts use both provider indexes before hydrating the selected result page. Full text searches and duplicate removal retain the existing fallback. Incomplete indexes must not silently omit records.
@@ -522,4 +529,5 @@ PR #276 adds execution fixtures for News Summary, The Long Game, Stock Analysis,
 - Infrastructure Audit compares full snapshot counts and shadow lifecycle/coverage discrepancies without deleting or replacing production records. Storage and indexed page metrics are measured separately from full HTTP latency.
 - The daily AI budget remains 100 requests and a 1,000,000-token threshold. Default batch size is 16. Actual yield and token efficiency are measured when research resumes.
 - Production baseline observed November 28: 153,940 Polymarket and 191,447 Kalshi contracts; combined count 345,387 before deduplication. Storage including sidecars: 880.78 and 454.83 MiB respectively. Indexed 100-row storage reads: 6.14 and 61.49 ms respectively. These are pre-optimization observations, not post-release performance claims.
-- No stable-release promotion is implied by merging or deploying this candidate.
+- The recovery release throttles background index backfill and exposes catalog indexing and paused-research state. During recovery, check live provider ingestion progress, checkpoint status, index completeness, and worker state in Infrastructure Audit. The audit’s 100-row indexed storage sample excludes end-to-end dashboard latency.
+- The approved stable release remains **v2026.11.22**.
