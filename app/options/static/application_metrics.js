@@ -79,6 +79,19 @@ function render(d){
  card($("prediction"),"Prediction daily tokens",fmt(eff.all_recorded_tokens)+" / "+fmt(limits.tokens),"UTC daily budget · separate from provider totals",tone(tok,75,90),tok);
  card($("prediction"),"Research efficiency",fmt(eff.reviews_per_successful_request,2),"Reviews per successful request");
  card($("prediction"),"Tokens per metered review",fmt(eff.tokens_per_metered_review,2),"Latest audit · completion "+fmt(eff.completion_pct,1)+"%");
+ const screen=eff.screening||{};
+ if(screen.as_of){
+  card($("prediction"),"Contracts screened",fmt(screen.received),"Latest screening · "+date(screen.as_of));
+  card($("prediction"),"Filtered as low relevance",fmt(screen.filtered),"Distinct events skipped");
+  card($("prediction"),"Duplicate contracts grouped",fmt(screen.duplicates),"Latest screening");
+  card($("prediction"),"Prior reviews reused",fmt(screen.reused),"Distinct events with cached reviews");
+  card($("prediction"),"Eligible for AI review",fmt(screen.eligible),"Distinct events after screening");
+ }
+ card($("prediction"),"Events submitted in completed batches",fmt(eff.submitted),"UTC day · repeated submissions counted");
+ const storageSize=x=>Object.values(x.storage?.database_mib||{}).reduce((total,v)=>total+v,0);
+ const samples=ah.filter(x=>x.storage?.database_mib&&Number(x.stamp)<=Number(pred.stamp)).sort((a,b)=>a.stamp-b.stamp);
+ const latest=samples.at(-1), anchor=latest&&samples.filter(x=>x.stamp<=latest.stamp-86400).at(-1);
+ if(anchor)card($("prediction"),"Prediction database growth",fmt((storageSize(latest)-storageSize(anchor))*86400/(latest.stamp-anchor.stamp),1)+" MiB/day","Observed from audit samples");
  card($("prediction"),"Infrastructure audit",pred.state||"Unavailable",fmt(pred.check_count)+" checks · "+date(pred.stamp),pred.state==="pass"?"green":pred.state==="fail"?"red":"amber");
  const ingest=Object.entries(pred.ingestion||{}).map(([name,x])=>{const b=pred.benchmark?.providers?.[name]||{};return [name,x.state||"—",label(x,"completed_count"),label(x,"pages"),x.last_completed||"—",fmt(b.page_read_ms,2),label(b,"sample_payload_bytes"),fmt(st.database_mib?.[name],2)]});
  table($("ingestion"),["Provider","State","Records","Pages","Last completed (UTC)","100-row read ms","Sample bytes","Database MiB"],ingest);
