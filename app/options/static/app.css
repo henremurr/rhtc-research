@@ -208,10 +208,10 @@ th,td{white-space:normal;overflow-wrap:anywhere}
 .topbar>.crumb,.topbar>.top-actions{flex:none}
 .topbar-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:1;min-width:0;max-width:760px;margin:0 auto}
 .topbar-metrics .metric-card{min-width:0;min-height:38px;padding:4px 7px;display:flex;flex-direction:column;justify-content:center}
-.topbar-metrics .metric-label{font-size:6px;line-height:1;letter-spacing:.25px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar-metrics .metric-label{font-size:8px;line-height:1.15;letter-spacing:.25px;white-space:normal}
 .topbar-metrics .metric-value{font-size:13px;line-height:1;margin:5px 0 0;white-space:nowrap}
 .topbar-metrics .metric-value.asof{font-size:12px;line-height:1;margin:5px 0 0}
-.topbar-metrics .metric-value small{font-size:7px}
+.topbar-metrics .metric-value small{font-size:9px}
 .topbar-metrics .metric-foot{display:none}
 .topbar-metrics .metric-foot>span{overflow:hidden;text-overflow:ellipsis}
 .summary-controls-row{margin-bottom:12px}
