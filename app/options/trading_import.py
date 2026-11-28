@@ -216,35 +216,42 @@ def order_same_day(entries):
     return sorted(entries, key=action_order)
 
 
-def trade_rows(db, account, year, summaries=None):
-    rows = db.execute("""
-        SELECT trade_date, action, symbol, description, quantity, price, amount
+def transaction_ticker(symbol):
+    contract = re.match(r"^-?([A-Z.]+)\s*\d{6}[CP]", symbol or "", re.I)
+    return contract[1] if contract else (symbol or "").split(" ")[0]
+
+
+def trade_rows(db, account, year, summaries=None, row_ids=None):
+    identity = ", fingerprint, occurrence" if row_ids is not None else ""
+    rows = db.execute(f"""
+        SELECT trade_date, action, symbol, description, quantity, price, amount{identity}
         FROM trading_transactions
         WHERE account=?
         ORDER BY trade_date, rowid
     """, (account,))
     groups = {}
-    for day, action, symbol, description, quantity, price, amount in rows:
+    for day, action, symbol, description, quantity, price, amount, *key in rows:
         if not symbol and re.search(r"\b(card|debit|merchant|payment)\b", action, re.I):
             continue
         if not re.search(r"\b(buy|bought|sell|sold|sale|purchase|purchased|assigned|assignment|expired|expiration|exercise|exercised|reinvest\w*)\b", action, re.I):
             continue
-        contract = re.match(r"^-?([A-Z.]+)\s*\d{6}[CP]", symbol or "", re.I)
-        ticker = contract[1] if contract else (symbol or "").split(" ")[0]
+        ticker = transaction_ticker(symbol)
         kind = trade_kind(action, symbol, description)
         if (re.search(r"\d{6}C\d", symbol or "", re.I) or re.search(r"\bCALL\b", description or "", re.I)) and re.search(r"\b(expired|expiration|assigned|assignment|exercise|exercised)\b", action, re.I):
             kind = "call_end"
         days = groups.setdefault(ticker or "Unspecified ticker", {})
         days.setdefault(day, []).append((kind,
-                                        [day, action, symbol, quantity, price, amount]))
+                                        [day, action, symbol, quantity, price, amount], key))
     result = {}
     for ticker, days in sorted(groups.items()):
         entries = [entry for day_entries in days.values() for entry in order_same_day(day_entries)]
-        visible = [(kind, row) for kind, row in entries if not year or row[0][:4] == str(year)]
+        visible = [(kind, row, key) for kind, row, key in entries if not year or row[0][:4] == str(year)]
         if visible:
-            result[ticker] = [row for _, row in visible]
+            result[ticker] = [row for _, row, _ in visible]
+            if row_ids is not None:
+                row_ids[ticker] = [key for _, _, key in visible]
             if summaries is not None:
-                summaries[ticker] = position_summary([entry for entry in entries if not year or entry[1][0][:4] <= str(year)])
+                summaries[ticker] = position_summary([(kind, row) for kind, row, _ in entries if not year or row[0][:4] <= str(year)])
     return result
 
 
@@ -484,14 +491,74 @@ def register(app, database_path):
         return import_status(None)
 
     @app.get("/api/trade-report")
-    def trade_report(account: str = "", year: int = 0):
+    def trade_report(account: str = "", year: int = 0, selection: bool = False):
         with closing(sqlite3.connect(database_path())) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone():
                 return {"periods": [], "groups": {}}
             periods = db.execute("SELECT DISTINCT account, substr(trade_date,1,4) FROM trading_transactions ORDER BY account, 2 DESC").fetchall()
             summaries = {}
-            groups = trade_rows(db, account, year, summaries) if account and 0 <= year <= 9998 else {}
-            return {"periods": periods, "groups": groups, "summaries": summaries, "account_status": report_status(db, account)}
+            row_ids = {} if selection else None
+            groups = trade_rows(db, account, year, summaries, row_ids) if account and 0 <= year <= 9998 else {}
+            return {"periods": periods, "groups": groups, "summaries": summaries, "account_status": report_status(db, account),
+                    **({"row_ids": row_ids} if selection else {})}
+
+    def transaction_scope(db, account, ticker):
+        if not account or not ticker or ticker == "Unspecified ticker":
+            raise HTTPException(422, "Select one account and a named ticker.")
+        columns = {col[1] for col in db.execute("PRAGMA table_info(trading_transactions)")}
+        if not columns:
+            return []
+        if "broker" in columns and len(db.execute(
+            "SELECT DISTINCT broker FROM trading_transactions WHERE account=? LIMIT 2", (account,)
+        ).fetchall()) > 1:
+            raise HTTPException(409, "This account ID is shared across brokerages. Use unique account IDs before removing transactions.")
+        return [(fingerprint, occurrence) for fingerprint, occurrence, symbol in db.execute(
+            "SELECT fingerprint, occurrence, symbol FROM trading_transactions WHERE account=? ORDER BY fingerprint, occurrence",
+            (account,),
+        ) if transaction_ticker(symbol) == ticker]
+
+    def purge_snapshot(keys):
+        return hashlib.sha256(json.dumps(keys).encode()).hexdigest()
+
+    @app.get("/api/trade-report/purge-preview")
+    def trade_purge_preview(account: str, ticker: str):
+        with closing(sqlite3.connect(database_path())) as db, db:
+            db.execute("BEGIN")
+            keys = transaction_scope(db, account, ticker)
+            return {"count": len(keys), "snapshot": purge_snapshot(keys)}
+
+    @app.post("/api/trade-report/remove")
+    def remove_transactions(request: Request, payload: dict):
+        if request.headers.get("X-RHTC-Confirm") != "remove-transactions":
+            raise HTTPException(400, "Confirm transaction removal first.")
+        account, ticker = payload.get("account"), payload.get("ticker")
+        operation = payload.get("operation")
+        if not isinstance(account, str) or not isinstance(ticker, str) or operation not in ("delete", "purge"):
+            raise HTTPException(422, "Select an account, ticker, and removal action.")
+        with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            keys = transaction_scope(db, account, ticker)
+            if operation == "purge":
+                if not keys or payload.get("snapshot") != purge_snapshot(keys):
+                    raise HTTPException(409, "Transactions changed. Review the purge again.")
+            else:
+                ids, year = payload.get("ids"), payload.get("year")
+                if (not isinstance(ids, list) or not ids or type(year) is not int or not 0 <= year <= 9998
+                        or any(not isinstance(key, list) or len(key) != 2 or not isinstance(key[0], str)
+                               or type(key[1]) is not int for key in ids)):
+                    raise HTTPException(422, "Select valid transactions from the report.")
+                visible = {}
+                if keys:
+                    trade_rows(db, account, year, row_ids=visible)
+                selected = {tuple(key) for key in ids}
+                if not selected.issubset({tuple(key) for key in visible.get(ticker, [])}):
+                    raise HTTPException(409, "The selection no longer matches this account, ticker and year. Refresh the report.")
+                keys = selected
+            db.executemany(
+                "DELETE FROM trading_transactions WHERE account=? AND fingerprint=? AND occurrence=?",
+                ((account, fingerprint, occurrence) for fingerprint, occurrence in keys),
+            )
+            return {"deleted": len(keys)}
 
     @app.get("/api/trade-report/pdf")
     def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = ""):
