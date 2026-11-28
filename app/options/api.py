@@ -1408,6 +1408,18 @@ async def home():
     )
 
 
+@app.get("/api/application-data-model/pdf")
+def application_data_model_pdf():
+    filename = "RHTC_Application_Data_Model.pdf"
+    return FileResponse(
+        BASE.parent.parent / "assets" / filename,
+        media_type="application/pdf",
+        filename=filename,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, no-cache"},
+    )
+
+
 class DashboardLoginInput(BaseModel):
     password: str = Field(min_length=1, max_length=512)
 
