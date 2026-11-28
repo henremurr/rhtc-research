@@ -2633,6 +2633,7 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
    data=addDefaultMenuItem(data,item,'group:other-reports','Other Reports');
   }
   data=addDefaultMenuItem(data,'open-application-data-model','group:documentation','Documentation');
+  data=addDefaultMenuItem(data,'open-application-use-calendar','group:documentation','Documentation');
   for(const key of itemDefaults.keys()){
    const label=data.item_labels?.[key];
    if(itemLabels.has(key)||(typeof label==='string'&&label.trim()))nameItem(key,typeof label==='string'?label.trim():'');
