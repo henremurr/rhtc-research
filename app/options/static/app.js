@@ -795,6 +795,19 @@ function viewCurrentCeoRisk(){
   const symbol=window.stockQuoteContext?.symbol;
   if(symbol)viewCeoRiskReports(symbol);
 }
+function renderTickerNews(text){
+  const sections=String(text||'').replace(/\r/g,'').split(
+    /^\s*(?:#{1,6}\s+)?(?:\d+[.)]\s+)?\[ *(Positive|Negative|Neutral) *\] +([^\n]+)$/gim
+  );
+  const html=[renderAnalysis(sections[0])];
+  for(let index=1;index<sections.length;index+=3){
+    const impact=sections[index].toLowerCase();
+    const label=impact[0].toUpperCase()+impact.slice(1);
+    html.push('<h3 class="ticker-news-story-heading"><span class="ticker-news-impact '+impact+'">'+label+'</span> '
+      +analysisInline(sections[index+1])+'</h3>'+renderAnalysis(sections[index+2]));
+  }
+  return html.join('');
+}
 async function searchTickerNews(){
   const symbol=window.stockQuoteContext?.symbol;
   const button=$('#ticker-news-btn'),results=$('#ticker-news-results'),content=$('#ticker-news-content'),sources=$('#ticker-news-sources');
@@ -804,7 +817,7 @@ async function searchTickerNews(){
     const response=await fetch('/options/api/ticker-news',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
     const data=await response.json();
     if(!response.ok)throw Error(data.detail||'Ticker news search failed.');
-    content.innerHTML=renderAnalysis(data.summary||'No current news summary was returned.');
+    content.innerHTML=renderTickerNews(data.summary||'No current news summary was returned.');
     sources.innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;
   }catch(error){
@@ -1031,7 +1044,7 @@ async function printTickerReport(){
       :'<div class="ticker-report-rating"><b>'+safe(stockReport.rating_label||'Unrated')+'</b>'+(stockReport.rating!==null&&stockReport.rating!==undefined?' · '+safe(String(stockReport.rating))+'/5':'')+'</div>'+(stockText?renderAnalysis(stockText):'<p>No saved analysis text was returned.</p>')+'<h3>Sources</h3>'+reportCitationsMarkup(stockReport.citations);
     const newsMarkup=news.error
       ?'<p class="ticker-report-unavailable">News unavailable: '+safe(news.error.message)+'</p>'
-      :renderAnalysis(news.data.summary||'No current news summary was returned.')+'<h3>Sources</h3>'+reportCitationsMarkup(news.data.citations);
+      :renderTickerNews(news.data.summary||'No current news summary was returned.')+'<h3>Sources</h3>'+reportCitationsMarkup(news.data.citations);
     const callData=callReport.data||{};
     const callMarkup=callReport.error
       ?'<p class="ticker-report-unavailable">Call analysis unavailable: '+safe(callReport.error.message)+'</p>'
