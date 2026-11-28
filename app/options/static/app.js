@@ -750,7 +750,7 @@ async function analyzeStockQuote(){
   const symbol=context.symbol,quote=context.quote||{};
   const button=$('#stock-analyze-btn'),status=$('#stock-analysis-status'),results=$('#stock-analysis-results');
   if(!symbol){status.textContent='Load a stock quote before analyzing.';return}
-  button.disabled=true;button.textContent='Analyzing…';status.textContent='Searching current sources and preparing the stock assessment…';
+  button.disabled=true;status.textContent='Searching current sources and preparing the stock assessment…';
   results.hidden=true;
   try{
     const response=await fetch('/options/api/stock-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,quote})});
@@ -777,7 +777,7 @@ async function analyzeStockQuote(){
   }catch(error){
     status.textContent=error.message.includes('OPENAI_API_KEY')?'Analysis is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
   }finally{
-    button.disabled=false;button.textContent='✦ Analyze stock';
+    button.disabled=false;
   }
 }
 function updateStockReportsButton(symbol,count){
@@ -785,7 +785,7 @@ function updateStockReportsButton(symbol,count){
   const button=$('#stock-reports-btn');
   if(!button)return;
   button.disabled=Number(count)<1;
-  button.textContent=Number(count)>0?'View reports ('+Number(count)+')':'View reports';
+  button.title=Number(count)>0?'Saved stock reports ('+Number(count)+')':'Saved stock reports';
 }
 function viewCurrentStockReports(){
   const symbol=window.stockQuoteContext?.symbol;
@@ -819,7 +819,7 @@ async function searchTickerNews(){
   const symbol=window.stockQuoteContext?.symbol;
   const button=$('#ticker-news-btn'),results=$('#ticker-news-results'),content=$('#ticker-news-content'),sources=$('#ticker-news-sources');
   if(!symbol)return;
-  button.disabled=true;button.textContent='Searching…';results.hidden=true;
+  button.disabled=true;results.hidden=true;
   try{
     const response=await fetch('/options/api/ticker-news',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
     const data=await response.json();
@@ -830,7 +830,7 @@ async function searchTickerNews(){
   }catch(error){
     content.textContent=error.message.includes('OPENAI_API_KEY')?'News search is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
     sources.innerHTML='';results.hidden=false;
-  }finally{button.disabled=false;button.textContent='⌕ Search ticker news'}
+  }finally{button.disabled=false}
 }
 async function analyzeCallQuote(){
   const context=window.stockQuoteContext||{},call=context.call||{},symbol=context.symbol;
@@ -940,7 +940,7 @@ function closeTickerReportPreview(){
   report.hidden=true;report.classList.remove('ticker-report-detached');
   document.documentElement.classList.remove('ticker-report-detached');
   modal.querySelector('.detail-modal').classList.remove('report-preview-mode');
-  button.hidden=false;button.disabled=false;button.textContent='Print report';
+  button.hidden=false;button.disabled=false;
   $('#detail-print-status').textContent='';
   button.focus();
 }
@@ -1027,7 +1027,7 @@ async function printPreparedTickerReport(){
 async function printTickerReport(){
   const context=window.stockQuoteContext||{},symbol=String(context.symbol||'').toUpperCase(),button=$('#detail-print-btn'),report=$('#ticker-print-report'),modal=$('#detail-modal');
   if(!symbol||!context.quote||!report){toast('Load a stock quote before creating the report.');return}
-  button.disabled=true;button.textContent='Preparing report…';
+  button.disabled=true;
   $('#detail-print-status').textContent='Loading ticker data and current-source research. Slow requests time out after 90 seconds.';
   let ready=false;
   try{
@@ -1080,7 +1080,7 @@ async function printTickerReport(){
     $('#detail-print-status').textContent='Report preparation failed: '+error.message;
     toast('Could not prepare the report: '+error.message);
   }finally{
-    if(!ready){report.hidden=true;modal.querySelector('.detail-modal').classList.remove('report-preview-mode');button.disabled=false;button.textContent='Print report'}
+    if(!ready){report.hidden=true;modal.querySelector('.detail-modal').classList.remove('report-preview-mode');button.disabled=false}
   }
 }
 
@@ -1092,11 +1092,11 @@ async function viewChain(symbol){
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
   $('#detail-option-source').innerHTML='';
   window.stockQuoteContext=null;
-  $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').textContent='View reports';
+  $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
   $('#stock-analyze-btn').disabled=true;$('#stock-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
     $('#stock-analysis-results').hidden=true;$('#stock-analysis-summary').innerHTML='';$('#stock-analysis-details').innerHTML='';$('#stock-analysis-sources').innerHTML='';
-  $('#ticker-news-btn').disabled=true;$('#ticker-news-btn').textContent='⌕ Search ticker news';$('#ticker-news-results').hidden=true;$('#ticker-news-content').innerHTML='';$('#ticker-news-sources').innerHTML='';
+  $('#ticker-news-btn').disabled=true;$('#ticker-news-results').hidden=true;$('#ticker-news-content').innerHTML='';$('#ticker-news-sources').innerHTML='';
   $('#call-analyze-btn').disabled=true;$('#call-analyze-btn').textContent='✦ Analyze call';$('#call-analysis-status').textContent='Uses current-source research and OpenAI API credits.';$('#call-analysis-results').hidden=true;$('#call-analysis-details').innerHTML='';$('#call-analysis-sources').innerHTML='';
   quoteBox.innerHTML='<div class="loading">Retrieving stock quote…</div>';
   detail.innerHTML='<div class="loading">Retrieving covered-call data…</div>';
