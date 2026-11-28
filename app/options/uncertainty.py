@@ -106,6 +106,9 @@ def evidence_batches(stock, ceo, news):
         yield batch
 
 
+from app.application_metrics import workflow as metric_workflow
+
+@metric_workflow("Structural Uncertainty")
 async def analyze_uncertainty(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error):
     semaphore = asyncio.Semaphore(4)
     held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))

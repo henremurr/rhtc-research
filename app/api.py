@@ -10,6 +10,8 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 
+from app.application_metrics import RequestMetricsMiddleware, collector, workflow as metric_workflow
+from app.options.metrics_routes import router as metrics_router
 from app.models import BatchRequest
 from app.options.api import app as options_app
 from app.legal import router as legal_router
@@ -38,12 +40,15 @@ app = FastAPI(
 )
 options_app.include_router(prediction_router)
 options_app.include_router(prediction_page_router)
+options_app.include_router(metrics_router)
 app.mount("/options", options_app)
+app.add_middleware(RequestMetricsMiddleware)
 app.include_router(legal_router)
 
 
 @app.on_event("startup")
 async def start_news_scheduler() -> None:
+    app.state.metrics_collector = asyncio.create_task(collector())
     app.state.news_scheduler = start_daily_news_scheduler()
     app.state.prediction_scheduler = asyncio.create_task(prediction_scheduler())
     app.state.kalshi_scheduler = asyncio.create_task(kalshi_scheduler())
@@ -63,6 +68,10 @@ async def stop_prediction_scheduler():
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    metrics = getattr(app.state, "metrics_collector", None)
+    if metrics:
+        metrics.cancel()
+        await asyncio.gather(metrics, return_exceptions=True)
 
 HOLDINGS_PATH = Path("config/holdings.json")
 REPORT_DIR = Path("reports")
@@ -123,6 +132,7 @@ async def holdings() -> dict[str, list[str]]:
 
 
 @app.post("/batch-analyze")
+@metric_workflow("Three Peaks batch analysis")
 async def batch_analyze(request: BatchRequest) -> dict[str, Any]:
     if not os.getenv("PERPLEXITY_API_KEY"):
         raise HTTPException(

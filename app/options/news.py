@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
 import httpx
+from app.application_metrics import workflow as metric_workflow
 from langdetect import DetectorFactory, LangDetectException, detect_langs
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
@@ -1624,6 +1625,7 @@ async def scan_now(q: str | None = Query(default=None, max_length=200)):
 
 
 @router.post("/translate")
+@metric_workflow("News Translation")
 async def translate_news_story(data: NewsTranslationInput) -> dict[str, str]:
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -1657,6 +1659,7 @@ async def translate_news_story(data: NewsTranslationInput) -> dict[str, str]:
     return {"translation": translation}
 
 @router.post("/analyze")
+@metric_workflow("News Article Analysis")
 async def analyze_news_story(data: NewsAnalysisInput) -> dict[str, Any]:
     parsed = urlparse(data.url.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -1799,6 +1802,7 @@ async def get_news_summary_job(job_id: str) -> dict[str, Any]:
     return {key: value for key, value in job.items() if key not in {"created_at", "updated_at"}}
 
 
+@metric_workflow("News Summary")
 async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None) -> dict[str, Any]:
     """Create a printable, cited synthesis of the stories currently in the feed."""
     from app.options.account_policy import account_status, ANALYSIS_POLICY

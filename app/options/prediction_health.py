@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import httpx
 from app.options import prediction_markets as pm
+from app.application_metrics import save_prediction_audit, workflow as metric_workflow
 
 log = logging.getLogger(__name__)
 refresh_event = asyncio.Event()
@@ -260,6 +261,7 @@ def kalshi_reconciliation_checks():
                   "Shadow feeds enabled; no automatic snapshot replacement" if os.getenv("RHTC_KALSHI_SHADOW_SYNC","0")=="1" else "Disabled pending live compatibility validation")]
 
 
+@metric_workflow("Infrastructure Audit")
 async def run_health():
     global _benchmark
     checks=[]
@@ -291,9 +293,11 @@ async def run_health():
     await asyncio.to_thread(save,result)
     log.warning("Prediction infrastructure health: %s (%d checks)",state,len(checks))
     log.warning("Prediction catalog sample: %s",json.dumps(_benchmark))
-    log.warning("Prediction storage metrics: %s",json.dumps(storage_metrics()))
-    log.warning("Prediction research efficiency: %s",json.dumps(pm.research_efficiency()))
-    log.warning("Prediction ingestion at audit: %s",json.dumps(live_progress()))
+    storage, efficiency, ingestion = await asyncio.to_thread(lambda: (storage_metrics(), pm.research_efficiency(), live_progress()))
+    log.warning("Prediction storage metrics: %s",json.dumps(storage))
+    log.warning("Prediction research efficiency: %s",json.dumps(efficiency))
+    log.warning("Prediction ingestion at audit: %s",json.dumps(ingestion))
+    await asyncio.to_thread(save_prediction_audit, result, storage, efficiency, ingestion, pm._usage_limits())
     for c in checks:
         if c["state"] in ("fail","warn","pending"):
             log.warning("Prediction health %s: %s — %s",c["state"],c["name"],c["detail"])

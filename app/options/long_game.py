@@ -129,6 +129,9 @@ class IncompleteLongGameResponse(Exception):
     """The analysis provider did not return a complete answer."""
 
 
+from app.application_metrics import workflow as metric_workflow
+
+@metric_workflow("Long Game Report")
 async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error):
     semaphore = asyncio.Semaphore(4)
     held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))
