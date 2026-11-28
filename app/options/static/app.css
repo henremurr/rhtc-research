@@ -2004,3 +2004,20 @@ body.news-mode .news-research-title {
   .screener-table .call-set-alternative .call-set-stock-placeholder{display:none}
   .screener-table .call-set-alternative td[data-label="Call contract"]{grid-column:1/-1}
 }
+
+.checked-call-totals {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr 1fr .45fr;
+  gap: 10px;
+  color: var(--text);
+  font: 12px var(--mono);
+}
+.checked-call-totals span:first-child { grid-column: 2; }
+.checked-call-totals strong { margin-left: .35em; }
+.screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
+.screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
+.screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
+body.news-mode .checked-call-totals { display: none; }
+@media (max-width: 760px) {
+  .checked-call-totals { display: flex; justify-content: space-between; flex-wrap: wrap; }
+}
