@@ -1473,53 +1473,51 @@ $('#stock-report-fullscreen').addEventListener('click',event=>{
 
 async function analyzeDisplayedSymbols(){
   const button=$('#analyze-displayed-btn'),stockButton=$('#analyze-displayed-stocks-btn'),progress=$('#batch-analysis-status');
-  const displayedSymbols=[...new Set([...document.querySelectorAll('#rows .ticker-details-btn')].map(el=>el.textContent.trim()).filter(Boolean))];
+  const symbols=[...new Set([...document.querySelectorAll('#rows .ticker-details-btn')].map(el=>el.textContent.trim()).filter(Boolean))];
   const rowsBySymbol=new Map(state.rows.map(row=>[row.symbol,row]));
-  const unavailable=displayedSymbols.filter(symbol=>!hasAnalyzableCallData(rowsBySymbol.get(symbol)));
-  const symbols=displayedSymbols.filter(symbol=>hasAnalyzableCallData(rowsBySymbol.get(symbol)));
-  if(!symbols.length){
-    const message=unavailable.length?`Skipped ${unavailable.length} displayed symbols because option data is unavailable.`:'There are no displayed calls to analyze.';
-    progress.textContent=message;
-    progress.title=unavailable.map(symbol=>`${symbol}: option data unavailable`).join('\n');
-    toast(message);
+  const sets=[];
+  const skipped=[];
+  for(const symbol of symbols){
+    const row=rowsBySymbol.get(symbol);
+    if(!hasAnalyzableCallData(row)){
+      skipped.push(`${symbol}: option data unavailable`);
+      continue;
+    }
+    const calls=[row,...(row.alternative_calls||[]).map(call=>({...row,...call}))];
+    if(!calls.every(hasAnalyzableCallData)){
+      skipped.push(`${symbol}: incomplete contract data`);
+      continue;
+    }
+    sets.push({symbol,calls:calls.map(analysisScreenForRow)});
+  }
+  if(!sets.length){
+    progress.textContent='There are no complete displayed call sets to analyze.';
+    progress.title=skipped.join('\n');
+    toast(progress.textContent);
     return;
   }
-  const skipped=unavailable.map(symbol=>`${symbol}: option data unavailable`);
-  let updated=0,completed=0;
+  let updated=0;
   button.disabled=true;stockButton.disabled=true;
-  button.title='Runs a current-source analysis for each displayed covered call and uses OpenAI API credits.';
   try{
-    const batchSize=200,batchCount=Math.ceil(symbols.length/batchSize);
-    for(let batchIndex=0;batchIndex<batchCount;batchIndex++){
-      const batch=symbols.slice(batchIndex*batchSize,(batchIndex+1)*batchSize);
-      for(const symbol of batch){
-        const row=rowsBySymbol.get(symbol);
-        button.textContent=`Analyzing call ${completed+1}/${symbols.length}…`;
-        progress.textContent=`Batch ${batchIndex+1}/${batchCount} · completed ${completed} of ${symbols.length} · analyzing ${symbol}`;
-        try{
-          const response=await fetch('/options/api/symbol-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,screen:analysisScreenForRow(row)})});
-          const data=await response.json();
-          if(!response.ok)throw Error(data.detail||'Analysis request failed');
-          if(data.total_score===null||data.total_score===undefined||data.call_score===null||data.call_score===undefined||!Number.isFinite(Number(data.call_score))){
-            skipped.push(`${symbol}: no scorecard returned`);
-            continue;
-          }
-          state.rows=state.rows.map(item=>item.symbol===symbol?{...item,call_score:Number(data.call_score)}:item);
-          state.watchlist=state.watchlist.map(item=>item.symbol===symbol?{...item,call_score:Number(data.call_score),analysis_count:data.analysis_count}:item);
-          updated++;
-          renderRows();
-        }catch(error){skipped.push(`${symbol}: ${error.message}`)}finally{
-          completed++;
-          progress.textContent=`Completed ${completed} of ${symbols.length}`;
-        }
+    for(const [index,{symbol,calls}] of sets.entries()){
+      button.textContent=`Analyzing set ${index+1}/${sets.length}…`;
+      progress.textContent=`Analyzing ${calls.length} call${calls.length===1?'':'s'} for ${symbol}`;
+      try{
+        const data=await reportJson('/options/api/call-set-analysis',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,calls})
+        });
+        if(!Number.isFinite(data.call_score))throw Error('No set score returned.');
+        state.rows=state.rows.map(row=>row.symbol===symbol?{...row,call_score:data.call_score}:row);
+        state.watchlist=state.watchlist.map(row=>row.symbol===symbol?{...row,call_score:data.call_score}:row);
+        updated++;
+        renderRows();
+      }catch(error){
+        skipped.push(`${symbol}: ${error.message}`);
       }
     }
-    const unavailableText=unavailable.length?` · ${unavailable.length} unavailable skipped`:'';
-    const failedCount=skipped.length-unavailable.length;
-    const failedText=failedCount>0?` · ${failedCount} analysis skipped`:'';
-    progress.textContent=`Updated ${updated}/${symbols.length}${unavailableText}${failedText}`;
+    progress.textContent=`Updated ${updated}/${sets.length} call-set scores${skipped.length?` · ${skipped.length} skipped`:''}`;
     progress.title=skipped.join('\n');
-    toast(unavailable.length||failedCount?`Updated ${updated} call scores; ${skipped.length} skipped.`:`Updated Call score for ${updated} displayed calls.`);
+    toast(progress.textContent);
   }finally{
     button.disabled=false;stockButton.disabled=false;
     button.textContent='Analyze calls';

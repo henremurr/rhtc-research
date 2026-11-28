@@ -263,6 +263,8 @@ def connect_watchlist_db() -> sqlite3.Connection:
         connection.execute("DROP TABLE symbols_old")
     if "additional_calls_json" not in {row["name"] for row in connection.execute("PRAGMA table_info(symbols)")}:
         connection.execute("ALTER TABLE symbols ADD COLUMN additional_calls_json TEXT NOT NULL DEFAULT '[]'")
+    if "call_set_score" not in {row["name"] for row in connection.execute("PRAGMA table_info(symbols)")}:
+        connection.execute("ALTER TABLE symbols ADD COLUMN call_set_score REAL")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_symbols_symbol_account "
         "ON symbols(symbol, COALESCE(account, ''))"
@@ -327,7 +329,7 @@ def connect_watchlist_db() -> sqlite3.Connection:
 
 def read_watchlist() -> list[dict[str, Any]]:
     with closing(connect_watchlist_db()) as connection:
-        rows = [dict(row) for row in connection.execute("SELECT symbol, peak, share_price, quantity, call_score, analysis_count, stock_score, stock_rating_label, account, lt_call, lt_expy, lt_qty, lt_premium, additional_calls_json, pg, buffett_pass, buffett_score, buffett_updated_at, buffett_criteria_json, (SELECT COUNT(*) FROM stock_analysis_reports r WHERE r.symbol = symbols.symbol) AS stock_report_count, (SELECT COUNT(*) FROM buffett_screen_reports b WHERE b.symbol = symbols.symbol) AS buffett_report_count, (SELECT risk_score FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol ORDER BY created_at DESC, report_id DESC LIMIT 1) AS ceo_risk_score, (SELECT risk_rating FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol ORDER BY created_at DESC, report_id DESC LIMIT 1) AS ceo_risk_rating, (SELECT created_at FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol ORDER BY created_at DESC, report_id DESC LIMIT 1) AS ceo_risk_updated_at, (SELECT COUNT(*) FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol) AS ceo_risk_report_count FROM symbols ORDER BY position")]
+        rows = [dict(row) for row in connection.execute("SELECT symbol, peak, share_price, quantity, COALESCE(call_set_score, call_score) AS call_score, analysis_count, stock_score, stock_rating_label, account, lt_call, lt_expy, lt_qty, lt_premium, additional_calls_json, pg, buffett_pass, buffett_score, buffett_updated_at, buffett_criteria_json, (SELECT COUNT(*) FROM stock_analysis_reports r WHERE r.symbol = symbols.symbol) AS stock_report_count, (SELECT COUNT(*) FROM buffett_screen_reports b WHERE b.symbol = symbols.symbol) AS buffett_report_count, (SELECT risk_score FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol ORDER BY created_at DESC, report_id DESC LIMIT 1) AS ceo_risk_score, (SELECT risk_rating FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol ORDER BY created_at DESC, report_id DESC LIMIT 1) AS ceo_risk_rating, (SELECT created_at FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol ORDER BY created_at DESC, report_id DESC LIMIT 1) AS ceo_risk_updated_at, (SELECT COUNT(*) FROM ceo_risk_reports c WHERE c.symbol = symbols.symbol) AS ceo_risk_report_count FROM symbols ORDER BY position")]
         from app.options.forward_intelligence import latest_fis, score_fields
         try:
             assessments=latest_fis()
@@ -360,7 +362,7 @@ def record_call_score(symbol: str, analysis: str) -> tuple[int | None, float | N
     with closing(connect_watchlist_db()) as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT call_score, analysis_count FROM symbols WHERE symbol = ?",
+            "SELECT call_score, analysis_count, call_set_score FROM symbols WHERE symbol = ?",
             (symbol,),
         ).fetchone()
         if not row:
@@ -376,7 +378,7 @@ def record_call_score(symbol: str, analysis: str) -> tuple[int | None, float | N
             (average, count, symbol),
         )
         connection.commit()
-        return total_score, average, count
+        return total_score, row["call_set_score"] if row["call_set_score"] is not None else average, count
 
 
 def record_stock_rating(symbol: str, rating: int, rating_label: str) -> bool:
@@ -551,19 +553,20 @@ def watchlist_storage_ready() -> bool:
 
 def replace_watchlist(rows: list[dict[str, Any]]) -> None:
     with closing(connect_watchlist_db()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         scores = {
-            row["symbol"]: (row["call_score"], row["analysis_count"], row["stock_score"], row["stock_rating_label"], row["buffett_pass"], row["buffett_score"], row["buffett_updated_at"], row["buffett_criteria_json"])
-            for row in connection.execute("SELECT symbol, call_score, analysis_count, stock_score, stock_rating_label, buffett_pass, buffett_score, buffett_updated_at, buffett_criteria_json FROM symbols")
+            row["symbol"]: (row["call_score"], row["analysis_count"], row["stock_score"], row["stock_rating_label"], row["buffett_pass"], row["buffett_score"], row["buffett_updated_at"], row["buffett_criteria_json"], row["call_set_score"])
+            for row in connection.execute("SELECT symbol, call_score, analysis_count, stock_score, stock_rating_label, buffett_pass, buffett_score, buffett_updated_at, buffett_criteria_json, call_set_score FROM symbols")
         }
         connection.execute("DELETE FROM symbols")
         connection.executemany(
-            "INSERT INTO symbols(position, symbol, peak, share_price, quantity, call_score, analysis_count, stock_score, stock_rating_label, account, lt_call, lt_expy, lt_qty, lt_premium, additional_calls_json, pg, buffett_pass, buffett_score, buffett_updated_at, buffett_criteria_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO symbols(position, symbol, peak, share_price, quantity, call_score, analysis_count, stock_score, stock_rating_label, account, lt_call, lt_expy, lt_qty, lt_premium, additional_calls_json, pg, buffett_pass, buffett_score, buffett_updated_at, buffett_criteria_json, call_set_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     i, row["symbol"], row["peak"], row["share_price"], row["quantity"],
-                    *scores.get(row["symbol"], (None, 0, None, None, None, None, None, None))[:4],
+                    *scores.get(row["symbol"], (None, 0, None, None, None, None, None, None, None))[:4],
                     row["account"], row["lt_call"], row["lt_expy"], row["lt_qty"], row["lt_premium"], json.dumps(row["additional_calls"]), row["pg"],
-                    *scores.get(row["symbol"], (None, 0, None, None, None, None, None, None))[4:],
+                    *scores.get(row["symbol"], (None, 0, None, None, None, None, None, None, None))[4:],
                 )
                 for i, row in enumerate(rows)
             ],
@@ -3560,6 +3563,11 @@ class SymbolAnalysisInput(BaseModel):
     screen: dict[str, Any] = Field(default_factory=dict)
 
 
+class CallSetAnalysisInput(BaseModel):
+    symbol: str = Field(min_length=1, max_length=10)
+    calls: list[dict[str, Any]] = Field(min_length=1, max_length=5)
+
+
 class AnalysisPodcastTranscriptInput(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     subtitle: str = Field(default="", max_length=2000)
@@ -4993,6 +5001,10 @@ async def search_ticker_news(data: TickerNewsInput):
 
 @app.post("/api/symbol-analysis")
 async def analyze_symbol(data: SymbolAnalysisInput):
+    return await analyze_call_contract(data)
+
+
+async def analyze_call_contract(data: SymbolAnalysisInput, *, record: bool = True):
     symbol = data.symbol.strip().upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
         raise HTTPException(400, "Enter a valid ticker symbol.")
@@ -5088,18 +5100,51 @@ async def analyze_symbol(data: SymbolAnalysisInput):
                     citations.append({"title": title or url, "url": url})
                     seen_urls.add(url)
     analysis = clean_research_text((getattr(response, "output_text", "") or "").strip())
+    mode = "openai"
     if not analysis:
         analysis = screen_only_analysis(symbol, screen)
+        citations = []
+        mode = "screen_fallback"
+    if record:
         total_score, average_score, analysis_count = record_call_score(symbol, analysis)
-        return {
-            "symbol": symbol, "peak": peak, "analysis": analysis, "citations": [], "mode": "screen_fallback",
-            "total_score": total_score, "call_score": average_score, "analysis_count": analysis_count,
-        }
-    total_score, average_score, analysis_count = record_call_score(symbol, analysis)
+    else:
+        total_score, average_score, analysis_count = extract_analysis_total_score(analysis), None, 0
     return {
-        "symbol": symbol, "peak": peak, "analysis": analysis, "citations": citations, "mode": "openai",
+        "symbol": symbol, "peak": peak, "analysis": analysis, "citations": citations, "mode": mode,
         "total_score": total_score, "call_score": average_score, "analysis_count": analysis_count,
     }
+
+
+@app.post("/api/call-set-analysis")
+async def analyze_call_set(data: CallSetAnalysisInput):
+    symbol = data.symbol.strip().upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(400, "Enter a valid ticker symbol.")
+    contracts = set()
+    for call in data.calls:
+        expiry, strike = call.get("expiry"), parse_number(call.get("strike"))
+        if not isinstance(expiry, str) or not expiry.strip() or not math.isfinite(strike) or strike <= 0:
+            raise HTTPException(422, "Each call needs an expiration and a positive strike.")
+        contracts.add((expiry, strike))
+    if len(contracts) != len(data.calls) or len({expiry for expiry, _ in contracts}) != 1:
+        raise HTTPException(422, "Choose distinct call strikes for one expiration.")
+    results = await asyncio.gather(*(
+        analyze_call_contract(SymbolAnalysisInput(symbol=symbol, screen=call), record=False)
+        for call in data.calls
+    ), return_exceptions=True)
+    scores = []
+    for call, result in zip(data.calls, results):
+        if isinstance(result, HTTPException):
+            raise HTTPException(result.status_code, f"{call.get('contract') or call['strike']}: {result.detail}")
+        if isinstance(result, BaseException) or result.get("total_score") is None:
+            raise HTTPException(502, f"No scorecard returned for {call.get('contract') or call['strike']}.")
+        scores.append(result["total_score"])
+    average = sum(scores) / len(scores)
+    with closing(connect_watchlist_db()) as connection, connection:
+        updated = connection.execute("UPDATE symbols SET call_set_score = ? WHERE symbol = ?", (average, symbol))
+        if not updated.rowcount:
+            raise HTTPException(404, "Ticker is no longer in the watchlist.")
+    return {"symbol": symbol, "call_score": average, "scores": scores}
 
 
 MAX_YOUTUBE_TRANSCRIPT_CHARS = 11500
