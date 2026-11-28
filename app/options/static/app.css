@@ -1963,3 +1963,38 @@ body.news-mode .news-research-title {
 .market-snapshot[data-session="open"] .market-dot {background:var(--green)}
 .market-snapshot[data-session="premarket"] .market-dot,
 .market-snapshot[data-session="postmarket"] .market-dot {background:var(--gold)}
+
+@media screen {
+  #detail-modal .detail-modal > .stock-analysis-results {scroll-margin-top:52px}
+  #detail-modal .detail-modal.report-preview-mode.is-fullscreen {
+    width:100% !important;
+    max-width:none !important;
+    height:100dvh;
+    max-height:none !important;
+  }
+  #stock-report-modal.is-fullscreen {padding:0;overflow:hidden}
+  #stock-report-modal .stock-report-modal.is-fullscreen {
+    width:100%;
+    max-width:none;
+    height:100vh;
+    height:100dvh;
+    max-height:none;
+    border-radius:0;
+    overflow:auto;
+  }
+  .stock-report-view-controls {
+    position:sticky;
+    top:0;
+    z-index:20;
+    display:flex;
+    justify-content:flex-end;
+    gap:8px;
+    margin-bottom:8px;
+  }
+  .stock-report-view-controls .modal-close {
+    position:static;
+    width:40px;
+    height:40px;
+    margin:0;
+  }
+}

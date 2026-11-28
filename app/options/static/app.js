@@ -773,7 +773,7 @@ async function analyzeStockQuote(){
     const details=detailedHeading?detailText.slice(detailedHeading.index+detailedHeading[0].length).trim():detailText;
     $('#stock-analysis-details').innerHTML=renderImpactAnalysis(details||'Detailed analysis was not returned.');
     $('#stock-analysis-sources').innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
-    results.hidden=false;status.textContent=data.citations?.length?'Current-source analysis · '+data.citations.length+' cited sources':'Current-source analysis';
+    results.hidden=false;results.scrollIntoView({block:'start'});status.textContent=data.citations?.length?'Current-source analysis · '+data.citations.length+' cited sources':'Current-source analysis';
   }catch(error){
     status.textContent=error.message.includes('OPENAI_API_KEY')?'Analysis is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
   }finally{
@@ -826,7 +826,7 @@ async function searchTickerNews(){
     if(!response.ok)throw Error(data.detail||'Ticker news search failed.');
     content.innerHTML=renderImpactAnalysis(data.summary||'No current news summary was returned.',{includeSummary:true});
     sources.innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
-    results.hidden=false;
+    results.hidden=false;results.scrollIntoView({block:'start'});
   }catch(error){
     content.textContent=error.message.includes('OPENAI_API_KEY')?'News search is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
     sources.innerHTML='';results.hidden=false;
@@ -935,6 +935,18 @@ async function getOrCreateCeoRiskReport(symbol){
   return data.report||{};
 }
 let tickerReportPdfUrl='';
+function toggleReportFullscreen(backdrop,modal,buttons){
+  const active=!modal.classList.contains('is-fullscreen');
+  modal.classList.toggle('is-fullscreen',active);
+  backdrop.classList.toggle('is-fullscreen',active);
+  for(const button of buttons){
+    button.setAttribute('aria-pressed',String(active));
+    const label=active?'Exit full screen':'Enter full screen';
+    button.setAttribute('aria-label',label);
+    button.title=label;
+    if(button.classList.contains('ticker-report-fullscreen'))button.textContent=label;
+  }
+}
 function closeTickerReportPreview(){
   const report=$('#ticker-print-report'),modal=$('#detail-modal'),button=$('#detail-print-btn');
   report.hidden=true;report.classList.remove('ticker-report-detached');
@@ -1062,7 +1074,7 @@ async function printTickerReport(){
       :'<div class="ticker-report-rating"><b>'+safe(ceoReport.risk_rating||'Unrated')+' CEO Risk · '+safe(String(ceoReport.risk_score??'—'))+'/100</b><span>Confidence '+safe(String(ceoReport.confidence??'—'))+'%</span></div>'+ceoRiskReportMarkup(ceoReport)+'<h3>Sources</h3>'+reportCitationsMarkup(ceoReport.citations);
     const generated=new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
     const title=$('#detail-title').textContent.trim();
-    report.innerHTML='<div class="ticker-report-toolbar"><button class="refresh-btn" type="button" onclick="printPreparedTickerReport()">Generate PDF</button><button class="refresh-btn secondary" type="button" onclick="closeTickerReportPreview()">Back to quote</button><span>Generate a PDF to open, print, or save to Files.</span></div>'+
+    report.innerHTML='<div class="ticker-report-toolbar"><button class="refresh-btn ticker-report-fullscreen" type="button">Full screen</button><button class="refresh-btn" type="button" onclick="printPreparedTickerReport()">Generate PDF</button><button class="refresh-btn secondary" type="button" onclick="closeTickerReportPreview()">Back to quote</button><span>Generate a PDF to open, print, or save to Files.</span></div>'+
       '<header class="ticker-report-header"><div class="ticker-report-brand"><span class="ticker-report-mark">RHTC</span><span>THREE PEAKS · RESEARCH</span></div><p>COMPREHENSIVE TICKER REPORT</p><h1>'+safe(title)+'</h1><small>Prepared '+safe(generated)+' · Quote and research data may have different timestamps.</small></header>'+
       reportSection('Company overview',overview)+
       reportSection('Quote data',quoteData+quoteSource+callDetails)+
@@ -1072,6 +1084,11 @@ async function printTickerReport(){
       reportSection('Covered-call analysis',callMarkup,call?'Analysis of the displayed contract.':'No analyzable contract was selected on the quote screen.')+
       reportSection('CEO Risk',ceoMarkup,ceo.error?'Saved CEO Risk report was not available.':'Latest saved assessment; created if missing.')+
       '<footer class="ticker-report-footer">RHTC · Three Peaks Research<br>Source and quote timestamps are shown where supplied. Research is informational and is not a trade instruction.</footer>';
+    const panel=modal.querySelector('.detail-modal'),toggle=report.querySelector('.ticker-report-fullscreen');
+    const active=panel.classList.contains('is-fullscreen');
+    toggle.textContent=active?'Exit full screen':'Full screen';
+    toggle.setAttribute('aria-pressed',String(active));
+    toggle.onclick=()=>toggleReportFullscreen(modal,panel,[toggle,$('#detail-fullscreen-toggle')]);
     report.hidden=false;modal.querySelector('.detail-modal').classList.add('report-preview-mode');
     button.hidden=true;button.disabled=false;$('#detail-print-status').textContent='';
     modal.querySelector('.detail-modal').scrollTop=0;report.scrollIntoView({block:'start'});
@@ -1298,6 +1315,7 @@ async function viewStockReports(symbol,offset=0){
   const modal=$('#stock-report-modal'),status=$('#stock-report-status');
   activeStockReportSymbol=symbol;
   modal.classList.add('open');
+  modal.querySelector('.stock-report-modal').scrollTop=0;
   status.textContent='Loading saved stock analysis…';
   $('#stock-report-delete').disabled=true;$('#stock-report-delete-all').disabled=true;
   $('#stock-report-title').textContent=symbol+' · Stock analysis';
@@ -1388,8 +1406,13 @@ async function deleteAllStockReports(){
   }catch(error){status.textContent=error.message;button.disabled=false}
 }
 function closeStockReportViewer(){
-  $('#stock-report-modal').classList.remove('open');
+  const backdrop=$('#stock-report-modal');
+  resetFullscreenModal(backdrop,backdrop.querySelector('.stock-report-modal'),$('#stock-report-fullscreen'));
 }
+$('#stock-report-fullscreen').addEventListener('click',event=>{
+  const backdrop=$('#stock-report-modal');
+  toggleReportFullscreen(backdrop,backdrop.querySelector('.stock-report-modal'),[event.currentTarget]);
+});
 
 async function analyzeDisplayedSymbols(){
   const button=$('#analyze-displayed-btn'),stockButton=$('#analyze-displayed-stocks-btn'),progress=$('#batch-analysis-status');
