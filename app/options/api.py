@@ -1231,7 +1231,7 @@ class Tradier:
             _FINNHUB_METRICS_CACHE[cache_key] = (time.monotonic(), result.copy())
         return result
 
-    async def option_sets(self, symbol: str, peak: str, count: int = 4, only_set: int | None = None) -> list[dict[str, Any]]:
+    async def option_sets(self, symbol: str, peak: str, count: int = 4, only_set: int | None = None, *, calls_per_expiry: int = 1) -> list[dict[str, Any]]:
         qdata = await self.get("/markets/quotes", {"symbols": symbol})
         quote = qdata.get("quotes", {}).get("quote", {})
         if isinstance(quote, list):
@@ -1263,27 +1263,37 @@ class Tradier:
                 contracts = [contracts]
             calls = [c for c in contracts if c.get("option_type") == "call" and parse_number(c.get("strike")) > price]
             calls = [c for c in calls if parse_number(c.get("bid")) >= 0]
-            if not calls:
+            strikes = {}
+            for call in sorted(calls, key=lambda item: parse_number(item.get("strike"))):
+                strikes.setdefault(parse_number(call.get("strike")), call)
+            candidates = list(strikes.values())[:calls_per_expiry]
+            if not candidates:
                 return None
-            selected = min(calls, key=lambda c: parse_number(c.get("strike")) - price)
-            bid, ask = parse_number(selected.get("bid")), parse_number(selected.get("ask"))
-            g = selected.get("greeks") or {}
-            exp = date.fromisoformat(expiry)
-            return {
-                "symbol": symbol, "description": quote.get("description"), "peak": peak, "price": price,
-                "change": parse_number(quote.get("change"), price - parse_number(quote.get("prevclose"), price)),
-                "change_pct": parse_number(quote.get("change_percentage")),
-                "strike": parse_number(selected.get("strike")), "expiry": expiry,
-                "dte": (exp - today).days, "bid": bid, "ask": ask,
-                "mid": round((bid + ask) / 2, 2), "premium_yield": round(bid / price * 100, 2),
-                "delta": parse_number(g.get("delta")), "iv": (parse_number(g.get("mid_iv")) * 100 if abs(parse_number(g.get("mid_iv"))) <= 5 else parse_number(g.get("mid_iv"))),
-                "open_interest": int(parse_number(selected.get("open_interest"))),
-                "volume": int(parse_number(selected.get("volume"))),
-                "bid_size": int(parse_number(selected.get("bidsize"))), "ask_size": int(parse_number(selected.get("asksize"))),
-                "quote_time": quote.get("trade_date") or quote.get("ask_date") or "provider timestamp unavailable",
-                "contract": format_option_contract(expiry, selected.get("strike")),
-                "source": "tradier",
-            }
+
+            def quote_row(selected):
+                bid, ask = parse_number(selected.get("bid")), parse_number(selected.get("ask"))
+                g = selected.get("greeks") or {}
+                exp = date.fromisoformat(expiry)
+                return {
+                    "symbol": symbol, "description": quote.get("description"), "peak": peak, "price": price,
+                    "change": parse_number(quote.get("change"), price - parse_number(quote.get("prevclose"), price)),
+                    "change_pct": parse_number(quote.get("change_percentage")),
+                    "strike": parse_number(selected.get("strike")), "expiry": expiry,
+                    "dte": (exp - today).days, "bid": bid, "ask": ask,
+                    "mid": round((bid + ask) / 2, 2), "premium_yield": round(bid / price * 100, 2),
+                    "delta": parse_number(g.get("delta")), "iv": (parse_number(g.get("mid_iv")) * 100 if abs(parse_number(g.get("mid_iv"))) <= 5 else parse_number(g.get("mid_iv"))),
+                    "open_interest": int(parse_number(selected.get("open_interest"))),
+                    "volume": int(parse_number(selected.get("volume"))),
+                    "bid_size": int(parse_number(selected.get("bidsize"))), "ask_size": int(parse_number(selected.get("asksize"))),
+                    "quote_time": quote.get("trade_date") or quote.get("ask_date") or "provider timestamp unavailable",
+                    "contract": format_option_contract(expiry, selected.get("strike")),
+                    "source": "tradier",
+                }
+
+            primary, *alternatives = [quote_row(candidate) for candidate in candidates]
+            if alternatives:
+                primary["alternative_calls"] = alternatives
+            return primary
 
         rows = []
         selected_windows = (
@@ -1315,7 +1325,7 @@ class Tradier:
         return rows
 
     async def one(self, symbol: str, peak: str, expiration_set: int = 1) -> dict[str, Any]:
-        rows = await self.option_sets(symbol, peak, only_set=expiration_set)
+        rows = await self.option_sets(symbol, peak, only_set=expiration_set, calls_per_expiry=5)
         return rows[0]
 
     async def target_path(self, symbol: str, target: float, weeks: int = 13) -> dict[str, Any]:

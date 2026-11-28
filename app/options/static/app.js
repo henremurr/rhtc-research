@@ -185,10 +185,10 @@ function renderRows(){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
   let stockValue=0,premiumCents=0;
-  $('#rows').innerHTML=subset.map(r=>{
+  $('#rows').innerHTML=subset.flatMap(row=>[row,...(row.alternative_calls||[]).map(call=>({...row,...call,alternative:true}))]).map(r=>{
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?quantityForPrice(r.price):null,qty=noListedExpiration||qtyValue===null?'—':qtyValue.toLocaleString(),income=incomeForRow(r),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
-    if(!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
-    if(income!==null)premiumCents+=Math.round(income*100);
+    if(!r.alternative&&!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
+    if(!r.alternative&&income!==null)premiumCents+=Math.round(income*100);
     const stockScore=Number.isInteger(Number(r.stock_score))&&Number(r.stock_score)>=1&&Number(r.stock_score)<=5?Number(r.stock_score):null;
     const stockLabel=r.stock_rating_label||({1:'Avoid',2:'Sell',3:'Watch',4:'Grow',5:'Bargain'}[stockScore]||'');
     const stockScoreClass=stockScore===null?'':`analysis-score-${stockScore}`;
