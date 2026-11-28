@@ -9,7 +9,7 @@ import zlib
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import httpx
-from app.options import kalshi_provider
+from app.options import kalshi_provider, prediction_storage
 
 log = logging.getLogger(__name__)
 lock = asyncio.Lock()
@@ -24,6 +24,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_kalshi.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute(prediction_storage.ROLLING_SCHEMA)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS scans(stamp TEXT PRIMARY KEY, count INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS market_metadata(key TEXT PRIMARY KEY,payload BLOB NOT NULL);
@@ -151,6 +152,7 @@ def finish(cp):
             db.execute("DELETE FROM cursors WHERE stamp=?", (cp["stamp"],))
             db.execute("DELETE FROM checkpoint WHERE id=1")
         else:
+            prediction_storage.publish_rolling_scan(db, cp["stamp"])
             db.execute("INSERT INTO scans VALUES(?,?)", (cp["stamp"], count))
             db.execute("DELETE FROM cursors WHERE stamp=?", (cp["stamp"],))
             db.execute("DELETE FROM checkpoint WHERE id=1")
@@ -246,7 +248,7 @@ def due():
         if db.execute("SELECT 1 FROM checkpoint").fetchone():
             return True
         stamp = db.execute("SELECT MAX(stamp) FROM scans").fetchone()[0]
-        return not stamp or (now() - datetime.fromisoformat(stamp)).total_seconds() >= 21600
+        return not stamp or (now() - datetime.fromisoformat(stamp)) >= prediction_storage.FULL_REFRESH_INTERVAL
 
 
 def headroom():
@@ -292,6 +294,7 @@ async def refresh():
 async def scheduler():
     while True:
         try:
+            await asyncio.to_thread(prediction_storage.reclaim_rolling_pages, connect)
             if await asyncio.to_thread(due):
                 await refresh()
         except Exception:

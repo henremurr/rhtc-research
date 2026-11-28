@@ -16,6 +16,7 @@ from datetime import timedelta
 from contextlib import closing
 from datetime import datetime, timezone
 import httpx
+from app.options import prediction_storage
 from app.application_metrics import workflow as metric_workflow
 from fastapi import APIRouter, HTTPException, Query
 
@@ -69,6 +70,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_prediction_markets.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute(prediction_storage.ROLLING_SCHEMA)
     db.execute("CREATE TABLE IF NOT EXISTS scans (stamp TEXT PRIMARY KEY, count INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS snapshots (stamp TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(stamp,id))")
     db.execute('CREATE TABLE IF NOT EXISTS market_research (id TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(id,fingerprint))')
@@ -207,6 +209,7 @@ def finish_checkpoint(cp):
         count = db.execute("SELECT COUNT(*) FROM snapshots WHERE stamp=?",(cp["stamp"],)).fetchone()[0]
         if not count:
             raise ValueError("Empty active scan; previous complete snapshot retained")
+        prediction_storage.publish_rolling_scan(db, cp["stamp"])
         db.execute("INSERT INTO scans VALUES (?,?)",(cp["stamp"],count))
         db.execute("DELETE FROM scan_cursors WHERE stamp=?",(cp["stamp"],))
         db.execute("DELETE FROM scan_checkpoint WHERE id=1")
@@ -273,7 +276,8 @@ async def scheduler():
         try:
             with closing(connect()) as db:
                 latest = db.execute("SELECT MAX(stamp) FROM scans").fetchone()[0]
-            if checkpoint() or not latest or (datetime.now(timezone.utc)-datetime.fromisoformat(latest)).total_seconds() >= 21600:
+            await asyncio.to_thread(prediction_storage.reclaim_rolling_pages, connect)
+            if checkpoint() or not latest or (datetime.now(timezone.utc)-datetime.fromisoformat(latest)) >= prediction_storage.FULL_REFRESH_INTERVAL:
                 await refresh()
         except Exception:
             log.exception("Prediction market scan failed; retaining prior complete scan")
@@ -325,6 +329,7 @@ def hydrate_many(db, raw):
 
 def latest(include_partial=False, search=None):
     with closing(connect()) as db:
+        db.execute("BEGIN")
         scan=snapshot_info(db,include_partial)
         if not scan:
             return None,[]
@@ -349,6 +354,7 @@ def latest_reviewed():
     Fingerprints are still validated against the selected snapshot after hydration.
     """
     with closing(connect()) as db:
+        db.execute("BEGIN")
         scan=snapshot_info(db)
         if not scan:
             return None,[]
@@ -815,6 +821,8 @@ def backfill_catalog(stamp,batch_size=500):
     """Build legacy catalog projection incrementally; no destructive migration."""
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM scans WHERE stamp=?", (stamp,)).fetchone():
+            return True
         state=db.execute("SELECT last_id,complete FROM market_catalog_state WHERE stamp=?",(stamp,)).fetchone()
         if state and state["complete"]:
             return True
