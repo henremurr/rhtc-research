@@ -1,16 +1,33 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import HTMLResponse, Response
+from markdown_it import MarkdownIt
 
-from scripts.build_user_guide_pdf import build_pdf
+from scripts.build_user_guide_pdf import build_pdf, slugify
 
 router = APIRouter(prefix="/api/user-guide", tags=["user-guide"])
 GUIDE_PATH = Path(__file__).resolve().parents[2] / "USER_GUIDE.md"
+
+
+@router.get("/preview", response_class=HTMLResponse)
+def preview_user_guide() -> HTMLResponse:
+    if not GUIDE_PATH.is_file():
+        raise HTTPException(503, "The user guide is not available in this deployment.")
+    source = GUIDE_PATH.read_text(encoding="utf-8")
+    source = re.sub(r"<br\s*/?>[ \t]*\n", "  \n", source)
+    parser = MarkdownIt("commonmark", {"html": False}).enable("table")
+    tokens = parser.parse(source)
+    for heading, label in zip(tokens, tokens[1:]):
+        if heading.type == "heading_open" and label.type == "inline":
+            heading.attrSet("id", slugify(label.content))
+    markup = parser.renderer.render(tokens, parser.options, {})
+    return HTMLResponse(markup, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/pdf")
@@ -34,5 +51,6 @@ def create_user_guide_pdf(download: bool = Query(default=False)) -> Response:
     return Response(
         content=payload,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'{disposition}; filename="RHTC_User_Guide.pdf"'},
+        headers={"Content-Disposition": f'{disposition}; filename="RHTC_User_Guide.pdf"',
+                 "Cache-Control": "private, no-store"},
     )
