@@ -25,6 +25,7 @@ from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
+from app.application_metrics import workflow as metric_workflow
 from fastapi import FastAPI, HTTPException, Query, Request
 from pypdf import PdfReader
 from json_repair import repair_json
@@ -1544,6 +1545,7 @@ async def update_dashboard_menu(data: DashboardMenuUpdate):
 
 
 @app.get("/api/infrastructure-inventory")
+@metric_workflow("Infrastructure Audit")
 async def infrastructure_inventory(include_sources: bool = Query(default=False)):
     """Return safe, live deployment metadata for the on-demand infrastructure report."""
     distributions = {
@@ -1900,6 +1902,7 @@ def _finnhub_compact_report(record: dict[str, Any]) -> dict[str, Any]:
     )}
 
 
+@metric_workflow("Buffett Financial Data")
 async def fetch_buffett_finnhub_data(symbol: str) -> dict[str, Any]:
     api_key = os.getenv("FINNHUB_API_KEY", "").strip()
     if not api_key:
@@ -2173,6 +2176,7 @@ def _company_business_paragraphs(document: str) -> list[str]:
     return chosen
 
 
+@metric_workflow("Company Description")
 async def discover_company_website_description(
     symbol: str, name: str | None, industry: str | None, website_hint: str | None = None
 ) -> tuple[str | None, str | None, list[dict[str, str]]]:
@@ -2500,6 +2504,7 @@ async def fetch_saved_stock_sources(source_links: list[dict[str, str]]) -> tuple
 
 
 @app.post("/api/buffett-screen")
+@metric_workflow("Buffett Analysis")
 async def buffett_screen(data: BuffettScreenInput):
     require_watchlist_storage()
     symbol = data.symbol.strip().upper()
@@ -3073,6 +3078,7 @@ async def delete_all_buffett_screen_reports(symbol: str):
 
 
 @app.post("/api/ceo-risk")
+@metric_workflow("CEO Risk")
 async def assess_ceo_risk(data: BuffettScreenInput):
     """Research CEO dependency, succession, governance, and disruption exposure."""
     require_watchlist_storage()
@@ -3690,6 +3696,7 @@ def clean_research_text(text: str) -> str:
 
 
 @app.post("/api/summary")
+@metric_workflow("Research Summary")
 async def summarize(data: SummaryInput):
     rows = data.rows
     key = os.getenv("OPENAI_API_KEY")
@@ -4808,6 +4815,7 @@ async def delete_all_stock_analysis_reports(symbol: str):
 
 
 @app.post("/api/stock-analysis")
+@metric_workflow("Stock Analysis")
 async def analyze_stock(data: StockAnalysisInput):
     symbol = data.symbol.strip().upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
@@ -4932,6 +4940,7 @@ async def analyze_stock(data: StockAnalysisInput):
 
 
 @app.post("/api/ticker-news")
+@metric_workflow("Ticker News")
 async def search_ticker_news(data: TickerNewsInput):
     symbol = data.symbol.strip().upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
@@ -5004,6 +5013,7 @@ async def analyze_symbol(data: SymbolAnalysisInput):
     return await analyze_call_contract(data)
 
 
+@metric_workflow("Covered Call Analysis")
 async def analyze_call_contract(data: SymbolAnalysisInput, *, record: bool = True):
     symbol = data.symbol.strip().upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
@@ -5232,6 +5242,7 @@ def clean_podcast_analysis_links(analysis: str, working_links: set[str]) -> str:
 
 
 @app.post("/api/analysis-podcast/transcript")
+@metric_workflow("Podcast Transcript")
 async def create_analysis_podcast_transcript(data: AnalysisPodcastTranscriptInput):
     key = os.getenv("OPENAI_API_KEY")
     if not key:
@@ -5284,6 +5295,7 @@ async def create_analysis_podcast_transcript(data: AnalysisPodcastTranscriptInpu
 
 
 @app.post("/api/analysis-podcast/audio")
+@metric_workflow("Podcast Audio")
 async def create_analysis_podcast_audio(data: AnalysisPodcastAudioInput):
     key = os.getenv("OPENAI_API_KEY")
     if not key:

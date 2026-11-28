@@ -16,6 +16,7 @@ from datetime import timedelta
 from contextlib import closing
 from datetime import datetime, timezone
 import httpx
+from app.application_metrics import workflow as metric_workflow
 from fastapi import APIRouter, HTTPException, Query
 
 router = APIRouter(prefix="/api/prediction-markets")
@@ -265,6 +266,7 @@ async def refresh():
             save_status("failed",error=reason,pages=cp["pages"],discovered=cp["retrieved"])
             raise
 
+@metric_workflow("Polymarket Ingestion")
 async def scheduler():
     while True:
         try:
@@ -568,6 +570,7 @@ def prioritize_pending(pending, held, size):
     return ordered
 
 
+@metric_workflow("Prediction Market Semantic Research")
 async def enrich_pending():
     if enrichment_lock.locked():
         return
