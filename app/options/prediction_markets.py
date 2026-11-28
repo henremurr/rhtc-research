@@ -80,6 +80,7 @@ def connect():
     db.execute("CREATE TABLE IF NOT EXISTS prediction_usage (day TEXT PRIMARY KEY, requests INTEGER NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, unknown_usage INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS prediction_request_ledger (id TEXT PRIMARY KEY, day TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, state TEXT NOT NULL, provider_request_id TEXT, input_tokens INTEGER, output_tokens INTEGER, reason TEXT)")
     db.execute("CREATE INDEX IF NOT EXISTS prediction_ledger_day ON prediction_request_ledger(day,state)")
+    db.execute("CREATE TABLE IF NOT EXISTS prediction_screening (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS prediction_batch_metrics (request_id TEXT PRIMARY KEY, submitted INTEGER NOT NULL, saved INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS market_catalog (stamp TEXT NOT NULL,id TEXT NOT NULL,fingerprint TEXT NOT NULL,topics TEXT NOT NULL,tickers TEXT NOT NULL,search_text TEXT NOT NULL,liquidity REAL NOT NULL,quality INTEGER NOT NULL,PRIMARY KEY(stamp,id))")
     db.execute("CREATE INDEX IF NOT EXISTS market_catalog_order ON market_catalog(stamp,quality DESC,liquidity DESC,id)")
@@ -212,8 +213,8 @@ def finish_checkpoint(cp):
         # Retain 35 days of scan history; never delete the current or incomplete scan.
         cutoff = (datetime.now(timezone.utc)-timedelta(days=35)).isoformat()
         db.execute("DELETE FROM snapshots WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<? AND stamp<>?)",(cutoff,cp["stamp"]))
-        db.execute("DELETE FROM market_catalog WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<? AND stamp<>?)",(cutoff,cp["stamp"]))
-        db.execute("DELETE FROM market_catalog_state WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<? AND stamp<>?)",(cutoff,cp["stamp"]))
+        db.execute("DELETE FROM market_catalog WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<?)",(cp["stamp"],))
+        db.execute("DELETE FROM market_catalog_state WHERE stamp IN (SELECT stamp FROM scans WHERE stamp<?)",(cp["stamp"],))
         db.execute("DELETE FROM scans WHERE stamp<? AND stamp<>?",(cutoff,cp["stamp"]))
         return count
 
@@ -415,6 +416,12 @@ def daily_usage():
     totals["estimated_usd"]=round((totals["input_tokens"]*inp+totals["output_tokens"]*out)/1000000,4) if inp is not None and out is not None and inp>=0 and out>=0 and not totals["unknown_usage"] else None
     return totals
 
+def save_screening(counters):
+    with closing(connect()) as db, db:
+        db.execute("INSERT OR REPLACE INTO prediction_screening VALUES (1,?)",
+                   (json.dumps({**counters, "as_of": datetime.now(timezone.utc).isoformat()}),))
+
+
 def research_efficiency():
     day=datetime.now(timezone.utc).date().isoformat()
     with closing(connect()) as db:
@@ -425,7 +432,9 @@ def research_efficiency():
             FROM prediction_batch_metrics m JOIN prediction_request_ledger l ON l.id=m.request_id
             WHERE l.day=?""",(day,)).fetchone()
         totals=db.execute("SELECT requests,input_tokens,output_tokens,unknown_usage FROM prediction_usage WHERE day=?",(day,)).fetchone()
+        screening = db.execute("SELECT payload FROM prediction_screening WHERE id=1").fetchone()
     data=dict(row)
+    data["screening"] = json.loads(screening[0]) if screening else {}
     data["day"]=day
     data["all_requests"]=totals[0] if totals else 0
     data["all_recorded_tokens"]=totals[1]+totals[2] if totals else 0
@@ -528,6 +537,71 @@ def direct_exposure(row,held):
     return bool(held.intersection(explicit))
 
 
+# Prefer explicit entertainment and sports terms over incidental keywords in rules.
+NOISE_TITLE = re.compile(
+    r"\b(?:NFL|NBA|WNBA|MLB|NHL|NCAA|UFC|FIFA|Premier League|"
+    r"touchdowns?|rebounds?|home runs?|box office|Grammy|Oscars?|"
+    r"reality TV|Spotify charts?)\b", re.I,
+)
+
+
+def event_key(row):
+    """Only group contracts with matching terms, outcomes and settlement time."""
+    def normalized(value):
+        return " ".join((value or "").casefold().split())
+
+    title = normalized(row["title"])
+    rules = normalized(row["description"])
+    deadline = row.get("end_date")
+    outcomes = tuple(sorted(normalized(name) for name in row["probabilities"]))
+    if not (title and rules and deadline and outcomes):
+        return ("contract", row.get("provider", "polymarket"), row["id"])
+    try:
+        timestamp = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+        if timestamp.utcoffset() is not None:
+            deadline = timestamp.astimezone(timezone.utc).isoformat()
+    except ValueError:
+        pass
+    return ("event", title, rules, deadline, outcomes, normalized(row.get("resolution_source")))
+
+
+def group_events(rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault(event_key(row), []).append(row)
+    return groups.values()
+
+
+def review_candidates(rows, watchlist, held):
+    pending, cached_aliases = [], []
+    duplicates = reused = filtered = 0
+    for group in group_events(rows):
+        duplicates += len(group) - 1
+        cached = next((row["research"] for row in group if row["research"] is not None), None)
+        if cached is not None:
+            reused += 1
+            # Persist the review for newly discovered aliases using their own terms key.
+            payload = json.dumps(cached)
+            cached_aliases.extend((r["id"], fingerprint(r), payload) for r in group if r["research"] is None)
+            continue
+        row = max(group, key=lambda r: (
+            direct_exposure(r, held), direct_exposure(r, watchlist),
+            research_priority(r, held)[1:],
+        ))
+        explicit_match = direct_exposure(row, watchlist)
+        title_match = any(re.search(pattern, row["title"], re.I) for pattern in TOPICS.values())
+        if not explicit_match and (NOISE_TITLE.search(row["title"]) or not (title_match or row["topics"])):
+            filtered += 1
+            continue
+        row["review_aliases"] = [(r["id"], fingerprint(r)) for r in group if r is not row]
+        pending.append(row)
+    if cached_aliases:
+        with closing(connect()) as db, db:
+            db.executemany("INSERT OR IGNORE INTO market_research VALUES (?,?,?)", cached_aliases)
+    return pending, dict(received=len(rows), duplicates=duplicates, reused=reused, filtered=filtered,
+                         eligible=len(pending))
+
+
 def research_priority(row,held):
     movement=max((abs(v) for d in row.get("changes_pp",{}).values() for v in d.values()),default=0)
     strategic=bool(set(row["topics"]) & {"AI/I","EFM/I","DS/I"})
@@ -593,9 +667,16 @@ async def enrich_pending():
         if not scan and not kalshi_scan:
             research_status("waiting",reason="No market snapshot yet")
             return
-        pending = [r for r in await asyncio.to_thread(attach_research,rows+kalshi_rows) if r["research"] is None]
+        for row in rows:
+            row.setdefault("provider", "polymarket")
         from app.options.api import read_watchlist
-        held={w["symbol"] for w in await asyncio.to_thread(read_watchlist) if (number(w.get("quantity")) or 0)>0}
+        watchlist = await asyncio.to_thread(read_watchlist)
+        held = {w["symbol"] for w in watchlist if (number(w.get("quantity")) or 0)>0}
+        candidates = await asyncio.to_thread(attach_research, rows + kalshi_rows)
+        pending, screening = await asyncio.to_thread(
+            review_candidates, candidates, {w["symbol"] for w in watchlist}, held,
+        )
+        await asyncio.to_thread(save_screening, screening)
         await asyncio.to_thread(add_history,scan,[r for r in pending if r.get("provider")!="kalshi"])
         await asyncio.to_thread(kalshi_ingestion.add_history,kalshi_scan,[r for r in pending if r.get("provider")=="kalshi"])
         size=research_batch_size()
@@ -631,8 +712,14 @@ async def enrich_pending():
                         input=semantic_input(payload),text={"format":{"type":"json_object"}},reasoning={"effort":"low"},max_output_tokens=min(10000,600*len(batch)),store=False)
                     await asyncio.to_thread(record_usage,day,result)
                     records=validated_batch_items(result,batch)
+                    saved = {mid: review for mid, _, review in records}
+                    aliases = [
+                        (mid, terms, saved[row["id"]])
+                        for row in batch if row["id"] in saved
+                        for mid, terms in row["review_aliases"]
+                    ]
                     with closing(connect()) as db, db:
-                        db.executemany("INSERT OR REPLACE INTO market_research VALUES (?,?,?)",records)
+                        db.executemany("INSERT OR REPLACE INTO market_research VALUES (?,?,?)", records + aliases)
                         db.execute("INSERT OR REPLACE INTO prediction_batch_metrics VALUES (?,?,?)",(day,len(batch),len(records)))
                     reviewed+=len(records)
                     saved_ids={r[0] for r in records}
@@ -912,7 +999,8 @@ def research_context():
                 log.exception("Research context provider unavailable: %s", provider)
         if not sources:
             return {"status":"No fresh completed prediction scan","selected":[]}
-        ranked=sorted(map_portfolio(eligible,read_watchlist()),key=priority,reverse=True)[:20]
+        ordered = sorted(map_portfolio(eligible, read_watchlist()), key=priority, reverse=True)
+        ranked = [group[0] for group in group_events(ordered)][:20]
         keys = ("id","provider","snapshot_as_of","title","topics","probabilities","changes_pp","quality","end_date","resolution_source","research","watchlist_matches","outside_candidates","holdings")
         return {"as_of":min(s["stamp"] for s in sources.values()),"stale":False,
                 "scanned":sum(s["count"] for s in sources.values()),"semantically_reviewed":reviewed,
@@ -951,19 +1039,12 @@ def market_open_interest(condition_ids):
 
 def without_duplicate_markets(rows):
     """Choose the highest-relevance contract, then open interest and 24-hour volume."""
-    groups = {}
-    for row in rows:
-        outcomes = tuple(sorted(row["probabilities"]))
-        if row["title"] and row["description"] and row["end_date"] and outcomes:
-            key = (fingerprint(row), row["end_date"], outcomes)
-        else:
-            key = row["id"]
-        groups.setdefault(key, []).append(row)
+    groups = list(group_events(rows))
 
     # The input is sorted by relevance first. Lower-relevance contracts cannot win.
     finalists = [
         [row for row in group if (row["relevance"] or 0) == (group[0]["relevance"] or 0)]
-        for group in groups.values()
+        for group in groups
     ]
     conditions = sorted({
         condition for group in finalists if len(group) > 1 for row in group
@@ -972,15 +1053,19 @@ def without_duplicate_markets(rows):
     })
     interest = market_open_interest(conditions)
     winners = []
-    for group in finalists:
+    for original, group in zip(groups, finalists):
         open_interest = [row.get("open_interest") if row.get("provider") == "kalshi" else interest.get(row.get("condition_id")) for row in group]
         # Compare open interest only when it is known for every tied contract.
         if len(group) > 1 and all(value is not None for value in open_interest):
             highest = max(open_interest)
             group = [row for row, value in zip(group, open_interest) if value == highest]
-        winners.append(max(group, key=lambda row: (
-            row["volume24h"] is not None, row["volume24h"] or 0,
-        )))
+        winner = max(group, key=lambda row: (row["volume24h"] is not None, row["volume24h"] or 0))
+        if len(original) > 1:
+            winner = {**winner, "equivalent_contracts": [
+                {key: row.get(key) for key in ("id", "provider", "url", "slug", "probabilities")}
+                for row in original if row is not winner
+            ]}
+        winners.append(winner)
     return sorted(winners, key=priority, reverse=True)
 
 
@@ -1058,7 +1143,7 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
     rows.sort(key=priority,reverse=True)
     matching_count = len(rows)
     if deduplicate:
-        rows = without_duplicate_markets([r for r in rows if r.get("provider") != "kalshi"]) + without_duplicate_markets([r for r in rows if r.get("provider") == "kalshi"])
+        rows = without_duplicate_markets(rows)
         rows.sort(key=priority, reverse=True)
     metric = {"volume": "volume24h", "liquidity": "liquidity"}.get(sort)
     if metric:

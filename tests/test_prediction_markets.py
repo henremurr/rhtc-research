@@ -4,6 +4,28 @@ import httpx
 from app.options.prediction_markets import discover, normalize
 
 class PredictionMarketTests(unittest.TestCase):
+    def test_review_screening_keeps_distinct_deadlines_and_skips_sports(self):
+        from app.options import prediction_markets as pm
+
+        market = normalize({
+            "id": "poly", "question": "Will the nuclear reactor receive approval?",
+            "description": "Settled based on the published agency decision.",
+            "endDate": "2027-01-01T00:00:00Z",
+            "outcomes": ["Yes", "No"], "outcomePrices": ["0.6", "0.4"],
+        })
+        market["research"] = None
+        alias = {**market, "id": "kalshi:copy", "provider": "kalshi",
+                 "end_date": "2026-12-31T16:00:00-08:00"}
+        other_deadline = {**alias, "id": "kalshi:later", "end_date": "2027-02-01T00:00:00Z"}
+        sports = {**market, "id": "sports", "title": "Will the NBA game go to overtime?"}
+        pending, counts = pm.review_candidates(
+            [market, alias, other_deadline, sports], set(), set(),
+        )
+        self.assertEqual([row["id"] for row in pending], ["poly", "kalshi:later"])
+        self.assertEqual(pending[0]["review_aliases"], [(alias["id"], pm.fingerprint(alias))])
+        self.assertEqual(counts, {"received": 4, "duplicates": 1, "reused": 0,
+                                  "filtered": 1, "eligible": 2})
+
     def test_normalization(self):
         row = normalize({"id": "1", "question": "Nuclear power for AI data centers",
                          "outcomes": '["Yes","No"]', "outcomePrices": '["0.7","0.3"]'})
