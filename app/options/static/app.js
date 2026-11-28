@@ -771,7 +771,7 @@ async function analyzeStockQuote(){
     const detailText=String(data.details||'Detailed analysis was not returned.');
     const detailedHeading=/^\s*#{1,3}\s*Detailed analysis\b[^\n]*\n/im.exec(detailText);
     const details=detailedHeading?detailText.slice(detailedHeading.index+detailedHeading[0].length).trim():detailText;
-    $('#stock-analysis-details').innerHTML=renderAnalysis(details||'Detailed analysis was not returned.');
+    $('#stock-analysis-details').innerHTML=renderImpactAnalysis(details||'Detailed analysis was not returned.');
     $('#stock-analysis-sources').innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;status.textContent=data.citations?.length?'Current-source analysis · '+data.citations.length+' cited sources':'Current-source analysis';
   }catch(error){
@@ -795,12 +795,12 @@ function viewCurrentCeoRisk(){
   const symbol=window.stockQuoteContext?.symbol;
   if(symbol)viewCeoRiskReports(symbol);
 }
-function renderTickerNews(text){
+function renderImpactAnalysis(text,{includeSummary=false}={}){
   const sections=String(text||'').replace(/\r/g,'').split(
     /^\s*(?:#{1,6}\s+)?(?:\d+[.)]\s+)?\[ *(Positive|Negative|Neutral) *\] +([^\n]+)$/gim
   );
   const intro=sections[0];
-  const summary=intro.match(/^[ \t]*(?:#{1,6}[ \t]+)?\[Summary\][ \t]*$/im);
+  const summary=includeSummary&&intro.match(/^[ \t]*(?:#{1,6}[ \t]+)?\[Summary\][ \t]*$/im);
   const summaryText=summary?intro.slice(summary.index+summary[0].length).trim():'';
   const html=summaryText?[
     renderAnalysis(intro.slice(0,summary.index)),
@@ -810,7 +810,7 @@ function renderTickerNews(text){
   for(let index=1;index<sections.length;index+=3){
     const impact=sections[index].toLowerCase();
     const label=impact[0].toUpperCase()+impact.slice(1);
-    html.push('<h3 class="ticker-news-story-heading"><span class="ticker-news-impact '+impact+'">'+label+'</span> '
+    html.push('<h3 class="analysis-impact-heading"><span class="analysis-impact-label '+impact+'">'+label+'</span> '
       +analysisInline(sections[index+1])+'</h3>'+renderAnalysis(sections[index+2]));
   }
   return html.join('');
@@ -824,7 +824,7 @@ async function searchTickerNews(){
     const response=await fetch('/options/api/ticker-news',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
     const data=await response.json();
     if(!response.ok)throw Error(data.detail||'Ticker news search failed.');
-    content.innerHTML=renderTickerNews(data.summary||'No current news summary was returned.');
+    content.innerHTML=renderImpactAnalysis(data.summary||'No current news summary was returned.',{includeSummary:true});
     sources.innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;
   }catch(error){
@@ -1048,10 +1048,10 @@ async function printTickerReport(){
     const stockText=stockReport.analysis||[stockReport.summary,stockReport.details].filter(Boolean).join('\n\n');
     const stockMarkup=stock.error
       ?'<p class="ticker-report-unavailable">Stock analysis unavailable: '+safe(stock.error.message)+'</p>'
-      :'<div class="ticker-report-rating"><b>'+safe(stockReport.rating_label||'Unrated')+'</b>'+(stockReport.rating!==null&&stockReport.rating!==undefined?' · '+safe(String(stockReport.rating))+'/5':'')+'</div>'+(stockText?renderAnalysis(stockText):'<p>No saved analysis text was returned.</p>')+'<h3>Sources</h3>'+reportCitationsMarkup(stockReport.citations);
+      :'<div class="ticker-report-rating"><b>'+safe(stockReport.rating_label||'Unrated')+'</b>'+(stockReport.rating!==null&&stockReport.rating!==undefined?' · '+safe(String(stockReport.rating))+'/5':'')+'</div>'+(stockText?renderImpactAnalysis(stockText):'<p>No saved analysis text was returned.</p>')+'<h3>Sources</h3>'+reportCitationsMarkup(stockReport.citations);
     const newsMarkup=news.error
       ?'<p class="ticker-report-unavailable">News unavailable: '+safe(news.error.message)+'</p>'
-      :renderTickerNews(news.data.summary||'No current news summary was returned.')+'<h3>Sources</h3>'+reportCitationsMarkup(news.data.citations);
+      :renderImpactAnalysis(news.data.summary||'No current news summary was returned.',{includeSummary:true})+'<h3>Sources</h3>'+reportCitationsMarkup(news.data.citations);
     const callData=callReport.data||{};
     const callMarkup=callReport.error
       ?'<p class="ticker-report-unavailable">Call analysis unavailable: '+safe(callReport.error.message)+'</p>'
@@ -1332,7 +1332,7 @@ async function viewStockReports(symbol,offset=0){
     $('#stock-report-rating').innerHTML='<div class="stock-rating stock-rating-'+(Number.isInteger(rating)?rating:0)+'"><span>RHTC rating</span><b>'+(Number.isInteger(rating)?rating+' · ':'')+safe(label)+'</b></div>';
     $('#stock-report-meta').textContent='Report '+(activeStockReportOffset+1)+' of '+activeStockReportCount+' · '+newsTimestamp(report.created_at);
     $('#stock-report-summary').innerHTML=renderAnalysis(report.summary||'Summary was not saved.');
-    $('#stock-report-details').innerHTML=renderAnalysis(report.details||'Detailed analysis was not saved.');
+    $('#stock-report-details').innerHTML=renderImpactAnalysis(report.details||'Detailed analysis was not saved.');
     $('#stock-report-citations').innerHTML=(report.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     const quote={...(report.quote||{}),symbol};
     $('#stock-report-earnings').innerHTML=renderEarningsEvents(quote);
