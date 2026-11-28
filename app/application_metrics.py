@@ -149,10 +149,28 @@ def usage_fields(payload):
     return inp, out, cached, reasoning, cost
 
 
+# Public list rates. An operator-supplied table takes precedence.
+GPT_5_MINI_RATE = {"input_per_million": .25, "cached_input_per_million": .025,
+                  "output_per_million": 2}
+DEFAULT_RATES = {
+    "OpenAI": {"gpt-5-mini": GPT_5_MINI_RATE, "gpt-5-mini-2025-08-07": GPT_5_MINI_RATE},
+    "Perplexity": {
+        "Search": {"request_only": True, "per_request": .005},
+        "Search Fast": {"request_only": True, "per_request": .001},
+    },
+    "Railway": {
+        "cpu_core_hour": 20 / 730, "memory_gb_hour": 10 / 730,
+        "storage_gb_hour": .15 / 730, "egress_gb": .05,
+    },
+}
+
+
 def rate_table():
-    # Explicit operator-supplied USD rates; no hardcoded prices or assumptions.
+    raw = os.getenv("RHTC_METRICS_RATES_JSON")
+    if raw is None:
+        return DEFAULT_RATES
     try:
-        table = json.loads(os.getenv("RHTC_METRICS_RATES_JSON", "{}"))
+        table = json.loads(raw)
         return table if isinstance(table, dict) else {}
     except (ValueError, TypeError):
         return {}
@@ -198,7 +216,7 @@ def record(provider, work, model, operation, status, elapsed_ms, usage=None):
     row = (int(time.time())//BUCKET*BUCKET, provider, work, model, operation, 1,
            int(status >= 400 or status == 0), int(status == 429), int(status == 499),
            e, e, inp or 0, out or 0, cached or 0, reasoning or 0,
-           int(known), int(provider in AI and not known),
+           int(known), int(provider in AI and operation != "Search" and not known),
            actual or 0, estimated or 0, int(actual is not None),
            int(estimated is not None), int(provider != "Application" and actual is None and estimated is None),
            int(e<1000), int(1000<=e<3000), int(3000<=e<10000), int(e>=10000))
@@ -223,7 +241,9 @@ def _observe(request, response, status, start):
                 if len(body) <= MAX_JSON:
                     data = json.loads(body)
                     candidate = data.get("model")
-                    if isinstance(candidate, str) and len(candidate) <= 100 and all(c.isalnum() or c in "-._:" for c in candidate):
+                    if provider == "Perplexity" and operation == "Search":
+                        candidate = "Search Fast" if data.get("search_type") == "fast" else "Search"
+                    if isinstance(candidate, str) and len(candidate) <= 100 and (candidate == "Search Fast" or all(c.isalnum() or c in "-._:" for c in candidate)):
                         model = candidate
             except Exception:
                 pass
@@ -424,8 +444,12 @@ def sample_resources(now=None):
         hours = (now-previous)/3600
         cr, mr, dr = [numeric(rates.get(k)) for k in ("cpu_core_hour","memory_gb_hour","storage_gb_hour")]
         nr = numeric(rates.get("egress_gb"))
-        if 0 < hours <= 2*BUCKET/3600 and None not in (cpu,mg,cr,mr,dr,nr,tx,previous_tx) and tx >= previous_tx:
-            hosting = hours*(cpu*cr+mg*mr+used*dr)+(tx-previous_tx)/1e9*nr
+        if 0 < hours <= 2 * BUCKET / 3600:
+            parts = [hours * value * rate for value, rate in ((cpu, cr), (mg, mr), (used, dr))
+                     if value is not None and rate is not None]
+            if nr is not None and tx is not None and previous_tx is not None and tx >= previous_tx:
+                parts.append((tx - previous_tx) / 1e9 * nr)
+            hosting = sum(parts) if parts else None
     _last_resource = (now,tx)
     with closing(connect()) as db, db:
         db.execute("INSERT OR REPLACE INTO metric_resources VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",

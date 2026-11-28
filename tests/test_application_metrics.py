@@ -30,6 +30,20 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(m.usage_fields({}), (None,)*5)
         self.assertIsNone(m.estimate_cost("OpenAI","unknown",10,10,0,"Responses"))
 
+    def test_default_search_rates_distinguish_fast_and_standard_without_tokens(self):
+        with patch.dict(os.environ):
+            del os.environ["RHTC_METRICS_RATES_JSON"]
+            for search_type in ("fast", "standard"):
+                request = httpx.Request("POST", "https://api.perplexity.ai/search",
+                                        json={"query": "semiconductors", "search_type": search_type})
+                response = httpx.Response(200, json={"results": []})
+                m._observe(request, response, 200, time.perf_counter())
+            m.flush()
+            models = {row["model"]: row for row in m.aggregate("all")["models"]}
+            self.assertEqual(models["Search Fast"]["estimated_usd"], .001)
+            self.assertEqual(models["Search"]["estimated_usd"], .005)
+            self.assertEqual(models["Search"]["token_unknown"], 0)
+
     def test_attribution_persistence_and_unknowns(self):
         m.record("OpenAI","Stock Analysis","test-model","Responses",200,150,(100,20,0,0,None))
         m.record("OpenAI","Covered Call Analysis","test-model","Responses",429,250)

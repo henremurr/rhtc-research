@@ -6,7 +6,7 @@ The collector aggregates HTTPX requests into five-minute SQLite buckets in RHTC_
 
 ## Pricing and billing
 
-Set RHTC_METRICS_RATES_JSON to an operator-approved JSON object with provider names, model names and rates in USD. Example schema (illustrative zero placeholders only; do not use as actual pricing):
+Default estimates use the public list rates for [OpenAI GPT-5 mini](https://developers.openai.com/api/docs/models/gpt-5-mini), [Perplexity standard and Fast Search](https://docs.perplexity.ai/docs/getting-started/pricing), and [Railway](https://docs.railway.com/pricing). Railway monthly rates are converted using 730 hours. Estimates cover available resource components and omit unmeasured usage. Set RHTC_METRICS_RATES_JSON to replace the defaults with an operator-approved JSON object with provider names, model names and USD rates. Example schema (illustrative zero placeholders only; do not use as actual pricing):
 
     {"OpenAI":{"MODEL":{"input_per_million":0,"output_per_million":0,"cached_input_per_million":0}},"Perplexity":{"Search":{"request_only":true,"per_request":0}},"Railway":{"cpu_core_hour":0,"memory_gb_hour":0,"storage_gb_hour":0,"egress_gb":0}}
 
