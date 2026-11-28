@@ -300,7 +300,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 }
 </style>
 <style>@media print{.active-lot-delete-tools,.active-lot-select{display:none!important}}</style><dialog id="trade-preview" aria-modal="true" aria-labelledby="preview-title">
-<nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Income Detail view" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><span id="preview-print-status" role="status"></span></nav>
+<nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Income Detail view" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><select id="preview-trade-ticker" class="trade-action" aria-label="Transaction ticker" hidden><option value="">All tickers</option></select><span id="preview-print-status" role="status"></span></nav>
 <div id="preview-pages" hidden></div></dialog>
 <dialog id="trade-report-dialog" aria-labelledby="trade-title" style="width:min(60rem,94vw);max-height:88vh;box-sizing:border-box;background:#171c21;color:#eef2f5;border:1px solid #847450;border-radius:12px;padding:1rem">
 <div class="trade-toolbar">
@@ -335,6 +335,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    printStatus.textContent='';
    incomeParams=reportMode==='weekly-detail'?params:undefined;
    incomeGrouping.hidden=!incomeParams;
+   tradeTicker.hidden=reportMode!=='trade'||!hasRows;
    incomeGrouping.disabled=false;
    incomeGrouping.value=params.grouping||'weekly';
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
@@ -408,6 +409,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  const preview=get('trade-preview'),expand=get('preview-expand'),pages=get('preview-pages');
  const printButton=get('preview-print'),printStatus=get('preview-print-status');
  const previewDownload=get('preview-download'),incomeGrouping=get('preview-income-grouping');
+ const tradeTicker=get('preview-trade-ticker');
  const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter'};
  let incomeParams;
  incomeGrouping.addEventListener('change',async ()=>{
@@ -446,6 +448,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    clear();
    reportMode='holdings';
    incomeGrouping.hidden=true;
+   tradeTicker.hidden=true;
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
    const title=document.createElement('h2');title.id='preview-title';title.textContent='Holdings Report for '+snapshot.account;
    const caption=document.createElement('p');caption.textContent='As of '+snapshot.timestamp;
@@ -589,6 +592,8 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      holdingsPdfUrl=undefined;
    }
    incomeParams=undefined;
+   tradeTicker.hidden=true;
+   tradeTicker.onchange=null;
    incomeGrouping.hidden=true;
    printRequest?.abort();
    printRequest=undefined;
@@ -712,6 +717,50 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   }
   showReport(results,params,(grouping==='weekly'?'Weeks 1–'+periods.length+' by closing date':'Grouped by closing '+periodHeading.toLowerCase())+' · All tickers',true);
  }
+ function showTransactions(params,data){
+   const results=document.createElement('div');
+   let count=0;
+   for(const [ticker,rows] of Object.entries(data.groups)){
+    if(params.ticker&&ticker!==params.ticker)continue;
+    const title=document.createElement('h3');title.textContent=ticker+' ('+rows.length+')';results.append(title);
+    for(const line of data.summaries[ticker].filter(line=>line.endsWith(' | OPEN'))){const summary=document.createElement('p');summary.textContent=line;results.append(summary);}
+    const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.className='transaction-columns';table.style.cssText='width:100%;min-width:620px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);
+    const header=table.createTHead().insertRow();for(const label of ['Date','Action','Security','Quantity','Price ($)','Amount ($)']){const th=document.createElement('th');th.textContent=label;header.append(th);}
+    const body = table.createTBody();
+    const dollars = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+    let totalCents = 0;
+    let amountCount = 0;
+    for (const values of rows) {
+      count++;
+      const row = body.insertRow();
+      const labels = ['Date','Action','Security','Quantity','Price ($)','Amount ($)'];
+      values.forEach((value, index) => {
+        const cell = row.insertCell();
+        cell.dataset.label = labels[index];
+        const missing = value == null || value === '';
+        const monetary = index === 4 || index === 5;
+        cell.textContent = missing ? '—' : monetary ? dollars.format(value) : value;
+        if (monetary) cell.style.textAlign = 'right';
+        if (index === 5 && !missing) {
+          const amount = Number(value);
+          totalCents += Math.sign(amount) * Math.round((Math.abs(amount) + Number.EPSILON) * 100);
+          amountCount++;
+        }
+      });
+    }
+    const subtotal = table.createTFoot().insertRow();
+    const label = document.createElement('th');
+    label.colSpan = 5;
+    label.scope = 'row';
+    label.textContent = ticker + ' net amount total ($)';
+    subtotal.append(label);
+    const total = subtotal.insertCell();
+    total.style.textAlign = 'right';
+    total.style.fontWeight = 'bold';
+    total.textContent = amountCount ? dollars.format(totalCents / 100) : '—';
+   }
+   showReport(results,params,count?count+' trades, oldest first within each ticker.':'No trades for this account and year.',Boolean(count));
+ }
  get('trade-filters').onsubmit=async e=>{
   e.preventDefault();
   if(previewButton.disabled)return;
@@ -796,45 +845,10 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
     showReport(results,params,rows.length?rows.length+' completed tax lots. Matched FIFO using the full account history; open lots are omitted.':'No completed tax lots match the selected filters.',Boolean(rows.length));
     return;
    }
-   let count=0;for(const [ticker,rows] of Object.entries(data.groups)){
-    const title=document.createElement('h3');title.textContent=ticker+' ('+rows.length+')';results.append(title);
-    for(const line of data.summaries[ticker].filter(line=>line.endsWith(' | OPEN'))){const summary=document.createElement('p');summary.textContent=line;results.append(summary);}
-    const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.className='transaction-columns';table.style.cssText='width:100%;min-width:620px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);
-    const header=table.createTHead().insertRow();for(const label of ['Date','Action','Security','Quantity','Price ($)','Amount ($)']){const th=document.createElement('th');th.textContent=label;header.append(th);}
-    const body = table.createTBody();
-    const dollars = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
-    let totalCents = 0;
-    let amountCount = 0;
-    for (const values of rows) {
-      count++;
-      const row = body.insertRow();
-      const labels = ['Date','Action','Security','Quantity','Price ($)','Amount ($)'];
-      values.forEach((value, index) => {
-        const cell = row.insertCell();
-        cell.dataset.label = labels[index];
-        const missing = value == null || value === '';
-        const monetary = index === 4 || index === 5;
-        cell.textContent = missing ? '—' : monetary ? dollars.format(value) : value;
-        if (monetary) cell.style.textAlign = 'right';
-        if (index === 5 && !missing) {
-          const amount = Number(value);
-          totalCents += Math.sign(amount) * Math.round((Math.abs(amount) + Number.EPSILON) * 100);
-          amountCount++;
-        }
-      });
-    }
-    const subtotal = table.createTFoot().insertRow();
-    const label = document.createElement('th');
-    label.colSpan = 5;
-    label.scope = 'row';
-    label.textContent = ticker + ' net amount total ($)';
-    subtotal.append(label);
-    const total = subtotal.insertCell();
-    total.style.textAlign = 'right';
-    total.style.fontWeight = 'bold';
-    total.textContent = amountCount ? dollars.format(totalCents / 100) : '—';
-   }
-   showReport(results,params,count?count+' trades, oldest first within each ticker.':'No trades for this account and year.',Boolean(count));
+   const tickers=Object.keys(data.groups).sort((a,b)=>a.localeCompare(b));
+   tradeTicker.replaceChildren(new Option('All tickers',''),...tickers.map(ticker=>new Option(ticker,ticker)));
+   tradeTicker.onchange=()=>showTransactions({...params,ticker:tradeTicker.value},data);
+   showTransactions(params,data);
   }catch(error){
    if(next===sequence&&dialog.open)status.textContent=error.message;
   }finally{
