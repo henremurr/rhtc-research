@@ -494,13 +494,16 @@ def register(app, database_path):
             return {"periods": periods, "groups": groups, "summaries": summaries, "account_status": report_status(db, account)}
 
     @app.get("/api/trade-report/pdf")
-    def trade_pdf(account: str, year: int, download: bool = False, title: str = ""):
+    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = ""):
         report = trade_report(account, year)
-        if not report["groups"]:
-            raise HTTPException(404, "No trades for this account and year.")
+        groups = report["groups"]
+        if ticker:
+            groups = {ticker: groups[ticker]} if ticker in groups else {}
+        if not groups:
+            raise HTTPException(404, "No trades match the selected filters.")
         disposition = "attachment" if download else "inline"
         filename = f"RHTC_Trade_Report_{year or 'All'}_{account}.pdf"
-        return Response(build_report(account, year or "All years", report["groups"], report["summaries"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
+        return Response(build_report(account, year or "All years", groups, report["summaries"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
 
