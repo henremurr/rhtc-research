@@ -20,6 +20,9 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q app
+      - name: Application metrics regression
+        run: python -m unittest discover -s tests -p test_application_metrics.py -v
+      - run: node --check app/options/static/application_metrics.js
       - run: python -m unittest discover -s tests -p test_prediction_markets.py -v
       - run: python -m unittest discover -s tests -p test_forward_intelligence.py -v
       - name: Open tax lot deletion integrity regression tests
