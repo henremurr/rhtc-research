@@ -212,7 +212,7 @@ function renderRows(){
     if (income !== null && qtyValue !== null) {
       const key = JSON.stringify([r.symbol, r.expiry, r.strike, r.contract, r.historyAt]);
       visibleCalls.add(key);
-      const costCents = Math.round(qtyValue * Number(r.price) * 100);
+      const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
       checkbox = `<label class="screener-call-check-target"><input class="screener-call-check" type="checkbox"
         aria-label="Include ${safe(r.symbol)} ${safe(contractLabel(r))} in selected totals"
         value="${safe(key)}" data-cost-cents="${costCents}" data-income-cents="${Math.round(income * 100)}"
