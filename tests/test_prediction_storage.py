@@ -48,3 +48,22 @@ class PredictionStorageTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT stamp FROM rolling_prediction_scans").fetchall(),
                                  [("2026-11-28",)])
                 self.assertEqual(prediction_storage.cleanup_metrics(db)["snapshots_removed"], 3)
+
+    def test_sort_projection_migration_is_idempotent_and_preserves_payload(self):
+        import json
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE market_catalog(stamp TEXT,id TEXT,PRIMARY KEY(stamp,id));
+                CREATE TABLE snapshots(stamp TEXT,id TEXT,payload TEXT,PRIMARY KEY(stamp,id));
+            """)
+            payload=json.dumps({"probabilities":{"YES":.7,"No":.3},"volume24h":12,"liquidity":0})
+            with db:
+                db.execute("INSERT INTO market_catalog VALUES ('s','a')")
+                db.execute("INSERT INTO snapshots VALUES ('s','a',?)",(payload,))
+            prediction_storage.ensure_sort_schema(db)
+            prediction_storage.ensure_sort_schema(db)
+            with db:
+                self.assertFalse(prediction_storage.backfill_sort_columns(db,"s",1))
+                self.assertTrue(prediction_storage.backfill_sort_columns(db,"s",1))
+            self.assertEqual(db.execute("SELECT prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready FROM market_catalog").fetchone(),(.7,.3,12,0,1))
+            self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()[0],payload)
