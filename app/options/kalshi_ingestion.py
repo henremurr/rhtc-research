@@ -23,6 +23,9 @@ def connect():
     from app.options.api import watchlist_db_path
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_kalshi.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
+    # Existing connections must not acquire schema/write locks on every request.
+    if db.execute("PRAGMA user_version").fetchone()[0] == 20261128:
+        return db
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
     db.execute(prediction_storage.CLEANUP_STATS_SCHEMA)
@@ -39,6 +42,8 @@ def connect():
         CREATE INDEX IF NOT EXISTS market_catalog_order ON market_catalog(stamp,quality DESC,liquidity DESC,id);
         CREATE TABLE IF NOT EXISTS market_catalog_state(stamp TEXT PRIMARY KEY,last_id TEXT NOT NULL,complete INTEGER NOT NULL DEFAULT 0);
     """)
+    db.execute("PRAGMA user_version=20261128")
+    db.commit()
     return db
 
 
