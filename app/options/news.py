@@ -2703,6 +2703,13 @@ async def daily_news_scheduler() -> None:
                     due = [s for s in schedule_slots(config, now) if s <= now and (now-s).total_seconds() < 300]
                     slot = max(due).isoformat() if due else None
                     should_run = config.enabled and slot and (not previous or previous["value"] != slot)
+                    # Separate automatic-scan cap; manual requests retain existing policy.
+                    limit = max(0, int(os.getenv("RHTC_NEWS_SCHEDULED_REQUEST_LIMIT", "10")))
+                    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+                    started_today = connection.execute("SELECT COUNT(*) FROM news_scan_history WHERE trigger='scheduled' AND started>=?", (day_start,)).fetchone()[0]
+                    requests_per_scan = math.ceil(len(SEARCH_QUERIES) / MAX_QUERIES_PER_REQUEST)
+                    if (started_today + 1) * requests_per_scan > limit:
+                        should_run = False
                     if should_run:
                         connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scheduled_slot',?)", (slot,))
                         connection.commit()
