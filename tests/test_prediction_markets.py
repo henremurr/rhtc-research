@@ -335,3 +335,8 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual(result["count"],1)
             self.assertEqual([row["id"] for row in result["markets"]],["research"])
             self.assertEqual(pm.markets(q="FC Test",offset=0,limit=1)["count"],0)
+
+    def test_college_basketball_admissions_is_noise(self):
+        from app.options import prediction_markets as pm
+        self.assertTrue(pm.is_research_noise("ACC basketball school with the lowest admissions rate in Fall 2026: Boston College"))
+        self.assertFalse(pm.is_research_noise("Will nuclear power expand?"))
