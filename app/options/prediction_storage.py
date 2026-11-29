@@ -1,5 +1,36 @@
 """Retire superseded prediction catalogs without accumulating full snapshots."""
 from contextlib import closing
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+SCHEMA_VERSION = 20261201
+_schema_guard = threading.Lock()
+_schema_locks = {}
+
+def connect_initialized(path, initialize):
+    """Only one initializer per physical database; return no connection before migration commits."""
+    key = str(Path(path).resolve())
+    with _schema_guard:
+        gate = _schema_locks.setdefault(key, threading.Lock())
+    with gate:
+        for attempt in range(5):
+            db = sqlite3.connect(key, timeout=15)
+            db.row_factory = sqlite3.Row
+            try:
+                if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
+                    initialize(db)
+                return db
+            except sqlite3.OperationalError as exc:
+                db.close()
+                if not any(x in str(exc).lower() for x in ('locked','busy')) or attempt == 4:
+                    raise
+                time.sleep(min(2, .2 * 2**attempt))
+            except BaseException:
+                db.close()
+                raise
+
 from datetime import datetime, timedelta, timezone
 
 # Leave time for discovery before analytical consumers reject 12-hour-old data.
@@ -115,6 +146,9 @@ def ensure_sort_schema(db):
     """Add nullable projection columns without rewriting historical snapshots."""
     db.execute("BEGIN IMMEDIATE")
     try:
+        if db.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+            db.commit()
+            return
         columns = {row[1] for row in db.execute("PRAGMA table_info(market_catalog)")}
         for name in ("prob_yes", "prob_no", "volume_sort", "liquidity_sort"):
             if name not in columns:
