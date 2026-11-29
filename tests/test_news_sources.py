@@ -84,3 +84,11 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn("#news-source-dialog a:visited", template)
 
         self.assertIn('id="source-watchlist-sync"', template)
+
+    def test_source_view_filter_markup(self):
+        template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        for field in ('search', 'type', 'peak', 'status', 'clear', 'count'):
+            self.assertEqual(template.count('id="source-filter-' + field + '"'), 1)
+        self.assertIn('card.hidden=!matches', template)
+        self.assertIn('sourceCards=[]', template)
+        self.assertIn('#source-list section[hidden]{display:none!important}', template)
