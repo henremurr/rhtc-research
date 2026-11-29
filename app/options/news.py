@@ -367,6 +367,9 @@ def connect_db() -> sqlite3.Connection:
     connection.execute("""CREATE TABLE IF NOT EXISTS news_source_settings (
         domain TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1,
         peak TEXT NOT NULL, credibility TEXT NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS watchlist_newsrooms (
+        symbol TEXT PRIMARY KEY, company TEXT NOT NULL, website TEXT NOT NULL,
+        newsroom TEXT NOT NULL, domain TEXT NOT NULL, checked_at INTEGER NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS news_source_events (
         domain TEXT NOT NULL, observed_at INTEGER NOT NULL, retrieved INTEGER NOT NULL DEFAULT 0,
         high INTEGER NOT NULL DEFAULT 0, irrelevant INTEGER NOT NULL DEFAULT 0,
@@ -783,6 +786,116 @@ def add_news_source(data: NewNewsSource):
     return {"status": "saved", "domain": domain}
 
 
+def watchlist_newsroom_targets():
+    from app.options.api import read_watchlist
+    targets = {}
+    for row in read_watchlist():
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if symbol:
+            peak = row.get("peak")
+            peak = peak if peak in {"AI/I", "EFM/I", "DS/I"} else "All"
+            targets[symbol] = peak if symbol not in targets or targets[symbol] == peak else "All"
+    return targets
+
+
+def publisher_host(url):
+    try:
+        parsed = urlparse(url if "://" in url else "https://" + url)
+        host = (parsed.hostname or "").lower().removeprefix("www.")
+        if (parsed.scheme not in {"https", "http"} or parsed.username or parsed.password
+            or parsed.port is not None or "." not in host or not host.split(".")[-1].isalpha()
+            or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split("."))):
+            return ""
+        return host
+    except (ValueError, TypeError):
+        return ""
+
+
+def choose_newsroom(items, website):
+    host = publisher_host(website)
+    if not host:
+        return ""
+    candidates = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        if not url.startswith(("http://", "https://")) or len(url) > 2000:
+            continue
+        candidate_host = publisher_host(url)
+        if not candidate_host or not (candidate_host == host or candidate_host.endswith("." + host)):
+            continue
+        parsed = urlparse(url)
+        path = parsed.path.strip("/").lower()
+        parts = path.split("/") if path else []
+        sections = {"news", "newsroom", "press", "press-releases", "news-releases", "media", "media-center", "news-events", "news-and-events", "news-center", "press-release", "news-release"}
+        if parsed.query or parsed.fragment or len(parts) > 4:
+            continue
+        score = 0
+        if parts and parts[-1] in sections:
+            score = 10
+        elif not parts and candidate_host.split(".")[0] in {"news", "newsroom", "press", "media"}:
+            score = 10
+        if score:
+            candidates.append((score, -len(parts), url))
+    return max(candidates)[2] if candidates else ""
+
+
+@router.get("/sources/watchlist")
+def watchlist_newsroom_status():
+    targets = watchlist_newsroom_targets()
+    with closing(connect_db()) as connection:
+        existing = {r["symbol"]: dict(r) for r in connection.execute("SELECT * FROM watchlist_newsrooms")}
+    return {"tickers": [{"symbol": symbol, "peak": peak, **existing.get(symbol, {})}
+                        for symbol, peak in sorted(targets.items())]}
+
+
+@router.post("/sources/watchlist/{symbol}")
+@metric_workflow("Watchlist Newsroom Discovery")
+async def register_watchlist_newsroom(symbol: str):
+    symbol = symbol.strip().upper()
+    targets = watchlist_newsroom_targets()
+    if symbol not in targets:
+        raise HTTPException(404, "Ticker not on current watchlist")
+    finnhub = os.getenv("FINNHUB_API_KEY", "")
+    perplexity = os.getenv("PERPLEXITY_API_KEY", "")
+    if not finnhub or not perplexity:
+        raise HTTPException(503, "Finnhub and Perplexity are required for discovery")
+    with closing(connect_db()) as connection:
+        existing = connection.execute("SELECT * FROM watchlist_newsrooms WHERE symbol=?", (symbol,)).fetchone()
+        if existing and existing["newsroom"]:
+            return {"status": "existing", **dict(existing)}
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        response = await client.get("https://finnhub.io/api/v1/stock/profile2",
+                                    params={"symbol": symbol}, headers={"X-Finnhub-Token": finnhub})
+        response.raise_for_status()
+        profile = response.json()
+        website = str(profile.get("weburl") or "")
+        company = str(profile.get("name") or symbol)
+        host = publisher_host(website)
+        newsroom = ""
+        if host:
+            response = await client.post(SEARCH_URL,
+                headers={"Authorization": "Bearer " + perplexity},
+                json={"query": f"{company} {symbol} official newsroom press releases news index landing page",
+                      "search_domain_filter": [host], "max_results": 10,
+                      "search_type": "fast", "search_context_size": "low"})
+            response.raise_for_status()
+            newsroom = choose_newsroom(response.json().get("results", []), website)
+    domain = host
+    with closing(connect_db()) as connection:
+        if domain:
+            domains = [r["domain"] for r in connection.execute("SELECT domain FROM news_source_settings")]
+            domain = source_domain(domain, domains)
+            connection.execute("INSERT OR IGNORE INTO news_source_settings(domain,enabled,peak,credibility) VALUES(?,?,?,?)",
+                               (domain, 1, targets[symbol], "Corporate primary source"))
+        connection.execute("INSERT OR REPLACE INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
+                           (symbol, company, website, newsroom, domain, int(time.time())))
+        connection.commit()
+    return {"status": "registered" if newsroom else "website_only" if domain else "unresolved",
+            "symbol": symbol, "company": company, "website": website, "newsroom": newsroom, "domain": domain}
+
+
 @router.get("/sources")
 def news_sources():
     now = int(time.time())
@@ -790,7 +903,9 @@ def news_sources():
         settings = {r["domain"]: dict(r) for r in connection.execute("SELECT * FROM news_source_settings")}
         settings["api.perplexity.ai"] = {"domain":"api.perplexity.ai", "enabled":1, "peak":"All", "credibility":"Search provider"}
         result = []
+        newsrooms = [dict(r) for r in connection.execute("SELECT * FROM watchlist_newsrooms")]
         for domain, row in settings.items():
+            row["company_newsrooms"] = [r for r in newsrooms if r["domain"] == domain]
             row["name"] = SOURCE_NAMES.get(domain, domain)
             row["website"] = "https://" + domain
             row["feeds"] = list(DRUDGE_NEWS_FEEDS) if domain == "drudgereport.com" else [
@@ -1087,7 +1202,13 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                     if batch_index == 1:
                         if not enabled_domains:
                             continue
-                        payload["search_domain_filter"] = enabled_domains
+                        # Rotate bounded domain groups without increasing paid scan requests.
+                        group_size = max(1, len(CURATED_NEWS_DOMAINS))
+                        group_count = (len(enabled_domains) + group_size - 1) // group_size
+                        with closing(connect_db()) as connection:
+                            cursor = connection.execute("SELECT value FROM news_meta WHERE key='source_rotation'").fetchone()
+                            group = (int(cursor["value"]) if cursor else 0) % group_count
+                        payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
                     started = time.monotonic()
                     status = 0
                     try:
@@ -1109,6 +1230,10 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                         logger.warning("RHTC news provider returned an unexpected response shape")
                         raise HTTPException(502, "The news provider returned an unexpected response. Try again later.")
                     raw_results.extend(data.get("results") or [])
+                if batch_index == 1 and enabled_domains:
+                    with closing(connect_db()) as connection:
+                        connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
+                        connection.commit()
                 feed_batches = await asyncio.gather(
                     *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
                       if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
