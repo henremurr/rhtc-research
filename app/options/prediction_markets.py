@@ -557,6 +557,19 @@ NOISE_TITLE = re.compile(
 )
 
 
+# Sports fixture patterns also cover international teams without US league names.
+SPORTS_FIXTURE = re.compile(
+    r"\b(?:soccer|football match|basketball game|tennis match|ice hockey|baseball game|"
+    r"champions league|europa league|la liga|bundesliga|serie a|ligue 1|"
+    r"over/under|moneyline|point spread|both teams to score|end in a draw|"
+    r"win on \d{4}-\d{2}-\d{2}|(?:fc|fk|afc|sk|cf)\s+[\w-]+.*\b(?:win|draw|score)|"
+    r"vs\.?\s+.+\b(?:draw|win|score|match|game))\b", re.I,
+)
+
+def is_research_noise(title):
+    return bool(NOISE_TITLE.search(title or "") or SPORTS_FIXTURE.search(title or ""))
+
+
 def event_key(row):
     """Only group contracts with matching terms, outcomes and settlement time."""
     def normalized(value):
@@ -602,7 +615,7 @@ def review_candidates(rows, watchlist, held):
         ))
         explicit_match = direct_exposure(row, watchlist)
         title_match = any(re.search(pattern, row["title"], re.I) for pattern in TOPICS.values())
-        if not explicit_match and (NOISE_TITLE.search(row["title"]) or not (title_match or row["topics"])):
+        if not explicit_match and (is_research_noise(row["title"]) or not (title_match or row["topics"])):
             filtered += 1
             continue
         row["review_aliases"] = [(r["id"], fingerprint(r)) for r in group if r is not row]
@@ -678,7 +691,7 @@ def bounded_research_candidates(provider,watchlist,held):
         scan=dict(scan)
         db.execute("CREATE TEMP TABLE research_watch(symbol TEXT PRIMARY KEY,held INTEGER)")
         db.executemany("INSERT INTO research_watch VALUES (?,?)",[(x,int(x in held)) for x in symbols])
-        db.create_function("noise_title",1,lambda title:int(bool(NOISE_TITLE.search(title or ""))),deterministic=True)
+        db.create_function("noise_title",1,lambda title:int(is_research_noise(title)),deterministic=True)
         rows=db.execute(f"""
           SELECT s.payload FROM {schema}.market_catalog c
           JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id
@@ -976,6 +989,7 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 text=json.loads(zlib.decompress(metadata)) if metadata is not None else json.loads(payload)
                 return int(bool(search.search(text.get("title") or "") or search.search(text.get("description") or "")))
             db.create_function("contract_matches",2,contract_matches,deterministic=True)
+        db.create_function("research_noise",1,lambda title:int(is_research_noise(title)),deterministic=True)
         # Only research with the exact snapshot fingerprint participates.
         source_sql=" UNION ALL ".join(
             (f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=?" if not search else
@@ -985,7 +999,7 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             for name,schema,_ in sources)
         source_args=[stamp for _,_,stamp in sources]
         base="""WITH source_catalog AS ("""+source_sql+"""), candidates AS (
-          SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
+          SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.search_text,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
             COALESCE(CAST(json_extract(r.payload,'$.relevance') AS REAL),0) AS relevance
           FROM source_catalog c LEFT JOIN market_research r ON r.id=c.id AND r.fingerprint=c.fingerprint
         ), flags AS (
@@ -998,7 +1012,10 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
               OR EXISTS(SELECT 1 FROM json_each(a.research,'$.tickers') t WHERE NOT EXISTS(SELECT 1 FROM catalog_watch w WHERE w.symbol=t.value)) AS outside
           FROM candidates a
         ) """
-        clauses=[]
+        clauses=["research_noise(search_text)=0"]
+        # Ordinary research views exclude unclassified, unmapped contracts; explicit searches remain available.
+        if not search and topic!="Unclassified":
+            clauses.append("(json_array_length(topics)>0 OR COALESCE(json_array_length(research,\'$.topics\'),0)>0 OR watched OR relevance>0)")
         args=list(source_args)
         if topic=="Unclassified":
             clauses.append("json_array_length(topics)=0 AND COALESCE(json_array_length(research,'$.topics'),0)=0")
@@ -1295,6 +1312,9 @@ def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", of
         rows.extend(kalshi_rows)
         if scan is None:
             scan = kalshi_scan
+    rows=[r for r in rows if not is_research_noise(r["title"])]
+    if not search and topic!="Unclassified":
+        rows=[r for r in rows if r["topics"] or r["watchlist_matches"] or (r["relevance"] or 0)>0]
     reviewed = sum(r["research"] is not None for r in rows)
     if topic != "All":
         rows = [r for r in rows if topic in r["topics"] or (topic == "Unclassified" and not r["topics"])]
@@ -1343,7 +1363,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps([str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
+    payload=json.dumps(["research-focus-v1",str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():

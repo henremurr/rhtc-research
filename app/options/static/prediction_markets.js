@@ -1,5 +1,9 @@
 
 'use strict';
+const footer=document.querySelector('.float');
+function resizeFooter(){document.documentElement.style.setProperty('--footer-height',footer.getBoundingClientRect().height+'px');}
+if(window.ResizeObserver)new ResizeObserver(resizeFooter).observe(footer);
+window.addEventListener('resize',resizeFooter);resizeFooter();
 const el=id=>document.getElementById(id),pageSize=50;let offset=0,total=0,serial=0,deduplicate=false,activeRequest,lastResultsKey='';
 function line(parent,label,value){if(value===null||value===undefined||value===''||Array.isArray(value)&&!value.length)return;const p=document.createElement('p'),b=document.createElement('strong');b.textContent=label+': ';p.append(b,document.createTextNode(String(value)));parent.append(p)}
 const pct=n=>Number.isFinite(n)?(n*100).toFixed(1)+'%':'Unavailable';
