@@ -53,24 +53,30 @@ def state(rule_id):
         jobs=[dict(zip(("provider","removed","complete"),row)) for row in db.execute("SELECT provider,removed,complete FROM purge WHERE rule_id=? ORDER BY provider",(rule_id,))]
     return {"rule_id":rule_id,"jobs":jobs,"complete":bool(jobs) and all(x["complete"] for x in jobs)}
 
-def purge_tick(batch_size=500):
-    """One bounded batch per call. Rule is durable before deletion; retries are idempotent."""
+def purge_tick(batch_size=1000):
+    """Process all pending rules for one provider in a shared bounded pass."""
     from app.options import prediction_markets as pm,kalshi_ingestion as ki
     with closing(connect()) as ledger:
-        job=ledger.execute("""SELECT p.rule_id,p.provider,p.last_rowid,r.tokens FROM purge p
-            JOIN rules r ON r.id=p.rule_id WHERE p.complete=0 ORDER BY p.rule_id,p.provider LIMIT 1""").fetchone()
-    if not job:
-        return False
-    rid,provider,last,tokens=job
-    seed=frozenset(json.loads(tokens))
+        provider_row=ledger.execute("SELECT provider FROM purge WHERE complete=0 ORDER BY last_rowid,provider LIMIT 1").fetchone()
+        if not provider_row:
+            return False
+        provider=provider_row[0]
+        jobs=ledger.execute("""SELECT p.rule_id,p.last_rowid,r.tokens FROM purge p
+            JOIN rules r ON r.id=p.rule_id WHERE p.complete=0 AND p.provider=? ORDER BY p.rule_id""",(provider,)).fetchall()
+    last=min(j[1] for j in jobs)
+    seeds=[(rid,cursor,frozenset(json.loads(tokens))) for rid,cursor,tokens in jobs]
     opener,hydrate=(pm.connect,pm.hydrate_many) if provider=="polymarket" else (ki.connect,ki.hydrate_many)
+    credited={rid:0 for rid,_,_ in seeds}
     with write_gate,closing(opener()) as db,db:
         db.execute("BEGIN IMMEDIATE")
         records=db.execute("SELECT rowid AS rid,stamp,id,payload FROM snapshots WHERE rowid>? ORDER BY rowid LIMIT ?",(last,batch_size)).fetchall()
         hydrated=hydrate(db,[r["payload"] for r in records])
-        doomed=[(r["stamp"],r["id"],pm.fingerprint(m)) for r,m in zip(records,hydrated) if matches(seed,m.get("title",""))]
-        # Delete review records before snapshot removal; a restart can retry the
-        # same batch if the independent Kalshi commit has not succeeded.
+        doomed=[]
+        for r,m in zip(records,hydrated):
+            matching=[rid for rid,cursor,seed in seeds if r["rid"]>cursor and matches(seed,m.get("title",""))]
+            if matching:
+                doomed.append((r["stamp"],r["id"],pm.fingerprint(m)))
+                credited[matching[0]]+=1
         if doomed:
             if provider=="polymarket":
                 db.executemany("DELETE FROM market_research WHERE id=? AND fingerprint=?",[(mid,fp) for _,mid,fp in doomed])
@@ -84,7 +90,8 @@ def purge_tick(batch_size=500):
                 counts[stamp]=counts.get(stamp,0)+deleted
             for stamp,count in counts.items():
                 db.execute("UPDATE scans SET count=MAX(0,count-?) WHERE stamp=?",(count,stamp))
+    end=records[-1]["rid"] if records else last
     with closing(connect()) as ledger,ledger:
-        ledger.execute("UPDATE purge SET last_rowid=?,removed=removed+?,complete=? WHERE rule_id=? AND provider=?",
-            (records[-1]["rid"] if records else last,len(doomed),int(not records),rid,provider))
+        ledger.executemany("UPDATE purge SET last_rowid=MAX(last_rowid,?),removed=removed+?,complete=? WHERE rule_id=? AND provider=?",
+            [(end,credited[rid],int(not records),rid,provider) for rid,_,_ in seeds])
     return True
