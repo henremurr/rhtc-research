@@ -24,7 +24,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_kalshi.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     # Existing connections must not acquire schema/write locks on every request.
-    if db.execute("PRAGMA user_version").fetchone()[0] == 20261128:
+    if db.execute("PRAGMA user_version").fetchone()[0] == 20261129:
         return db
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
@@ -42,8 +42,8 @@ def connect():
         CREATE INDEX IF NOT EXISTS market_catalog_order ON market_catalog(stamp,quality DESC,liquidity DESC,id);
         CREATE TABLE IF NOT EXISTS market_catalog_state(stamp TEXT PRIMARY KEY,last_id TEXT NOT NULL,complete INTEGER NOT NULL DEFAULT 0);
     """)
-    db.execute("PRAGMA user_version=20261128")
     db.commit()
+    prediction_storage.ensure_sort_schema(db)
     return db
 
 
@@ -140,7 +140,7 @@ def persist(cp, page, cursor):
                        [(cp["stamp"],mid,payload) for mid,_,_,payload in packed])
         from app.options import prediction_markets as pm
         pm.classify_kalshi(rows)
-        db.executemany("INSERT OR REPLACE INTO market_catalog VALUES (?,?,?,?,?,?,?,?)", [pm.catalog_record(cp["stamp"],r) for r in rows])
+        db.executemany("INSERT OR REPLACE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [pm.catalog_record(cp["stamp"],r) for r in rows])
         db.execute("UPDATE checkpoint SET cursor=?,pages=pages+1,exhausted=? WHERE id=1",
                    (cursor, int(not cursor)))
         return dict(db.execute("SELECT * FROM checkpoint WHERE id=1").fetchone())
@@ -179,7 +179,7 @@ def backfill_latest_catalog(batch_size=500):
         stamp=scan["stamp"]
         state=db.execute("SELECT last_id,complete FROM market_catalog_state WHERE stamp=?",(stamp,)).fetchone()
         if state and state["complete"]:
-            return True
+            return prediction_storage.backfill_sort_columns(db,stamp,batch_size)
         last=state["last_id"] if state else ""
         records=db.execute("SELECT id,payload FROM snapshots WHERE stamp=? AND id>? ORDER BY id LIMIT ?",(stamp,last,batch_size)).fetchall()
         if not records:
@@ -190,7 +190,7 @@ def backfill_latest_catalog(batch_size=500):
             return True
         rows=hydrate_many(db,[record["payload"] for record in records])
         pm.classify_kalshi(rows)
-        db.executemany("INSERT OR IGNORE INTO market_catalog VALUES (?,?,?,?,?,?,?,?)",[pm.catalog_record(stamp,r) for r in rows])
+        db.executemany("INSERT OR IGNORE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",[pm.catalog_record(stamp,r) for r in rows])
         db.execute("INSERT OR REPLACE INTO market_catalog_state VALUES (?,?,0)",(stamp,records[-1]["id"]))
         return False
 
