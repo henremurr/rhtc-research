@@ -114,7 +114,7 @@ def latest_health():
         result["ingestion"]=live_progress()
         result["storage"]=storage_metrics()
         result["efficiency"]=pm.research_efficiency()
-        result["benchmark"]=_benchmark or result.get("benchmark")
+        result["benchmark"]={**(_benchmark or result.get("benchmark") or {}),"interactive_latency":pm.catalog_latency()}
         kalshi=result["ingestion"].get("Kalshi",{})
         completed=kalshi.get("last_completed")
         completed_at=kalshi.get("updated_at") if kalshi.get("state")=="completed" else None

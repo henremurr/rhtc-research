@@ -257,3 +257,28 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual(metrics["reviews_per_successful_request"],12.5)
             self.assertEqual(metrics["tokens_per_metered_review"],100)
             self.assertEqual(metrics["completion_pct"],78.12)
+
+    def test_page_cache_persistence_and_portfolio_isolation(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+        args=("All","All","",0,50,False,"relevance","all")
+        with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"), patch("app.options.api.read_watchlist",return_value=[]) as watch:
+            key=pm._page_key(args)
+            result={"scan":{"stamp":"fixture"},"markets":[{"id":"fixture"}],"count":1}
+            pm._page_write(key,result)
+            self.assertEqual(pm._page_read(key)[1],result)
+            with patch.object(pm,"_markets_uncached",side_effect=AssertionError("unexpected refresh")):
+                self.assertTrue(pm._cached_catalog(args)["cached_result"])
+            watch.return_value=[{"symbol":"OKLO","quantity":100}]
+            self.assertNotEqual(pm._page_key(args),key)
+            self.assertIsNone(pm._page_read(pm._page_key(args)))
+
+    def test_duplicate_request_queues_expensive_work(self):
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+        args=("All","All","",0,50,True,"relevance","all")
+        with patch.object(pm,"_page_key",return_value="fixture"), patch.object(pm,"_page_read",return_value=None), patch.object(pm,"_queue_page") as queue, patch.object(pm,"_markets_uncached",side_effect=AssertionError("blocking request")):
+            self.assertTrue(pm._cached_catalog(args)["dedup_pending"])
+            queue.assert_called_once_with("fixture",args)
