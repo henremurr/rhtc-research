@@ -859,7 +859,7 @@ async def catalog_scheduler():
 PROBABILITY_SORT_OUTCOMES = {"prob-yes": "yes", "prob-no": "no"}
 
 
-def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymarket"):
+def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymarket",search=None):
     """Select a page using indexed compact metadata before hydrating records.
     Return None while an existing completed scan is still being indexed.
     """
@@ -895,9 +895,17 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         scan=scans.get("polymarket") or scans.get("kalshi")
         db.execute("CREATE TEMP TABLE IF NOT EXISTS catalog_watch(symbol TEXT PRIMARY KEY,held INTEGER)")
         db.executemany("INSERT INTO catalog_watch VALUES (?,?)",[(x,int(x in held)) for x in symbols])
+        if search:
+            def contract_matches(payload, metadata):
+                text=json.loads(zlib.decompress(metadata)) if metadata is not None else json.loads(payload)
+                return int(bool(search.search(text.get("title") or "") or search.search(text.get("description") or "")))
+            db.create_function("contract_matches",2,contract_matches,deterministic=True)
         # Only research with the exact snapshot fingerprint participates.
         source_sql=" UNION ALL ".join(
-            f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=?"
+            (f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=?" if not search else
+             f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id "
+             f"LEFT JOIN {schema}.market_metadata m ON m.key=json_extract(s.payload,\'$._metadata\') "
+             "WHERE c.stamp=? AND contract_matches(s.payload,m.payload)")
             for name,schema,_ in sources)
         source_args=[stamp for _,_,stamp in sources]
         base="""WITH source_catalog AS ("""+source_sql+"""), candidates AS (
@@ -1099,7 +1107,8 @@ def prediction_health():
 @router.get("")
 def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
     search_term = q.strip().removeprefix("$")
-    indexed=(catalog_page(topic,exposure,offset,limit,sort) if provider=="polymarket" else catalog_page(topic,exposure,offset,limit,sort,provider)) if not search_term and not deduplicate else None
+    search = re.compile(r"(?<!\w)" + re.escape(search_term) + r"(?!\w)", re.IGNORECASE) if search_term else None
+    indexed=(catalog_page(topic,exposure,offset,limit,sort,provider,search=search) if search else (catalog_page(topic,exposure,offset,limit,sort) if provider=="polymarket" else catalog_page(topic,exposure,offset,limit,sort,provider))) if not deduplicate else None
     if indexed is not None:
         scan,reviewed,count,rows=indexed[:4]
         from app.options import kalshi_ingestion
@@ -1108,8 +1117,8 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
             row.setdefault("provider", "polymarket")
         return {"scan":scan,"reviewed":reviewed,"count":count,"markets":rows,
                 "scanning":lock.locked(),"reviewing":enrichment_lock.locked(),"scan_status":read_status(),"ai_usage":daily_usage(),"research_status":read_research_status(),
-                "provider_scans":scans,"kalshi_status":kalshi_ingestion.read_status() if provider!="polymarket" else None,"query_mode":"indexed","caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
-    if indexed is None and not search_term and not deduplicate:
+                "provider_scans":scans,"direct_search":bool(search),"kalshi_status":kalshi_ingestion.read_status() if provider!="polymarket" else None,"query_mode":"indexed","caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
+    if indexed is None and not deduplicate:
         from app.options import kalshi_ingestion
         with closing(connect()) as db:
             pscan=snapshot_info(db,True) if provider!="kalshi" else None
