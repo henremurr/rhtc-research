@@ -275,6 +275,7 @@ CURATED_NEWS_FEEDS = [
     "https://www.nasa.gov/news-release/feed/",
     "https://www.cnbc.com/id/19854910/device/rss/rss.html",
     "https://www.utilitydive.com/feeds/news/",
+    "https://www.bls.gov/feed/bls_latest.rss",
 ]
 
 PEAK_TERMS = {
