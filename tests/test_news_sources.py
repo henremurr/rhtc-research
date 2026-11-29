@@ -135,3 +135,32 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn('<option value="Holdings" selected>Holdings only', template)
         self.assertIn("costOnly:true, accountFilter:'all'", script)
         self.assertIn("holdings_only:String(state.costOnly)", script)
+
+    def test_latest_scan_status_shared_across_origins(self):
+        import json
+        with closing(news.connect_db()) as conn:
+            for i, origin in enumerate(("scheduled", "scheduler", "feed")):
+                stamp = f"2026-11-29T{10+i}:00:00-08:00"
+                result = {"last_scan_at": stamp, "origin": origin, "added": i, "retrieved": 10+i}
+                conn.execute("INSERT OR REPLACE INTO news_meta VALUES('last_scan_at',?)", (stamp,))
+                conn.execute("INSERT OR REPLACE INTO news_meta VALUES('last_scan_count',?)", (str(10+i),))
+                conn.execute("INSERT INTO news_scan_history(id,started,finished,trigger,status,result) VALUES(?,?,?,?,?,?)",
+                    (str(i), stamp, stamp, "scheduled" if origin == "scheduled" else "manual", "completed", json.dumps(result)))
+                conn.commit()
+                status = news.latest_news_scan_status(conn)
+                self.assertEqual(status["last_scan_origin"], origin)
+                self.assertEqual(status["last_scan_count"], 10+i)
+                self.assertEqual(status["last_scan_result"]["added"], i)
+            conn.execute("INSERT INTO news_scan_history(id,started,finished,trigger,status,result) VALUES(?,?,?,?,?,?)",
+                ("failed", "2026-11-29T13:00:00-08:00", "2026-11-29T13:00:00-08:00", "manual", "failed", "{}"))
+            self.assertEqual(news.latest_news_scan_status(conn)["last_scan_origin"], "feed")
+
+    def test_scan_status_ui_refresh_and_origin(self):
+        root = Path(__file__).resolve().parents[1]/"app/options"
+        script = (root/"static/app.js").read_text()
+        template = (root/"templates/index.html").read_text()
+        self.assertIn("/options/api/news/scan/status", script)
+        self.assertIn("Manual (Scheduler)", script)
+        self.assertIn("Manual (News Feed)", script)
+        self.assertIn("setInterval(refreshNewsScanStatus,15000)", script)
+        self.assertIn("/options/api/news/scan?origin=scheduler", template)
