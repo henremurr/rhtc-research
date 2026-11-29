@@ -91,3 +91,44 @@ class PredictionStorageTests(unittest.TestCase):
             self.assertTrue(all(int(row[0])%10==0 for row in rows))
             self.assertLess(elapsed,2.0)
             print(f"333332-contract indexed focus projection: {elapsed*1000:.2f} ms (synthetic storage-only)")
+
+
+    def test_schema_initialization_serializes_concurrent_workers(self):
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "concurrent.sqlite3"
+            calls = []
+            barrier = threading.Barrier(8)
+            def initialize(db):
+                calls.append(1)
+                time.sleep(.05)
+                db.execute("CREATE TABLE fixture (id INTEGER)")
+                db.execute("PRAGMA user_version=20261201")
+                db.commit()
+            def worker(_):
+                barrier.wait(timeout=5)
+                with closing(prediction_storage.connect_initialized(path, initialize)) as db:
+                    return db.execute("SELECT COUNT(*) FROM fixture").fetchone()[0]
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                self.assertEqual(list(pool.map(worker, range(8))), [0]*8)
+            self.assertEqual(len(calls),1)
+
+    def test_schema_lock_retry_closes_failed_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "retry.sqlite3"
+            attempts=[]
+            def initialize(db):
+                attempts.append(db)
+                if len(attempts)==1:
+                    raise sqlite3.OperationalError("database is locked")
+                db.execute("CREATE TABLE fixture (id INTEGER)")
+                db.execute("PRAGMA user_version=20261201")
+                db.commit()
+            with patch.object(prediction_storage.time,"sleep"):
+                with closing(prediction_storage.connect_initialized(path,initialize)) as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],20261201)
+            self.assertEqual(len(attempts),2)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                attempts[0].execute("SELECT 1")
