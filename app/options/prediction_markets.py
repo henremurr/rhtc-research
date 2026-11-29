@@ -73,7 +73,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_prediction_markets.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     # Existing connections must not acquire schema/write locks on every request.
-    if db.execute("PRAGMA user_version").fetchone()[0] == 20261129:
+    if db.execute("PRAGMA user_version").fetchone()[0] == 20261130:
         return db
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
@@ -272,14 +272,17 @@ async def refresh():
             await asyncio.to_thread(save_status,"failed",error=reason,pages=cp["pages"],discovered=cp["retrieved"])
             raise
 
+def ingestion_due():
+    with closing(connect()) as db:
+        latest = db.execute("SELECT MAX(stamp) FROM scans").fetchone()[0]
+    return bool(checkpoint() or not latest or (datetime.now(timezone.utc)-datetime.fromisoformat(latest)) >= prediction_storage.FULL_REFRESH_INTERVAL)
+
 @metric_workflow("Polymarket Ingestion")
 async def scheduler():
     while True:
         try:
-            with closing(connect()) as db:
-                latest = db.execute("SELECT MAX(stamp) FROM scans").fetchone()[0]
             await asyncio.to_thread(prediction_storage.reclaim_rolling_pages, connect)
-            if checkpoint() or not latest or (datetime.now(timezone.utc)-datetime.fromisoformat(latest)) >= prediction_storage.FULL_REFRESH_INTERVAL:
+            if await asyncio.to_thread(ingestion_due):
                 await refresh()
         except Exception:
             log.exception("Prediction market scan failed; retaining prior complete scan")
@@ -651,12 +654,17 @@ def prioritize_pending(pending, held, size):
     return ordered
 
 
+def save_research_batch(records,aliases,day,batch_length):
+    with closing(connect()) as db, db:
+        db.executemany("INSERT OR REPLACE INTO market_research VALUES (?,?,?)", records + aliases)
+        db.execute("INSERT OR REPLACE INTO prediction_batch_metrics VALUES (?,?,?)",(day,batch_length,len(records)))
+
 @metric_workflow("Prediction Market Semantic Research")
 async def enrich_pending():
     if enrichment_lock.locked():
         return
     if not os.getenv("OPENAI_API_KEY"):
-        research_status("disabled",reason="OPENAI_API_KEY not configured")
+        await asyncio.to_thread(research_status,"disabled",reason="OPENAI_API_KEY not configured")
         return
     async with enrichment_lock:
         usage=await asyncio.to_thread(daily_usage)
@@ -670,9 +678,9 @@ async def enrich_pending():
         from app.options import kalshi_ingestion
         scan, rows = await asyncio.to_thread(latest,True)
         kalshi_scan, kalshi_rows = await asyncio.to_thread(kalshi_ingestion.latest)
-        classify_kalshi(kalshi_rows)
+        await asyncio.to_thread(classify_kalshi,kalshi_rows)
         if not scan and not kalshi_scan:
-            research_status("waiting",reason="No market snapshot yet")
+            await asyncio.to_thread(research_status,"waiting",reason="No market snapshot yet")
             return
         for row in rows:
             row.setdefault("provider", "polymarket")
@@ -687,15 +695,15 @@ async def enrich_pending():
         await asyncio.to_thread(add_history,scan,[r for r in pending if r.get("provider")!="kalshi"])
         await asyncio.to_thread(kalshi_ingestion.add_history,kalshi_scan,[r for r in pending if r.get("provider")=="kalshi"])
         size=research_batch_size()
-        pending=prioritize_pending(pending,held,size)
+        pending=await asyncio.to_thread(prioritize_pending,pending,held,size)
         # Bounded batches per scheduler tick; no relevance prefilter. Every market
         # remains discoverable while its semantic review is pending.
         max_batches = max(1, min(100, int(os.getenv("RHTC_PREDICTION_AI_BATCHES", "10"))))
         if not pending:
-            research_status("up to date",pending=0)
+            await asyncio.to_thread(research_status,"up to date",pending=0)
             return
         reviewed = 0
-        research_status("running",pending=len(pending),reviewed=reviewed)
+        await asyncio.to_thread(research_status,"running",pending=len(pending),reviewed=reviewed)
         from collections import deque
         queue=deque(pending[:max_batches*size])
         deferred=deque()
@@ -710,7 +718,7 @@ async def enrich_pending():
                 payload=[{"id":r["id"],"provider":r.get("provider","polymarket"),"question":r["title"][:500],"rules":r["description"][:1500],"resolution_source":r.get("resolution_source")} for r in batch]
                 day=await asyncio.to_thread(reserve_request)
                 if day is None:
-                    research_status("budget limited",pending=max(0,len(pending)-reviewed),reviewed=reviewed)
+                    await asyncio.to_thread(research_status,"budget limited",pending=max(0,len(pending)-reviewed),reviewed=reviewed)
                     return
                 attempts+=1
                 try:
@@ -725,16 +733,14 @@ async def enrich_pending():
                         for row in batch if row["id"] in saved
                         for mid, terms in row["review_aliases"]
                     ]
-                    with closing(connect()) as db, db:
-                        db.executemany("INSERT OR REPLACE INTO market_research VALUES (?,?,?)", records + aliases)
-                        db.execute("INSERT OR REPLACE INTO prediction_batch_metrics VALUES (?,?,?)",(day,len(batch),len(records)))
+                    await asyncio.to_thread(save_research_batch,records,aliases,day,len(batch))
                     reviewed+=len(records)
                     saved_ids={r[0] for r in records}
                     # Missing IDs remain pending for later review; do not fabricate data.
                     deferred.extend(r for r in batch if r["id"] not in saved_ids)
                     if len(records)<len(batch):
                         size=max(1,size//2)
-                    research_status("running",pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,batch_size=size)
+                    await asyncio.to_thread(research_status,"running",pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,batch_size=size)
                     log.warning("Prediction semantic batch saved: %d/%d markets; cycle total %d; requests %d; reviews/request %.2f",len(records),len(batch),reviewed,attempts,reviewed/attempts)
                     if reviewed==len(records):
                         from app.options.prediction_health import request_refresh
@@ -749,16 +755,16 @@ async def enrich_pending():
                     last_error=f"AI provider HTTP {code}" if code else type(exc).__name__
                     log.warning("Prediction semantic batch failed (%s), size %d; preserving completed reviews",last_error,len(batch))
                     if code in (400,401,403,404,429):
-                        research_status("failed",reason=last_error,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures)
+                        await asyncio.to_thread(research_status,"failed",reason=last_error,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures)
                         return
                     size=max(1,size//2)
                     # Move failed records behind other work; retry in smaller batches
                     # within the existing daily and per-cycle request limits.
                     deferred.extend(batch)
-                    research_status("retrying",reason=last_error,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,batch_size=size)
+                    await asyncio.to_thread(research_status,"retrying",reason=last_error,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,batch_size=size)
                     await asyncio.sleep(min(60,2**min(failures,6)))
         state="cycle completed with retries" if failures and reviewed else "failed" if failures else "cycle completed"
-        research_status(state,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,reason=last_error)
+        await asyncio.to_thread(research_status,state,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,reason=last_error)
         log.warning("Prediction semantic cycle completed: %d markets saved, %d failed attempts",reviewed,failures)
         from app.options.prediction_health import request_refresh
         request_refresh()
