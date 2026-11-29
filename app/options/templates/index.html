@@ -191,7 +191,7 @@
 <div class="youtube-publish-actions"><button id="youtube-publish-btn" type="button" disabled>▶ Publish to YouTube + X</button><span id="youtube-publish-status" role="status" aria-live="polite"></span></div>
 </section></div></div></div>
 <dialog id="news-source-dialog" style="width:min(95vw,1100px);max-height:90dvh;overflow:auto;background:var(--panel,#222);color:inherit;border:1px solid #a88b45;border-radius:12px;padding:16px">
-<div style="position:sticky;top:0;background:inherit;z-index:1;padding:8px"><h2>News Source Manager</h2><button class="news-search-submit" id="source-refresh">Refresh</button> <button class="news-search-submit" id="source-close">Return to News Feed</button> <button class="news-search-submit" id="source-print">Print / save PDF</button><p id="source-status" role="status"></p></div>
+<div style="position:sticky;top:0;background:inherit;z-index:1;padding:8px"><h2>News Source Manager</h2><button class="news-search-submit" id="source-refresh">Refresh</button> <button class="news-search-submit" id="source-close">Return to News Feed</button> <button class="news-search-submit" id="source-print">Print / save PDF</button><button class="news-search-submit" id="source-add" type="button" aria-expanded="false" aria-controls="source-add-form">＋ Add News URL</button><form id="source-add-form" hidden><label>Publisher website <input id="source-new-url" required maxlength="2000" placeholder="https://example.com"></label><label>Three Peaks <select id="source-new-peak"><option>All</option><option>AI/I</option><option>EFM/I</option><option>DS/I</option></select></label><label>Credibility <input id="source-new-credibility" required maxlength="100" value="Editorial source"></label><button class="news-search-submit" type="submit">Save new source</button><button class="news-search-submit" type="button" id="source-add-cancel">Cancel</button></form><p id="source-status" role="status"></p></div>
 <div id="source-list"></div></dialog>
 <script>
 (() => {
@@ -223,9 +223,17 @@ document.getElementById('menu-news-sources').onclick=()=>{document.getElementByI
 document.getElementById('source-close').onclick=()=>dialog.close();
 document.getElementById('source-refresh').onclick=load;
 document.getElementById('source-print').onclick=()=>window.print();
+const addButton=document.getElementById('source-add'), form=document.getElementById('source-add-form'), urlInput=document.getElementById('source-new-url');
+function showAdd(show){form.hidden=!show;addButton.setAttribute('aria-expanded',String(show));if(show)urlInput.focus();}
+addButton.onclick=()=>showAdd(form.hidden);
+document.getElementById('source-add-cancel').onclick=()=>showAdd(false);
+form.onsubmit=async event=>{
+event.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
+try{const response=await fetch('/options/api/news/sources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:urlInput.value.trim(),enabled:true,peak:document.getElementById('source-new-peak').value,credibility:document.getElementById('source-new-credibility').value.trim()})});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Invalid source (HTTP '+response.status+')');form.reset();showAdd(false);await load();status.textContent='Added '+data.domain+' — enabled for future news scans.';}catch(e){status.textContent='Add failed: '+e.message;}finally{submit.disabled=false;}
+};
 })();
 </script>
-<style>@media print{body:has(#news-source-dialog[open])>*:not(#news-source-dialog){display:none!important}#news-source-dialog[open]{position:static!important;width:100%!important;max-height:none!important;overflow:visible!important;background:white!important;color:black!important;border:0}#news-source-dialog button{display:none!important}}</style>
+<style>#news-source-dialog a,#news-source-dialog a:visited{color:var(--source-link,#e8c66b);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}#news-source-dialog{--source-link:#e8c66b}html[data-theme="light"] #news-source-dialog,body[data-theme="light"] #news-source-dialog{--source-link:#765400}#source-add-form:not([hidden]){display:grid;gap:8px;margin-top:12px}#source-add-form label{display:grid;gap:4px}#source-add-form input,#source-add-form select{min-width:0;width:100%;box-sizing:border-box}#source-add-form[hidden]{display:none}@media print{#news-source-dialog a,#news-source-dialog a:visited{color:#222!important}#source-add-form{display:none!important}body:has(#news-source-dialog[open])>*:not(#news-source-dialog){display:none!important}#news-source-dialog[open]{position:static!important;width:100%!important;max-height:none!important;overflow:visible!important;background:white!important;color:black!important;border:0}#news-source-dialog button{display:none!important}}</style>
 <script src="/options/static/app.js?v=editable-screener-quantity-20261128"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
