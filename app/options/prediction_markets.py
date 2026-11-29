@@ -19,7 +19,7 @@ from datetime import timedelta
 from contextlib import closing
 from datetime import datetime, timezone
 import httpx
-from app.options import prediction_storage
+from app.options import prediction_storage, prediction_exclusions
 from app.application_metrics import workflow as metric_workflow
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -188,7 +188,9 @@ def persist_page(cp, page, next_cursor):
     # Data and cursor advance in the same transaction. A restart cannot skip a page.
     rows = [normalize(m) for m in page if m.get("active") is True and m.get("closed") is False and m.get("archived") is not True]
     observed = datetime.now(timezone.utc).isoformat()
-    with closing(connect()) as db, db:
+    with prediction_exclusions.write_gate, closing(connect()) as db, db:
+        excluded=prediction_exclusions.predicate()
+        rows=[row for row in rows if not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone()
         if current is None or dict(current)!=cp:
@@ -608,6 +610,8 @@ def group_events(rows):
 def review_candidates(rows, watchlist, held):
     pending, cached_aliases = [], []
     duplicates = reused = filtered = 0
+    excluded=prediction_exclusions.predicate()
+    rows=[row for row in rows if not excluded(row["title"])]
     for group in group_events(rows):
         duplicates += len(group) - 1
         cached = next((row["research"] for row in group if row["research"] is not None), None)
@@ -714,6 +718,8 @@ def bounded_research_candidates(provider,watchlist,held):
         result=kalshi_ingestion.hydrate_many(db,raw,schema="kalshi") if provider=="kalshi" else hydrate_many(db,raw)
         if provider=="kalshi":
             classify_kalshi(result)
+        excluded=prediction_exclusions.predicate()
+        result=[row for row in result if not excluded(row["title"])]
         for row in result:
             row["provider"]=provider
         return scan,result
@@ -950,6 +956,7 @@ async def catalog_scheduler():
         try:
             if os.getenv("RHTC_PREDICTION_BACKFILL_PAUSED","0")!="1":
                 await asyncio.to_thread(catalog_backfill_tick)
+            await asyncio.to_thread(prediction_exclusions.purge_tick)
         except Exception:
             log.exception("Prediction catalog backfill failed")
         await asyncio.sleep(10)
@@ -1022,6 +1029,11 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             else:
                 source_parts.append(f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=? AND c.research_noise=0")
                 source_args.append(stamp)
+        active_rules=prediction_exclusions.rules()
+        if active_rules:
+            excluded=prediction_exclusions.predicate(active_rules)
+            db.create_function("title_excluded",1,lambda title:int(excluded(title)),deterministic=True)
+            source_parts=["SELECT * FROM ("+part+") WHERE title_excluded(search_text)=0" for part in source_parts]
         source_sql=" UNION ALL ".join(source_parts)
         base="""WITH source_catalog AS ("""+source_sql+"""), candidates AS (
           SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.search_text,c.research_noise,c.research_focus,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
@@ -1130,7 +1142,8 @@ def research_context():
                     rows = [r for r in attach_research(classify_kalshi(rows)) if r["research"] is not None]
                 sources[provider] = scan
                 reviewed += len(rows)
-                selected = [r for r in rows if (r["research"] or {}).get("relevance",0)>=5]
+                excluded=prediction_exclusions.predicate()
+                selected = [r for r in rows if (r["research"] or {}).get("relevance",0)>=5 and not excluded(r["title"])]
                 for row in selected:
                     row.update(provider=provider, snapshot_as_of=scan["stamp"])
                 eligible.extend(history(scan, selected))
@@ -1339,7 +1352,8 @@ def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", of
         rows.extend(kalshi_rows)
         if scan is None:
             scan = kalshi_scan
-    rows=[r for r in rows if not is_research_noise(r["title"])]
+    excluded=prediction_exclusions.predicate()
+    rows=[r for r in rows if not is_research_noise(r["title"]) and not excluded(r["title"])]
     if not search and topic!="Unclassified":
         rows=[r for r in rows if r["topics"] or r["watchlist_matches"] or (r["relevance"] or 0)>0]
     reviewed = sum(r["research"] is not None for r in rows)
@@ -1390,7 +1404,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["research-focus-v3",str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
+    payload=json.dumps(["research-focus-v4",str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
@@ -1492,6 +1506,24 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
         with _catalog_latency_lock:
             _catalog_latency.append((round((time.monotonic()-start)*1000,2),failed))
             del _catalog_latency[:-200]
+
+@router.post("/exclude",status_code=202)
+def exclude_contract(body: dict):
+    title=body.get("title")
+    if not isinstance(title,str) or body.get("confirm") is not True:
+        raise HTTPException(400,"Explicit title and confirmation required")
+    try:
+        rule_id=prediction_exclusions.add_rule(title)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    return prediction_exclusions.state(rule_id)
+
+@router.get("/exclude/{rule_id}")
+def exclusion_status(rule_id:int):
+    result=prediction_exclusions.state(rule_id)
+    if not result["jobs"]:
+        raise HTTPException(404,"Unknown exclusion")
+    return result
 
 @router.post("/refresh",status_code=202)
 async def refresh_markets(provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
