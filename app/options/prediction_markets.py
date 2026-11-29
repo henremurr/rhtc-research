@@ -73,7 +73,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_prediction_markets.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     # Existing connections must not acquire schema/write locks on every request.
-    if db.execute("PRAGMA user_version").fetchone()[0] == 20261128:
+    if db.execute("PRAGMA user_version").fetchone()[0] == 20261129:
         return db
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
@@ -94,8 +94,8 @@ def connect():
     db.execute("CREATE TABLE IF NOT EXISTS market_catalog (stamp TEXT NOT NULL,id TEXT NOT NULL,fingerprint TEXT NOT NULL,topics TEXT NOT NULL,tickers TEXT NOT NULL,search_text TEXT NOT NULL,liquidity REAL NOT NULL,quality INTEGER NOT NULL,PRIMARY KEY(stamp,id))")
     db.execute("CREATE INDEX IF NOT EXISTS market_catalog_order ON market_catalog(stamp,quality DESC,liquidity DESC,id)")
     db.execute("CREATE TABLE IF NOT EXISTS market_catalog_state (stamp TEXT PRIMARY KEY,last_id TEXT NOT NULL,complete INTEGER NOT NULL DEFAULT 0)")
-    db.execute("PRAGMA user_version=20261128")
     db.commit()
+    prediction_storage.ensure_sort_schema(db)
     return db
 
 def save_status(state, **fields):
@@ -204,7 +204,7 @@ def persist_page(cp, page, next_cursor):
         packed=[(m["id"],*compact_snapshot(m)) for m in rows]
         db.executemany("INSERT OR IGNORE INTO market_metadata VALUES (?,?)",[(key,static) for _,key,static,_ in packed])
         db.executemany("INSERT OR REPLACE INTO snapshots VALUES (?,?,?)",[(cp["stamp"],mid,payload) for mid,_,_,payload in packed])
-        db.executemany("INSERT OR REPLACE INTO market_catalog VALUES (?,?,?,?,?,?,?,?)",[catalog_record(cp["stamp"],m) for m in rows])
+        db.executemany("INSERT OR REPLACE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",[catalog_record(cp["stamp"],m) for m in rows])
         db.execute("UPDATE scan_checkpoint SET cursor=?,pages=pages+1,retrieved=retrieved+?,exhausted=? WHERE id=1",(next_cursor,len(page),int(not next_cursor)))
         return dict(db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone())
 
@@ -816,7 +816,8 @@ def catalog_record(stamp,row):
     # Searchable text is deliberately bounded; full text search retains the
     # existing fallback below, so indexing cannot silently hide matches.
     return (stamp,row["id"],fingerprint(row),json.dumps(row["topics"]),json.dumps(explicit),
-            row["title"][:500].casefold(),row["liquidity"] or 0,int(row["quality"]=="higher liquidity"))
+            row["title"][:500].casefold(),row["liquidity"] or 0,int(row["quality"]=="higher liquidity"),
+            *prediction_storage.sort_values(row),1)
 
 def backfill_catalog(stamp,batch_size=500):
     """Build legacy catalog projection incrementally; no destructive migration."""
@@ -826,14 +827,14 @@ def backfill_catalog(stamp,batch_size=500):
             return True
         state=db.execute("SELECT last_id,complete FROM market_catalog_state WHERE stamp=?",(stamp,)).fetchone()
         if state and state["complete"]:
-            return True
+            return prediction_storage.backfill_sort_columns(db,stamp,batch_size)
         last=state["last_id"] if state else ""
         raw=db.execute("SELECT id,payload FROM snapshots WHERE stamp=? AND id>? ORDER BY id LIMIT ?",(stamp,last,batch_size)).fetchall()
         if not raw:
             db.execute("INSERT OR REPLACE INTO market_catalog_state VALUES (?,?,1)",(stamp,last))
             return True
         rows=hydrate_many(db,[r["payload"] for r in raw])
-        db.executemany("INSERT OR IGNORE INTO market_catalog VALUES (?,?,?,?,?,?,?,?)",[catalog_record(stamp,r) for r in rows])
+        db.executemany("INSERT OR IGNORE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",[catalog_record(stamp,r) for r in rows])
         db.execute("INSERT OR REPLACE INTO market_catalog_state VALUES (?,?,0)",(stamp,raw[-1]["id"]))
         return False
 
@@ -912,7 +913,7 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             for name,schema,_ in sources)
         source_args=[stamp for _,_,stamp in sources]
         base="""WITH source_catalog AS ("""+source_sql+"""), candidates AS (
-          SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,r.payload AS research,
+          SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
             COALESCE(CAST(json_extract(r.payload,'$.relevance') AS REAL),0) AS relevance
           FROM source_catalog c LEFT JOIN market_research r ON r.id=c.id AND r.fingerprint=c.fingerprint
         ), flags AS (
@@ -950,6 +951,8 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 label=PROBABILITY_SORT_OUTCOMES[sort]
                 return f"(SELECT MAX(CAST(p.value AS REAL)) FROM {schema}.snapshots s,json_each(s.payload,'$.probabilities') p WHERE s.stamp=flags.stamp AND s.id=flags.id AND lower(p.key)='{label}')"
             metric="CASE provider "+" ".join(f"WHEN '{name}' THEN {scalar(schema)}" for name,schema,_ in sources)+" END"
+            column={"volume":"volume_sort","liquidity":"liquidity_sort","prob-yes":"prob_yes","prob-no":"prob_no"}[sort]
+            metric=f"CASE WHEN sort_ready=1 THEN {column} ELSE ({metric}) END"
             order=("provider DESC," if sort in ("volume","liquidity") else "")+metric+" DESC,"+order
         selected=db.execute(base+"SELECT provider,id FROM flags"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",(*args,limit,offset)).fetchall()
         keys=[(r["provider"],r["id"]) for r in selected]
