@@ -127,3 +127,11 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(template.count('id="source-scheduler"'), 1)
         self.assertIn('/options/api/news/schedule', template)
         self.assertIn('id="source-schedule-now"', template)
+
+    def test_dashboard_defaults_to_all_account_holdings(self):
+        root = Path(__file__).resolve().parents[1]/"app/options"
+        template = (root/"templates/index.html").read_text()
+        script = (root/"static/app.js").read_text()
+        self.assertIn('<option value="Holdings" selected>Holdings only', template)
+        self.assertIn("costOnly:true, accountFilter:'all'", script)
+        self.assertIn("holdings_only:String(state.costOnly)", script)
