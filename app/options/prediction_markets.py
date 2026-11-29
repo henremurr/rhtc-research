@@ -247,29 +247,29 @@ async def refresh():
     async with lock:
         cp = await asyncio.to_thread(begin_checkpoint)
         try:
-            save_status("running",pages=cp["pages"],discovered=cp["retrieved"])
+            await asyncio.to_thread(save_status,"running",pages=cp["pages"],discovered=cp["retrieved"])
             async with httpx.AsyncClient(timeout=30) as client:
                 while not cp["exhausted"]:
                     if cp["pages"]%20==0 and storage_headroom()<.15:
                         raise ValueError("Storage above 85% utilization; scan paused at durable checkpoint")
                     page,cursor=await fetch_page(client,cp["cursor"])
                     cp=await asyncio.to_thread(persist_page,cp,page,cursor)
-                    save_status("running",pages=cp["pages"],discovered=cp["retrieved"])
+                    await asyncio.to_thread(save_status,"running",pages=cp["pages"],discovered=cp["retrieved"])
                     await asyncio.sleep(.1)
             count=await asyncio.to_thread(finish_checkpoint,cp)
-            save_status("completed",pages=cp["pages"],discovered=cp["retrieved"],active=count)
+            await asyncio.to_thread(save_status,"completed",pages=cp["pages"],discovered=cp["retrieved"],active=count)
             log.warning("Prediction discovery completed: %d active markets, %d pages, %d retrieved",count,cp["pages"],cp["retrieved"])
             from app.options.prediction_health import request_refresh
             request_refresh()
             return {"as_of":cp["stamp"],"count":count}
         except asyncio.CancelledError:
-            save_status("interrupted",pages=cp["pages"],discovered=cp["retrieved"])
+            await asyncio.to_thread(save_status,"interrupted",pages=cp["pages"],discovered=cp["retrieved"])
             raise
         except Exception as exc:
             reason=("Provider HTTP "+str(exc.response.status_code) if isinstance(exc,httpx.HTTPStatusError)
                     else "Provider connection failed: "+type(exc).__name__ if isinstance(exc,httpx.TransportError)
                     else str(exc)[:200] if isinstance(exc,ValueError) else type(exc).__name__)
-            save_status("failed",error=reason,pages=cp["pages"],discovered=cp["retrieved"])
+            await asyncio.to_thread(save_status,"failed",error=reason,pages=cp["pages"],discovered=cp["retrieved"])
             raise
 
 @metric_workflow("Polymarket Ingestion")
@@ -880,7 +880,7 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         db.execute("BEGIN")
         scans={}
         if provider!="kalshi":
-            scan=snapshot_info(db,True)
+            scan=snapshot_info(db,False) or snapshot_info(db,True)
             if scan:
                 scans["polymarket"]=scan
         if provider!="polymarket":
@@ -1144,8 +1144,7 @@ def prediction_health():
     return latest_health()
 
 
-@router.get("")
-def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
+def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
     search_term = q.strip().removeprefix("$")
     search = re.compile(r"(?<!\w)" + re.escape(search_term) + r"(?!\w)", re.IGNORECASE) if search_term else None
     indexed=(catalog_page(topic,exposure,offset,limit,sort,provider,search=search) if search else (catalog_page(topic,exposure,offset,limit,sort) if provider=="polymarket" else catalog_page(topic,exposure,offset,limit,sort,provider))) if not deduplicate else None
@@ -1158,21 +1157,22 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
         return {"scan":scan,"reviewed":reviewed,"count":count,"markets":rows,
                 "scanning":lock.locked(),"reviewing":enrichment_lock.locked(),"scan_status":read_status(),"ai_usage":daily_usage(),"research_status":read_research_status(),
                 "provider_scans":scans,"direct_search":bool(search),"kalshi_status":kalshi_ingestion.read_status() if provider!="polymarket" else None,"query_mode":"indexed","caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
-    if indexed is None and not deduplicate:
+    if indexed is None:
         from app.options import kalshi_ingestion
         with closing(connect()) as db:
-            pscan=snapshot_info(db,True) if provider!="kalshi" else None
-        with closing(kalshi_ingestion.connect()) as db:
-            kscan=db.execute("SELECT stamp,count FROM scans ORDER BY stamp DESC LIMIT 1").fetchone() if provider!="polymarket" else None
+            pscan=(snapshot_info(db,False) or snapshot_info(db,True)) if provider!="kalshi" else None
+        kscan=None
+        if provider!="polymarket":
+            with closing(kalshi_ingestion.connect()) as db:
+                kscan=db.execute("SELECT stamp,count FROM scans ORDER BY stamp DESC LIMIT 1").fetchone()
         scans={"polymarket":pscan,"kalshi":dict(kscan) if kscan else None}
         total=sum(scan["count"] for scan in scans.values() if scan)
-        if total>5000:
+        if total>5000 and not deduplicate:
             # Never hydrate an entire large catalog on an ordinary UI request.
             # Return an explicitly incomplete response, not a false empty catalog.
             return {"scan":pscan or scans["kalshi"],"provider_scans":scans,"count":total,"reviewed":0,"markets":[],
                     "query_mode":"index_pending","index_pending":True,"scanning":lock.locked() or kalshi_ingestion.lock.locked(),
                     "reviewing":enrichment_lock.locked(),"caution":"Catalog indexing in progress; results not yet available."}
-    search = re.compile(r"(?<!\w)" + re.escape(search_term) + r"(?!\w)", re.IGNORECASE) if search_term else None
     from app.options import kalshi_ingestion
     scan, rows = current_markets(include_partial=True, search=search) if provider != "kalshi" else (None, [])
     provider_scans = {"polymarket": scan}
@@ -1215,6 +1215,32 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
     return {"scan":scan,"reviewed":reviewed,"count":len(rows),"duplicates_removed":matching_count-len(rows),"open_interest_note":"Duplicate ranking uses cached open interest when available; otherwise trading volume." if deduplicate else None,"direct_search":bool(search),"markets":rows[offset:offset+limit],"provider_scans":provider_scans,"kalshi_status":kalshi_ingestion.read_status() if provider != "polymarket" else None,
             "scanning":(lock.locked() if provider != "kalshi" else False) or (kalshi_ingestion.lock.locked() if provider != "polymarket" else False),"reviewing":enrichment_lock.locked(),"scan_status":read_status() if provider != "kalshi" else None,"ai_usage":daily_usage(),"research_status":read_research_status(),
             "caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
+
+# Measure complete server-side request execution, including response assembly.
+_catalog_latency_lock = threading.Lock()
+_catalog_latency = []
+
+def catalog_latency():
+    with _catalog_latency_lock:
+        samples = list(_catalog_latency)
+    values = sorted(x[0] for x in samples)
+    return {"samples":len(values),"last_ms":samples[-1][0] if samples else None,
+            "p95_ms":values[min(len(values)-1, int(len(values)*.95))] if values else None,
+            "errors":sum(x[1] for x in samples),"scope":"Server execution; last 200 requests"}
+
+@router.get("")
+def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
+    start=time.monotonic()
+    failed=False
+    try:
+        return _markets_uncached(topic,exposure,q,offset,limit,deduplicate,sort,provider)
+    except Exception:
+        failed=True
+        raise
+    finally:
+        with _catalog_latency_lock:
+            _catalog_latency.append((round((time.monotonic()-start)*1000,2),failed))
+            del _catalog_latency[:-200]
 
 @router.post("/refresh",status_code=202)
 async def refresh_markets(provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
