@@ -24,7 +24,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_kalshi.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     # Existing connections must not acquire schema/write locks on every request.
-    if db.execute("PRAGMA user_version").fetchone()[0] == 20261129:
+    if db.execute("PRAGMA user_version").fetchone()[0] == 20261130:
         return db
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
