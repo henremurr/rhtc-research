@@ -21,11 +21,10 @@ def now():
 
 def connect():
     from app.options.api import watchlist_db_path
-    db = sqlite3.connect(watchlist_db_path().with_name("rhtc_kalshi.sqlite3"), timeout=15)
-    db.row_factory = sqlite3.Row
-    # Existing connections must not acquire schema/write locks on every request.
-    if db.execute("PRAGMA user_version").fetchone()[0] == 20261201:
-        return db
+    return prediction_storage.connect_initialized(watchlist_db_path().with_name("rhtc_kalshi.sqlite3"), _initialize_schema)
+
+
+def _initialize_schema(db):
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
     db.execute(prediction_storage.CLEANUP_STATS_SCHEMA)
@@ -44,7 +43,6 @@ def connect():
     """)
     db.commit()
     prediction_storage.ensure_sort_schema(db)
-    return db
 
 
 def begin():
