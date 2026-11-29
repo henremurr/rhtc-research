@@ -19,7 +19,7 @@ if(resultsKey!==lastResultsKey){
   el('prev').disabled=true;
   el('next').disabled=true;
 }
-const r=await fetch('/options/api/prediction-markets?'+params,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Unable to retrieve market research ('+r.status+')');const data=await r.json();if(request!==serial)return;lastResultsKey=resultsKey;total=data.count;el('rows').replaceChildren(...data.markets.map(render));if(data.index_pending){el('status').textContent='Catalog indexing in progress. '+total.toLocaleString()+' contracts retained; results will be available after indexing.';el('prev').disabled=true;el('next').disabled=true;return;}
+const r=await fetch('/options/api/prediction-markets?'+params,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Unable to retrieve market research ('+r.status+')');const data=await r.json();if(request!==serial)return;if(data.index_pending&&resultsKey===lastResultsKey&&el('rows').childElementCount){el('status').textContent='Catalog indexing in progress; showing previously loaded results.';return;}lastResultsKey=resultsKey;total=data.count;el('rows').replaceChildren(...data.markets.map(render));if(data.index_pending){el('status').textContent='Catalog indexing in progress. '+total.toLocaleString()+' contracts retained; results will be available after indexing.';el('prev').disabled=true;el('next').disabled=true;return;}
 if(data.scan&&total===0){
   const empty=document.createElement('p');
   empty.textContent=data.direct_search?'No contracts directly match the search and current filters.':'No markets match the current filters.';
