@@ -25,6 +25,7 @@ jobs:
       - run: node --check app/options/static/application_metrics.js
       - run: python -m unittest discover -s tests -p test_prediction_markets.py -v
       - run: python -m unittest discover -s tests -p test_prediction_storage.py -v
+      - run: python -m unittest discover -s tests -p test_prediction_exclusions.py -v
       - run: python -m unittest discover -s tests -p test_forward_intelligence.py -v
       - name: Open tax lot deletion integrity regression tests
         run: python -m unittest discover -s tests -p test_open_lot_safeguards.py -v
