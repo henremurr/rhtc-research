@@ -364,6 +364,9 @@ def connect_db() -> sqlite3.Connection:
         if column not in existing_columns:
             connection.execute(f"ALTER TABLE news_items ADD COLUMN {column} {declaration}")
     connection.execute("CREATE TABLE IF NOT EXISTS news_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_scan_history (
+        id TEXT PRIMARY KEY, started TEXT NOT NULL, finished TEXT, trigger TEXT NOT NULL,
+        status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')""")
     connection.execute("""CREATE TABLE IF NOT EXISTS news_source_settings (
         domain TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1,
         peak TEXT NOT NULL, credibility TEXT NOT NULL)""")
@@ -1163,8 +1166,40 @@ def latest_scan_at(connection: sqlite3.Connection) -> str | None:
     return row["value"] if row else None
 
 
-@metric_workflow("News Scan")
 async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dict[str, Any]:
+    if SCAN_LOCK.locked():
+        raise HTTPException(409, "A news scan is already running.")
+    run_id = uuid4().hex
+    started = now_pacific().isoformat()
+    with closing(connect_db()) as connection:
+        connection.execute("INSERT INTO news_scan_history(id,started,trigger,status) VALUES(?,?,?,?)",
+                           (run_id, started, "scheduled" if scheduled else "manual", "scanning"))
+        connection.commit()
+    result = {}
+    state = "failed"
+    try:
+        result = await _perform_news_scan(scheduled=scheduled, query=query)
+        state = "completed"
+        return result
+    except HTTPException as exc:
+        result = {"error": str(exc.detail)}
+        raise
+    except asyncio.CancelledError:
+        state = "interrupted"
+        raise
+    except Exception:
+        result = {"error": "Scan failed; see application logs."}
+        raise
+    finally:
+        with closing(connect_db()) as connection:
+            connection.execute("UPDATE news_scan_history SET finished=?,status=?,result=? WHERE id=?",
+                               (now_pacific().isoformat(), state, json.dumps(result), run_id))
+            connection.execute("DELETE FROM news_scan_history WHERE id NOT IN (SELECT id FROM news_scan_history ORDER BY started DESC LIMIT 500)")
+            connection.commit()
+
+
+@metric_workflow("News Scan")
+async def _perform_news_scan(*, scheduled: bool = False, query: str | None = None) -> dict[str, Any]:
     async with SCAN_LOCK:
         api_key = os.getenv("PERPLEXITY_API_KEY")
         if not api_key:
@@ -1306,6 +1341,8 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
             "added": added,
             "retrieved": len(clean_items),
             "total": total,
+            "duplicates": len(candidates) - added,
+            "high_relevance": sum(rank_news_relevance(item["title"], item["snippet"], symbols) >= 4 for item in clean_items.values()),
         }
 
 
@@ -2596,25 +2633,78 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
     return Response(content=output.getvalue(), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="rhtc-news-summary.pdf"', "Cache-Control": "no-store"})
 
 
+class NewsScanSchedule(BaseModel):
+    enabled: bool = True
+    mode: Literal["times", "frequency"] = "times"
+    interval_minutes: Literal[30, 60, 120, 240, 360, 720, 1440] = 240
+    times: list[str] = Field(default_factory=lambda: ["06:00", "09:30", "13:30", "17:00", "21:00"], min_length=1, max_length=24)
+
+
+def read_news_schedule(connection):
+    row = connection.execute("SELECT value FROM news_meta WHERE key='scan_schedule'").fetchone()
+    return NewsScanSchedule(**json.loads(row["value"])) if row else NewsScanSchedule()
+
+
+def schedule_slots(config, now):
+    # Use timezone-aware Pacific wall-clock slots; recurring intervals are anchored at midnight.
+    minutes = ([int(t[:2])*60+int(t[3:]) for t in config.times] if config.mode == "times"
+               else list(range(0, 1440, config.interval_minutes)))
+    slots = []
+    for offset in (-1, 0, 1):
+        day = now.date() + timedelta(days=offset)
+        for minute in sorted(set(minutes)):
+            slot = datetime(day.year, day.month, day.day, minute//60, minute%60, tzinfo=PACIFIC)
+            if slot.astimezone(timezone.utc).astimezone(PACIFIC).replace(tzinfo=None) == slot.replace(tzinfo=None):
+                slots.append(slot)
+    return slots
+
+
+@router.get("/schedule")
+def news_schedule_status():
+    now = now_pacific()
+    with closing(connect_db()) as connection:
+        config = read_news_schedule(connection)
+        history = [dict(r) for r in connection.execute("SELECT * FROM news_scan_history ORDER BY started DESC LIMIT 20")]
+        last = latest_scan_at(connection)
+    for row in history:
+        row["result"] = json.loads(row["result"])
+        if row["status"] == "scanning" and not SCAN_LOCK.locked():
+            row["status"] = "interrupted"
+    future = [s for s in schedule_slots(config, now) if s > now]
+    return {"config": config.model_dump(), "next_scan": min(future).isoformat() if config.enabled and future else None,
+            "last_scan": last, "running": SCAN_LOCK.locked(), "history": history, "timezone": "America/Los_Angeles"}
+
+
+@router.put("/schedule")
+def save_news_schedule(config: NewsScanSchedule):
+    if any(not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", t) for t in config.times):
+        raise HTTPException(422, "Use valid 24-hour HH:MM scan times.")
+    config.times = sorted(set(config.times))
+    with closing(connect_db()) as connection:
+        connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('scan_schedule',?)", (config.model_dump_json(),))
+        connection.commit()
+    return news_schedule_status()
+
+
 async def daily_news_scheduler() -> None:
     while True:
         try:
-            if os.getenv("PERPLEXITY_API_KEY"):
+            if os.getenv("PERPLEXITY_API_KEY") and not SCAN_LOCK.locked():
                 now = now_pacific()
-                if now.hour >= 6:
-                    with closing(connect_db()) as connection:
-                        last = latest_scan_at(connection)
-                    last_date = ""
-                    if last:
-                        try:
-                            last_date = datetime.fromisoformat(last).astimezone(PACIFIC).date().isoformat()
-                        except (ValueError, TypeError):
-                            pass
-                    if last_date != now.date().isoformat():
-                        await scan_news(scheduled=True)
+                with closing(connect_db()) as connection:
+                    config = read_news_schedule(connection)
+                    previous = connection.execute("SELECT value FROM news_meta WHERE key='last_scheduled_slot'").fetchone()
+                    due = [s for s in schedule_slots(config, now) if s <= now and (now-s).total_seconds() < 300]
+                    slot = max(due).isoformat() if due else None
+                    should_run = config.enabled and slot and (not previous or previous["value"] != slot)
+                    if should_run:
+                        connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scheduled_slot',?)", (slot,))
+                        connection.commit()
+                if should_run:
+                    await scan_news(scheduled=True)
         except Exception:
             logger.exception("Scheduled RHTC news scan failed")
-        await asyncio.sleep(300)
+        await asyncio.sleep(30)
 
 
 def start_daily_news_scheduler() -> asyncio.Task:
