@@ -164,3 +164,25 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn("Manual (News Feed)", script)
         self.assertIn("setInterval(refreshNewsScanStatus,15000)", script)
         self.assertIn("/options/api/news/scan?origin=scheduler", template)
+
+    def test_summary_peak_groups_preserve_minority_evidence(self):
+        sources = [{"ref": f"S{i:04d}", "peak": "AI/I"} for i in range(80)]
+        sources += [{"ref": "E1", "peak": "EFM/I"}, {"ref": "D1", "peak": "DS/I"},
+                    {"ref": "X1", "peak": "Cross-Peak"}, {"ref": "O1", "peak": "unknown"}]
+        groups = news.summary_evidence_groups(sources)
+        self.assertEqual([len(group) for group in groups.values()], [80, 1, 1, 1, 1])
+        batches = news.summary_story_batches(groups)
+        self.assertEqual(sum(map(len, batches)), len(sources))
+        self.assertEqual([batch[0]["ref"] for batch in batches[-4:]], ["E1", "D1", "X1", "O1"])
+        self.assertTrue(all(len(batch) <= 10 for batch in batches))
+
+    def test_summary_balance_policy_and_scope(self):
+        policy = news.summary_balance_instructions("All Peaks")
+        for name in ("AI/I", "EFM/I", "DS/I", "Cross-Peak", "evidence"):
+            self.assertIn(name, policy)
+        self.assertIn("never enforce", policy)
+        focused = news.summary_balance_instructions("DS/I")
+        self.assertIn("Selected scope is DS/I", focused)
+        self.assertNotIn("25 percent", focused)
+        self.assertEqual(news.NewsSummaryInput(urls=["https://example.com"]).peak, "All Peaks")
+        self.assertEqual(news.NewsSummaryInput(urls=["https://example.com"], peak="EFM/I").peak, "EFM/I")
