@@ -87,6 +87,7 @@ class NewsDeleteInput(BaseModel):
 
 class NewsSummaryInput(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=2500)
+    peak: Literal['All Peaks', 'AI/I', 'EFM/I', 'DS/I', 'Cross-Peak', 'Other'] = 'All Peaks'
 
 
 class NewsSummaryPdfReference(BaseModel):
@@ -2175,6 +2176,44 @@ async def get_news_summary_job(job_id: str) -> dict[str, Any]:
 
 
 @metric_workflow("News Summary")
+SUMMARY_PEAK_ORDER = ("AI/I", "EFM/I", "DS/I", "Cross-Peak", "Other")
+
+
+def summary_evidence_groups(sources):
+    groups = {peak: [] for peak in SUMMARY_PEAK_ORDER}
+    for source in sources:
+        peak = source.get("peak")
+        groups[peak if peak in groups else "Other"].append(source)
+    return groups
+
+
+def summary_story_batches(groups, size=10):
+    # Homogeneous batches preserve evidence from less frequently reported Peaks.
+    return [group[start:start+size] for group in groups.values()
+            for start in range(0, len(group), size)]
+
+
+def summary_balance_instructions(peak):
+    if peak != "All Peaks":
+        return (
+            f"Selected scope is {peak}. Focus on that scope; discuss other Peaks only where selected "
+            "evidence establishes a material interdependency. Never invent evidence to fill unselected sections."
+        )
+    return (
+        "ALL PEAKS MODE: AI/I, EFM/I, and DS/I are independent investment theses of equal strategic standing. "
+        "Cross-Peak is a fourth analytical lens, not a synonym for AI demand. Aim for roughly 25 percent "
+        "of analytical attention to each of these four categories when evidence supports it; never enforce "
+        "word or ticker quotas at the expense of truth. Independent EFM/I developments include nuclear "
+        "fission/fusion, fuel cycles, hydrocarbons, critical minerals, chemicals, power and industrial "
+        "infrastructure even without AI demand. Independent DS/I developments include defense procurement, "
+        "modernization, aerospace, space, autonomous platforms and cybersecurity even without AI demand. "
+        "Consider all categories before ranking opportunities. Article volume, repeated headlines, portfolio "
+        "size and model familiarity must not determine strategic importance. If a category lacks substantive "
+        "evidence, explicitly state the gap and avoid inventing developments or trades. "
+        "Use the exact report hierarchy specified below."
+    )
+
+
 async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None) -> dict[str, Any]:
     """Create a printable, cited synthesis of the stories currently in the feed."""
     from app.options.account_policy import account_status, ANALYSIS_POLICY
@@ -2232,6 +2271,11 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
             "relevance": story.get("relevance_score"),
             "excerpt": str(story.get("story_content") or story.get("snippet") or "")[:3000],
         })
+
+    evidence_groups = summary_evidence_groups(sources)
+    evidence_counts = {peak: len(group) for peak, group in evidence_groups.items()}
+    coverage_context = json.dumps(evidence_counts, ensure_ascii=False)
+    balanced = data.peak == "All Peaks"
 
     from app.options.api import openai_error_message, read_watchlist
 
@@ -2303,6 +2347,33 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
         "\nWrite naturally, avoid redundant sections, dense checklists, mechanical article recaps, story indexes or appendices, and keep the briefing roughly 900-1600 words when the evidence warrants it. Put high-value setups first. The objective is decision support and efficient research prioritization, not a promise of profitability or unsupported precise entry instructions. The report is a finished standalone artifact, NOT an interactive chat. Never finish with questions addressed to the reader, invitations to respond, offers to perform more analysis, suggested follow-up prompts, or a 'What would you like to do next?' section. If information is missing, state the limitation declaratively and list any required validation as a factual condition, not as a question. End with the final substantive assessment or decision-relevant takeaway.\n"
     )
 
+    # Use independent sections in all-Peaks mode, retaining the existing focused
+    # opportunity hierarchy for explicit single-Peak selections.
+    if balanced:
+        first_heading = analysis_instructions.index("\n## Trading desk")
+        portfolio_heading = analysis_instructions.index("\n## Portfolio alignment")
+        risk_heading = analysis_instructions.index("\n## What could go wrong")
+        final_format = analysis_instructions.index("\nWrite naturally")
+        portfolio_policy = analysis_instructions[portfolio_heading:risk_heading]
+        analysis_instructions = (
+            analysis_instructions[:first_heading] + "\n" + summary_balance_instructions(data.peak)
+            + "\n## 60-second read\nSummarize material findings from AI/I, EFM/I, DS/I and convergence; explicitly note any evidence gaps. Prioritize consequences rather than article recaps.\n"
+            + "\n## Evidence coverage\nUse the supplied exact stored-tag counts for all five categories including Other; distinguish article counts from distinct developments, and identify important evidence gaps. Stored tags are imperfect: interpret story content, do not treat tags as proof.\n"
+            + "\n## Peak 1 — AI/I intelligence\n"
+            + "\n## Peak 2 — EFM/I intelligence\n"
+            + "\n## Peak 3 — DS/I intelligence\n"
+            + "\n## Cross-Peak intelligence\n"
+            + "For EACH of the preceding four sections independently give: material evidence-backed developments with citations; immediate (0–5 trading days), near-term (1–8 weeks), and structural (2–12 months) opportunities or explicit absence of a verified setup; likely beneficiaries and adverse exposures; confirmation triggers, invalidation, confidence and risks. Rank within the section; do not reserve a global opportunity quota for AI. Explain independent investment drivers before links to other Peaks. For convergence, examine AI↔energy, AI↔defense/space, energy↔defense/space, shared supply chains, geopolitical and resource dependencies, only where supported. Distinguish independent developments from corroborating articles. Avoid repeating the same event as a new fact in each section.\n"
+            + portfolio_policy
+            + "Independently evaluate AI/I, EFM/I and DS/I holdings under the three portfolio subsections, explicitly identify evidence gaps and overlapping exposure, and distinguish Cross-Peak effects from portfolio allocations. Do not claim actual portfolio weights or verified market values.\n"
+            + "\n## Public-market names worth checking\nGroup credible companies by Peak using bold labels and the exact third-level heading format ### TICKER — Verified Company Name. For each give exposure, direction, horizon, confidence, confirmation trigger and risk. Include each Peak and convergence where supported; if no defensible name exists say so. Do not fabricate ticker mappings or use global quotas that crowd out a Peak.\n"
+            + "\n## Risk assessment\nCover independent risks for each Peak plus cross-Peak/systemic risks, contradictory evidence, funding, regulation, concentration and unverified prices/liquidity.\n"
+            + "\n## Final assessment\nIntegrate the three independent theses and convergence, rank the most consequential signals across categories after independent evaluation, and distinguish evidence-backed watch setups from executable trades.\n"
+            + analysis_instructions[final_format:].replace("900-1600 words", "2000-3500 words")
+        )
+    else:
+        analysis_instructions += "\n" + summary_balance_instructions(data.peak)
+
     async def response_text(client, instructions: str, prompt: str, limit: int) -> str:
         model = os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini"))
         for attempt in range(2):
@@ -2338,9 +2409,10 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
                 "publisher, publication date, peak/topic tags, and a source excerpt.\n"
                 f"RHTC held-position snapshot (not live): {portfolio_context}\n"
                 f"Supplementary prediction-market context: {prediction_context}\n"
-                f"Stories: {json.dumps(sources, ensure_ascii=False)}"
+                f"Selected scope: {data.peak}; exact stored-tag counts: {coverage_context}\n"
+                f"Stories grouped by stored Peak: {json.dumps(evidence_groups, ensure_ascii=False)}"
             )
-            analysis = await response_text(client, analysis_instructions, prompt, 6000)
+            analysis = await response_text(client, analysis_instructions, prompt, 14000 if balanced else 6000)
             set_progress(86, "Building cited report", len(sources), len(sources))
         else:
             set_progress(15, "Analyzing story batches", 0, len(sources))
@@ -2352,7 +2424,7 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
                 "story, with its exact citation ID, headline or identifying event, and most material fact/date/number. "
                 "Do not collapse separate stories into one note; related coverage may be marked as corroboration. "
                 "Preserve meaningful differences and uncertainties. Do not make a final RHTC ticker impact assessment yet. "
-                "Use at most 350 words for this batch."
+                "Preserve the stored Peak label for each note; identify independent non-AI energy and defense developments and genuine cross-Peak dependencies. Distinguish distinct events from corroborating stories. Use at most 500 words for this batch."
             )
 
             async def summarize_batch(batch: list[dict[str, Any]]) -> str:
@@ -2376,11 +2448,12 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
                         summarize_batch(batch[midpoint:]),
                     ))
 
-            story_batches = [sources[start:start + 10] for start in range(0, len(sources), 10)]
+            story_batches = summary_story_batches(evidence_groups)
             batch_summaries = await asyncio.gather(*(summarize_batch(batch) for batch in story_batches))
             batch_digests = [
                 {
                     "batch": f"{index + 1} of {len(story_batches)}",
+                    "peak": batch[0]["peak"],
                     "story_refs": [story["ref"] for story in batch],
                     "digest": digest,
                 }
@@ -2396,9 +2469,10 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
                 "cross-story patterns across the complete set.\n"
                 f"RHTC held-position snapshot (not live): {portfolio_context}\n"
                 f"Supplementary prediction-market context: {prediction_context}\n"
-                f"All batch digests: {json.dumps(batch_digests, ensure_ascii=False)}"
+                f"Selected scope: {data.peak}; exact stored-tag counts: {coverage_context}\n"
+                f"All batch digests grouped by Peak: {json.dumps(batch_digests, ensure_ascii=False)}"
             )
-            analysis = await response_text(client, analysis_instructions, final_prompt, 6000)
+            analysis = await response_text(client, analysis_instructions, final_prompt, 14000 if balanced else 6000)
             set_progress(92, "Formatting cited report", len(sources), len(sources))
     except HTTPException:
         raise
@@ -2453,6 +2527,7 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
     return {
         "analysis": analysis,
         "story_count": len(stories),
+        "evidence_counts": evidence_counts,
         "references": references,
         "generated_at": now_pacific().isoformat(),
         "mode": "openai",
