@@ -1481,7 +1481,10 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
     try:
         args=(topic,exposure,q,offset,limit,deduplicate,sort,provider)
         # Direct Python callers and isolated regression fixtures retain synchronous semantics.
-        return _cached_catalog(args,background_cold=True) if request is not None else _cached_catalog(args)
+        result = _cached_catalog(args,background_cold=True) if request is not None else _cached_catalog(args)
+        from app.options import kalshi_ingestion
+        active = {"polymarket": lock.locked() or "polymarket" in _manual_refresh_pending, "kalshi": kalshi_ingestion.lock.locked() or "kalshi" in _manual_refresh_pending}
+        return {**result, "provider_refreshing": active, "scanning": any(active.values()) if provider=="all" else active[provider]}
     except Exception:
         failed=True
         raise
@@ -1490,24 +1493,37 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
             _catalog_latency.append((round((time.monotonic()-start)*1000,2),failed))
             del _catalog_latency[:-200]
 
+_manual_refresh_pending = set()
+
+@router.get("/refresh-status")
+async def refresh_status():
+    from app.options import kalshi_ingestion
+    return {"polymarket":lock.locked() or "polymarket" in _manual_refresh_pending,
+            "kalshi":kalshi_ingestion.lock.locked() or "kalshi" in _manual_refresh_pending}
+
 @router.post("/refresh",status_code=202)
 async def refresh_markets(provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
     from app.options import kalshi_ingestion
-    workers = []
-    if provider != "kalshi" and not lock.locked():
-        workers.append(("polymarket", refresh))
-    if provider != "polymarket" and not kalshi_ingestion.lock.locked():
-        workers.append(("kalshi", kalshi_ingestion.refresh))
-    if not workers:
-        raise HTTPException(409,"Requested scans already running")
+    active=await refresh_status()
+    requested=[name for name in ("polymarket","kalshi") if provider in ("all",name)]
+    workers=[]
+    for name,worker in (("polymarket",refresh),("kalshi",kalshi_ingestion.refresh)):
+        if name in requested and not active[name]:
+            _manual_refresh_pending.add(name)
+            workers.append((name,worker))
     async def run(name, worker):
         try:
             await worker()
         except Exception:
             log.exception("Manual %s scan failed; previous snapshot retained", name)
+        finally:
+            _manual_refresh_pending.discard(name)
     for name, worker in workers:
         asyncio.create_task(run(name, worker))
-    return {"status":"queued","providers":[name for name,_ in workers]}
+    return {"status":"queued" if workers else "already_running",
+            "providers":[name for name,_ in workers],
+            "already_running":[name for name in requested if active[name]]}
+
 
 from fastapi.responses import FileResponse
 page_router = APIRouter()
