@@ -282,3 +282,18 @@ class PredictionMarketTests(unittest.TestCase):
         with patch.object(pm,"_page_key",return_value="fixture"), patch.object(pm,"_page_read",return_value=None), patch.object(pm,"_queue_page") as queue, patch.object(pm,"_markets_uncached",side_effect=AssertionError("blocking request")):
             self.assertTrue(pm._cached_catalog(args)["dedup_pending"])
             queue.assert_called_once_with("fixture",args)
+
+    def test_semantic_progress_invalidates_cached_page(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+        args=("All","All","",0,50,False,"relevance","all")
+        with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"), patch("app.options.api.read_watchlist",return_value=[]):
+            key=pm._page_key(args)
+            pm._page_write(key,{"scan":{"stamp":"fixture"},"markets":[],"count":0})
+            pm.mark_research_saved()
+            self.assertIsNotNone(pm.last_research_saved())
+            with patch.object(pm,"_queue_page") as queue:
+                self.assertTrue(pm._cached_catalog(args)["cache_refreshing"])
+                queue.assert_called_once_with(key,args)
