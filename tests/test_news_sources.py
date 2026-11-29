@@ -92,3 +92,11 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn('card.hidden=!matches', template)
         self.assertIn('sourceCards=[]', template)
         self.assertIn('#source-list section[hidden]{display:none!important}', template)
+
+    def test_source_fullscreen_and_sort_markup(self):
+        template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        for field in ('source-expand', 'source-sort'):
+            self.assertEqual(template.count('id="' + field + '"'), 1)
+        self.assertIn('source-expanded[open]', template)
+        self.assertIn('sortSourceCards();applySourceFilters()', template)
+        self.assertIn('list.append(card)', template)
