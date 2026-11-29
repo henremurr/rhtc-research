@@ -125,7 +125,13 @@ def ensure_sort_schema(db):
         for column in ("prob_yes", "prob_no", "volume_sort", "liquidity_sort"):
             db.execute(f"CREATE INDEX IF NOT EXISTS catalog_sort_{column} ON market_catalog(stamp,{column} DESC,id) WHERE sort_ready=1")
         db.execute("CREATE INDEX IF NOT EXISTS catalog_sort_pending ON market_catalog(stamp,id) WHERE sort_ready=0")
-        db.execute("PRAGMA user_version=20261130")
+        if "research_noise" not in columns:
+            db.execute("ALTER TABLE market_catalog ADD COLUMN research_noise INTEGER")
+        if "research_focus" not in columns:
+            db.execute("ALTER TABLE market_catalog ADD COLUMN research_focus INTEGER")
+        db.execute("CREATE INDEX IF NOT EXISTS catalog_focus_rank ON market_catalog(stamp,research_focus,quality DESC,liquidity DESC,id) WHERE research_noise=0")
+        db.execute("CREATE INDEX IF NOT EXISTS catalog_classification_pending ON market_catalog(stamp,id) WHERE research_noise IS NULL")
+        db.execute("PRAGMA user_version=20261201")
         db.commit()
     except Exception:
         db.rollback()
@@ -156,3 +162,19 @@ def sort_values(row):
     def probability(label):
         return max((v for k,v in probabilities.items() if k.lower()==label and v is not None), default=None)
     return probability("yes"), probability("no"), row.get("volume24h"), row.get("liquidity")
+
+
+def backfill_research_classification(db, stamp, classify, batch_size=500):
+    """Bounded, resumable update of projection only; snapshots remain immutable."""
+    import json
+    rows=db.execute("""
+        SELECT id,search_text,topics,tickers FROM market_catalog
+        WHERE stamp=? AND research_noise IS NULL ORDER BY id LIMIT ?
+    """,(stamp,batch_size)).fetchall()
+    values=[]
+    for mid,title,topics,tickers in rows:
+        noise=int(classify(title))
+        focus=int(not noise and bool(json.loads(topics) or json.loads(tickers)))
+        values.append((noise,focus,stamp,mid))
+    db.executemany("UPDATE market_catalog SET research_noise=?,research_focus=? WHERE stamp=? AND id=?",values)
+    return len(rows)
