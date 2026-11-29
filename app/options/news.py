@@ -2376,6 +2376,13 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
     else:
         analysis_instructions += "\n" + summary_balance_instructions(data.peak)
 
+    analysis_instructions += (
+        "\nFormatting contract: use standalone unnumbered Markdown ## main headings, ### subheadings, "
+        "and #### nested time horizons. Never append a subheading or paragraph to a main heading. "
+        "Indent child bullets under their parent bullets. Use bold inline labels where appropriate. "
+        "Keep company headings separate; one company per heading. Do not add numbering to headings."
+    )
+
     async def response_text(client, instructions: str, prompt: str, limit: int) -> str:
         model = os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini"))
         for attempt in range(2):
@@ -2502,7 +2509,7 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
             if ticker_bullet:
                 line = f"### {ticker_bullet.group(1).upper()} — {ticker_bullet.group(2)}"
         normalized_lines.append(line)
-    analysis = "\n".join(normalized_lines)
+    analysis = normalize_summary_layout("\n".join(normalized_lines))
 
     # Remove any accidental conversational closing section. The news summary is
     # a standalone report, not an interactive assistant response.
@@ -2536,6 +2543,41 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
     }
 
 
+def normalize_summary_layout(analysis: str) -> str:
+    """Normalize known report headings without rewriting analytical prose."""
+    main = r"(?:60[-‑– ]second read|Evidence coverage|Peak [123]\s*[-–—]\s*.+?|Cross-Peak intelligence.*?|Portfolio alignment and rebalancing priorities|Public-market names worth checking.*?|Risk assessment|Final assessment|What could go wrong|Trading desk.*?|Top developments.*?|Opportunities now.*?|Near-term opportunities.*?|On the horizon.*?|Validation requirements.*?)"
+    sub = r"(?:Material(?: evidence-backed)? developments(?: \(ranked\))?|Distinct high-confidence developments supported by the dataset|Opportunities and (?:setups|adverse exposures)|Beneficiaries and adverse exposures|Confirmation triggers, invalidation, confidence (?:&|and) risks|Correctly positioned.*?|Misaligned.*?|Rebalance candidates.*?|Notes on option metadata and account impact|Evidence gaps in portfolio mapping|Independent risks \(by Peak\)|Cross-Peak/Systemic risks|Actionable next steps.*?|Limitations and required validations.*?|Final decision-relevant takeaway)"
+    output = []
+    for raw in analysis.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            output.append("")
+            continue
+        marker = re.match(r"^(#{1,4})\s+(.+)$", stripped)
+        candidate = (marker.group(2) if marker else stripped).strip()
+        candidate = candidate.removeprefix("**").removesuffix("**").strip()
+        joined = re.fullmatch(rf"({main})\s+({sub}):?", candidate, re.I)
+        if joined:
+            output.extend(["## " + joined.group(1), "### " + joined.group(2)])
+            continue
+        note = re.match(r"^(Portfolio alignment and rebalancing priorities)\s+(Note:.*)$", candidate, re.I)
+        if note:
+            output.extend(["## " + note.group(1), note.group(2)])
+            continue
+        if re.fullmatch(main, candidate, re.I):
+            output.append("## " + candidate)
+            continue
+        if re.fullmatch(sub, candidate.rstrip(":"), re.I):
+            output.append("### " + candidate.rstrip(":"))
+            continue
+        horizon = re.match(r"^(?:[-*•]\s+)?\*{0,2}(Immediate|Near term|Near-term|Structural)(\s*\([^)]*\))?\s*\*{0,2}:\s*(.+)$", candidate, re.I)
+        if horizon:
+            output.extend(["#### " + horizon.group(1) + (horizon.group(2) or ""), "  - " + horizon.group(3)])
+            continue
+        output.append(raw)
+    return "\n".join(output)
+
+
 @router.post("/summarize/pdf")
 async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
     """Render a branded PDF that mobile browsers can open, share, and save."""
@@ -2544,16 +2586,17 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import inch
-    from reportlab.platypus import KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
+    from reportlab.platypus import KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, HRFlowable
 
     gold = colors.HexColor("#b2934a")
     ink = colors.HexColor("#17202b")
     muted = colors.HexColor("#566273")
     styles = getSampleStyleSheet()
     body_style = ParagraphStyle("RHTCBody", parent=styles["BodyText"], fontName="Helvetica", fontSize=10.5, leading=15, textColor=ink, spaceAfter=8)
-    heading_style = ParagraphStyle("RHTCSection", parent=styles["Heading2"], fontName="Helvetica-Bold", fontSize=15, leading=19, textColor=ink, spaceBefore=17, spaceAfter=7, keepWithNext=True)
-    ticker_heading_style = ParagraphStyle("RHTCTickerHeading", parent=heading_style, fontSize=11.5, leading=14, spaceBefore=10, spaceAfter=2, keepWithNext=True)
-    subheading_style = ParagraphStyle("RHTCSubheading", parent=heading_style, fontSize=11, leading=14, spaceBefore=8, spaceAfter=3, keepWithNext=True)
+    heading_style = ParagraphStyle("RHTCSection", parent=styles["Heading2"], fontName="Helvetica-Bold", fontSize=16, leading=21, textColor=colors.HexColor("#937125"), spaceBefore=19, spaceAfter=5, keepWithNext=True)
+    ticker_heading_style = ParagraphStyle("RHTCTickerHeading", parent=heading_style, fontSize=12, leading=16, textColor=ink, leftIndent=12, spaceBefore=12, spaceAfter=5, keepWithNext=True)
+    subheading_style = ParagraphStyle("RHTCSubheading", parent=heading_style, fontSize=12, leading=16, textColor=ink, leftIndent=12, spaceBefore=12, spaceAfter=5, keepWithNext=True)
+    nested_style = ParagraphStyle("RHTCNested", parent=subheading_style, fontSize=11, leading=15, leftIndent=24, spaceBefore=8)
     meta_style = ParagraphStyle("RHTCMeta", parent=body_style, fontSize=9, leading=12, textColor=muted, spaceAfter=4)
     source_style = ParagraphStyle("RHTCSource", parent=body_style, fontSize=8.5, leading=11, spaceAfter=5)
     output = io.BytesIO()
@@ -2637,7 +2680,8 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
         Spacer(1, 8),
     ]
     paragraph_lines: list[str] = []
-    bullet_lines: list[str] = []
+    bullet_lines: list[tuple[int, str]] = []
+    current_depth = 0
     in_market_names = False
     company_block: list = []
 
@@ -2663,17 +2707,19 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
 
     def flush_bullets():
         if bullet_lines:
-            items = [ListItem(Paragraph(markup(line), body_style), leftIndent=8) for line in bullet_lines]
-            story.append(ListFlowable(items, bulletType="bullet", start="circle", bulletColor=gold, bulletFontName="Helvetica", bulletFontSize=7, leftIndent=18, bulletIndent=4, spaceAfter=7))
+            for depth, line in bullet_lines:
+                indent = 18 + current_depth * 12 + depth * 12
+                style = ParagraphStyle("RHTCBullet", parent=body_style, leftIndent=indent, firstLineIndent=0, bulletIndent=indent-10, spaceAfter=6)
+                story.append(Paragraph(markup(line), style, bulletText="•"))
             bullet_lines.clear()
 
-    for raw_line in data.analysis.replace("\r", "").split("\n"):
+    for raw_line in normalize_summary_layout(data.analysis).replace("\r", "").split("\n"):
         line = raw_line.strip()
         if not line:
             flush_paragraph()
             flush_bullets()
             continue
-        heading = re.match(r"^(#{1,3})\s+(.+)$", line)
+        heading = re.match(r"^(#{1,4})\s+(.+)$", line)
         if heading:
             flush_paragraph()
             flush_bullets()
@@ -2683,12 +2729,19 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
                 in_market_names = bool(re.search(
                     r"(?:public.market (?:names|companies)|forward impact assessment)", heading_text, re.I
                 ))
+                current_depth = 0
                 story.append(Paragraph(markup(heading_text), heading_style))
-            elif in_market_names:
+                rule = HRFlowable(width="100%", thickness=0.6, color=gold, spaceBefore=0, spaceAfter=8)
+                rule.keepWithNext = True
+                story.append(rule)
+            elif in_market_names and len(heading.group(1)) == 3 and re.match(r"^[A-Z][A-Z0-9.]{0,9}\s*[-–—:]", heading_text):
+                current_depth = 1
                 flush_company()
                 company_block.append(Paragraph(markup(heading_text), ticker_heading_style))
             else:
-                story.append(Paragraph(markup(heading_text), ticker_heading_style))
+                flush_company()
+                current_depth = 2 if len(heading.group(1)) == 4 else 1
+                story.append(Paragraph(markup(heading_text), nested_style if current_depth == 2 else subheading_style))
             continue
         bullet = re.match(r"^(?:[-*•]|\d+[.)])\s+(.+)$", line)
         if in_market_names:
@@ -2721,7 +2774,8 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
                 story.append(Paragraph(markup(label[:-1]), subheading_style))
             else:
                 flush_paragraph()
-                bullet_lines.append(label)
+                depth = min(3, (len(raw_line.expandtabs(4)) - len(raw_line.expandtabs(4).lstrip())) // 2)
+                bullet_lines.append((depth, label))
             continue
         flush_bullets()
         if line.endswith(":"):

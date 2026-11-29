@@ -215,3 +215,25 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn('<option value="breaking" selected>Breaking</option>', template)
         self.assertEqual(template.count('<option value="24h">24 hours</option>'), 2)
         self.assertEqual(template.count('<option value="48h">48 hours</option>'), 2)
+
+    def test_news_summary_layout_normalization(self):
+        original = ("## Peak 1 — AI/I intelligence Material developments (ranked)\n"
+                    "- Evidence stays unchanged.\n"
+                    "### Opportunities and setups\n"
+                    "- Immediate (0-5 trading days): Monitor an announcement.\n"
+                    "  - Child evidence.\n"
+                    "## Risk assessment Independent risks (by Peak)\n"
+                    "- Risk evidence.")
+        result = news.normalize_summary_layout(original)
+        self.assertIn("## Peak 1 — AI/I intelligence\n### Material developments (ranked)", result)
+        self.assertIn("#### Immediate (0-5 trading days)\n  - Monitor an announcement.", result)
+        self.assertIn("## Risk assessment\n### Independent risks (by Peak)", result)
+        self.assertIn("  - Child evidence.", result)
+        self.assertEqual(news.normalize_summary_layout(result), result)
+
+    def test_news_summary_pdf_hierarchy_rendering(self):
+        import asyncio
+        data = news.NewsSummaryPdfInput(analysis="## Peak 1 — AI/I intelligence\n### Opportunities and setups\n#### Immediate\n- Evidence.\n  - Child evidence.\n## Risk assessment\n- Risk evidence.", story_count=1)
+        result = asyncio.run(news.create_news_summary_pdf(data))
+        self.assertEqual(result.media_type, "application/pdf")
+        self.assertTrue(result.body.startswith(b"%PDF"))
