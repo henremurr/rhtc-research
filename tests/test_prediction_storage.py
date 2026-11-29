@@ -105,7 +105,7 @@ class PredictionStorageTests(unittest.TestCase):
                 calls.append(1)
                 time.sleep(.05)
                 db.execute("CREATE TABLE fixture (id INTEGER)")
-                db.execute("PRAGMA user_version=20261201")
+                db.execute("PRAGMA user_version=20261202")
                 db.commit()
             def worker(_):
                 barrier.wait(timeout=5)
@@ -124,11 +124,11 @@ class PredictionStorageTests(unittest.TestCase):
                 if len(attempts)==1:
                     raise sqlite3.OperationalError("database is locked")
                 db.execute("CREATE TABLE fixture (id INTEGER)")
-                db.execute("PRAGMA user_version=20261201")
+                db.execute("PRAGMA user_version=20261202")
                 db.commit()
             with patch.object(prediction_storage.time,"sleep"):
                 with closing(prediction_storage.connect_initialized(path,initialize)) as db:
-                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],20261201)
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],20261202)
             self.assertEqual(len(attempts),2)
             with self.assertRaises(sqlite3.ProgrammingError):
                 attempts[0].execute("SELECT 1")
