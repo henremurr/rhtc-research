@@ -59,6 +59,20 @@ class NewsSourceManagerTests(unittest.TestCase):
                 news.add_news_source(news.NewNewsSource(url=url, enabled=True, peak="All", credibility="Editorial source"))
             self.assertEqual(invalid.exception.status_code, 422)
 
+    def test_newsroom_discovery_rejects_unrelated_hosts_and_article_paths(self):
+        items = [{"url": "https://fakeexample.com/news"},
+                 {"url": "https://example.com/news/article-about-a-product"},
+                 {"url": "https://investors.example.com/news-releases"}]
+        self.assertEqual(news.choose_newsroom(items, "https://www.example.com"), "https://investors.example.com/news-releases")
+        self.assertEqual(news.choose_newsroom(items[:2], "https://example.com"), "")
+        self.assertEqual(news.choose_newsroom(items, "http://127.0.0.1"), "")
+
+    def test_watchlist_targets_deduplicate_accounts(self):
+        with patch("app.options.api.read_watchlist", return_value=[
+            {"symbol": "MU", "peak": "AI/I"}, {"symbol": "MU", "peak": "AI/I"},
+            {"symbol": "OKLO", "peak": "EFM/I"}]):
+            self.assertEqual(news.watchlist_newsroom_targets(), {"MU": "AI/I", "OKLO": "EFM/I"})
+
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertEqual(template.count("</html>"), 1)
@@ -68,3 +82,5 @@ class NewsSourceManagerTests(unittest.TestCase):
 
         self.assertIn('id="source-add-form"', template)
         self.assertIn("#news-source-dialog a:visited", template)
+
+        self.assertIn('id="source-watchlist-sync"', template)
