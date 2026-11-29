@@ -192,18 +192,42 @@
 </section></div></div></div>
 <dialog id="news-source-dialog" style="width:min(95vw,1100px);max-height:90dvh;overflow:auto;background:var(--panel,#222);color:inherit;border:1px solid #a88b45;border-radius:12px;padding:16px">
 <div style="position:sticky;top:0;background:inherit;z-index:1;padding:8px"><h2>News Source Manager</h2><button class="news-search-submit" id="source-refresh">Refresh</button> <button class="news-search-submit" id="source-close">Return to News Feed</button> <button class="news-search-submit" id="source-print">Print / save PDF</button><button class="news-search-submit" id="source-add" type="button" aria-expanded="false" aria-controls="source-add-form">＋ Add News URL</button><form id="source-add-form" hidden><label>Publisher website <input id="source-new-url" required maxlength="2000" placeholder="https://example.com"></label><label>Three Peaks <select id="source-new-peak"><option>All</option><option>AI/I</option><option>EFM/I</option><option>DS/I</option></select></label><label>Credibility <input id="source-new-credibility" required maxlength="100" value="Editorial source"></label><button class="news-search-submit" type="submit">Save new source</button><button class="news-search-submit" type="button" id="source-add-cancel">Cancel</button></form><button class="news-search-submit" id="source-watchlist-sync" type="button">Sync Watchlist News Sources</button><button class="news-search-submit" id="source-watchlist-list" type="button">Watchlist newsroom coverage</button><p id="source-watchlist-progress" role="status" aria-live="polite"></p><div id="source-watchlist-coverage" hidden></div><p id="source-status" role="status"></p></div>
-<div id="source-list"></div></dialog>
+<details id="source-view-filters" open><summary>View News Sources</summary><div class="source-filter-grid"><label>Search sources<input id="source-filter-search" type="search" placeholder="Name, URL or ticker"></label><label>Source type<select id="source-filter-type"><option value="">All sources</option><option value="company">Official company news</option><option value="editorial">Editorial sources</option><option value="government">Government and regulatory</option><option value="research">Scientific and research</option><option value="other">Other sources</option></select></label><label>Peak<select id="source-filter-peak"><option value="">All Peaks</option><option>AI/I</option><option>EFM/I</option><option>DS/I</option><option value="All">All / unassigned</option></select></label><label>Status<select id="source-filter-status"><option value="">All statuses</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option><option value="failed">Retrieval failures (30d)</option></select></label><button type="button" class="news-search-submit" id="source-filter-clear">Clear filters</button></div></details><p id="source-filter-count" role="status" aria-live="polite"></p><div id="source-list"></div></dialog>
 <script>
 (() => {
 const dialog=document.getElementById('news-source-dialog'), list=document.getElementById('source-list'), status=document.getElementById('source-status');
 const node=(tag,text,parent)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el};
+const filterIds=['search','type','peak','status'];
+const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
+let sourceCards=[];
+function sourceType(source){
+ const label=String(source.credibility||'').toLowerCase();
+ if((source.company_newsrooms||[]).length || /corporate|company|official newsroom/.test(label))return 'company';
+ if(/government|regulat/.test(label))return 'government';
+ if(/scientific|research|preprint|peer.review/.test(label))return 'research';
+ if(/editorial/.test(label))return 'editorial';
+ return 'other';
+}
+function applySourceFilters(){
+ const query=filters.search.value.trim().toLowerCase();
+ let shown=0;
+ for(const {source,card} of sourceCards){
+ const haystack=[source.name,source.domain,source.website,source.credibility,...(source.feeds||[]),...(source.company_newsrooms||[]).flatMap(c=>[c.symbol,c.company,c.website,c.newsroom])].join(' ').toLowerCase();
+ const state=filters.status.value;
+ const matches=(!query||query.split(/\s+/).every(term=>haystack.includes(term)))&&(!filters.type.value||sourceType(source)===filters.type.value)&&(!filters.peak.value||source.peak===filters.peak.value)&&(!state||(state==='enabled'&&Boolean(source.enabled))||(state==='disabled'&&!source.enabled)||(state==='failed'&&Number(source.periods?.['30']?.failures)>0));
+ card.hidden=!matches;if(matches)shown++;
+ }
+ document.getElementById('source-filter-count').textContent='Showing '+shown+' of '+sourceCards.length+' sources'+(shown===0?' — no matching sources':'');
+}
+for(const k of filterIds)filters[k].addEventListener(k==='search'?'input':'change',applySourceFilters);
+document.getElementById('source-filter-clear').onclick=()=>{for(const k of filterIds)filters[k].value='';applySourceFilters();};
 async function load(){
 status.textContent='Loading sources…';
 try{
 const response=await fetch('/options/api/news/sources');if(!response.ok)throw Error('HTTP '+response.status);
-const data=await response.json();list.replaceChildren();status.textContent=data.note;
+const data=await response.json();list.replaceChildren();sourceCards=[];status.textContent=data.note;
 for(const source of data.sources){
-const card=node('section','',list);card.style.cssText='border-top:1px solid #888;padding:12px 0;overflow-wrap:anywhere';
+const card=node('section','',list);card.style.cssText='border-top:1px solid #888;padding:12px 0;overflow-wrap:anywhere';sourceCards.push({source,card});
 node('h3',source.name,card);const link=node('a',source.website,card);link.href=source.website;link.target='_blank';link.rel='noopener noreferrer';
 for(const company of source.company_newsrooms||[]){const line=node('p',company.symbol+' — '+company.company+' · ',card);if(company.newsroom){const newsroom=node('a','Official newsroom',line);newsroom.href=company.newsroom;newsroom.target='_blank';newsroom.rel='noopener noreferrer';}else{node('span','Newsroom not confirmed; website search only',line);}}
 for(const feed of source.feeds)node('p','RSS: '+feed,card);
@@ -213,10 +237,11 @@ const peak=node('select','',card);for(const value of ['All','AI/I','EFM/I','DS/I
 const credibility=node('input','',card);credibility.value=source.credibility;credibility.maxLength=100;credibility.setAttribute('aria-label','Credibility classification');
 const save=node('button','Save',card);save.className='news-search-submit';
 if(source.domain==='api.perplexity.ai'){toggle.disabled=peak.disabled=credibility.disabled=save.disabled=true;}
-save.onclick=async()=>{save.disabled=true;try{const r=await fetch('/options/api/news/sources/'+encodeURIComponent(source.domain),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:toggle.checked,peak:peak.value,credibility:credibility.value})});if(!r.ok)throw Error('HTTP '+r.status);status.textContent='Saved '+source.name;}catch(e){status.textContent='Save failed: '+e.message;}finally{save.disabled=false;}};
+save.onclick=async()=>{save.disabled=true;try{const r=await fetch('/options/api/news/sources/'+encodeURIComponent(source.domain),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:toggle.checked,peak:peak.value,credibility:credibility.value})});if(!r.ok)throw Error('HTTP '+r.status);Object.assign(source,{enabled:toggle.checked,peak:peak.value,credibility:credibility.value});applySourceFilters();status.textContent='Saved '+source.name;}catch(e){status.textContent='Save failed: '+e.message;}finally{save.disabled=false;}};
 node('p','Last successful retrieval: '+(source.last_success?new Date(source.last_success*1000).toLocaleString():'Not observed'),card);
 for(const days of ['1','7','30']){const m=source.periods[days];const pct=v=>v===null?'N/A':v+'%';node('p',(days==='1'?'24h':days+'d')+' | Retrieved '+m.retrieved+' | High '+pct(m.high_pct)+' | Duplicate '+pct(m.duplicates_pct)+' | Irrelevant '+pct(m.irrelevant_pct)+' | Requests '+m.attempts+' | Failures '+m.failures+' | Average '+(m.avg_ms===null?'N/A':m.avg_ms+' ms')+' | Cost: '+(m.api_cost===null?'not attributed':'USD '+m.api_cost.toFixed(4)+' estimated'),card);}
 }
+applySourceFilters();
 }catch(e){status.textContent='Unable to load sources: '+e.message;}
 }
 document.getElementById('open-news-sources').onclick=()=>{dialog.showModal();load();};
@@ -240,7 +265,7 @@ try{const response=await fetch('/options/api/news/sources',{method:'POST',header
 };
 })();
 </script>
-<style>#news-source-dialog a,#news-source-dialog a:visited{color:var(--source-link,#e8c66b);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}#news-source-dialog{--source-link:#e8c66b}html[data-theme="light"] #news-source-dialog,body[data-theme="light"] #news-source-dialog{--source-link:#765400}#source-add-form:not([hidden]){display:grid;gap:8px;margin-top:12px}#source-add-form label{display:grid;gap:4px}#source-add-form input,#source-add-form select{min-width:0;width:100%;box-sizing:border-box}#source-add-form[hidden]{display:none}#source-watchlist-coverage{max-height:30dvh;overflow:auto;overflow-wrap:anywhere}@media print{#news-source-dialog a,#news-source-dialog a:visited{color:#222!important}#source-add-form{display:none!important}body:has(#news-source-dialog[open])>*:not(#news-source-dialog){display:none!important}#news-source-dialog[open]{position:static!important;width:100%!important;max-height:none!important;overflow:visible!important;background:white!important;color:black!important;border:0}#news-source-dialog button{display:none!important}}</style>
+<style>#source-view-filters{margin:8px 0}#source-view-filters summary{cursor:pointer;font-weight:700} .source-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.source-filter-grid label{display:grid;gap:4px;min-width:0}.source-filter-grid label:first-child{grid-column:1/-1}.source-filter-grid :is(input,select){box-sizing:border-box;width:100%;min-width:0;min-height:40px;font-size:16px}#source-list section[hidden]{display:none!important}#news-source-dialog>div:first-child{position:static!important}@media print{#source-view-filters{display:none!important}}#news-source-dialog a,#news-source-dialog a:visited{color:var(--source-link,#e8c66b);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}#news-source-dialog{--source-link:#e8c66b}html[data-theme="light"] #news-source-dialog,body[data-theme="light"] #news-source-dialog{--source-link:#765400}#source-add-form:not([hidden]){display:grid;gap:8px;margin-top:12px}#source-add-form label{display:grid;gap:4px}#source-add-form input,#source-add-form select{min-width:0;width:100%;box-sizing:border-box}#source-add-form[hidden]{display:none}#source-watchlist-coverage{max-height:30dvh;overflow:auto;overflow-wrap:anywhere}@media print{#news-source-dialog a,#news-source-dialog a:visited{color:#222!important}#source-add-form{display:none!important}body:has(#news-source-dialog[open])>*:not(#news-source-dialog){display:none!important}#news-source-dialog[open]{position:static!important;width:100%!important;max-height:none!important;overflow:visible!important;background:white!important;color:black!important;border:0}#news-source-dialog button{display:none!important}}</style>
 <script src="/options/static/app.js?v=editable-screener-quantity-20261128"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
