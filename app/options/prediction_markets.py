@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 import httpx
 from app.options import prediction_storage
 from app.application_metrics import workflow as metric_workflow
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 router = APIRouter(prefix="/api/prediction-markets")
 log = logging.getLogger(__name__)
@@ -944,7 +944,7 @@ def catalog_backfill_tick():
 async def catalog_scheduler():
     # Avoid tight loops over hundreds of thousands of rows. Each transaction
     # commits its cursor before yielding; no work is lost on restart.
-    await asyncio.sleep(60)
+    await asyncio.sleep(5)
     while True:
         try:
             if os.getenv("RHTC_PREDICTION_BACKFILL_PAUSED","0")!="1":
@@ -999,13 +999,29 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 return int(bool(search.search(text.get("title") or "") or search.search(text.get("description") or "")))
             db.create_function("contract_matches",2,contract_matches,deterministic=True)
         # Only research with the exact snapshot fingerprint participates.
-        source_sql=" UNION ALL ".join(
-            (f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=? AND c.research_noise=0" if not search else
-             f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id "
-             f"LEFT JOIN {schema}.market_metadata m ON m.key=json_extract(s.payload,\'$._metadata\') "
-             "WHERE c.stamp=? AND c.research_noise=0 AND contract_matches(s.payload,m.payload)")
-            for name,schema,_ in sources)
-        source_args=[stamp for _,_,stamp in sources]
+        source_parts=[]
+        source_args=[]
+        rebuilding=False
+        for name,schema,stamp in sources:
+            rebuilding |= bool(db.execute(f"SELECT 1 FROM {schema}.market_catalog WHERE stamp=? AND research_noise IS NULL LIMIT 1",(stamp,)).fetchone())
+            if not search and topic!="Unclassified":
+                source_parts.append(f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=? AND c.research_noise=0 AND c.research_focus=1")
+                source_args.append(stamp)
+                source_parts.append(f"""SELECT '{name}' AS provider,c.* FROM market_research r
+                    JOIN {schema}.market_catalog c ON c.stamp=? AND c.id=r.id AND c.fingerprint=r.fingerprint
+                    WHERE c.research_noise=0 AND c.research_focus=0
+                    AND (COALESCE(json_array_length(r.payload,'$.topics'),0)>0 OR CAST(json_extract(r.payload,'$.relevance') AS REAL)>0)""")
+                source_args.append(stamp)
+            elif search:
+                source_parts.append(f"""SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c
+                    JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id
+                    LEFT JOIN {schema}.market_metadata m ON m.key=json_extract(s.payload,'$._metadata')
+                    WHERE c.stamp=? AND c.research_noise=0 AND contract_matches(s.payload,m.payload)""")
+                source_args.append(stamp)
+            else:
+                source_parts.append(f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=? AND c.research_noise=0")
+                source_args.append(stamp)
+        source_sql=" UNION ALL ".join(source_parts)
         base="""WITH source_catalog AS ("""+source_sql+"""), candidates AS (
           SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.search_text,c.research_noise,c.research_focus,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
             COALESCE(CAST(json_extract(r.payload,'$.relevance') AS REAL),0) AS relevance
@@ -1073,6 +1089,8 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 row["provider"]=name
                 mapped[(name,row["id"])]=row
     rows=[mapped[key] for key in keys]
+    if rebuilding:
+        scan={**scan,"classification_pending":True}
     if provider=="polymarket":
         return scan,reviewed,count,rows
     return scan,reviewed,count,rows,scans
@@ -1290,7 +1308,7 @@ def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", of
             row.setdefault("provider", "polymarket")
         return {"scan":scan,"reviewed":reviewed,"count":count,"markets":rows,
                 "scanning":lock.locked(),"reviewing":enrichment_lock.locked(),"scan_status":read_status(),"ai_usage":daily_usage(),"research_status":read_research_status(),
-                "provider_scans":scans,"direct_search":bool(search),"kalshi_status":kalshi_ingestion.read_status() if provider!="polymarket" else None,"query_mode":"indexed","caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
+                "provider_scans":scans,"classification_pending":bool(scan.get("classification_pending")),"direct_search":bool(search),"kalshi_status":kalshi_ingestion.read_status() if provider!="polymarket" else None,"query_mode":"indexed","caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
     if indexed is None:
         from app.options import kalshi_ingestion
         with closing(connect()) as db:
@@ -1396,7 +1414,7 @@ def _page_read(key):
     return None
 
 def _page_write(key,result):
-    if result.get("index_pending") or result.get("dedup_pending") or not result.get("scan"):
+    if result.get("dedup_pending") or not result.get("scan"):
         return
     try:
         payload=zlib.compress(json.dumps(result,default=str).encode(),3)
@@ -1425,23 +1443,23 @@ def _queue_page(key,args):
             _page_pending.add(key)
             _page_executor.submit(_page_refresh,key,args)
 
-def _cached_catalog(args):
+def _cached_catalog(args, *, background_cold=False):
     key=_page_key(args)
     cached=_page_read(key)
     if cached:
         observed,result=cached
         age=time.time()-observed
-        refresh=age>_PAGE_TTL or observed<page_generation()
+        refresh=age>_PAGE_TTL or observed<page_generation() or ((result.get("index_pending") or result.get("classification_pending")) and age>=10)
         if refresh:
             _queue_page(key,args)
         return {**result,"cache_age_seconds":round(age),"cache_refreshing":refresh,
                 "cached_result":True}
     # Duplicate grouping is potentially expensive: never block an interactive
     # request on full-catalog hydration or provider lookups.
-    if args[5]:
+    if args[5] or background_cold:
         _queue_page(key,args)
-        return {"scan":None,"markets":[],"count":0,"reviewed":0,"dedup_pending":True,
-                "query_mode":"dedup_pending","caution":"Duplicate grouping queued; reload for results."}
+        return {"scan":None,"markets":[],"count":0,"reviewed":0,"dedup_pending":bool(args[5]),"catalog_pending":not args[5],
+                "query_mode":"dedup_pending" if args[5] else "catalog_pending","caution":"Catalog preparation queued; previously published results remain saved."}
     result=_markets_uncached(*args)
     _page_write(key,result)
     return result
@@ -1459,13 +1477,13 @@ def catalog_latency():
             "errors":sum(x[1] for x in samples),"scope":"Server execution; last 200 requests"}
 
 @router.get("")
-def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no", "recent"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
+def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no", "recent"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket", request: Request = None):
     start=time.monotonic()
     failed=False
     try:
         args=(topic,exposure,q,offset,limit,deduplicate,sort,provider)
         # Direct Python callers and isolated regression fixtures retain synchronous semantics.
-        return _cached_catalog(args)
+        return _cached_catalog(args,background_cold=True) if request is not None else _cached_catalog(args)
     except Exception:
         failed=True
         raise
