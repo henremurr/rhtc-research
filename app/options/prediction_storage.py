@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 20261201
+SCHEMA_VERSION = 20261202
 _schema_guard = threading.Lock()
 _schema_locks = {}
 
@@ -165,7 +165,8 @@ def ensure_sort_schema(db):
             db.execute("ALTER TABLE market_catalog ADD COLUMN research_focus INTEGER")
         db.execute("CREATE INDEX IF NOT EXISTS catalog_focus_rank ON market_catalog(stamp,research_focus,quality DESC,liquidity DESC,id) WHERE research_noise=0")
         db.execute("CREATE INDEX IF NOT EXISTS catalog_classification_pending ON market_catalog(stamp,id) WHERE research_noise IS NULL")
-        db.execute("PRAGMA user_version=20261201")
+        db.execute("UPDATE market_catalog SET research_noise=NULL,research_focus=NULL WHERE research_noise=0")
+        db.execute("PRAGMA user_version=20261202")
         db.commit()
     except Exception:
         db.rollback()

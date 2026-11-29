@@ -557,6 +557,9 @@ def direct_exposure(row,held):
 # Prefer explicit entertainment and sports terms over incidental keywords in rules.
 NOISE_TITLE = re.compile(
     r"\b(?:NFL|NBA|WNBA|MLB|NHL|NCAA|UFC|FIFA|Premier League|"
+    r"basketball|baseball|soccer|hockey|volleyball|cricket|rugby|lacrosse|softball|"
+    r"college football|college athletics|athletic conference|March Madness|ACC basketball|"
+    r"Big Ten|Big 12|Pac-12|SEC football|NASCAR|Formula One|Formula 1|"
     r"touchdowns?|rebounds?|home runs?|box office|Grammy|Oscars?|"
     r"reality TV|Spotify charts?)\b", re.I,
 )
@@ -620,7 +623,7 @@ def review_candidates(rows, watchlist, held):
         ))
         explicit_match = direct_exposure(row, watchlist)
         title_match = any(re.search(pattern, row["title"], re.I) for pattern in TOPICS.values())
-        if not explicit_match and (is_research_noise(row["title"]) or not (title_match or row["topics"])):
+        if is_research_noise(row["title"]) or (not explicit_match and not (title_match or row["topics"])):
             filtered += 1
             continue
         row["review_aliases"] = [(r["id"], fingerprint(r)) for r in group if r is not row]
@@ -1387,7 +1390,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["research-focus-v2",str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
+    payload=json.dumps(["research-focus-v3",str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
