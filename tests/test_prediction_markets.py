@@ -313,3 +313,25 @@ class PredictionMarketTests(unittest.TestCase):
                 db.execute("INSERT INTO market_research VALUES (?,?,?)",(row["id"],pm.fingerprint(row),"{}"))
             scan,rows=pm.bounded_research_candidates("polymarket",[{"symbol":"OKLO"}],{"OKLO"})
             self.assertEqual([r["id"] for r in rows],["held","macro"])
+
+    def test_sports_fixture_noise_and_research_title(self):
+        from app.options import prediction_markets as pm
+        self.assertTrue(pm.is_research_noise("Will SK Slavia Praha vs. FC Baník Ostrava end in a draw?"))
+        self.assertTrue(pm.is_research_noise("Will Erzurumspor FK win on 2026-11-29?"))
+        self.assertTrue(pm.is_research_noise("Will the NBA game go to overtime?"))
+        self.assertFalse(pm.is_research_noise("Will Oklo obtain nuclear approval?"))
+        self.assertFalse(pm.is_research_noise("Will the Federal Reserve cut interest rates?"))
+
+    def test_catalog_filters_sports_before_pagination_and_search(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+        with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"), patch("app.options.api.read_watchlist",return_value=[]):
+            records=[{"id":"sport","question":"Will FC Test win on 2026-11-29?","description":"AI infrastructure sponsor"},{"id":"research","question":"Will nuclear power expand?"},{"id":"other","question":"Will a contestant wear a hat?"}]
+            cp=pm.persist_page(pm.begin_checkpoint(),[dict(x,active=True,closed=False) for x in records],None)
+            pm.finish_checkpoint(cp)
+            result=pm.markets(offset=0,limit=1)
+            self.assertEqual(result["count"],1)
+            self.assertEqual([row["id"] for row in result["markets"]],["research"])
+            self.assertEqual(pm.markets(q="FC Test",offset=0,limit=1)["count"],0)
