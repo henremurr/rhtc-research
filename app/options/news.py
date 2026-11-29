@@ -2175,7 +2175,6 @@ async def get_news_summary_job(job_id: str) -> dict[str, Any]:
     return {key: value for key, value in job.items() if key not in {"created_at", "updated_at"}}
 
 
-@metric_workflow("News Summary")
 SUMMARY_PEAK_ORDER = ("AI/I", "EFM/I", "DS/I", "Cross-Peak", "Other")
 
 
@@ -2214,6 +2213,7 @@ def summary_balance_instructions(peak):
     )
 
 
+@metric_workflow("News Summary")
 async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None) -> dict[str, Any]:
     """Create a printable, cited synthesis of the stories currently in the feed."""
     from app.options.account_policy import account_status, ANALYSIS_POLICY
