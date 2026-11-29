@@ -261,6 +261,8 @@ CURATED_NEWS_DOMAINS = [
     "spglobal.com", "defenseone.com", "defensenews.com", "breakingdefense.com", "spacenews.com",
     "energy.gov", "eia.gov", "war.gov", "federalreserve.gov", "nasa.gov",
     "businesswire.com",
+    "asml.com", "usgs.gov", "federalregister.gov", "bls.gov", "bea.gov",
+    "ec.europa.eu", "arxiv.org", "nature.com", "science.org",
 ]
 
 CURATED_NEWS_FEEDS = [
