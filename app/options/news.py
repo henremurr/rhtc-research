@@ -1222,6 +1222,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             for index in range(0, len(queries_to_run), MAX_QUERIES_PER_REQUEST)
         ]
         raw_results: list[Any] = []
+        paid_requests = 0
         try:
             async with httpx.AsyncClient(timeout=45.0) as client:
                 for batch_index, queries in enumerate(query_batches):
@@ -1262,6 +1263,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                                 elapsed_ms=round((time.monotonic()-started)*1000))
                             connection.commit()
                     response.raise_for_status()
+                    paid_requests += 1
                     data = response.json()
                     if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
                         logger.warning("RHTC news provider returned an unexpected response shape")
@@ -1335,7 +1337,11 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             connection.commit()
             total = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
 
+        from app.application_metrics import estimate_cost
+        rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
         return {
+            "paid_requests": paid_requests,
+            "estimated_api_cost": round(paid_requests * rate, 6) if rate is not None else None,
             "status": "complete",
             "last_scan_at": seen_at,
             "added": added,
