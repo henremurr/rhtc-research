@@ -30,7 +30,7 @@ def queue_expired_scans(db):
     db.execute("DELETE FROM scans WHERE stamp IN (SELECT stamp FROM rolling_prediction_scans WHERE retired=1)")
 
 
-def reclaim_rolling_pages(connect, batch_size=1000, batches=500):
+def reclaim_rolling_pages(connect, batch_size=250, batches=20):
     """Recycle SQLite pages in bounded transactions, resuming after a restart."""
     removed = 0
     indexes = 0
