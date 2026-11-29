@@ -775,6 +775,11 @@ def news_sources():
                     stats[key+"_pct"] = round(100*stats[key]/n, 1) if n else None
                 stats["avg_ms"] = round(stats["elapsed_ms"]/stats["attempts"]) if stats["attempts"] else None
                 stats["api_cost"] = None
+                if domain == "api.perplexity.ai":
+                    from app.application_metrics import estimate_cost
+                    rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
+                    if rate is not None:
+                        stats["api_cost"] = round(rate * (stats["attempts"] - stats["failures"]), 6)
                 row["periods"][str(days)] = stats
             result.append(row)
         return {"sources":result, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
@@ -1008,6 +1013,7 @@ def latest_scan_at(connection: sqlite3.Connection) -> str | None:
     return row["value"] if row else None
 
 
+@metric_workflow("News Scan")
 async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dict[str, Any]:
     async with SCAN_LOCK:
         api_key = os.getenv("PERPLEXITY_API_KEY")
