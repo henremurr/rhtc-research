@@ -1070,11 +1070,39 @@ _oi_pending = set()
 _oi_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prediction-oi")
 _OI_TTL = 900
 _OI_MAX = 10000
+_oi_loaded = False
+_oi_loading = False
+
+def _oi_database():
+    from app.options.api import watchlist_db_path
+    db=sqlite3.connect(watchlist_db_path().with_name("prediction_open_interest_cache.sqlite3"),timeout=1)
+    db.execute("CREATE TABLE IF NOT EXISTS interest (condition TEXT PRIMARY KEY, observed REAL NOT NULL, value REAL)")
+    return db
+
+def _restore_open_interest():
+    global _oi_loaded
+    try:
+        with closing(_oi_database()) as db:
+            rows=db.execute("SELECT condition,observed,value FROM interest WHERE observed>=? ORDER BY observed DESC LIMIT ?",(time.time()-_OI_TTL,_OI_MAX)).fetchall()
+        with _oi_lock:
+            for key,observed,value in rows:
+                _oi_cache.setdefault(key,(observed,value))
+    except Exception:
+        log.exception("Open interest cache restore failed")
+    finally:
+        with _oi_lock:
+            _oi_loaded=True
 
 def _refresh_open_interest(conditions):
     try:
         values = market_open_interest(conditions)
-        now = time.monotonic()
+        now = time.time()
+        try:
+            with closing(_oi_database()) as db, db:
+                db.executemany("INSERT OR REPLACE INTO interest VALUES (?,?,?)",[(key,now,values.get(key)) for key in conditions])
+                db.execute("DELETE FROM interest WHERE condition IN (SELECT condition FROM interest ORDER BY observed DESC LIMIT -1 OFFSET ?)",(_OI_MAX,))
+        except Exception:
+            log.exception("Open interest cache persistence failed")
         with _oi_lock:
             for condition in conditions:
                 _oi_cache[condition] = (now, values.get(condition))
@@ -1085,10 +1113,16 @@ def _refresh_open_interest(conditions):
             _oi_pending.difference_update(conditions)
 
 def cached_open_interest(conditions):
-    now = time.monotonic()
+    global _oi_loading
+    now = time.time()
     with _oi_lock:
+        if not _oi_loaded:
+            if not _oi_loading:
+                _oi_loading=True
+                _oi_executor.submit(_restore_open_interest)
+            return {}
         result = {key: _oi_cache[key][1] for key in conditions
-                  if key in _oi_cache and _oi_cache[key][1] is not None}
+                  if key in _oi_cache and _oi_cache[key][1] is not None and now-_oi_cache[key][0]<=_OI_TTL}
         missing = [key for key in conditions if key not in _oi_pending
                    and (key not in _oi_cache or now - _oi_cache[key][0] > _OI_TTL)]
         batch = missing[:max(0, 100 - len(_oi_pending))]
