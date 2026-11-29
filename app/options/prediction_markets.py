@@ -1256,6 +1256,85 @@ def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", of
             "scanning":(lock.locked() if provider != "kalshi" else False) or (kalshi_ingestion.lock.locked() if provider != "polymarket" else False),"reviewing":enrichment_lock.locked(),"scan_status":read_status() if provider != "kalshi" else None,"ai_usage":daily_usage(),"research_status":read_research_status(),
             "caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
 
+# Separate bounded cache; never store or mutate authoritative snapshots.
+_page_lock = threading.Lock()
+_page_pending = set()
+_page_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prediction-page")
+_PAGE_TTL = 60
+_PAGE_MAX_AGE = 900
+
+def _page_db():
+    from app.options.api import watchlist_db_path
+    db=sqlite3.connect(watchlist_db_path().with_name("prediction_page_cache.sqlite3"),timeout=.3)
+    db.execute("CREATE TABLE IF NOT EXISTS pages (key TEXT PRIMARY KEY, observed REAL NOT NULL, payload BLOB NOT NULL)")
+    return db
+
+def _page_key(args):
+    from app.options.api import read_watchlist, watchlist_db_path
+    # Portfolio edits and account changes must invalidate previously mapped pages.
+    payload=json.dumps([str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+def _page_read(key):
+    try:
+        with closing(_page_db()) as db:
+            row=db.execute("SELECT observed,payload FROM pages WHERE key=?",(key,)).fetchone()
+        if row and time.time()-row[0] <= _PAGE_MAX_AGE:
+            return row[0],json.loads(zlib.decompress(row[1]))
+    except Exception:
+        log.debug("Prediction page cache unavailable",exc_info=True)
+    return None
+
+def _page_write(key,result):
+    if result.get("index_pending") or result.get("dedup_pending") or not result.get("scan"):
+        return
+    try:
+        payload=zlib.compress(json.dumps(result,default=str).encode(),3)
+        if len(payload)>2_000_000:
+            return
+        with closing(_page_db()) as db,db:
+            db.execute("INSERT OR REPLACE INTO pages VALUES (?,?,?)",(key,time.time(),payload))
+            db.execute("DELETE FROM pages WHERE observed<?",(time.time()-_PAGE_MAX_AGE,))
+            db.execute("DELETE FROM pages WHERE key IN (SELECT key FROM pages ORDER BY observed DESC LIMIT -1 OFFSET 64)")
+    except Exception:
+        log.debug("Prediction page cache write failed",exc_info=True)
+
+def _page_refresh(key,args):
+    try:
+        result=_markets_uncached(*args)
+        _page_write(key,result)
+    except Exception:
+        log.exception("Background prediction page refresh failed")
+    finally:
+        with _page_lock:
+            _page_pending.discard(key)
+
+def _queue_page(key,args):
+    with _page_lock:
+        if key not in _page_pending and len(_page_pending)<4:
+            _page_pending.add(key)
+            _page_executor.submit(_page_refresh,key,args)
+
+def _cached_catalog(args):
+    key=_page_key(args)
+    cached=_page_read(key)
+    if cached:
+        observed,result=cached
+        age=time.time()-observed
+        if age>_PAGE_TTL:
+            _queue_page(key,args)
+        return {**result,"cache_age_seconds":round(age),"cache_refreshing":age>_PAGE_TTL,
+                "cached_result":True}
+    # Duplicate grouping is potentially expensive: never block an interactive
+    # request on full-catalog hydration or provider lookups.
+    if args[5]:
+        _queue_page(key,args)
+        return {"scan":None,"markets":[],"count":0,"reviewed":0,"dedup_pending":True,
+                "query_mode":"dedup_pending","caution":"Duplicate grouping queued; reload for results."}
+    result=_markets_uncached(*args)
+    _page_write(key,result)
+    return result
+
 # Measure complete server-side request execution, including response assembly.
 _catalog_latency_lock = threading.Lock()
 _catalog_latency = []
@@ -1273,7 +1352,9 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
     start=time.monotonic()
     failed=False
     try:
-        return _markets_uncached(topic,exposure,q,offset,limit,deduplicate,sort,provider)
+        args=(topic,exposure,q,offset,limit,deduplicate,sort,provider)
+        # Direct Python callers and isolated regression fixtures retain synchronous semantics.
+        return _cached_catalog(args)
     except Exception:
         failed=True
         raise
