@@ -678,12 +678,13 @@ def bounded_research_candidates(provider,watchlist,held):
         scan=dict(scan)
         db.execute("CREATE TEMP TABLE research_watch(symbol TEXT PRIMARY KEY,held INTEGER)")
         db.executemany("INSERT INTO research_watch VALUES (?,?)",[(x,int(x in held)) for x in symbols])
+        db.create_function("noise_title",1,lambda title:int(bool(NOISE_TITLE.search(title or ""))),deterministic=True)
         rows=db.execute(f"""
           SELECT s.payload FROM {schema}.market_catalog c
           JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id
           LEFT JOIN market_research r ON r.id=c.id AND r.fingerprint=c.fingerprint
           WHERE c.stamp=? AND r.id IS NULL
-          AND (json_array_length(c.topics)>0 OR EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value))
+          AND (EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value) OR (json_array_length(c.topics)>0 AND noise_title(c.search_text)=0))
           ORDER BY EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value WHERE w.held=1) DESC,
             EXISTS(SELECT 1 FROM json_each(c.topics) WHERE value IN ('AI/I','EFM/I','DS/I')) DESC,
             c.quality DESC,c.liquidity DESC,c.id
@@ -760,8 +761,7 @@ async def enrich_pending():
         await asyncio.to_thread(kalshi_ingestion.add_history,kalshi_scan,[r for r in pending if r.get("provider")=="kalshi"])
         size=research_batch_size()
         pending=await asyncio.to_thread(prioritize_pending,pending,held,size)
-        # Bounded batches per scheduler tick; no relevance prefilter. Every market
-        # remains discoverable while its semantic review is pending.
+        # Bounded priority candidate window; all contracts remain discoverable.
         max_batches = max(1, min(100, int(os.getenv("RHTC_PREDICTION_AI_BATCHES", "2"))))
         if not pending:
             await asyncio.to_thread(research_status,"waiting",pending=0,reason="No eligible unreviewed contracts in bounded candidate window")
