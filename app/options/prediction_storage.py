@@ -109,3 +109,46 @@ def cleanup_metrics(db):
         "last_cleanup": row[2] if row else None,
         "reusable_mib": pages * page_size / 1048576,
     }
+
+
+def ensure_sort_schema(db):
+    """Add nullable projection columns without rewriting historical snapshots."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(market_catalog)")}
+        for name in ("prob_yes", "prob_no", "volume_sort", "liquidity_sort"):
+            if name not in columns:
+                db.execute(f"ALTER TABLE market_catalog ADD COLUMN {name} REAL")
+        if "sort_ready" not in columns:
+            db.execute("ALTER TABLE market_catalog ADD COLUMN sort_ready INTEGER NOT NULL DEFAULT 0")
+        db.execute("PRAGMA user_version=20261129")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def backfill_sort_columns(db, stamp, batch_size):
+    """Called inside the catalog writer transaction; bounded and restartable."""
+    rows = db.execute("""
+        SELECT c.id, s.payload FROM market_catalog c
+        JOIN snapshots s ON s.stamp=c.stamp AND s.id=c.id
+        WHERE c.stamp=? AND c.sort_ready=0 ORDER BY c.id LIMIT ?
+    """, (stamp, batch_size)).fetchall()
+    import json
+    updates = []
+    for mid, payload in rows:
+        row = json.loads(payload)
+        updates.append((*sort_values(row), stamp, mid))
+    db.executemany("""
+        UPDATE market_catalog SET prob_yes=?,prob_no=?,volume_sort=?,liquidity_sort=?,sort_ready=1
+        WHERE stamp=? AND id=?
+    """, updates)
+    return not rows
+
+
+def sort_values(row):
+    probabilities = row.get("probabilities") or {}
+    def probability(label):
+        return max((v for k,v in probabilities.items() if k.lower()==label and v is not None), default=None)
+    return probability("yes"), probability("no"), row.get("volume24h"), row.get("liquidity")
