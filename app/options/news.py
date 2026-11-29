@@ -749,6 +749,40 @@ class NewsSourceSettings(BaseModel):
     credibility: str = Field(min_length=1, max_length=100)
 
 
+class NewNewsSource(NewsSourceSettings):
+    url: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/sources", status_code=201)
+def add_news_source(data: NewNewsSource):
+    raw = data.url.strip()
+    try:
+        parsed = urlparse(raw if "://" in raw else "https://" + raw)
+        domain = (parsed.hostname or "").removeprefix("www.").encode("idna").decode("ascii").lower()
+        valid = (parsed.scheme in {"http", "https"} and not parsed.username
+                 and not parsed.password and parsed.port is None
+                 and len(domain) <= 253 and "." in domain
+                 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                         for part in domain.split("."))
+                 and domain.split(".")[-1].isalpha()
+                 and domain.split(".")[-1] not in {"local", "localhost", "internal", "test", "invalid"})
+    except (ValueError, UnicodeError):
+        valid = False
+    if not valid or domain == "api.perplexity.ai":
+        raise HTTPException(422, "Enter a public publisher website URL")
+    with closing(connect_db()) as connection:
+        existing = [r["domain"] for r in connection.execute("SELECT domain FROM news_source_settings")]
+        if source_domain(domain, existing) in existing:
+            raise HTTPException(409, "News source already exists")
+        try:
+            connection.execute("INSERT INTO news_source_settings(domain,enabled,peak,credibility) VALUES(?,?,?,?)",
+                (domain, int(data.enabled), data.peak, data.credibility))
+            connection.commit()
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "News source already exists")
+    return {"status": "saved", "domain": domain}
+
+
 @router.get("/sources")
 def news_sources():
     now = int(time.time())
@@ -1023,7 +1057,7 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
 
         with closing(connect_db()) as connection:
             settings = {r["domain"]: bool(r["enabled"]) for r in connection.execute("SELECT domain,enabled FROM news_source_settings")}
-        enabled_domains = [d for d in CURATED_NEWS_DOMAINS if settings.get(d, True)]
+        enabled_domains = [d for d, enabled in settings.items() if enabled and d != "drudgereport.com"]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
             topic = " ".join(query.split())[:200]
