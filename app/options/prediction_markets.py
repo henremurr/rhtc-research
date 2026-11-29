@@ -536,7 +536,9 @@ def read_research_status():
     with closing(connect()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS prediction_research_status (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
         row=db.execute("SELECT payload FROM prediction_research_status WHERE id=1").fetchone()
-        return json.loads(row[0]) if row else {"state":"not started"}
+        result=json.loads(row[0]) if row else {"state":"not started"}
+    result["last_saved"]=last_research_saved()
+    return result
 
 def direct_exposure(row,held):
     text = row["title"] + " " + row.get("description", "")
@@ -654,6 +656,69 @@ def prioritize_pending(pending, held, size):
     return ordered
 
 
+def bounded_research_candidates(provider,watchlist,held):
+    """Read compact catalog projections before hydrating a bounded set of unreviewed contracts."""
+    from app.options.api import watchlist_db_path
+    from app.options import kalshi_ingestion
+    if provider not in ("polymarket","kalshi"):
+        raise ValueError("Unknown provider")
+    cap=max(32,min(1000,int(os.getenv("RHTC_PREDICTION_CANDIDATE_LIMIT","256"))))
+    symbols={str(w["symbol"]).upper() for w in watchlist}
+    with closing(connect()) as db:
+        schema="main"
+        if provider=="kalshi":
+            with closing(kalshi_ingestion.connect()):
+                pass
+            db.execute("ATTACH DATABASE ? AS kalshi",(str(watchlist_db_path().with_name("rhtc_kalshi.sqlite3")),))
+            schema="kalshi"
+        db.execute("BEGIN")
+        scan=db.execute(f"SELECT stamp,count FROM {schema}.scans ORDER BY stamp DESC LIMIT 1").fetchone()
+        if not scan:
+            return None,[]
+        scan=dict(scan)
+        db.execute("CREATE TEMP TABLE research_watch(symbol TEXT PRIMARY KEY,held INTEGER)")
+        db.executemany("INSERT INTO research_watch VALUES (?,?)",[(x,int(x in held)) for x in symbols])
+        rows=db.execute(f"""
+          SELECT s.payload FROM {schema}.market_catalog c
+          JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id
+          LEFT JOIN market_research r ON r.id=c.id AND r.fingerprint=c.fingerprint
+          WHERE c.stamp=? AND r.id IS NULL
+          AND (json_array_length(c.topics)>0 OR EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value))
+          ORDER BY EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value WHERE w.held=1) DESC,
+            EXISTS(SELECT 1 FROM json_each(c.topics) WHERE value IN ('AI/I','EFM/I','DS/I')) DESC,
+            c.quality DESC,c.liquidity DESC,c.id
+          LIMIT ?
+        """,(scan["stamp"],cap)).fetchall()
+        raw=[r[0] for r in rows]
+        result=kalshi_ingestion.hydrate_many(db,raw,schema="kalshi") if provider=="kalshi" else hydrate_many(db,raw)
+        if provider=="kalshi":
+            classify_kalshi(result)
+        for row in result:
+            row["provider"]=provider
+        return scan,result
+
+
+def mark_research_saved():
+    stamp=datetime.now(timezone.utc).isoformat()
+    with closing(connect()) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS prediction_research_progress (id INTEGER PRIMARY KEY CHECK(id=1), last_saved TEXT NOT NULL)")
+        db.execute("INSERT OR REPLACE INTO prediction_research_progress VALUES (1,?)",(stamp,))
+    try:
+        with closing(_page_db()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY CHECK(id=1), stamp REAL NOT NULL)")
+            db.execute("INSERT OR REPLACE INTO generation VALUES (1,?)",(time.time(),))
+    except sqlite3.Error:
+        log.warning("Prediction cache generation update failed")
+
+
+def last_research_saved():
+    with closing(connect()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='prediction_research_progress'").fetchone():
+            return None
+        row=db.execute("SELECT last_saved FROM prediction_research_progress WHERE id=1").fetchone()
+        return row[0] if row else None
+
+
 def save_research_batch(records,aliases,day,batch_length):
     with closing(connect()) as db, db:
         db.executemany("INSERT OR REPLACE INTO market_research VALUES (?,?,?)", records + aliases)
@@ -671,22 +736,21 @@ async def enrich_pending():
         if usage["requests"]>=usage["request_limit"] or usage["input_tokens"]+usage["output_tokens"]>=usage["token_limit"]:
             await asyncio.to_thread(research_status,"budget limited",reason="Daily budget reached; catalog loading skipped")
             return
-        if os.getenv("RHTC_PREDICTION_RESEARCH_PAUSED","1")=="1":
+        if os.getenv("RHTC_PREDICTION_RESEARCH_PAUSED","0")=="1":
             await asyncio.to_thread(research_status,"paused",reason="Temporarily paused to protect dashboard responsiveness")
             return
         from openai import AsyncOpenAI
         from app.options import kalshi_ingestion
-        scan, rows = await asyncio.to_thread(latest,True)
-        kalshi_scan, kalshi_rows = await asyncio.to_thread(kalshi_ingestion.latest)
-        await asyncio.to_thread(classify_kalshi,kalshi_rows)
+        from app.options.api import read_watchlist
+        watchlist = await asyncio.to_thread(read_watchlist)
+        held = {w["symbol"] for w in watchlist if (number(w.get("quantity")) or 0)>0}
+        scan, rows = await asyncio.to_thread(bounded_research_candidates,"polymarket",watchlist,held)
+        kalshi_scan, kalshi_rows = await asyncio.to_thread(bounded_research_candidates,"kalshi",watchlist,held)
         if not scan and not kalshi_scan:
             await asyncio.to_thread(research_status,"waiting",reason="No market snapshot yet")
             return
         for row in rows:
             row.setdefault("provider", "polymarket")
-        from app.options.api import read_watchlist
-        watchlist = await asyncio.to_thread(read_watchlist)
-        held = {w["symbol"] for w in watchlist if (number(w.get("quantity")) or 0)>0}
         candidates = await asyncio.to_thread(attach_research, rows + kalshi_rows)
         pending, screening = await asyncio.to_thread(
             review_candidates, candidates, {w["symbol"] for w in watchlist}, held,
@@ -698,9 +762,9 @@ async def enrich_pending():
         pending=await asyncio.to_thread(prioritize_pending,pending,held,size)
         # Bounded batches per scheduler tick; no relevance prefilter. Every market
         # remains discoverable while its semantic review is pending.
-        max_batches = max(1, min(100, int(os.getenv("RHTC_PREDICTION_AI_BATCHES", "10"))))
+        max_batches = max(1, min(100, int(os.getenv("RHTC_PREDICTION_AI_BATCHES", "2"))))
         if not pending:
-            await asyncio.to_thread(research_status,"up to date",pending=0)
+            await asyncio.to_thread(research_status,"waiting",pending=0,reason="No eligible unreviewed contracts in bounded candidate window")
             return
         reviewed = 0
         await asyncio.to_thread(research_status,"running",pending=len(pending),reviewed=reviewed)
@@ -734,6 +798,7 @@ async def enrich_pending():
                         for mid, terms in row["review_aliases"]
                     ]
                     await asyncio.to_thread(save_research_batch,records,aliases,day,len(batch))
+                    await asyncio.to_thread(mark_research_saved)
                     reviewed+=len(records)
                     saved_ids={r[0] for r in records}
                     # Missing IDs remain pending for later review; do not fabricate data.
@@ -742,6 +807,7 @@ async def enrich_pending():
                         size=max(1,size//2)
                     await asyncio.to_thread(research_status,"running",pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures,batch_size=size)
                     log.warning("Prediction semantic batch saved: %d/%d markets; cycle total %d; requests %d; reviews/request %.2f",len(records),len(batch),reviewed,attempts,reviewed/attempts)
+                    await asyncio.sleep(2)
                     if reviewed==len(records):
                         from app.options.prediction_health import request_refresh
                         request_refresh()
@@ -960,6 +1026,9 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             column={"volume":"volume_sort","liquidity":"liquidity_sort","prob-yes":"prob_yes","prob-no":"prob_no"}[sort]
             metric=f"CASE WHEN sort_ready=1 THEN {column} ELSE ({metric}) END"
             order=("provider DESC," if sort in ("volume","liquidity") else "")+metric+" DESC,"+order
+        if sort=="recent":
+            metric="CASE provider "+" ".join(f"WHEN '{name}' THEN (SELECT COALESCE(json_extract(s.payload,'$.provider_updated_at'),json_extract(s.payload,'$.observed_at'),s.stamp) FROM {schema}.snapshots s WHERE s.stamp=flags.stamp AND s.id=flags.id)" for name,schema,_ in sources)+" END"
+            order="julianday("+metric+") DESC,"+order
         selected=db.execute(base+"SELECT provider,id FROM flags"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",(*args,limit,offset)).fetchall()
         keys=[(r["provider"],r["id"]) for r in selected]
         mapped={}
@@ -1184,7 +1253,7 @@ def prediction_health():
     return latest_health()
 
 
-def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
+def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no", "recent"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
     search_term = q.strip().removeprefix("$")
     search = re.compile(r"(?<!\w)" + re.escape(search_term) + r"(?!\w)", re.IGNORECASE) if search_term else None
     indexed=(catalog_page(topic,exposure,offset,limit,sort,provider,search=search) if search else (catalog_page(topic,exposure,offset,limit,sort) if provider=="polymarket" else catalog_page(topic,exposure,offset,limit,sort,provider))) if not deduplicate else None
@@ -1252,6 +1321,8 @@ def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", of
                         if label.lower() == outcome), default=-1)
 
         rows.sort(key=probability, reverse=True)
+    if sort=="recent":
+        rows.sort(key=lambda row: row.get("provider_updated_at") or row.get("observed_at") or "",reverse=True)
     return {"scan":scan,"reviewed":reviewed,"count":len(rows),"duplicates_removed":matching_count-len(rows),"open_interest_note":"Duplicate ranking uses cached open interest when available; otherwise trading volume." if deduplicate else None,"direct_search":bool(search),"markets":rows[offset:offset+limit],"provider_scans":provider_scans,"kalshi_status":kalshi_ingestion.read_status() if provider != "polymarket" else None,
             "scanning":(lock.locked() if provider != "kalshi" else False) or (kalshi_ingestion.lock.locked() if provider != "polymarket" else False),"reviewing":enrichment_lock.locked(),"scan_status":read_status() if provider != "kalshi" else None,"ai_usage":daily_usage(),"research_status":read_research_status(),
             "caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
@@ -1274,6 +1345,17 @@ def _page_key(args):
     # Portfolio edits and account changes must invalidate previously mapped pages.
     payload=json.dumps([str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
+
+def page_generation():
+    try:
+        with closing(_page_db()) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generation'").fetchone():
+                return 0
+            row=db.execute("SELECT stamp FROM generation WHERE id=1").fetchone()
+            return row[0] if row else 0
+    except sqlite3.Error:
+        return 0
+
 
 def _page_read(key):
     try:
@@ -1321,9 +1403,10 @@ def _cached_catalog(args):
     if cached:
         observed,result=cached
         age=time.time()-observed
-        if age>_PAGE_TTL:
+        refresh=age>_PAGE_TTL or observed<page_generation()
+        if refresh:
             _queue_page(key,args)
-        return {**result,"cache_age_seconds":round(age),"cache_refreshing":age>_PAGE_TTL,
+        return {**result,"cache_age_seconds":round(age),"cache_refreshing":refresh,
                 "cached_result":True}
     # Duplicate grouping is potentially expensive: never block an interactive
     # request on full-catalog hydration or provider lookups.
@@ -1348,7 +1431,7 @@ def catalog_latency():
             "errors":sum(x[1] for x in samples),"scope":"Server execution; last 200 requests"}
 
 @router.get("")
-def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
+def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), deduplicate: bool = False, sort: Literal["relevance", "volume", "liquidity", "prob-yes", "prob-no", "recent"] = "relevance", provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
     start=time.monotonic()
     failed=False
     try:
