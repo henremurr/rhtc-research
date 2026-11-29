@@ -56,7 +56,7 @@
       <footer class="footer"><span>RHTC OPTIONS MONITOR <i>·</i> INTERNAL RESEARCH</span><span id="foot-source">Data mode: demo</span></footer>
       </div>
       <section id="news-view" class="news-view" hidden>
-        <div class="page-head"><div class="news-feed-heading"><h1>News Feed</h1><p id="news-count" role="status">Loading saved stories…</p></div><div class="head-actions"><span class="source-pill news-status" id="news-last-scanned">Checking scan status…</span><button class="news-search-submit" id="scan-news" type="button"><span class="refresh-icon" aria-hidden="true">↻</span> Scan for news</button><button class="news-search-submit news-add-url-btn" id="add-news-url" type="button" title="Paste a news story URL and add it to the feed">＋ Add news URL</button><button class="news-search-submit news-paste-content-btn" id="paste-news-content" type="button" title="Paste the text of a news story and add it to the feed">▤ Paste story</button><button class="news-search-submit news-dedupe-btn" id="dedupe-news" type="button" title="Compare story text and remove duplicate reports, even when headlines differ" aria-label="Remove duplicate stories">Remove duplicates</button><button class="news-search-submit news-topics-btn" id="build-topic-filters" type="button" title="Scan stored news and build recurring topic filters">Build topic filters</button><button class="news-search-submit news-relevance-btn" id="rank-news-relevance" type="button" title="Score saved stories for Three Peaks and watchlist relevance">Rank relevance</button></div></div>
+        <div class="page-head"><div class="news-feed-heading"><h1>News Feed</h1><p id="news-count" role="status">Loading saved stories…</p></div><div class="head-actions"><span class="source-pill news-status" id="news-last-scanned">Checking scan status…</span><button class="news-search-submit" type="button" id="open-news-sources">News Source Manager</button><button class="news-search-submit" id="scan-news" type="button"><span class="refresh-icon" aria-hidden="true">↻</span> Scan for news</button><button class="news-search-submit news-add-url-btn" id="add-news-url" type="button" title="Paste a news story URL and add it to the feed">＋ Add news URL</button><button class="news-search-submit news-paste-content-btn" id="paste-news-content" type="button" title="Paste the text of a news story and add it to the feed">▤ Paste story</button><button class="news-search-submit news-dedupe-btn" id="dedupe-news" type="button" title="Compare story text and remove duplicate reports, even when headlines differ" aria-label="Remove duplicate stories">Remove duplicates</button><button class="news-search-submit news-topics-btn" id="build-topic-filters" type="button" title="Scan stored news and build recurring topic filters">Build topic filters</button><button class="news-search-submit news-relevance-btn" id="rank-news-relevance" type="button" title="Score saved stories for Three Peaks and watchlist relevance">Rank relevance</button></div></div>
         <section class="content-card news-card">
           <div class="table-header"><div class="table-controls"><label class="review-limit-control"><span>Peak</span><select id="news-peak" aria-label="Filter news by RHTC peak"><option value="All">All Peaks</option><option value="AI/I">AI / Infrastructure</option><option value="EFM/I">Energy / Infrastructure</option><option value="DS/I">Defense / Space</option><option value="Cross-Peak">Cross-Peak</option><option value="Other">Other</option></select></label><label class="review-limit-control"><span>Publication</span><select id="news-publication" aria-label="Filter news by publication status"><option value="All">All stories</option><option value="Published">Published</option><option value="Not published">Not published</option></select></label><label class="review-limit-control"><span>Topic</span><select id="news-topic" aria-label="Filter news by topic"><option value="All topics">All topics</option></select></label><label class="review-limit-control"><span>Story range</span><select id="news-story-range" aria-label="Filter news by story date"><option value="today">Today</option><option value="3d">Last 3 days</option><option value="7d">Last 7 days</option><option value="14d">Last 14 days</option><option value="30d">Last 30 days</option><option value="3m">Last 3 months</option><option value="6m">Last 6 months</option><option value="year">This year</option><option value="all" selected>All time</option></select></label><label class="review-limit-control"><span>Relevance</span><select id="news-relevance" aria-label="Filter news by relevance"><option value="All relevance">All relevance</option><option value="High">High · 0 stories</option><option value="Medium">Medium · 0 stories</option><option value="Low">Low · 0 stories</option><option value="Not ranked">Not ranked · 0 stories</option></select></label><form id="news-search-form" class="news-search-form"><label class="searchbox"><span>⌕</span><input id="news-search" type="search" placeholder="Search stories or topic" autocomplete="off"></label><button id="news-search-submit" class="news-search-submit" type="submit">Search web</button></form><button class="news-search-submit news-summarize-btn" id="summarize-news" type="button" title="Create a printable summary of stories matching the current filters">Summarize</button></div></div>
           <div id="news-items" class="news-items"><p class="loading">Loading recent news…</p></div>
@@ -190,6 +190,41 @@
 <label class="youtube-review-label"><input id="youtube-review-confirm" type="checkbox"> I reviewed the full MP3, title, description, and selected artwork.</label>
 <div class="youtube-publish-actions"><button id="youtube-publish-btn" type="button" disabled>▶ Publish to YouTube + X</button><span id="youtube-publish-status" role="status" aria-live="polite"></span></div>
 </section></div></div></div>
+<dialog id="news-source-dialog" style="width:min(95vw,1100px);max-height:90dvh;overflow:auto;background:var(--panel,#222);color:inherit;border:1px solid #a88b45;border-radius:12px;padding:16px">
+<div style="position:sticky;top:0;background:inherit;z-index:1;padding:8px"><h2>News Source Manager</h2><button class="news-search-submit" id="source-refresh">Refresh</button> <button class="news-search-submit" id="source-close">Return to News Feed</button> <button class="news-search-submit" id="source-print">Print / save PDF</button><p id="source-status" role="status"></p></div>
+<div id="source-list"></div></dialog>
+<script>
+(() => {
+const dialog=document.getElementById('news-source-dialog'), list=document.getElementById('source-list'), status=document.getElementById('source-status');
+const node=(tag,text,parent)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el};
+async function load(){
+status.textContent='Loading sources…';
+try{
+const response=await fetch('/api/news/sources');if(!response.ok)throw Error('HTTP '+response.status);
+const data=await response.json();list.replaceChildren();status.textContent=data.note;
+for(const source of data.sources){
+const card=node('section','',list);card.style.cssText='border-top:1px solid #888;padding:12px 0;overflow-wrap:anywhere';
+node('h3',source.name,card);const link=node('a',source.website,card);link.href=source.website;link.target='_blank';link.rel='noopener noreferrer';
+for(const feed of source.feeds)node('p','RSS: '+feed,card);
+if(!source.feeds.length)node('p','Search discovery; no configured direct RSS',card);
+const label=node('label','Enabled ',card), toggle=node('input','',label);toggle.type='checkbox';toggle.checked=Boolean(source.enabled);
+const peak=node('select','',card);for(const value of ['All','AI/I','EFM/I','DS/I']){const option=node('option',value,peak);option.value=value;}peak.value=source.peak;
+const credibility=node('input','',card);credibility.value=source.credibility;credibility.maxLength=100;credibility.setAttribute('aria-label','Credibility classification');
+const save=node('button','Save',card);save.className='news-search-submit';
+if(source.domain==='api.perplexity.ai'){toggle.disabled=peak.disabled=credibility.disabled=save.disabled=true;}
+save.onclick=async()=>{save.disabled=true;try{const r=await fetch('/api/news/sources/'+encodeURIComponent(source.domain),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:toggle.checked,peak:peak.value,credibility:credibility.value})});if(!r.ok)throw Error('HTTP '+r.status);status.textContent='Saved '+source.name;}catch(e){status.textContent='Save failed: '+e.message;}finally{save.disabled=false;}};
+node('p','Last successful retrieval: '+(source.last_success?new Date(source.last_success*1000).toLocaleString():'Not observed'),card);
+for(const days of ['1','7','30']){const m=source.periods[days];const pct=v=>v===null?'N/A':v+'%';node('p',(days==='1'?'24h':days+'d')+' | Retrieved '+m.retrieved+' | High '+pct(m.high_pct)+' | Duplicate '+pct(m.duplicates_pct)+' | Irrelevant '+pct(m.irrelevant_pct)+' | Requests '+m.attempts+' | Failures '+m.failures+' | Average '+(m.avg_ms===null?'N/A':m.avg_ms+' ms')+' | Cost: not attributed',card);}
+}
+}catch(e){status.textContent='Unable to load sources: '+e.message;}
+}
+document.getElementById('open-news-sources').onclick=()=>{dialog.showModal();load();};
+document.getElementById('source-close').onclick=()=>dialog.close();
+document.getElementById('source-refresh').onclick=load;
+document.getElementById('source-print').onclick=()=>window.print();
+})();
+</script>
+<style>@media print{body:has(#news-source-dialog[open])>*:not(#news-source-dialog){display:none!important}#news-source-dialog[open]{position:static!important;width:100%!important;max-height:none!important;overflow:visible!important;background:white!important;color:black!important;border:0}#news-source-dialog button{display:none!important}}</style>
 <script src="/options/static/app.js?v=editable-screener-quantity-20261128"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
