@@ -9,10 +9,10 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      RHTC_DATA_DIR: ${{ runner.temp }}/rhtc-validation
     steps:
       - uses: actions/checkout@v4
+      - name: Configure isolated data directory
+        run: echo "RHTC_DATA_DIR=$RUNNER_TEMP/rhtc-validation" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
