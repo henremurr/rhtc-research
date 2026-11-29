@@ -1,5 +1,8 @@
 """Read-only Polymarket research. Prices are not independent forecasts."""
 import asyncio
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import logging
@@ -1051,7 +1054,41 @@ def market_open_interest(condition_ids):
     return values
 
 
-def without_duplicate_markets(rows):
+# Keep interactive requests independent of external open-interest latency.
+_oi_lock = threading.Lock()
+_oi_cache = {}
+_oi_pending = set()
+_oi_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prediction-oi")
+_OI_TTL = 900
+_OI_MAX = 10000
+
+def _refresh_open_interest(conditions):
+    try:
+        values = market_open_interest(conditions)
+        now = time.monotonic()
+        with _oi_lock:
+            for condition in conditions:
+                _oi_cache[condition] = (now, values.get(condition))
+            while len(_oi_cache) > _OI_MAX:
+                _oi_cache.pop(next(iter(_oi_cache)))
+    finally:
+        with _oi_lock:
+            _oi_pending.difference_update(conditions)
+
+def cached_open_interest(conditions):
+    now = time.monotonic()
+    with _oi_lock:
+        result = {key: _oi_cache[key][1] for key in conditions
+                  if key in _oi_cache and _oi_cache[key][1] is not None}
+        missing = [key for key in conditions if key not in _oi_pending
+                   and (key not in _oi_cache or now - _oi_cache[key][0] > _OI_TTL)]
+        batch = missing[:max(0, 100 - len(_oi_pending))]
+        _oi_pending.update(batch)
+        if batch:
+            _oi_executor.submit(_refresh_open_interest, batch)
+    return result
+
+def without_duplicate_markets(rows, *, cached_only=False):
     """Choose the highest-relevance contract, then open interest and 24-hour volume."""
     groups = list(group_events(rows))
 
@@ -1065,7 +1102,7 @@ def without_duplicate_markets(rows):
         if isinstance(condition := row.get("condition_id"), str)
         and re.fullmatch(r"0x[0-9a-fA-F]{64}", condition)
     })
-    interest = market_open_interest(conditions)
+    interest = cached_open_interest(conditions) if cached_only else market_open_interest(conditions)
     winners = []
     for original, group in zip(groups, finalists):
         open_interest = [row.get("open_interest") if row.get("provider") == "kalshi" else interest.get(row.get("condition_id")) for row in group]
@@ -1158,7 +1195,7 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
     rows.sort(key=priority,reverse=True)
     matching_count = len(rows)
     if deduplicate:
-        rows = without_duplicate_markets(rows)
+        rows = without_duplicate_markets(rows, cached_only=True)
         rows.sort(key=priority, reverse=True)
     metric = {"volume": "volume24h", "liquidity": "liquidity"}.get(sort)
     if metric:
@@ -1172,7 +1209,7 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
                         if label.lower() == outcome), default=-1)
 
         rows.sort(key=probability, reverse=True)
-    return {"scan":scan,"reviewed":reviewed,"count":len(rows),"duplicates_removed":matching_count-len(rows),"direct_search":bool(search),"markets":rows[offset:offset+limit],"provider_scans":provider_scans,"kalshi_status":kalshi_ingestion.read_status() if provider != "polymarket" else None,
+    return {"scan":scan,"reviewed":reviewed,"count":len(rows),"duplicates_removed":matching_count-len(rows),"open_interest_note":"Duplicate ranking uses cached open interest when available; otherwise trading volume." if deduplicate else None,"direct_search":bool(search),"markets":rows[offset:offset+limit],"provider_scans":provider_scans,"kalshi_status":kalshi_ingestion.read_status() if provider != "polymarket" else None,
             "scanning":(lock.locked() if provider != "kalshi" else False) or (kalshi_ingestion.lock.locked() if provider != "polymarket" else False),"reviewing":enrichment_lock.locked(),"scan_status":read_status() if provider != "kalshi" else None,"ai_usage":daily_usage(),"research_status":read_research_status(),
             "caution":"Market prices are complementary evidence only; independently verify fundamentals and resolution rules."}
 
