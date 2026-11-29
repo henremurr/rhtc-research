@@ -1166,7 +1166,28 @@ def latest_scan_at(connection: sqlite3.Connection) -> str | None:
     return row["value"] if row else None
 
 
-async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dict[str, Any]:
+def latest_news_scan_status(connection):
+    last = latest_scan_at(connection)
+    count = connection.execute("SELECT value FROM news_meta WHERE key='last_scan_count'").fetchone()
+    row = connection.execute("SELECT trigger,result FROM news_scan_history WHERE status='completed' ORDER BY finished DESC LIMIT 1").fetchone()
+    result = json.loads(row["result"]) if row else {}
+    # Legacy metadata predates history. Only attribute matching completed results.
+    if result.get("last_scan_at") != last:
+        result = {}
+        row = None
+    return {"last_scan_at": last, "last_scan_count": int(count["value"]) if count else 0,
+            "last_scan_origin": result.get("origin", row["trigger"] if row else None),
+            "last_scan_result": result, "running": SCAN_LOCK.locked(),
+            "configured": bool(os.getenv("PERPLEXITY_API_KEY"))}
+
+
+@router.get("/scan/status")
+def news_scan_status():
+    with closing(connect_db()) as connection:
+        return latest_news_scan_status(connection)
+
+
+async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed") -> dict[str, Any]:
     if SCAN_LOCK.locked():
         raise HTTPException(409, "A news scan is already running.")
     run_id = uuid4().hex
@@ -1179,6 +1200,7 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
     state = "failed"
     try:
         result = await _perform_news_scan(scheduled=scheduled, query=query)
+        result["origin"] = "scheduled" if scheduled else origin
         state = "completed"
         return result
     except HTTPException as exc:
@@ -1447,6 +1469,7 @@ async def get_news(
         }
         rows = [dict(row) for row in connection.execute(query, params)]
         meta = {row["key"]: row["value"] for row in connection.execute("SELECT key,value FROM news_meta")}
+        scan_status = latest_news_scan_status(connection)
         topics = [dict(row) for row in connection.execute(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
@@ -1455,9 +1478,7 @@ async def get_news(
     return {
         "items": rows,
         "total": len(rows),
-        "last_scan_at": meta.get("last_scan_at"),
-        "last_scan_count": int(meta.get("last_scan_count", "0")),
-        "configured": bool(os.getenv("PERPLEXITY_API_KEY")),
+        **scan_status,
         "topics": topics,
         "relevance_counts": relevance_counts,
         "relevance_scan_at": meta.get("relevance_scan_at"),
@@ -1971,8 +1992,8 @@ async def deduplicate_news() -> dict[str, Any]:
 
 
 @router.post("/scan")
-async def scan_now(q: str | None = Query(default=None, max_length=200)):
-    return await scan_news(query=q)
+async def scan_now(q: str | None = Query(default=None, max_length=200), origin: Literal["feed", "scheduler"] = "feed"):
+    return await scan_news(query=q, origin=origin)
 
 
 @router.post("/translate")
