@@ -1399,14 +1399,16 @@ async def get_news(
     # Do not use last_seen_at: a rescan must not make an old article appear new.
     now = now_pacific()
     today = now.date()
-    range_days = {"today": 1, "3d": 3, "7d": 7, "14d": 14, "30d": 30, "3m": 90, "6m": 180}
+    range_days = {"3d": 3, "7d": 7, "14d": 14, "30d": 30, "3m": 90, "6m": 180}
+    range_hours = {"breaking": 8, "today": 8, "24h": 24, "48h": 48}
     if story_range in range_days:
         cutoff = today - timedelta(days=range_days[story_range] - 1)
         filters.append("date(COALESCE(NULLIF(published_at, ''), first_seen_at)) >= date(?)")
         params.append(cutoff.isoformat())
-    elif story_range == "48h":
-        filters.append("julianday(COALESCE(NULLIF(published_at, ''), first_seen_at)) >= julianday(?)")
-        params.append((now.astimezone(timezone.utc) - timedelta(hours=48)).isoformat())
+    elif story_range in range_hours:
+        filters.append("julianday(COALESCE(NULLIF(published_at, ''), first_seen_at)) BETWEEN julianday(?) AND julianday(?)")
+        current_utc = now.astimezone(timezone.utc)
+        params.extend([(current_utc - timedelta(hours=range_hours[story_range])).isoformat(), current_utc.isoformat()])
     elif story_range == "year":
         filters.append("date(COALESCE(NULLIF(published_at, ''), first_seen_at)) >= date(?)")
         params.append(today.replace(month=1, day=1).isoformat())

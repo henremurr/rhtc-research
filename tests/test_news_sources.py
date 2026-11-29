@@ -186,3 +186,32 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertNotIn("25 percent", focused)
         self.assertEqual(news.NewsSummaryInput(urls=["https://example.com"]).peak, "All Peaks")
         self.assertEqual(news.NewsSummaryInput(urls=["https://example.com"], peak="EFM/I").peak, "EFM/I")
+
+    def test_rolling_news_story_ranges(self):
+        import asyncio
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+        with closing(news.connect_db()) as conn:
+            for label, hours in (("recent", 2), ("boundary8", 8), ("older8", 9),
+                                 ("boundary24", 24), ("older24", 25), ("older48", 49),
+                                 ("future", -1), ("fallback", 3)):
+                stamp = (now - timedelta(hours=hours)).isoformat()
+                conn.execute("INSERT INTO news_items(url,title,source,published_at,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?)",
+                    ("https://example.com/"+label, label, "example.com", "" if label=="fallback" else stamp,
+                     stamp, now.isoformat()))
+            conn.commit()
+        def urls(story_range):
+            with patch.object(news, "now_pacific", return_value=now.astimezone(news.PACIFIC)):
+                result = asyncio.run(news.get_news(peak=None, q=None, publication=None, topic=None,
+                    relevance=None, story_range=story_range, summary_preview=True))
+            return {url.rsplit("/",1)[-1] for url in result["urls"]}
+        self.assertEqual(urls("breaking"), {"recent", "boundary8", "fallback"})
+        self.assertEqual(urls("today"), urls("breaking"))
+        self.assertEqual(urls("24h"), {"recent", "boundary8", "older8", "boundary24", "fallback"})
+        self.assertEqual(urls("48h"), urls("24h") | {"older24"})
+
+    def test_news_range_selectors(self):
+        template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        self.assertIn('<option value="breaking" selected>Breaking</option>', template)
+        self.assertEqual(template.count('<option value="24h">24 hours</option>'), 2)
+        self.assertEqual(template.count('<option value="48h">48 hours</option>'), 2)
