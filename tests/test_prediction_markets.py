@@ -282,3 +282,34 @@ class PredictionMarketTests(unittest.TestCase):
         with patch.object(pm,"_page_key",return_value="fixture"), patch.object(pm,"_page_read",return_value=None), patch.object(pm,"_queue_page") as queue, patch.object(pm,"_markets_uncached",side_effect=AssertionError("blocking request")):
             self.assertTrue(pm._cached_catalog(args)["dedup_pending"])
             queue.assert_called_once_with("fixture",args)
+
+    def test_semantic_progress_invalidates_cached_page(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+        args=("All","All","",0,50,False,"relevance","all")
+        with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"), patch("app.options.api.read_watchlist",return_value=[]):
+            key=pm._page_key(args)
+            pm._page_write(key,{"scan":{"stamp":"fixture"},"markets":[],"count":0})
+            pm.mark_research_saved()
+            self.assertIsNotNone(pm.last_research_saved())
+            with patch.object(pm,"_queue_page") as queue:
+                self.assertTrue(pm._cached_catalog(args)["cache_refreshing"])
+                queue.assert_called_once_with(key,args)
+
+    def test_bounded_research_excludes_reviewed_and_noise(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from contextlib import closing
+        from app.options import prediction_markets as pm
+        with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"):
+            records=[{"id":"held","question":"Will $OKLO obtain nuclear approval?"},{"id":"reviewed","question":"Will nuclear power expand?"},{"id":"noise","question":"Will NBA use AI?"},{"id":"macro","question":"Will inflation rise?"}]
+            cp=pm.persist_page(pm.begin_checkpoint(),[dict(x,active=True,closed=False) for x in records],None)
+            pm.finish_checkpoint(cp)
+            with closing(pm.connect()) as db,db:
+                row=pm.normalize(records[1])
+                db.execute("INSERT INTO market_research VALUES (?,?,?)",(row["id"],pm.fingerprint(row),"{}"))
+            scan,rows=pm.bounded_research_candidates("polymarket",[{"symbol":"OKLO"}],{"OKLO"})
+            self.assertEqual([r["id"] for r in rows],["held","macro"])
