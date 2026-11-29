@@ -746,10 +746,17 @@ def last_research_saved():
         return row[0] if row else None
 
 
-def save_research_batch(records,aliases,day,batch_length):
-    with closing(connect()) as db, db:
+def save_research_batch(records,aliases,day,batch_length,batch=None):
+    with prediction_exclusions.write_gate, closing(connect()) as db, db:
+        if batch is not None:
+            excluded=prediction_exclusions.predicate()
+            blocked={row["id"] for row in batch if excluded(row["title"])}
+            blocked.update(mid for row in batch if row["id"] in blocked for mid,_ in row["review_aliases"])
+            records=[record for record in records if record[0] not in blocked]
+            aliases=[record for record in aliases if record[0] not in blocked]
         db.executemany("INSERT OR REPLACE INTO market_research VALUES (?,?,?)", records + aliases)
         db.execute("INSERT OR REPLACE INTO prediction_batch_metrics VALUES (?,?,?)",(day,batch_length,len(records)))
+    return records
 
 @metric_workflow("Prediction Market Semantic Research")
 async def enrich_pending():
@@ -805,6 +812,10 @@ async def enrich_pending():
                 if not queue:
                     queue,deferred=deferred,deque()
                 batch=[queue.popleft() for _ in range(min(size,len(queue)))]
+                excluded=await asyncio.to_thread(prediction_exclusions.predicate)
+                batch=[row for row in batch if not excluded(row["title"])]
+                if not batch:
+                    continue
                 payload=[{"id":r["id"],"provider":r.get("provider","polymarket"),"question":r["title"][:500],"rules":r["description"][:1500],"resolution_source":r.get("resolution_source")} for r in batch]
                 day=await asyncio.to_thread(reserve_request)
                 if day is None:
@@ -823,7 +834,7 @@ async def enrich_pending():
                         for row in batch if row["id"] in saved
                         for mid, terms in row["review_aliases"]
                     ]
-                    await asyncio.to_thread(save_research_batch,records,aliases,day,len(batch))
+                    records=await asyncio.to_thread(save_research_batch,records,aliases,day,len(batch),batch)
                     await asyncio.to_thread(mark_research_saved)
                     reviewed+=len(records)
                     saved_ids={r[0] for r in records}
@@ -915,7 +926,7 @@ def catalog_record(stamp,row):
     # existing fallback below, so indexing cannot silently hide matches.
     noise=int(is_research_noise(row["title"][:500]))
     return (stamp,row["id"],fingerprint(row),json.dumps(row["topics"]),json.dumps(explicit),
-            row["title"][:500].casefold(),row["liquidity"] or 0,int(row["quality"]=="higher liquidity"),
+            row["title"].casefold(),row["liquidity"] or 0,int(row["quality"]=="higher liquidity"),
             *prediction_storage.sort_values(row),1,noise,int(not noise and bool(row["topics"] or explicit)))
 
 def backfill_catalog(stamp,batch_size=500):
@@ -956,9 +967,12 @@ async def catalog_scheduler():
         try:
             if os.getenv("RHTC_PREDICTION_BACKFILL_PAUSED","0")!="1":
                 await asyncio.to_thread(catalog_backfill_tick)
-            await asyncio.to_thread(prediction_exclusions.purge_tick)
         except Exception:
             log.exception("Prediction catalog backfill failed")
+        try:
+            await asyncio.to_thread(prediction_exclusions.purge_tick)
+        except Exception:
+            log.exception("Prediction exclusion purge failed; will retry")
         await asyncio.sleep(10)
 
 
@@ -1101,7 +1115,8 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             for row in map_portfolio(history(scans[name],attach_research(rows)),watchlist):
                 row["provider"]=name
                 mapped[(name,row["id"])]=row
-    rows=[mapped[key] for key in keys]
+    excluded=prediction_exclusions.predicate()
+    rows=[mapped[key] for key in keys if not excluded(mapped[key]["title"])]
     if rebuilding:
         scan={**scan,"classification_pending":True}
     if provider=="polymarket":
