@@ -100,3 +100,30 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn('source-expanded[open]', template)
         self.assertIn('sortSourceCards();applySourceFilters()', template)
         self.assertIn('list.append(card)', template)
+
+    def test_schedule_persistence_and_validation(self):
+        from fastapi import HTTPException
+        config = news.NewsScanSchedule(enabled=False, times=["21:00", "06:00", "06:00"])
+        result = news.save_news_schedule(config)
+        self.assertEqual(result["config"]["times"], ["06:00", "21:00"])
+        self.assertIsNone(result["next_scan"])
+        self.assertFalse(news.news_schedule_status()["config"]["enabled"])
+        with self.assertRaises(HTTPException):
+            news.save_news_schedule(news.NewsScanSchedule(times=["25:00"]))
+
+    def test_schedule_slots(self):
+        from datetime import datetime
+        now = datetime(2026, 11, 29, 9, 0, tzinfo=news.PACIFIC)
+        slots = news.schedule_slots(news.NewsScanSchedule(), now)
+        self.assertEqual(min(s for s in slots if s > now).strftime("%H:%M"), "09:30")
+        slots = news.schedule_slots(news.NewsScanSchedule(mode="frequency", interval_minutes=120), now)
+        self.assertEqual(min(s for s in slots if s > now).strftime("%H:%M"), "10:00")
+        spring = datetime(2026, 3, 8, 0, 0, tzinfo=news.PACIFIC)
+        slots = news.schedule_slots(news.NewsScanSchedule(times=["02:30"]), spring)
+        self.assertFalse(any(s.date() == spring.date() for s in slots))
+
+    def test_scheduler_markup(self):
+        template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        self.assertEqual(template.count('id="source-scheduler"'), 1)
+        self.assertIn('/options/api/news/schedule', template)
+        self.assertIn('id="source-schedule-now"', template)
