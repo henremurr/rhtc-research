@@ -53,12 +53,12 @@ class PredictionStorageTests(unittest.TestCase):
         import json
         with closing(sqlite3.connect(":memory:")) as db:
             db.executescript("""
-                CREATE TABLE market_catalog(stamp TEXT,id TEXT,PRIMARY KEY(stamp,id));
+                CREATE TABLE market_catalog(stamp TEXT,id TEXT,search_text TEXT DEFAULT '',topics TEXT DEFAULT '[]',tickers TEXT DEFAULT '[]',quality INTEGER DEFAULT 0,liquidity REAL DEFAULT 0,PRIMARY KEY(stamp,id));
                 CREATE TABLE snapshots(stamp TEXT,id TEXT,payload TEXT,PRIMARY KEY(stamp,id));
             """)
             payload=json.dumps({"probabilities":{"YES":.7,"No":.3},"volume24h":12,"liquidity":0})
             with db:
-                db.execute("INSERT INTO market_catalog VALUES ('s','a')")
+                db.execute("INSERT INTO market_catalog(stamp,id) VALUES ('s','a')")
                 db.execute("INSERT INTO snapshots VALUES ('s','a',?)",(payload,))
             prediction_storage.ensure_sort_schema(db)
             prediction_storage.ensure_sort_schema(db)
@@ -67,3 +67,27 @@ class PredictionStorageTests(unittest.TestCase):
                 self.assertTrue(prediction_storage.backfill_sort_columns(db,"s",1))
             self.assertEqual(db.execute("SELECT prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready FROM market_catalog").fetchone(),(.7,.3,12,0,1))
             self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()[0],payload)
+
+    def test_research_projection_is_bounded_and_indexed_at_production_scale(self):
+        import time
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE market_catalog(stamp TEXT,id TEXT,search_text TEXT,topics TEXT,tickers TEXT,quality INTEGER,liquidity REAL,PRIMARY KEY(stamp,id))")
+            prediction_storage.ensure_sort_schema(db)
+            with db:
+                db.executemany("INSERT INTO market_catalog(stamp,id,search_text,topics,tickers,quality,liquidity,research_noise,research_focus) VALUES (?,?,?,?,?,?,?,?,?)",(
+                    ("s",str(i),"sport" if i%10 else "nuclear","[]" if i%10 else '["EFM/I"]',"[]",i%2,float(i),int(bool(i%10)),int(not i%10))
+                    for i in range(333332)))
+                db.execute("INSERT INTO market_catalog(stamp,id,search_text,topics,tickers,quality,liquidity) VALUES ('s','legacy','sport','[]','[]',0,0)")
+            with db:
+                self.assertEqual(prediction_storage.backfill_research_classification(db,"s",lambda title:title=="sport",1),1)
+                self.assertEqual(prediction_storage.backfill_research_classification(db,"s",lambda title:title=="sport",1),0)
+            sql="SELECT id FROM market_catalog WHERE stamp=? AND research_noise=0 AND research_focus=1 ORDER BY quality DESC,liquidity DESC,id LIMIT 50"
+            plan=" ".join(str(row) for row in db.execute("EXPLAIN QUERY PLAN "+sql,("s",)))
+            self.assertIn("catalog_focus_rank",plan)
+            start=time.perf_counter()
+            rows=db.execute(sql,("s",)).fetchall()
+            elapsed=time.perf_counter()-start
+            self.assertEqual(len(rows),50)
+            self.assertTrue(all(int(row[0])%10==0 for row in rows))
+            self.assertLess(elapsed,2.0)
+            print(f"333332-contract indexed focus projection: {elapsed*1000:.2f} ms (synthetic storage-only)")
