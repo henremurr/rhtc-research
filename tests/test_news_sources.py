@@ -44,9 +44,27 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(source["periods"]["1"]["avg_ms"], 200)
         self.assertIsNone(source["periods"]["1"]["api_cost"])
 
+    def test_add_source_persists_and_rejects_duplicates(self):
+        from fastapi import HTTPException
+        data = news.NewNewsSource(url="https://www.example.org/news", enabled=True, peak="AI/I", credibility="Editorial source")
+        self.assertEqual(news.add_news_source(data)["domain"], "example.org")
+        sources = {x["domain"]: x for x in news.news_sources()["sources"]}
+        self.assertEqual(sources["example.org"]["enabled"], 1)
+        self.assertEqual(sources["example.org"]["peak"], "AI/I")
+        with self.assertRaises(HTTPException) as duplicate:
+            news.add_news_source(data)
+        self.assertEqual(duplicate.exception.status_code, 409)
+        for url in ("file:///etc/passwd", "http://127.0.0.1", "https://user:pass@example.com", "http://localhost"):
+            with self.assertRaises(HTTPException) as invalid:
+                news.add_news_source(news.NewNewsSource(url=url, enabled=True, peak="All", credibility="Editorial source"))
+            self.assertEqual(invalid.exception.status_code, 422)
+
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertEqual(template.count("</html>"), 1)
         self.assertEqual(template.count('id="news-source-dialog"'), 1)
         self.assertIn("/options/api/news/sources", template)
         self.assertIn('id="menu-news-sources"', template)
+
+        self.assertIn('id="source-add-form"', template)
+        self.assertIn("#news-source-dialog a:visited", template)
