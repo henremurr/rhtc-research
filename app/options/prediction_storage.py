@@ -121,7 +121,11 @@ def ensure_sort_schema(db):
                 db.execute(f"ALTER TABLE market_catalog ADD COLUMN {name} REAL")
         if "sort_ready" not in columns:
             db.execute("ALTER TABLE market_catalog ADD COLUMN sort_ready INTEGER NOT NULL DEFAULT 0")
-        db.execute("PRAGMA user_version=20261129")
+        # Partial indexes cover only populated projection rows.
+        for column in ("prob_yes", "prob_no", "volume_sort", "liquidity_sort"):
+            db.execute(f"CREATE INDEX IF NOT EXISTS catalog_sort_{column} ON market_catalog(stamp,{column} DESC,id) WHERE sort_ready=1")
+        db.execute("CREATE INDEX IF NOT EXISTS catalog_sort_pending ON market_catalog(stamp,id) WHERE sort_ready=0")
+        db.execute("PRAGMA user_version=20261130")
         db.commit()
     except Exception:
         db.rollback()
