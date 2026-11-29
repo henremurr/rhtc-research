@@ -261,6 +261,8 @@ CURATED_NEWS_DOMAINS = [
     "spglobal.com", "defenseone.com", "defensenews.com", "breakingdefense.com", "spacenews.com",
     "energy.gov", "eia.gov", "war.gov", "federalreserve.gov", "nasa.gov",
     "businesswire.com",
+    "asml.com", "usgs.gov", "federalregister.gov", "bls.gov", "bea.gov",
+    "ec.europa.eu", "arxiv.org", "nature.com", "science.org",
 ]
 
 CURATED_NEWS_FEEDS = [
@@ -273,6 +275,7 @@ CURATED_NEWS_FEEDS = [
     "https://www.nasa.gov/news-release/feed/",
     "https://www.cnbc.com/id/19854910/device/rss/rss.html",
     "https://www.utilitydive.com/feeds/news/",
+    "https://www.bls.gov/feed/bls_latest.rss",
 ]
 
 PEAK_TERMS = {
@@ -361,6 +364,18 @@ def connect_db() -> sqlite3.Connection:
         if column not in existing_columns:
             connection.execute(f"ALTER TABLE news_items ADD COLUMN {column} {declaration}")
     connection.execute("CREATE TABLE IF NOT EXISTS news_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_source_settings (
+        domain TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1,
+        peak TEXT NOT NULL, credibility TEXT NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_source_events (
+        domain TEXT NOT NULL, observed_at INTEGER NOT NULL, retrieved INTEGER NOT NULL DEFAULT 0,
+        high INTEGER NOT NULL DEFAULT 0, irrelevant INTEGER NOT NULL DEFAULT 0,
+        duplicates INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0, elapsed_ms INTEGER NOT NULL DEFAULT 0,
+        successes INTEGER NOT NULL DEFAULT 0)""")
+    connection.execute("CREATE INDEX IF NOT EXISTS news_source_events_time ON news_source_events(domain, observed_at)")
+    connection.executemany("INSERT OR IGNORE INTO news_source_settings(domain,peak,credibility) VALUES(?,?,?)",
+        [(domain, *source_defaults(domain)) for domain in CURATED_NEWS_DOMAINS + ["drudgereport.com"]])
     version = connection.execute("SELECT value FROM news_meta WHERE key='url_normalization_version'").fetchone()
     if not version or version["value"] != "1":
         rows = [dict(row) for row in connection.execute("SELECT * FROM news_items ORDER BY first_seen_at, last_seen_at")]
@@ -694,17 +709,114 @@ def parse_curated_feed(content: bytes, feed_url: str, seen_at: str) -> list[dict
     return results
 
 
+SOURCE_NAMES = {"asml.com":"ASML", "usgs.gov":"USGS", "federalregister.gov":"Federal Register",
+    "bls.gov":"Bureau of Labor Statistics", "bea.gov":"Bureau of Economic Analysis",
+    "ec.europa.eu":"European Commission", "arxiv.org":"arXiv", "nature.com":"Nature",
+    "science.org":"Science", "drudgereport.com":"Drudge Report", "api.perplexity.ai":"Perplexity Search"}
+
+
+def source_defaults(domain):
+    if domain in {"asml.com", "semianalysis.com", "datacenterdynamics.com"}:
+        peak = "AI/I"
+    elif domain in {"usgs.gov", "energy.gov", "eia.gov", "utilitydive.com", "ogj.com"}:
+        peak = "EFM/I"
+    elif domain in {"war.gov", "defensenews.com", "defenseone.com", "breakingdefense.com", "spacenews.com", "nasa.gov"}:
+        peak = "DS/I"
+    else:
+        peak = "All"
+    credibility = ("Preprint (not peer reviewed)" if domain == "arxiv.org" else
+        "Scientific journal" if domain in {"nature.com", "science.org"} else
+        "Government primary source" if domain.endswith(".gov") or domain == "ec.europa.eu" else
+        "Corporate primary source" if domain in {"asml.com", "businesswire.com"} else
+        "Aggregator" if domain == "drudgereport.com" else "Editorial source")
+    return peak, credibility
+
+
+def source_domain(host, domains):
+    return next((d for d in sorted(domains, key=len, reverse=True)
+                 if host == d or host.endswith("." + d)), host)
+
+
+def source_event(connection, domain, **values):
+    columns = ("retrieved", "high", "irrelevant", "duplicates", "attempts", "failures", "elapsed_ms", "successes")
+    connection.execute("INSERT INTO news_source_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (domain, int(time.time()), *(int(values.get(k, 0)) for k in columns)))
+
+
+class NewsSourceSettings(BaseModel):
+    enabled: bool
+    peak: Literal["AI/I", "EFM/I", "DS/I", "All"]
+    credibility: str = Field(min_length=1, max_length=100)
+
+
+@router.get("/sources")
+def news_sources():
+    now = int(time.time())
+    with closing(connect_db()) as connection:
+        settings = {r["domain"]: dict(r) for r in connection.execute("SELECT * FROM news_source_settings")}
+        settings["api.perplexity.ai"] = {"domain":"api.perplexity.ai", "enabled":1, "peak":"All", "credibility":"Search provider"}
+        result = []
+        for domain, row in settings.items():
+            row["name"] = SOURCE_NAMES.get(domain, domain)
+            row["website"] = "https://" + domain
+            row["feeds"] = list(DRUDGE_NEWS_FEEDS) if domain == "drudgereport.com" else [
+                u for u in CURATED_NEWS_FEEDS if source_domain(urlparse(u).hostname or "", settings) == domain]
+            row["last_success"] = connection.execute(
+                "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND successes>0", (domain,)).fetchone()[0]
+            row["periods"] = {}
+            for days in (1,7,30):
+                stats = dict(connection.execute("""SELECT COALESCE(SUM(retrieved),0) retrieved,
+                    COALESCE(SUM(high),0) high, COALESCE(SUM(irrelevant),0) irrelevant,
+                    COALESCE(SUM(duplicates),0) duplicates, COALESCE(SUM(attempts),0) attempts,
+                    COALESCE(SUM(failures),0) failures, COALESCE(SUM(elapsed_ms),0) elapsed_ms
+                    FROM news_source_events WHERE domain=? AND observed_at>=?""",
+                    (domain, now-days*86400)).fetchone())
+                n = stats["retrieved"]
+                for key in ("high","irrelevant","duplicates"):
+                    stats[key+"_pct"] = round(100*stats[key]/n, 1) if n else None
+                stats["avg_ms"] = round(stats["elapsed_ms"]/stats["attempts"]) if stats["attempts"] else None
+                stats["api_cost"] = None
+                if domain == "api.perplexity.ai":
+                    from app.application_metrics import estimate_cost
+                    rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
+                    if rate is not None:
+                        stats["api_cost"] = round(rate * (stats["attempts"] - stats["failures"]), 6)
+                row["periods"][str(days)] = stats
+            result.append(row)
+        return {"sources":result, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
+
+
+@router.put("/sources/{domain}")
+def update_news_source(domain: str, data: NewsSourceSettings):
+    with closing(connect_db()) as connection:
+        cursor = connection.execute("UPDATE news_source_settings SET enabled=?,peak=?,credibility=? WHERE domain=?",
+            (int(data.enabled), data.peak, data.credibility, domain))
+        if not cursor.rowcount:
+            raise HTTPException(404, "Unknown news source")
+        connection.commit()
+    return {"status":"saved"}
+
+
 async def fetch_curated_feed(client: httpx.AsyncClient, feed_url: str, seen_at: str) -> list[dict[str, str]]:
+    started = time.monotonic()
+    success = False
     try:
         response = await client.get(feed_url, headers={"User-Agent": "RHTC-News-Scanner/1.0"})
         response.raise_for_status()
         if len(response.content) > 2_000_000:
             logger.warning("RHTC curated feed exceeded size limit: %s", urlparse(feed_url).hostname)
             return []
+        ET.fromstring(response.content)
+        success = True
         return parse_curated_feed(response.content, feed_url, seen_at)
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
         logger.info("RHTC curated feed unavailable (%s): %s", urlparse(feed_url).hostname, exc)
         return []
+    finally:
+        domain = "drudgereport.com" if feed_url in DRUDGE_NEWS_FEEDS else source_domain(urlparse(feed_url).hostname or "", CURATED_NEWS_DOMAINS)
+        with closing(connect_db()) as connection:
+            source_event(connection, domain, attempts=1, failures=int(not success), successes=int(success), elapsed_ms=round((time.monotonic()-started)*1000))
+            connection.commit()
 
 
 
@@ -902,12 +1014,16 @@ def latest_scan_at(connection: sqlite3.Connection) -> str | None:
     return row["value"] if row else None
 
 
+@metric_workflow("News Scan")
 async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dict[str, Any]:
     async with SCAN_LOCK:
         api_key = os.getenv("PERPLEXITY_API_KEY")
         if not api_key:
             raise HTTPException(503, "News search is not configured. Add PERPLEXITY_API_KEY to the Railway service variables.")
 
+        with closing(connect_db()) as connection:
+            settings = {r["domain"]: bool(r["enabled"]) for r in connection.execute("SELECT domain,enabled FROM news_source_settings")}
+        enabled_domains = [d for d in CURATED_NEWS_DOMAINS if settings.get(d, True)]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
             topic = " ".join(query.split())[:200]
@@ -935,12 +1051,24 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                     # Keep one batch open to broad discovery and one constrained
                     # to curated publications, public agencies, and research sites.
                     if batch_index == 1:
-                        payload["search_domain_filter"] = CURATED_NEWS_DOMAINS
-                    response = await client.post(
-                        SEARCH_URL,
+                        if not enabled_domains:
+                            continue
+                        payload["search_domain_filter"] = enabled_domains
+                    started = time.monotonic()
+                    status = 0
+                    try:
+                        response = await client.post(
+                            SEARCH_URL,
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                        json=payload,
-                    )
+                            json=payload,
+                        )
+                        status = response.status_code
+                    finally:
+                        with closing(connect_db()) as connection:
+                            source_event(connection, "api.perplexity.ai", attempts=1,
+                                failures=int(not 200 <= status < 300), successes=int(200 <= status < 300),
+                                elapsed_ms=round((time.monotonic()-started)*1000))
+                            connection.commit()
                     response.raise_for_status()
                     data = response.json()
                     if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
@@ -948,8 +1076,9 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                         raise HTTPException(502, "The news provider returned an unexpected response. Try again later.")
                     raw_results.extend(data.get("results") or [])
                 feed_batches = await asyncio.gather(
-                    *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS),
-                    fetch_drudge_feed(client, now_pacific().isoformat()),
+                    *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
+                      if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
+                    *([fetch_drudge_feed(client, now_pacific().isoformat())] if settings.get("drudgereport.com", True) else []),
                 )
                 raw_results.extend(item for feed_items in feed_batches for item in feed_items)
         except httpx.TimeoutException as exc:
@@ -964,10 +1093,12 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
 
         seen_at = now_pacific().isoformat()
         clean_items: dict[str, dict[str, str]] = {}
+        candidates = []
         for raw in raw_results:
             if isinstance(raw, dict):
                 cleaned = clean_result(raw, seen_at)
-                if cleaned:
+                if cleaned and settings.get(source_domain(cleaned["source"], settings), True):
+                    candidates.append(cleaned)
                     clean_items[cleaned["url"]] = cleaned
 
         symbols = news_watchlist_symbols()
@@ -977,6 +1108,22 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                 placeholders = ",".join("?" for _ in clean_items)
                 query_existing = "SELECT url FROM news_items WHERE url IN (" + placeholders + ")"
                 existing_urls = {row["url"] for row in connection.execute(query_existing, list(clean_items))}
+            seen_urls = set(existing_urls)
+            counts = {}
+            for item in candidates:
+                domain = source_domain(item["source"], settings)
+                if domain not in settings:
+                    continue
+                stats = counts.setdefault(domain, dict(retrieved=0, high=0, irrelevant=0, duplicates=0))
+                score = rank_news_relevance(item["title"], item["snippet"], symbols)
+                stats["retrieved"] += 1
+                stats["high"] += int(score >= 4)
+                stats["irrelevant"] += int(score == 0)
+                stats["duplicates"] += int(item["url"] in seen_urls)
+                seen_urls.add(item["url"])
+            for domain, stats in counts.items():
+                source_event(connection, domain, successes=1, **stats)
+            connection.execute("DELETE FROM news_source_events WHERE observed_at < ?", (int(time.time())-31*86400,))
             added = sum(url not in existing_urls for url in clean_items)
             connection.executemany(
                 """INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at)
