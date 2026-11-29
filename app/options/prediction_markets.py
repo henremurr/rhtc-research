@@ -73,7 +73,7 @@ def connect():
     db = sqlite3.connect(watchlist_db_path().with_name("rhtc_prediction_markets.sqlite3"), timeout=15)
     db.row_factory = sqlite3.Row
     # Existing connections must not acquire schema/write locks on every request.
-    if db.execute("PRAGMA user_version").fetchone()[0] == 20261130:
+    if db.execute("PRAGMA user_version").fetchone()[0] == 20261201:
         return db
     db.execute("PRAGMA journal_mode=WAL")
     db.execute(prediction_storage.ROLLING_SCHEMA)
@@ -204,7 +204,7 @@ def persist_page(cp, page, next_cursor):
         packed=[(m["id"],*compact_snapshot(m)) for m in rows]
         db.executemany("INSERT OR IGNORE INTO market_metadata VALUES (?,?)",[(key,static) for _,key,static,_ in packed])
         db.executemany("INSERT OR REPLACE INTO snapshots VALUES (?,?,?)",[(cp["stamp"],mid,payload) for mid,_,_,payload in packed])
-        db.executemany("INSERT OR REPLACE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",[catalog_record(cp["stamp"],m) for m in rows])
+        db.executemany("INSERT OR REPLACE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready,research_noise,research_focus) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[catalog_record(cp["stamp"],m) for m in rows])
         db.execute("UPDATE scan_checkpoint SET cursor=?,pages=pages+1,retrieved=retrieved+?,exhausted=? WHERE id=1",(next_cursor,len(page),int(not next_cursor)))
         return dict(db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone())
 
@@ -291,8 +291,15 @@ async def scheduler():
 def maintain_database():
     # Keep normal maintenance online and allow ingestion to reuse freed pages.
     with closing(connect()) as db:
-        db.execute("PRAGMA optimize")
-        db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        db.execute("PRAGMA busy_timeout=100")
+        if lock.locked() or enrichment_lock.locked():
+            return {"deferred":True}
+        try:
+            db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            return {"deferred":True}
         return {"pages":db.execute("PRAGMA page_count").fetchone()[0],"free_pages":db.execute("PRAGMA freelist_count").fetchone()[0]}
 
 async def maintenance_scheduler():
@@ -691,13 +698,12 @@ def bounded_research_candidates(provider,watchlist,held):
         scan=dict(scan)
         db.execute("CREATE TEMP TABLE research_watch(symbol TEXT PRIMARY KEY,held INTEGER)")
         db.executemany("INSERT INTO research_watch VALUES (?,?)",[(x,int(x in held)) for x in symbols])
-        db.create_function("noise_title",1,lambda title:int(is_research_noise(title)),deterministic=True)
         rows=db.execute(f"""
           SELECT s.payload FROM {schema}.market_catalog c
           JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id
           LEFT JOIN market_research r ON r.id=c.id AND r.fingerprint=c.fingerprint
           WHERE c.stamp=? AND r.id IS NULL
-          AND (EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value) OR (json_array_length(c.topics)>0 AND noise_title(c.search_text)=0))
+          AND c.research_noise=0 AND c.research_focus=1
           ORDER BY EXISTS(SELECT 1 FROM json_each(c.tickers) t JOIN research_watch w ON w.symbol=t.value WHERE w.held=1) DESC,
             EXISTS(SELECT 1 FROM json_each(c.topics) WHERE value IN ('AI/I','EFM/I','DS/I')) DESC,
             c.quality DESC,c.liquidity DESC,c.id
@@ -900,9 +906,10 @@ def catalog_record(stamp,row):
     explicit=sorted(set(re.findall(r"\$([A-Z][A-Z0-9.\-]{0,9})\b",row["title"])))
     # Searchable text is deliberately bounded; full text search retains the
     # existing fallback below, so indexing cannot silently hide matches.
+    noise=int(is_research_noise(row["title"][:500]))
     return (stamp,row["id"],fingerprint(row),json.dumps(row["topics"]),json.dumps(explicit),
             row["title"][:500].casefold(),row["liquidity"] or 0,int(row["quality"]=="higher liquidity"),
-            *prediction_storage.sort_values(row),1)
+            *prediction_storage.sort_values(row),1,noise,int(not noise and bool(row["topics"] or explicit)))
 
 def backfill_catalog(stamp,batch_size=500):
     """Build legacy catalog projection incrementally; no destructive migration."""
@@ -911,6 +918,8 @@ def backfill_catalog(stamp,batch_size=500):
         if not db.execute("SELECT 1 FROM scans WHERE stamp=?", (stamp,)).fetchone():
             return True
         state=db.execute("SELECT last_id,complete FROM market_catalog_state WHERE stamp=?",(stamp,)).fetchone()
+        if prediction_storage.backfill_research_classification(db,stamp,is_research_noise,batch_size):
+            return False
         if state and state["complete"]:
             return prediction_storage.backfill_sort_columns(db,stamp,batch_size)
         last=state["last_id"] if state else ""
@@ -919,7 +928,7 @@ def backfill_catalog(stamp,batch_size=500):
             db.execute("INSERT OR REPLACE INTO market_catalog_state VALUES (?,?,1)",(stamp,last))
             return True
         rows=hydrate_many(db,[r["payload"] for r in raw])
-        db.executemany("INSERT OR IGNORE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",[catalog_record(stamp,r) for r in rows])
+        db.executemany("INSERT OR IGNORE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready,research_noise,research_focus) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[catalog_record(stamp,r) for r in rows])
         db.execute("INSERT OR REPLACE INTO market_catalog_state VALUES (?,?,0)",(stamp,raw[-1]["id"]))
         return False
 
@@ -928,8 +937,8 @@ def catalog_backfill_tick():
     with closing(connect()) as db:
         scan=db.execute("SELECT stamp FROM scans ORDER BY stamp DESC LIMIT 1").fetchone()
     if scan:
-        backfill_catalog(scan["stamp"],batch_size=100)
-    kalshi_ingestion.backfill_latest_catalog(batch_size=100)
+        backfill_catalog(scan["stamp"],batch_size=1000)
+    kalshi_ingestion.backfill_latest_catalog(batch_size=1000)
 
 
 async def catalog_scheduler():
@@ -989,17 +998,16 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 text=json.loads(zlib.decompress(metadata)) if metadata is not None else json.loads(payload)
                 return int(bool(search.search(text.get("title") or "") or search.search(text.get("description") or "")))
             db.create_function("contract_matches",2,contract_matches,deterministic=True)
-        db.create_function("research_noise",1,lambda title:int(is_research_noise(title)),deterministic=True)
         # Only research with the exact snapshot fingerprint participates.
         source_sql=" UNION ALL ".join(
-            (f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=?" if not search else
+            (f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=? AND c.research_noise=0" if not search else
              f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id "
              f"LEFT JOIN {schema}.market_metadata m ON m.key=json_extract(s.payload,\'$._metadata\') "
-             "WHERE c.stamp=? AND contract_matches(s.payload,m.payload)")
+             "WHERE c.stamp=? AND c.research_noise=0 AND contract_matches(s.payload,m.payload)")
             for name,schema,_ in sources)
         source_args=[stamp for _,_,stamp in sources]
         base="""WITH source_catalog AS ("""+source_sql+"""), candidates AS (
-          SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.search_text,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
+          SELECT c.provider,c.stamp,c.id,c.quality,c.liquidity,c.topics,c.tickers,c.search_text,c.research_noise,c.research_focus,c.prob_yes,c.prob_no,c.volume_sort,c.liquidity_sort,c.sort_ready,r.payload AS research,
             COALESCE(CAST(json_extract(r.payload,'$.relevance') AS REAL),0) AS relevance
           FROM source_catalog c LEFT JOIN market_research r ON r.id=c.id AND r.fingerprint=c.fingerprint
         ), flags AS (
@@ -1012,10 +1020,10 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
               OR EXISTS(SELECT 1 FROM json_each(a.research,'$.tickers') t WHERE NOT EXISTS(SELECT 1 FROM catalog_watch w WHERE w.symbol=t.value)) AS outside
           FROM candidates a
         ) """
-        clauses=["research_noise(search_text)=0"]
+        clauses=[]
         # Ordinary research views exclude unclassified, unmapped contracts; explicit searches remain available.
         if not search and topic!="Unclassified":
-            clauses.append("(json_array_length(topics)>0 OR COALESCE(json_array_length(research,\'$.topics\'),0)>0 OR watched OR relevance>0)")
+            clauses.append("(research_focus=1 OR COALESCE(json_array_length(research,\'$.topics\'),0)>0 OR relevance>0)")
         args=list(source_args)
         if topic=="Unclassified":
             clauses.append("json_array_length(topics)=0 AND COALESCE(json_array_length(research,'$.topics'),0)=0")
@@ -1363,7 +1371,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["research-focus-v1",str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
+    payload=json.dumps(["research-focus-v2",str(watchlist_db_path()),args,read_watchlist()],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
