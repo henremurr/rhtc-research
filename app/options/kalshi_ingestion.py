@@ -9,7 +9,7 @@ import zlib
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import httpx
-from app.options import kalshi_provider, prediction_storage
+from app.options import kalshi_provider, prediction_storage, prediction_exclusions
 
 log = logging.getLogger(__name__)
 lock = asyncio.Lock()
@@ -121,7 +121,9 @@ def persist(cp, page, cursor):
         row = kalshi_provider.normalize(market)
         row["observed_at"] = now().isoformat()
         rows.append(row)
-    with closing(connect()) as db, db:
+    with prediction_exclusions.write_gate, closing(connect()) as db, db:
+        excluded=prediction_exclusions.predicate()
+        rows=[row for row in rows if not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         assert_owner(db, cp)
         if cp["exhausted"]:
