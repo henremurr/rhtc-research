@@ -1648,7 +1648,13 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
 
     from app.options.prediction_health import latest_health
     prediction_health = await asyncio.to_thread(latest_health)
+    from app.options.news import news_sources
+    try:
+        news_source_health = await asyncio.to_thread(news_sources)
+    except Exception:
+        news_source_health = {"sources": [], "note": "News telemetry unavailable"}
     return {
+        "news_source_health": news_source_health,
         "prediction_health": prediction_health,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "release": {
