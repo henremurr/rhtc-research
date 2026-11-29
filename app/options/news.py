@@ -1209,6 +1209,8 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                             cursor = connection.execute("SELECT value FROM news_meta WHERE key='source_rotation'").fetchone()
                             group = (int(cursor["value"]) if cursor else 0) % group_count
                         payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
+                        if group_count > 1:
+                            payload["search_recency_filter"] = "week" if group_count <= 7 else "month"
                     started = time.monotonic()
                     status = 0
                     try:
@@ -1230,10 +1232,10 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None) -> dic
                         logger.warning("RHTC news provider returned an unexpected response shape")
                         raise HTTPException(502, "The news provider returned an unexpected response. Try again later.")
                     raw_results.extend(data.get("results") or [])
-                if batch_index == 1 and enabled_domains:
-                    with closing(connect_db()) as connection:
-                        connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
-                        connection.commit()
+                    if batch_index == 1 and enabled_domains:
+                        with closing(connect_db()) as connection:
+                            connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
+                            connection.commit()
                 feed_batches = await asyncio.gather(
                     *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
                       if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
