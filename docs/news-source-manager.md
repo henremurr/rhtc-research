@@ -1,0 +1,7 @@
+# News Source Manager
+
+Open from News Feed or the dashboard menu. The curated registry has 29 domains plus Drudge and a read-only Perplexity provider row. Settings persist in the existing SQLite database. Disabled publishers are excluded from automated scan ingestion, not deleted from history. The displayed peak and credibility are publisher metadata, not article-level judgments. Search and direct RSS sources retain original article URLs. The official BLS RSS feed is included; other additional publishers use curated search unless a direct feed is configured.
+
+Rolling 24-hour, 7-day and 30-day statistics start after deployment. Retrieved counts include repeated canonical URLs; duplicates are repeated canonical URLs, not cross-publisher semantic matches. High relevance is score >=4; irrelevant is score 0 among accepted candidates. Feed filtering can remove items before measurement. Search publisher request latency and costs cannot be individually attributed; provider request counts and configured estimated rates are shown separately. Token counts may not be supplied by Search. Application Metrics uses the News Scan workflow. Infrastructure Audit displays persisted source health without additional paid news requests. Telemetry is retained for 31 days following successful scans; historical articles are not purged by this retention.
+
+Refresh reloads persisted data. Save applies individual publisher settings. Print uses browser print/save PDF. Live API acceptance and RSS availability must be verified in production; no historical telemetry is fabricated.
