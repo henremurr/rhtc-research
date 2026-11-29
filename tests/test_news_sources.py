@@ -1,0 +1,52 @@
+import os
+import tempfile
+import unittest
+from contextlib import closing
+from unittest.mock import patch
+from pathlib import Path
+from app.options import news
+
+
+class NewsSourceManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {"RHTC_DATA_DIR": self.temp.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.temp.cleanup()
+
+    def test_expanded_registry_and_persistent_controls(self):
+        sources = {x["domain"]: x for x in news.news_sources()["sources"]}
+        self.assertEqual(len(news.CURATED_NEWS_DOMAINS), 29)
+        self.assertEqual(len(sources), 31)
+        self.assertIn("Preprint", sources["arxiv.org"]["credibility"])
+        news.update_news_source("asml.com", news.NewsSourceSettings(enabled=False, peak="AI/I", credibility="Corporate disclosure"))
+        sources = {x["domain"]: x for x in news.news_sources()["sources"]}
+        self.assertEqual(sources["asml.com"]["enabled"], 0)
+        self.assertEqual(sources["asml.com"]["credibility"], "Corporate disclosure")
+        self.assertEqual(news.source_domain("www.asml.com", sources), "asml.com")
+        self.assertEqual(news.source_domain("fakeasml.com", sources), "fakeasml.com")
+
+    def test_source_telemetry_windows_and_unknown_costs(self):
+        with closing(news.connect_db()) as conn:
+            news.source_event(conn, "asml.com", retrieved=4, high=2, irrelevant=1, duplicates=1, successes=1)
+            news.source_event(conn, "asml.com", attempts=2, failures=1, elapsed_ms=400)
+            with patch.object(news.time, "time", return_value=news.time.time()-2*86400):
+                news.source_event(conn, "asml.com", retrieved=6, high=3)
+            conn.commit()
+        source = next(x for x in news.news_sources()["sources"] if x["domain"]=="asml.com")
+        self.assertEqual(source["periods"]["1"]["retrieved"], 4)
+        self.assertEqual(source["periods"]["7"]["retrieved"], 10)
+        self.assertEqual(source["periods"]["1"]["high_pct"], 50)
+        self.assertEqual(source["periods"]["1"]["duplicates_pct"], 25)
+        self.assertEqual(source["periods"]["1"]["avg_ms"], 200)
+        self.assertIsNone(source["periods"]["1"]["api_cost"])
+
+    def test_dashboard_markup(self):
+        template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        self.assertEqual(template.count("</html>"), 1)
+        self.assertEqual(template.count('id="news-source-dialog"'), 1)
+        self.assertIn("/options/api/news/sources", template)
+        self.assertIn('id="menu-news-sources"', template)
