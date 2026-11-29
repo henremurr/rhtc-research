@@ -1884,7 +1884,7 @@ async function previewNewsSummary(){
     const data = await response.json();
     if(request.signal.aborted)return;
     const urls = [...new Set(data.urls.filter(url=>/^https?:\/\//i.test(url)))];
-    newsSummaryPreview = {urls,scope};
+    newsSummaryPreview = {urls,scope,peak:params.get('peak')==='All'?'All Peaks':params.get('peak')};
     count.textContent = urls.length
       ? urls.length.toLocaleString()+(urls.length===1?' matching story':' matching stories')
       : 'No matching stories.';
@@ -1894,14 +1894,14 @@ async function previewNewsSummary(){
   }
 }
 
-async function summarizeFilteredNews({urls,scope}){
+async function summarizeFilteredNews({urls,scope,peak='All Peaks'}){
   const button = $('#summarize-news');
   const theme=document.documentElement.dataset.theme==='dark'?'dark':'light';const printWindow=window.open('','_blank');if(!printWindow){toast('Allow pop-ups for this site to open the printable summary.');return}
   newsSummaryDialog.close();
   printWindow.document.write(newsSummaryStatusPage(theme,'Preparing your RHTC news summary…','Summarizing '+urls.length+' matching stories. Keep this tab open.','This uses OpenAI API credits.',0,'Starting summary'));printWindow.document.close();
   const original=button.textContent;button.disabled=true;button.textContent='Summarizing…';
   try{
-    const response=await fetch('/options/api/news/summarize',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({urls})});
+    const response=await fetch('/options/api/news/summarize',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({urls,peak})});
     const initial=await response.json();
     if(!response.ok)throw Error(initial.detail||'Could not start the summary job.');
     if(!initial.job_id)throw Error('The summary service did not return a job ID.');
