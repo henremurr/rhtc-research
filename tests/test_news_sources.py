@@ -486,6 +486,14 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertFalse(news.corporate_domain_allowed("other.mediaroom.com", "ameren.com", "AEE"))
         self.assertFalse(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "OTHER"))
 
+    def test_corporate_recovery_search_includes_saved_hosts(self):
+        target = {"domain": "chevron.com", "symbol": "CVX", "manual_newsroom": True,
+                  "newsroom": "https://alternate.example.org/news"}
+        self.assertEqual(news.corporate_search_hosts([target, target]), [
+            "chevron.com", "chevroncorp.gcs-web.com", "alternate.example.org",
+        ])
+        self.assertNotIn("alternate.example.org", news.corporate_search_hosts([{**target, "manual_newsroom": False}]))
+
     def test_official_rss_priority_registry(self):
         self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["INTC"][0], "https://www.intc.com/news-events/press-releases/rss")
         self.assertTrue(news.corporate_domain_allowed("www.intc.com", "intel.com", "INTC"))

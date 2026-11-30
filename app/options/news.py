@@ -1463,9 +1463,18 @@ def corporate_feed_root(content):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"AEE": ("ameren.mediaroom.com", "amereninvestors.com"), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+CORPORATE_ALIASES = {"CVX": ("chevroncorp.gcs-web.com",), "RDW": ("ir.rdw.com",), "AEE": ("ameren.mediaroom.com", "amereninvestors.com"), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
+    "ANET": ("https://investors.arista.com/rss/PressRelease.aspx",),
+    "CVX": ("https://chevroncorp.gcs-web.com/rss/news-releases.xml",),
+    "DRS": ("https://investors.leonardodrs.com/rss/news-releases.xml",),
+    "GLW": ("https://investor.corning.com/rss/PressRelease.aspx",),
+    "HOOD": ("https://investors.robinhood.com/rss/news-releases.xml",),
+    "NOC": ("https://investor.northropgrumman.com/rss/news-releases.xml",),
+    "RDW": ("https://ir.rdw.com/news-events/press-releases/rss",),
+    "SMR": ("https://www.nuscalepower.com/press-releases/rss.xml",),
+    "VIAV": ("https://investor.viavisolutions.com/rss/PressRelease.aspx",),
     "AEE": ("https://ameren.mediaroom.com/news-releases?pagetemplate=rss",),
     "D": ("https://investors.dominionenergy.com/rss/PressRelease.aspx",),
     "EQIX": ("https://newsroom.equinix.com/press-releases-united-states?pagetemplate=rss",),
@@ -1550,6 +1559,16 @@ def corporate_target_host_allowed(host, target):
         corporate_domain_allowed(host, target["domain"], target["symbol"])
         or (target.get("manual_newsroom") and host == publisher_host(target.get("newsroom") or ""))
     )
+
+
+def corporate_search_hosts(targets):
+    hosts = []
+    for target in targets:
+        hosts.extend((target["domain"], *CORPORATE_ALIASES.get(target["symbol"], ())))
+        if target.get("manual_newsroom"):
+            hosts.append(publisher_host(target["newsroom"]))
+    return list(dict.fromkeys(host for host in hosts if host))
+
 
 
 def corporate_source_domain(host, corporate_rows, registered_domains):
@@ -2574,7 +2593,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     # to curated publications, public agencies, and research sites.
                     if matched and batch_index == len(query_batches) - 1:
                         payload["query"] = [f'{r["company"]} {r["symbol"]} official press releases investor relations news' for r in matched][:MAX_QUERIES_PER_REQUEST]
-                        payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in matched))
+                        payload["search_domain_filter"] = corporate_search_hosts(matched)
                         payload["search_recency_filter"] = "month"
                     elif batch_index == 1:
                         # Reuse one existing paid batch for rotating failed-source recovery.
@@ -2587,7 +2606,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                             chosen = (recovery[offset:]+recovery[:offset])[:MAX_QUERIES_PER_REQUEST]
                         if chosen:
                             payload["query"] = [f'{r["company"]} {r["symbol"]} official investor relations newsroom press releases RSS feed' for r in chosen]
-                            payload["search_domain_filter"] = list(dict.fromkeys(d for r in chosen for d in (r["domain"], *CORPORATE_ALIASES.get(r["symbol"], ()))))
+                            payload["search_domain_filter"] = corporate_search_hosts(chosen)
                             payload["search_recency_filter"] = "month"
                             news_scan_event("Targeted recovery search: "+", ".join(r["symbol"] for r in chosen))
                         if not enabled_domains:
