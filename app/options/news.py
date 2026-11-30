@@ -1243,7 +1243,7 @@ class CorporatePage(HTMLParser):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",)}
+CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",)}
 CORPORATE_OFFICIAL_ENDPOINTS = {
     "AMZN": ("https://www.aboutamazon.com/news",),
     "ASTS": ("https://investors.ast-science.com/press-releases",),
@@ -1260,12 +1260,17 @@ CORPORATE_OFFICIAL_ENDPOINTS = {
     "ONTO": ("https://investors.ontoinnovation.com/news/",),
     "VRT": ("https://investors.vertiv.com/news/",),
     "STX": ("https://investors.seagate.com/news/",),
-    "CEG": ("https://www.constellationenergy.com/news",),
-    "EXC": ("https://www.exeloncorp.com/newsroom",),
+    "CEG": ("https://investors.constellationenergy.com/", "https://investors.constellationenergy.com/shareholder-services/rss-feeds", "https://www.constellationenergy.com/news"),
+    "EXC": ("https://investors.exeloncorp.com/rss/news-releases.xml", "https://investors.exeloncorp.com/shareholder-services/rss-feeds", "https://www.exeloncorp.com/newsroom"),
     "ANET": ("https://www.arista.com/en/company/news",),
-    "KTOS": ("https://www.kratosdefense.com/newsroom",),
+    "KTOS": ("https://ir.kratosdefense.com/", "https://www.kratosdefense.com/newsroom"),
+    "TSM": ("https://pr.tsmc.com/english/latest-news", "https://pr.tsmc.com/english/news-archives"),
+    "TTE": ("https://totalenergies.com/news/press-releases/", "https://totalenergies.com/investors"),
+    "UMAC": ("https://unusual-machines-inc.suite.accessnewswire.com/",),
+    "MRCY": ("https://ir.mrcy.com/press-releases",),
+    "LMT": ("https://news.lockheedmartin.com/rss", "https://www.lockheedmartin.com/en-us/news"),
     "OKTA": ("https://www.okta.com/newsroom/",),
-    "PANW": ("https://www.paloaltonetworks.com/company/newsroom",),
+    "PANW": ("https://investors.paloaltonetworks.com/investor-resources/rss-feeds", "https://investors.paloaltonetworks.com/news-and-events/news-releases", "https://www.paloaltonetworks.com/company/newsroom"),
     "WDC": ("https://www.westerndigital.com/company/newsroom",),
 }
 
@@ -1284,7 +1289,12 @@ def corporate_source_domain(host, corporate_rows, registered_domains):
 async def corporate_public_url(url, domain):
     parsed = urlparse(url)
     host = publisher_host(url)
-    if parsed.scheme != "https" or not host or source_domain(host, [domain]) != domain:
+    if parsed.scheme != "https" or not host or parsed.username or parsed.password or source_domain(host, [domain]) != domain:
+        return False
+    try:
+        if parsed.port not in (None, 443):
+            return False
+    except ValueError:
         return False
     try:
         addresses = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
@@ -1345,7 +1355,7 @@ def corporate_date(value):
             return datetime.fromtimestamp(number / 1000 if number > 10**11 else number, tz=timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
             return ""
-    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
+    for fmt in ("%Y/%m/%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
         try:
             return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc).isoformat()
         except ValueError:
@@ -1406,13 +1416,14 @@ def corporate_endpoint_budget(remaining, preferred=False):
 
 def corporate_listing_path(url):
     path = urlparse(url).path.lower().rstrip("/")
-    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss)(?:/default\.aspx|/index\.html)?$", path))
+    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives)(?:/default\.aspx|/index\.html)?$", path))
 
 
 def corporate_platform_feed_candidates(page, actual):
     """Only same-origin public feed hints; platform signatures do not authorize new hosts."""
     origin = urlparse(actual)
     candidates = list(page.feeds)
+    candidates.extend(href for href in page.links if re.search(r"/rss/(?:news-releases|press-releases)\.xml(?:\?|$)", href, re.I))
     if "Adobe Experience Manager" in page.platforms:
         candidates.extend(href for href in page.links if re.search(r"(?:rss|atom)[^/]*\.(?:xml|html)(?:\?|$)", href, re.I))
     if "Q4" in page.platforms:
