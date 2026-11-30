@@ -396,6 +396,7 @@ def connect_db() -> sqlite3.Connection:
         symbol TEXT NOT NULL, stamp INTEGER NOT NULL, status TEXT NOT NULL, prior_status TEXT NOT NULL,
         method TEXT NOT NULL, articles INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)""")
     connection.execute("CREATE INDEX IF NOT EXISTS corporate_recovery_events_stamp ON corporate_recovery_events(stamp)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_platform_profiles (symbol TEXT PRIMARY KEY, platforms TEXT NOT NULL, checked_at INTEGER NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_verified_endpoints (
         symbol TEXT NOT NULL, endpoint TEXT NOT NULL, method TEXT NOT NULL,
         verified_at INTEGER NOT NULL, articles INTEGER NOT NULL,
@@ -951,6 +952,8 @@ def news_sources():
                 health = connection.execute("SELECT * FROM corporate_retrieval_health WHERE symbol=?", (company["symbol"],)).fetchone()
                 company["retrieval_health"] = dict(health) if health else None
                 company["diagnostics"] = diagnostics.get(company["symbol"])
+                profile = connection.execute("SELECT platforms FROM corporate_platform_profiles WHERE symbol=?", (company["symbol"],)).fetchone()
+                company["platforms"] = json.loads(profile["platforms"]) if profile else []
             row["last_attempt"] = connection.execute(
                 "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND attempts>0", (domain,)).fetchone()[0]
             row["last_success"] = connection.execute(
@@ -1054,9 +1057,38 @@ class CorporatePage(HTMLParser):
         self.dates = []
         self._date_text = None
         self.visible_dates = []
+        self.platforms = set()
+        self._cards = []
+        self._depth = 0
+        self._stack = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        marker = " ".join(str(attrs.get(k) or "") for k in ("class", "id", "src", "href", "content")).lower()
+        for name, signatures in {
+            "Q4": ("q4inc", "q4cdn", "module-news", "module_news"),
+            "Notified": ("notified", "globenewswire", "nir-news", "nir_news"),
+            "Adobe Experience Manager": ("cq-", "/etc.clientlibs/", "cmp-"),
+            "Drupal": ("drupal", "field--name-", "views-row"),
+            "WordPress": ("wp-content", "wp-includes", "wp-block-"),
+        }.items():
+            if any(signature in marker for signature in signatures):
+                self.platforms.add(name)
+        # Recognized listing cards: only pair a single dated headline with its
+        # own link. Never assign a listing-wide date to multiple articles.
+        classes = set((attrs.get("class") or "").lower().split())
+        is_card = tag == "article" or bool(classes & {"module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "wp-block-post"})
+        if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
+            self._stack.append(tag)
+            self._depth = len(self._stack)
+            if is_card:
+                self._cards.append({"depth": self._depth, "links": [], "dates": [], "anchor": None, "text": []})
+        if self._cards:
+            card = self._cards[-1]
+            if tag == "a" and attrs.get("href"):
+                card["anchor"] = (attrs["href"], [])
+            if tag == "time" and attrs.get("datetime"):
+                card["dates"].append(attrs["datetime"])
         if tag == "link" and attrs.get("type", "").lower() in {"application/rss+xml", "application/atom+xml"}:
             if attrs.get("href"):
                 self.feeds.append(attrs["href"])
@@ -1079,6 +1111,12 @@ class CorporatePage(HTMLParser):
             self._json = []
 
     def handle_data(self, data):
+        if self._cards:
+            card = self._cards[-1]
+            if card["anchor"]:
+                card["anchor"][1].append(data)
+            if len(card["text"]) < 100:
+                card["text"].append(data)
         if self._heading is not None:
             self._heading[1].append(data)
         if self._date_text is not None:
@@ -1087,6 +1125,27 @@ class CorporatePage(HTMLParser):
             self._json.append(data)
 
     def handle_endtag(self, tag):
+        if self._cards:
+            card = self._cards[-1]
+            if tag == "a" and card["anchor"]:
+                href, parts = card["anchor"]
+                title = " ".join("".join(parts).split())
+                if title and len(title) >= 12 and title.lower() not in {"read more", "learn more", "view press release"}:
+                    card["links"].append((href, title))
+                card["anchor"] = None
+            if self._date_text and tag == self._date_text[0]:
+                card["dates"].append(" ".join("".join(self._date_text[1]).split()))
+        if tag in self._stack:
+            closing_depth = len(self._stack) - self._stack[::-1].index(tag)
+            while self._cards and self._cards[-1]["depth"] >= closing_depth:
+                card = self._cards.pop()
+                links = dict(card["links"])
+                dates = {corporate_date(value) for value in card["dates"]} - {""}
+                if len(links) == 1 and len(dates) == 1:
+                    href, title = next(iter(links.items()))
+                    self.articles.append({"url": href, "title": title, "date": dates.pop(), "snippet": ""})
+            del self._stack[closing_depth-1:]
+            self._depth = len(self._stack)
         if self._date_text is not None and tag == self._date_text[0]:
             value = " ".join("".join(self._date_text[1]).split())
             if value and len(value) <= 60:
@@ -1125,11 +1184,30 @@ class CorporatePage(HTMLParser):
             self._json = None
 
 
-CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",)}
+# Official publisher pages independently checked on 2026-11-30.
+CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",)}
+CORPORATE_OFFICIAL_ENDPOINTS = {
+    "AMZN": ("https://www.aboutamazon.com/news",),
+    "ASTS": ("https://investors.ast-science.com/press-releases",),
+    "AEM": ("https://www.agnicoeagle.com/English/news-and-media/news-releases/default.aspx",),
+    "CDNS": ("https://newsroom.cadence.com/press-releases/",),
+    "BA": ("https://boeing.mediaroom.com/rss-feeds", "https://boeing.mediaroom.com/news-releases-statements"),
+    "AMAT": ("https://investor.appliedmaterials.com/news-releases",),
+    "APH": ("https://investors.amphenol.com/news-and-events/financial-news/",),
+    "CIEN": ("https://investor.ciena.com/news/default.aspx",),
+    "APD": ("https://investors.airproducts.com/",),
+}
 
 
 def corporate_domain_allowed(host, domain, symbol):
     return bool(host) and any(host == d or host.endswith("." + d) for d in (domain, *CORPORATE_ALIASES.get(symbol, ())))
+
+
+def corporate_source_domain(host, corporate_rows, registered_domains):
+    """Attribute verified alias hosts to their registered owner, including disabled owners."""
+    matches = {row["domain"] for row in corporate_rows
+               if row["domain"] and corporate_domain_allowed(host, row["domain"], row["symbol"])}
+    return next(iter(matches)) if len(matches) == 1 else source_domain(host, registered_domains)
 
 
 async def corporate_public_url(url, domain):
@@ -1180,7 +1258,7 @@ def corporate_article_path(url):
     path = urlparse(url).path.lower().rstrip("/")
     if re.search(r"\.(?:pdf|zip|jpg|png|ashx|docx?|xlsx?)$", path) or re.search(r"(?:media-contacts|media-resources|fact-sheet|annual-report|/contact|/subscribe|/archive/?$)", path):
         return False
-    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|release|press-release)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
+    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|news-releases-statements|release|press-release)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
 
 
 def corporate_date(value):
@@ -1198,7 +1276,7 @@ def corporate_date(value):
 
 
 def corporate_page_articles(page, url):
-    items = [{**item, "url": urljoin(url, item["url"])} for item in page.articles]
+    items = [{**item, "url": urljoin(url, item["url"])} for item in page.articles if corporate_article_path(urljoin(url, item["url"])) or item.get("url") == url]
     meta = page.meta
     stamp = next((meta[k] for k in ("article:published_time", "datepublished", "date", "pubdate", "publishdate", "publication_date", "dc.date.issued", "parsely-pub-date", "date_published") if meta.get(k)), None)
     title = meta.get("og:title") or meta.get("twitter:title") or page.heading
@@ -1228,6 +1306,11 @@ def corporate_endpoint_budget(remaining, preferred=False):
     return min(max(0.0, remaining), 12.0 if preferred else 7.0)
 
 
+def corporate_listing_path(url):
+    path = urlparse(url).path.lower().rstrip("/")
+    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss)(?:/default\.aspx|/index\.html)?$", path))
+
+
 def corporate_recovery_candidates(target, results):
     """Search results are discovery hints, never verified acquisition evidence."""
     urls = []
@@ -1239,11 +1322,12 @@ def corporate_recovery_candidates(target, results):
             continue
         if not url.startswith("https://") or not corporate_domain_allowed(publisher_host(url), target["domain"], target["symbol"]):
             continue
-        if not corporate_article_path(url):
+        if not (corporate_article_path(url) or corporate_listing_path(url)):
             continue
         url = canonical_news_url(url)
         if url and url not in urls and url not in target.get("cooldowns", ()):
             urls.append(url)
+    urls.sort(key=lambda url: not corporate_listing_path(url))
     return urls[:3]
 
 
@@ -1263,6 +1347,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
     failed_urls = set()
     cooldowns = set(target.get("cooldowns", ()))
     reachable = False
+    platforms = set()
     dated_evidence = False
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
 
@@ -1373,6 +1458,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             return accept(parse_curated_feed(content, actual, seen_at, corporate=True)), "RSS/Atom", actual
         page = CorporatePage()
         page.feed(content.decode("utf-8", errors="replace"))
+        platforms.update(page.platforms)
         for href in page.links:
             candidate = urljoin(actual, href)
             p = urlparse(candidate)
@@ -1423,14 +1509,11 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         queue_ms = round((started-queued_at)*1000)
         deadline = started + 35
         news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
-        # Same-domain endpoints confirmed reachable in production diagnostics.
-        verified = {"AMZN": "https://www.aboutamazon.com/news", "ASTS": "https://investors.ast-science.com/press-releases",
-                    "AEM": "https://www.agnicoeagle.com/English/news-and-media/news-releases/default.aspx",
-                    "CDNS": "https://newsroom.cadence.com/press-releases/"}
+        # Explicit publisher registry; every request still requires public DNS and TLS validation.
         recovery_only = bool(target.get("recovery_candidates"))
         candidates = list(dict.fromkeys(x for x in (
             *target.get("recovery_candidates", []), *target.get("verified_endpoints", []),
-            target.get("preferred_endpoint"), verified.get(target["symbol"]), target.get("newsroom"),
+            target.get("preferred_endpoint"), *CORPORATE_OFFICIAL_ENDPOINTS.get(target["symbol"], ()), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
             "https://"+domain+"/investor-relations") if x))
         if recovery_only:
@@ -1474,7 +1557,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         diagnostic = {"symbol": target["symbol"], "domain": domain, "status": status,
                       "method": method, "endpoint": diagnostic_url(endpoint) if endpoint else "",
                       "reason": reason, "elapsed_ms": round((time.monotonic()-started)*1000),
-                      "queue_ms": queue_ms, "recovery_retest": recovery_only,
+                      "queue_ms": queue_ms, "recovery_retest": recovery_only, "platforms": sorted(platforms),
                       "articles": len(results), "attempts": attempts[:60]}
         # Emit structured, bounded diagnostics even for scheduled scans.
         (logger.warning if status in {"failed","extraction_failed"} else logger.info)(
@@ -1502,20 +1585,23 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if endpoint and status in {"successful","no_recent"}:
                 connection.execute("DELETE FROM corporate_endpoint_backoff WHERE symbol=? AND endpoint=?", (target["symbol"], diagnostic_url(endpoint)))
             connection.execute("DELETE FROM corporate_endpoint_backoff WHERE retry_after<=?", (stamp,))
+            if platforms:
+                connection.execute("INSERT OR REPLACE INTO corporate_platform_profiles VALUES(?,?,?)", (target["symbol"], json.dumps(sorted(platforms)), stamp))
             if status == "successful" and endpoint:
                 # Persist reusable listings and feeds, not one-off press releases.
-                if not corporate_article_path(endpoint) or method == "RSS/Atom":
+                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method == "RSS/Atom":
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
                         (target["symbol"], endpoint, method, stamp, len(results)))
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method == "RSS/Atom" else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
-            connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
-                (target["symbol"], int(time.time()), json.dumps(diagnostic)))
+            if not recovery_only or status == "successful":
+                connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
+                    (target["symbol"], int(time.time()), json.dumps(diagnostic)))
             source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
                          successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
             connection.commit()
@@ -1809,6 +1895,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             source_rows = {r["domain"]: dict(r) for r in connection.execute("SELECT * FROM news_source_settings")}
             settings = {d: bool(r["enabled"]) for d, r in source_rows.items()}
             matched, corporate = corporate_targets(connection, settings, query)
+            all_corporate = [dict(row) for row in connection.execute("SELECT symbol,domain FROM watchlist_newsrooms")]
         enabled_domains = [d for d, enabled in settings.items() if enabled and d != "drudgereport.com"]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
@@ -1870,9 +1957,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                             cursor = connection.execute("SELECT value FROM news_meta WHERE key='corporate_recovery_rotation'").fetchone()
                             offset = (int(cursor["value"]) if cursor else 0) % len(recovery) if recovery else 0
                             chosen = (recovery[offset:]+recovery[:offset])[:MAX_QUERIES_PER_REQUEST]
-                        if chosen and not scheduled:
-                            payload["query"] = [f'{r["company"]} {r["symbol"]} official newsroom press releases investor relations' for r in chosen]
-                            payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in chosen))
+                        if chosen:
+                            payload["query"] = [f'{r["company"]} {r["symbol"]} official investor relations newsroom press releases RSS feed' for r in chosen]
+                            payload["search_domain_filter"] = list(dict.fromkeys(d for r in chosen for d in (r["domain"], *CORPORATE_ALIASES.get(r["symbol"], ()))))
                             payload["search_recency_filter"] = "month"
                             news_scan_event("Targeted recovery search: "+", ".join(r["symbol"] for r in chosen))
                         if not enabled_domains:
@@ -1883,9 +1970,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         with closing(connect_db()) as connection:
                             cursor = connection.execute("SELECT value FROM news_meta WHERE key='source_rotation'").fetchone()
                             group = (int(cursor["value"]) if cursor else 0) % group_count
-                        if not (chosen and not scheduled):
+                        if not (chosen):
                             payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
-                        if group_count > 1 and not (chosen and not scheduled):
+                        if group_count > 1 and not (chosen):
                             payload["search_recency_filter"] = "week" if group_count <= 7 else "month"
                     started = time.monotonic()
                     status = 0
@@ -1912,7 +1999,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     NEWS_SCAN_ACTIVITY["search_done"] = batch_index + 1
                     news_scan_event(f"Search batch {batch_index+1}: {len(data.get('results') or [])} candidates", "success")
                     if batch_index == 1 and enabled_domains and not (matched and batch_index == len(query_batches) - 1):
-                        if chosen and not scheduled:
+                        if chosen:
                             retests = []
                             for target in chosen:
                                 urls = corporate_recovery_candidates(target, data.get("results") or [])
@@ -1924,7 +2011,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                                     recovered = await asyncio.gather(*(fetch_corporate_news(recovery_client, target, now_pacific().isoformat(), semaphore, request_gate) for target in retests))
                                 raw_results.extend(item for items in recovered for item in items)
                         with closing(connect_db()) as connection:
-                            if chosen and not scheduled:
+                            if chosen:
                                 connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("corporate_recovery_rotation", str(offset+len(chosen))))
                             else:
                                 connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
@@ -1955,11 +2042,12 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             if isinstance(raw, dict):
                 cleaned = clean_result({**raw, "date": raw.get("date") or raw.get("published_at")}, seen_at)
                 if cleaned:
-                    registered = source_rows.get(source_domain(cleaned["source"], settings), {})
+                    owning_domain = corporate_source_domain(cleaned["source"], all_corporate, settings)
+                    registered = source_rows.get(owning_domain, {})
                     if registered.get("peak") in {"AI/I", "EFM/I", "DS/I"} and any(
                         r["domain"] == registered.get("domain") for r in corporate):
                         cleaned["peak"] = registered["peak"]
-                if cleaned and settings.get(source_domain(cleaned["source"], settings), True):
+                if cleaned and settings.get(owning_domain, True):
                     candidates.append(cleaned)
                     clean_items[cleaned["url"]] = cleaned
 
@@ -1973,7 +2061,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             seen_urls = set(existing_urls)
             counts = {}
             for item in candidates:
-                domain = source_domain(item["source"], settings)
+                domain = corporate_source_domain(item["source"], all_corporate, settings)
                 if domain not in settings:
                     continue
                 stats = counts.setdefault(domain, dict(retrieved=0, high=0, irrelevant=0, duplicates=0))
@@ -2002,7 +2090,8 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scan_count',?)", (str(len(clean_items)),))
             connection.commit()
             total = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
-        corporate_count = sum(source_domain(item["source"], settings) in {r["domain"] for r in corporate} for item in clean_items.values())
+        enabled_corporate_domains = {r["domain"] for r in corporate}
+        corporate_count = sum(corporate_source_domain(item["source"], all_corporate, settings) in enabled_corporate_domains for item in clean_items.values())
         news_scan_event(f"Saved {added} new articles; {corporate_count} corporate articles retrieved; {total} stories stored", "success")
 
         from app.application_metrics import estimate_cost
@@ -2131,9 +2220,10 @@ async def get_news(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
     with closing(connect_db()) as connection:
-        corporate_domains = {r["domain"] for r in connection.execute("SELECT domain FROM watchlist_newsrooms") if r["domain"]}
+        corporate_rows = [dict(r) for r in connection.execute("SELECT symbol,domain FROM watchlist_newsrooms") if r["domain"]]
+        corporate_domains = {r["domain"] for r in corporate_rows}
     for row in rows:
-        row["source_type"] = "Official Corporate News" if source_domain(row["source"], corporate_domains) in corporate_domains else ""
+        row["source_type"] = "Official Corporate News" if corporate_source_domain(row["source"], corporate_rows, corporate_domains) in corporate_domains else ""
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
         "items": rows,
