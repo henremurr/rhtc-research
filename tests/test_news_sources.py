@@ -265,6 +265,23 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(news.corporate_source_domain("aboutamazon.com", corporate, registered), "amazon.com")
         self.assertEqual(news.corporate_source_domain("other.mediaroom.com", corporate, registered), "other.mediaroom.com")
 
+    def test_q4_literal_state_and_feed_discovery(self):
+        page = news.CorporatePage()
+        page.feed('<script src="https://example.org/q4inc.js"></script><script>window.pressReleases = [{"Title":"Company announces production facility","PressReleaseDate":"11/29/2026 10:00 AM","Link":"/news/news-details/2026/production-facility/default.aspx"}];</script>')
+        articles = news.corporate_page_articles(page, "https://example.org/news/")
+        self.assertEqual(len(articles), 1)
+        self.assertEqual(articles[0]["date"], "2026-11-29T10:00:00+00:00")
+        page.feeds.append("https://unrelated.example.net/rss")
+        feeds = news.corporate_platform_feed_candidates(page, "https://example.org/English/news/")
+        self.assertIn("https://example.org/rss/PressRelease.aspx", feeds)
+        self.assertIn("https://example.org/English/rss/PressRelease.aspx", feeds)
+        self.assertFalse(any("unrelated" in url for url in feeds))
+
+    def test_corporate_non_news_navigation_rejected(self):
+        for path in ("/newsroom/podcasts", "/-/media/company/report.pdff", "/news/social_media.html", "/news/media-contacts", "/news-events/presentations/"):
+            self.assertFalse(news.corporate_article_path("https://example.org"+path))
+        self.assertTrue(news.corporate_article_path("https://example.org/news/press-release-details/2026/new-facility/default.aspx"))
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
