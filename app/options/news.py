@@ -36,6 +36,17 @@ router = APIRouter(prefix="/api/news", tags=["news"])
 SEARCH_URL = "https://api.perplexity.ai/search"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 SCAN_LOCK = asyncio.Lock()
+NEWS_SCAN_ACTIVITY: dict[str, Any] = {}
+
+
+def news_scan_event(message, level="info"):
+    if NEWS_SCAN_ACTIVITY.get("status") != "scanning":
+        return
+    events = NEWS_SCAN_ACTIVITY.setdefault("events", [])
+    events.append({"time": now_pacific().isoformat(), "message": message, "level": level})
+    if len(events) > 600:
+        del events[:-600]
+
 NEWS_SUMMARY_JOBS: dict[str, dict[str, Any]] = {}
 DetectorFactory.seed = 0
 MAX_RESULTS_PER_QUERY = 20
@@ -1059,6 +1070,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                     raise ValueError("Corporate page exceeds size limit")
             return bytes(chunks)
     async with semaphore:
+        news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
         try:
             url = target["newsroom"] or target["website"]
             content = await read(url)
@@ -1114,6 +1126,9 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             logger.info("Corporate newsroom unavailable %s: %s", domain, exc)
             results = []
         finally:
+            if NEWS_SCAN_ACTIVITY.get("status") == "scanning":
+                NEWS_SCAN_ACTIVITY["corporate_done"] = NEWS_SCAN_ACTIVITY.get("corporate_done", 0) + 1
+                news_scan_event(f'{target["symbol"]} · {domain}: {len(results)} articles retrieved' if success else f'{target["symbol"]} · {domain}: retrieval failed', "success" if success and results else "warning")
             with closing(connect_db()) as connection:
                 source_event(connection, domain, attempts=1, failures=int(not success),
                              successes=int(success), elapsed_ms=round((time.monotonic()-started)*1000))
@@ -1356,7 +1371,7 @@ def latest_news_scan_status(connection):
 @router.get("/scan/status")
 def news_scan_status():
     with closing(connect_db()) as connection:
-        return latest_news_scan_status(connection)
+        return {**latest_news_scan_status(connection), "activity": dict(NEWS_SCAN_ACTIVITY)}
 
 
 async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed") -> dict[str, Any]:
@@ -1364,6 +1379,9 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
         raise HTTPException(409, "A news scan is already running.")
     run_id = uuid4().hex
     started = now_pacific().isoformat()
+    NEWS_SCAN_ACTIVITY.clear()
+    NEWS_SCAN_ACTIVITY.update(run_id=run_id, started=started, status="scanning", events=[], origin="scheduled" if scheduled else origin, query=query or "")
+    news_scan_event("Scan started" + (f" — {query}" if query else " — all enabled sources"))
     with closing(connect_db()) as connection:
         connection.execute("INSERT INTO news_scan_history(id,started,trigger,status) VALUES(?,?,?,?)",
                            (run_id, started, "scheduled" if scheduled else "manual", "scanning"))
@@ -1385,6 +1403,8 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
         result = {"error": "Scan failed; see application logs."}
         raise
     finally:
+        news_scan_event("Scan complete" if state == "completed" else result.get("error", "Scan interrupted"), "success" if state == "completed" else "error")
+        NEWS_SCAN_ACTIVITY.update(status=state, finished=now_pacific().isoformat(), result=result)
         with closing(connect_db()) as connection:
             connection.execute("UPDATE news_scan_history SET finished=?,status=?,result=? WHERE id=?",
                                (now_pacific().isoformat(), state, json.dumps(result), run_id))
@@ -1426,12 +1446,17 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 # First-party acquisition is independent of the paid search rotation.
                 semaphore = asyncio.Semaphore(8)
                 direct_targets = matched or corporate
+                NEWS_SCAN_ACTIVITY.update(corporate_total=len(direct_targets), corporate_done=0)
+                news_scan_event(f"Corporate newsrooms: {len(direct_targets)} enabled targets")
                 async with httpx.AsyncClient(timeout=10.0, trust_env=False) as direct_client:
                     direct_results = await asyncio.gather(
                         *(fetch_corporate_news(direct_client, target, now_pacific().isoformat(), semaphore)
                           for target in direct_targets))
                 raw_results.extend(item for items in direct_results for item in items)
+                news_scan_event(f"Corporate acquisition finished: {len(raw_results)} candidates")
+                NEWS_SCAN_ACTIVITY.update(search_total=len(query_batches), search_done=0)
                 for batch_index, queries in enumerate(query_batches):
+                    news_scan_event(f"Search provider batch {batch_index+1}/{len(query_batches)}")
                     payload = {
                         "query": queries,
                         "max_results": per_query_limit,
@@ -1479,16 +1504,20 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         logger.warning("RHTC news provider returned an unexpected response shape")
                         raise HTTPException(502, "The news provider returned an unexpected response. Try again later.")
                     raw_results.extend(data.get("results") or [])
+                    NEWS_SCAN_ACTIVITY["search_done"] = batch_index + 1
+                    news_scan_event(f"Search batch {batch_index+1}: {len(data.get('results') or [])} candidates", "success")
                     if batch_index == 1 and enabled_domains and not (matched and batch_index == len(query_batches) - 1):
                         with closing(connect_db()) as connection:
                             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
                             connection.commit()
+                news_scan_event("Retrieving enabled curated feeds")
                 feed_batches = await asyncio.gather(
                     *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
                       if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
                     *([fetch_drudge_feed(client, now_pacific().isoformat())] if settings.get("drudgereport.com", True) else []),
                 )
                 raw_results.extend(item for feed_items in feed_batches for item in feed_items)
+                news_scan_event(f"Acquisition finished: {len(raw_results)} raw candidates")
         except httpx.TimeoutException as exc:
             logger.warning("RHTC news search timed out: %s", exc)
             raise HTTPException(502, "News search timed out. Try again later.") from exc
@@ -1499,6 +1528,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             logger.warning("RHTC news search failed: %s", exc)
             raise HTTPException(502, "News search could not be completed. Try again later.") from exc
 
+        news_scan_event("Validating sources, dates and canonical URLs")
         seen_at = now_pacific().isoformat()
         clean_items: dict[str, dict[str, str]] = {}
         candidates = []
@@ -1538,6 +1568,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 source_event(connection, domain, successes=1, **stats)
             connection.execute("DELETE FROM news_source_events WHERE observed_at < ?", (int(time.time())-31*86400,))
             added = sum(url not in existing_urls for url in clean_items)
+            news_scan_event(f"Deduplication: {added} new, {len(candidates)-added} duplicate or previously stored candidates")
             connection.executemany(
                 """INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at)
                    VALUES(:url,:title,:source,:published_at,:snippet,:peak,:seen_at,:seen_at)
@@ -1546,16 +1577,20 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                      last_seen_at=excluded.last_seen_at""",
                 list(clean_items.values()),
             )
+            news_scan_event("Ranking relevance and saving results")
             assign_news_relevance(connection, symbols=symbols)
             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scan_at',?)", (seen_at,))
             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scan_count',?)", (str(len(clean_items)),))
             connection.commit()
             total = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
+        corporate_count = sum(source_domain(item["source"], settings) in {r["domain"] for r in corporate} for item in clean_items.values())
+        news_scan_event(f"Saved {added} new articles; {corporate_count} corporate articles retrieved; {total} stories stored", "success")
 
         from app.application_metrics import estimate_cost
         rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
         return {
             "paid_requests": paid_requests,
+            "corporate_retrieved": corporate_count,
             "estimated_api_cost": round(paid_requests * rate, 6) if rate is not None else None,
             "status": "complete",
             "last_scan_at": seen_at,
