@@ -1155,6 +1155,7 @@ class CorporatePage(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.feeds = []
+        self.data_endpoints = []
         self.articles = []
         self.links = []
         self.meta = {}
@@ -1201,6 +1202,12 @@ class CorporatePage(HTMLParser):
                 card["anchor"] = (attrs["href"], [])
             if tag == "time" and attrs.get("datetime"):
                 card["dates"].append(attrs["datetime"])
+        # Literal, publisher-declared JSON endpoints; never evaluate script or load executable resources.
+        if tag == "link" and (attrs.get("type") or "").lower() == "application/json" and attrs.get("href"):
+            self.data_endpoints.append(attrs["href"])
+        for key in ("data-news-url","data-news-endpoint","data-press-releases-url","data-feed-url"):
+            if attrs.get(key):
+                self.data_endpoints.append(attrs[key])
         if tag == "link" and (attrs.get("type") or "").lower() in {"application/rss+xml", "application/atom+xml"}:
             if attrs.get("href"):
                 self.feeds.append(attrs["href"])
@@ -1330,6 +1337,7 @@ CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com"
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
     "QCOM": ("https://investor.qualcomm.com/rss/pressrelease.aspx",),
+    "FIX": ("https://investors.comfortsystemsusa.com/rss/news-releases.xml",),
     "SNOW": ("https://investors.snowflake.com/rss/PressRelease.aspx",),
     "STDN": ("https://ir.standardnuclear.com/news-events/press-releases/rss",),
     "INTC": ("https://www.intc.com/news-events/press-releases/rss",),
@@ -1548,6 +1556,25 @@ def corporate_platform_feed_candidates(page, actual):
     return output[:3]
 
 
+def corporate_dynamic_candidates(page, actual):
+    """Bounded, same-origin public JSON only, no browser or JavaScript execution."""
+    origin = urlparse(actual)
+    result = []
+    for hint in page.data_endpoints[:20]:
+        try:
+            url = urljoin(actual, hint)
+            p = urlparse(url)
+            if p.scheme != "https" or p.hostname != origin.hostname or p.username or p.password or p.port not in (None,443) or p.query or p.fragment:
+                continue
+            if not re.search(r"(?:news|press|release)",p.path,re.I) or not p.path.lower().endswith((".json",".model.json")):
+                continue
+            if url not in result:
+                result.append(url)
+        except ValueError:
+            continue
+    return result[:1]
+
+
 def corporate_wordpress_candidates(page, actual):
     if "WordPress" not in page.platforms:
         return []
@@ -1712,6 +1739,13 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         nonlocal reachable, dated_evidence
         content, actual = await read(url)
         reachable = True
+        if urlparse(actual).path.lower().endswith(".json") and "/wp-json/" not in urlparse(actual).path:
+            try:
+                parsed = CorporatePage()
+                parsed.read_json(json.loads(content))
+                return accept(corporate_page_articles(parsed,actual)), "Public JSON", actual
+            except (ValueError,TypeError,RecursionError):
+                return [],"Public JSON",actual
         if "/wp-json/" in urlparse(actual).path:
             try:
                 return accept(corporate_wordpress_articles(json.loads(content))), "WordPress REST", actual
@@ -1767,6 +1801,19 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 reasons.append(corporate_failure_reason(exc))
         if html_found:
             return html_found, "HTML metadata", actual
+        # Only try a publisher-declared data endpoint after normal methods fail.
+        for api in corporate_dynamic_candidates(page,actual):
+            if deadline-time.monotonic()<8 or publisher_host(api) in blocked_hosts:
+                break
+            try:
+                body,address = await read(api)
+                parsed = CorporatePage()
+                parsed.read_json(json.loads(body))
+                found = accept(corporate_page_articles(parsed,address))
+                if found:
+                    return found,"Public JSON",address
+            except (httpx.HTTPError,ValueError,TypeError,RecursionError) as exc:
+                reasons.append(corporate_failure_reason(exc))
         if not found:
             links = []
             for href in page.links:
@@ -1890,14 +1937,14 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 connection.execute("""DELETE FROM corporate_verified_articles WHERE symbol=? AND url NOT IN
                     (SELECT url FROM corporate_verified_articles WHERE symbol=? ORDER BY verified_at DESC LIMIT 3)""", (target["symbol"],target["symbol"]))
                 # Persist reusable listings and feeds, not one-off press releases.
-                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST"}:
+                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST", "Public JSON"}:
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
                         (target["symbol"], endpoint, method, stamp, len(results)))
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not corporate_article_path(endpoint) or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST"} else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not corporate_article_path(endpoint) or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST", "Public JSON"} else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             if not recovery_only or status == "successful":
