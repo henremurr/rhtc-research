@@ -301,6 +301,27 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["title"], "Company announces facility")
 
+    def test_editorial_dateline_and_no_guessed_date(self):
+        url = "https://example.org/news/2026/11/expansion.html"
+        page = news.CorporatePage()
+        page.feed('<main><h1>Company expands production</h1><p>BALTIMORE, MD — November 29, 2026</p></main>')
+        rows = news.corporate_page_articles(page, url)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["date"].startswith("2026-11-29"))
+        page = news.CorporatePage()
+        page.feed('<main><h1>Company expands production</h1><p>Work begins November 29, 2026.</p></main>')
+        self.assertEqual(news.corporate_page_articles(page, url), [])
+        page = news.CorporatePage()
+        page.feed('<main><h1>Company expands production</h1><p>Published on November 29, 2026</p><p>Published on November 28, 2026</p></main>')
+        self.assertEqual(news.corporate_page_articles(page, url), [])
+
+    def test_recovery_respects_host_backoff_and_wordpress_utc(self):
+        target = {"symbol": "AAA", "domain": "example.org", "blocked_hosts": {"example.org"}}
+        self.assertEqual(news.corporate_recovery_candidates(target, [{"url":"https://example.org/news/one"}]), [])
+        rows = news.corporate_wordpress_articles([{"link":"https://example.org/news/one","title":{"rendered":"Company announces facility"},"date":"2026-11-29T10:00:00","date_gmt":"2026-11-29T18:00:00","excerpt":None}])
+        self.assertEqual(rows[0]["date"], "2026-11-29T18:00:00")
+        self.assertEqual(rows[0]["snippet"], "")
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
