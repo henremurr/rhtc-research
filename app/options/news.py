@@ -922,6 +922,11 @@ def news_sources():
                 "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND attempts>0", (domain,)).fetchone()[0]
             row["last_success"] = connection.execute(
                 "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND successes>0", (domain,)).fetchone()[0]
+            latest_attempt = connection.execute(
+                "SELECT failures,successes FROM news_source_events WHERE domain=? AND attempts>0 ORDER BY observed_at DESC,rowid DESC LIMIT 1", (domain,)).fetchone()
+            row["retrieval_status"] = ("Disabled" if not row["enabled"] else
+                "Not yet attempted" if latest_attempt is None else
+                "Retrieval failure" if latest_attempt["failures"] else "Retrieved successfully")
             row["periods"] = {}
             for days in (1,7,30):
                 stats = dict(connection.execute("""SELECT COALESCE(SUM(retrieved),0) retrieved,
@@ -971,6 +976,7 @@ class CorporatePage(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.feeds = []
         self.articles = []
+        self.links = []
         self._json = None
 
     def handle_starttag(self, tag, attrs):
@@ -978,6 +984,8 @@ class CorporatePage(HTMLParser):
         if tag == "link" and attrs.get("type", "").lower() in {"application/rss+xml", "application/atom+xml"}:
             if attrs.get("href"):
                 self.feeds.append(attrs["href"])
+        if tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"])
         if tag == "script" and attrs.get("type", "").lower() == "application/ld+json":
             self._json = []
 
@@ -1019,7 +1027,9 @@ async def corporate_public_url(url, domain):
     try:
         addresses = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
             parsed.hostname, 443, type=socket.SOCK_STREAM), timeout=4)
-        return bool(addresses) and all(ipaddress.ip_address(a[4][0]).is_global for a in addresses)
+        if not addresses or not all(ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+            return False
+        return addresses[0][4][0]
     except (OSError, ValueError, asyncio.TimeoutError):
         return False
 
@@ -1030,10 +1040,17 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     success = False
     results = []
     async def read(url):
-        if not await corporate_public_url(url, domain):
+        address = await corporate_public_url(url, domain)
+        if not address:
             raise ValueError("Corporate URL is not a public HTTPS publisher address")
-        async with client.stream("GET", url, follow_redirects=False, timeout=10,
-                                 headers={"User-Agent": "RHTC-News-Scanner/1.0"}) as response:
+        parsed = urlparse(url)
+        # Pin the validated public address to avoid a second, potentially changed DNS answer.
+        # TLS certificate verification still uses the original publisher hostname.
+        ip_host = "[" + address + "]" if ":" in address else address
+        pinned = urlunparse(parsed._replace(netloc=ip_host))
+        async with client.stream("GET", pinned, follow_redirects=False, timeout=10,
+                                 extensions={"sni_hostname": parsed.hostname},
+                                 headers={"Host": parsed.hostname, "User-Agent": "RHTC-News-Scanner/1.0"}) as response:
             response.raise_for_status()
             chunks = bytearray()
             async for chunk in response.aiter_bytes():
@@ -1063,6 +1080,24 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                         results.extend(parse_curated_feed(await read(feed_url), feed_url, seen_at, corporate=True))
                     except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
                         logger.info("Corporate feed unavailable %s: %s", domain, exc)
+                if not results:
+                    # HTML-only newsrooms: follow a bounded set of same-domain article-like links.
+                    links = []
+                    for href in page.links:
+                        candidate = urljoin(url, href)
+                        path = urlparse(candidate).path.rstrip("/")
+                        if candidate != url and re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events)/.+", path, re.I):
+                            if source_domain(publisher_host(candidate), [domain]) == domain and candidate not in links:
+                                links.append(candidate)
+                    async def article(candidate):
+                        try:
+                            article_page = CorporatePage()
+                            article_page.feed((await read(candidate)).decode("utf-8", errors="replace"))
+                            return [{**item, "url": urljoin(candidate, item["url"])} for item in article_page.articles]
+                        except (httpx.HTTPError, ValueError, ET.ParseError):
+                            return []
+                    for items in await asyncio.gather(*(article(link) for link in links[:6])):
+                        results.extend(items)
             cutoff = datetime.now(timezone.utc) - timedelta(days=30)
             accepted = []
             for item in results:
@@ -1391,9 +1426,10 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 # First-party acquisition is independent of the paid search rotation.
                 semaphore = asyncio.Semaphore(8)
                 direct_targets = matched or corporate
-                direct_results = await asyncio.gather(
-                    *(fetch_corporate_news(client, target, now_pacific().isoformat(), semaphore)
-                      for target in direct_targets))
+                async with httpx.AsyncClient(timeout=10.0, trust_env=False) as direct_client:
+                    direct_results = await asyncio.gather(
+                        *(fetch_corporate_news(direct_client, target, now_pacific().isoformat(), semaphore)
+                          for target in direct_targets))
                 raw_results.extend(item for items in direct_results for item in items)
                 for batch_index, queries in enumerate(query_batches):
                     payload = {
@@ -1638,7 +1674,10 @@ async def get_news(
         topics = [dict(row) for row in connection.execute(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
+    with closing(connect_db()) as connection:
+        corporate_domains = {r["domain"] for r in connection.execute("SELECT domain FROM watchlist_newsrooms") if r["domain"]}
     for row in rows:
+        row["source_type"] = "Official Corporate News" if source_domain(row["source"], corporate_domains) in corporate_domains else ""
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
         "items": rows,
