@@ -401,6 +401,7 @@ def connect_db() -> sqlite3.Connection:
         symbol TEXT NOT NULL, endpoint TEXT NOT NULL, method TEXT NOT NULL,
         verified_at INTEGER NOT NULL, articles INTEGER NOT NULL,
         PRIMARY KEY(symbol, endpoint))""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_host_backoff (symbol TEXT NOT NULL, host TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(symbol,host))""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_endpoint_backoff (
         symbol TEXT NOT NULL, endpoint TEXT NOT NULL, retry_after INTEGER NOT NULL,
         PRIMARY KEY(symbol, endpoint))""")
@@ -1034,7 +1035,11 @@ def corporate_targets(connection, settings, query=None):
     verified = {}
     for entry in connection.execute("SELECT symbol,endpoint FROM corporate_verified_endpoints ORDER BY verified_at DESC, articles DESC"):
         verified.setdefault(entry["symbol"], []).append(entry["endpoint"])
+    host_backoffs = {}
+    for entry in connection.execute("SELECT symbol,host FROM corporate_host_backoff WHERE retry_after>?", (int(time.time()),)):
+        host_backoffs.setdefault(entry["symbol"], set()).add(entry["host"])
     for row in rows:
+        row["blocked_hosts"] = host_backoffs.get(row["symbol"], set())
         row["cooldowns"] = cooldowns.get(row["symbol"], set())
         row["verified_endpoints"] = verified.get(row["symbol"], [])[:3]
     term = (query or "").strip().casefold()
@@ -1078,7 +1083,7 @@ class CorporatePage(HTMLParser):
         # Recognized listing cards: only pair a single dated headline with its
         # own link. Never assign a listing-wide date to multiple articles.
         classes = set((attrs.get("class") or "").lower().split())
-        is_card = tag == "article" or bool(classes & {"module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "wp-block-post"})
+        is_card = tag == "article" or bool(classes & {"module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "cmp-list__item", "cmp-contentfragment", "wp-block-post", "node--type-news", "node--type-press-release", "nir-news-item"})
         if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
             self._stack.append(tag)
             self._depth = len(self._stack)
@@ -1102,12 +1107,14 @@ class CorporatePage(HTMLParser):
             if re.search(r"(?:/rss(?:[./?]|$)|/feed(?:[./?]|$)|\.rss(?:[?]|$)|\.atom(?:[?]|$))", attrs["href"], re.I):
                 self.feeds.append(attrs["href"])
         classes = (attrs.get("class") or "").lower().split()
-        if tag in {"time", "span", "div", "p"} and self._date_text is None and (tag == "time" or attrs.get("itemprop") == "datePublished" or any(c in {"date", "publish-date", "publication-date", "release-date", "news-date", "article-date", "published-date", "module-date", "module_date"} for c in classes)):
+        if tag in {"time", "span", "div", "p"} and self._date_text is None and (tag == "time" or attrs.get("itemprop") == "datePublished" or any(c in {"date", "publish-date", "publication-date", "release-date", "news-date", "article-date", "published-date", "module-date", "module_date", "cmp-teaser__date", "cmp-news-date", "article-publish-date", "field--name-field-publication-date", "field--name-field-publish-date", "nir-news-date", "wp-block-post-date"} for c in classes)):
             self._date_text = (tag, [])
         if tag in {"h1", "title"}:
             self._heading = (tag, [])
         if tag == "time" and attrs.get("datetime"):
             self.dates.append(attrs["datetime"])
+        if attrs.get("itemprop") == "datePublished" and attrs.get("content"):
+            self.dates.append(attrs["content"])
         if tag == "script":
             if (attrs.get("type") or "").lower() in {"application/ld+json", "application/json"} or attrs.get("id") == "__NEXT_DATA__":
                 self._json = []
@@ -1315,13 +1322,18 @@ def corporate_date(value):
 def corporate_page_articles(page, url):
     items = [{**item, "url": urljoin(url, item["url"])} for item in page.articles if corporate_article_path(urljoin(url, item["url"])) or item.get("url") == url]
     meta = page.meta
-    stamp = next((meta[k] for k in ("article:published_time", "datepublished", "date", "pubdate", "publishdate", "publication_date", "dc.date.issued", "parsely-pub-date", "date_published") if meta.get(k)), None)
+    stamp = next((meta[k] for k in ("article:published_time", "datepublished", "date", "pubdate", "publishdate", "publication_date", "dc.date.issued", "parsely-pub-date", "date_published", "publish_date", "publicationdate", "dc.date", "dcterms.issued", "sailthru.date", "article:published", "og:published_time") if meta.get(k)), None)
     title = meta.get("og:title") or meta.get("twitter:title") or page.heading
-    if not stamp and corporate_article_path(url):
+    if not stamp and corporate_article_path(url) and not corporate_listing_path(url):
         dates = {corporate_date(d) for d in page.dates + page.visible_dates} - {""}
         if len(dates) == 1:
             stamp = dates.pop()
     stamp = corporate_date(stamp)
+    if not stamp and corporate_article_path(url) and not corporate_listing_path(url) and "Adobe Experience Manager" in page.platforms and page.heading:
+        # Date embedded in an explicitly dated editorial article URL; require day precision.
+        match = re.search(r"/(20\\d{2})/(\\d{2})/(\\d{2})/", urlparse(url).path)
+        if match:
+            stamp = corporate_date("-".join(match.groups()))
     if title and stamp and (corporate_article_path(url) or meta.get("og:type") == "article" or meta.get("article:published_time")):
         items.append({"title": title, "date": stamp, "url": urljoin(url, meta.get("og:url") or url),
                       "snippet": meta.get("og:description") or meta.get("description") or ""})
@@ -1359,13 +1371,32 @@ def corporate_platform_feed_candidates(page, actual):
             candidates.append("/" + origin.path.split("/")[1] + "/rss/PressRelease.aspx")
     if "WordPress" in page.platforms:
         candidates.append("/feed/")
+    if "Drupal" in page.platforms:
+        candidates.append("/rss.xml")
     output = []
     for hint in candidates:
         url = urljoin(actual, hint)
         parsed = urlparse(url)
         if parsed.scheme == "https" and parsed.hostname == origin.hostname and url not in output:
             output.append(url)
-    return output[:4]
+    return output[:3]
+
+
+def corporate_wordpress_candidates(page, actual):
+    if "WordPress" not in page.platforms:
+        return []
+    origin = urlparse(actual)
+    return [urlunparse((origin.scheme, origin.netloc, "/wp-json/wp/v2/posts", "", "per_page=10&_fields=link,date,title,excerpt", ""))]
+
+
+def corporate_wordpress_articles(payload):
+    if not isinstance(payload, list):
+        return []
+    return [{"url": row["link"], "title": row["title"]["rendered"],
+             "date": row["date"], "snippet": row.get("excerpt", {}).get("rendered", "")}
+            for row in payload if isinstance(row, dict) and isinstance(row.get("link"), str)
+            and isinstance(row.get("title"), dict) and isinstance(row["title"].get("rendered"), str)
+            and isinstance(row.get("date"), str)]
 
 
 def corporate_recovery_candidates(target, results):
@@ -1402,7 +1433,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
     discovered = []
     fetched = {}
     failed_urls = set()
-    blocked_hosts = set()
+    blocked_hosts = set(target.get("blocked_hosts", ()))
+    newly_blocked = set()
     cooldowns = set(target.get("cooldowns", ()))
     reachable = False
     platforms = set()
@@ -1457,10 +1489,11 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                         async with isolated.stream("GET", pinned, follow_redirects=False,
                             extensions={"sni_hostname": parsed.hostname},
                             headers={"Host": parsed.hostname, "User-Agent": "RHTC-News-Scanner/1.0",
-                                     "Accept": "text/html,application/rss+xml,application/atom+xml,application/xml"}) as response:
+                                     "Accept": "text/html,application/rss+xml,application/atom+xml,application/xml,application/json"}) as response:
                             attempts.append({"url": diagnostic_url(url), "category": "http", "status": response.status_code})
                             if response.status_code in {401,403,429}:
                                 blocked_hosts.add(host)
+                                newly_blocked.add(host)
                             if response.status_code in {301,302,303,307,308}:
                                 location = response.headers.get("location")
                                 if not location:
@@ -1530,8 +1563,18 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         found = accept(corporate_page_articles(page, actual))
         if found:
             return found, "HTML metadata", actual
+        for api in corporate_wordpress_candidates(page, actual):
+            if deadline-time.monotonic() < 5:
+                break
+            try:
+                body, address = await read(api)
+                found = accept(corporate_wordpress_articles(json.loads(body)))
+                if found:
+                    return found, "WordPress REST", address
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+                pass
         for feed in corporate_platform_feed_candidates(page, actual):
-            if deadline-time.monotonic() < 2:
+            if deadline-time.monotonic() < 5:
                 break
             try:
                 feed_content, feed_actual = await read(urljoin(actual,feed))
@@ -1627,8 +1670,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                       "queue_ms": queue_ms, "recovery_retest": recovery_only, "platforms": sorted(platforms),
                       "articles": len(results), "attempts": attempts[:60]}
         # Emit structured, bounded diagnostics even for scheduled scans.
-        (logger.warning if status in {"failed","extraction_failed"} else logger.info)(
-            "corporate_news_diagnostic %s", json.dumps(diagnostic, ensure_ascii=True))
+        # Railway captures warning-level records reliably; this is a bounded audit event, not an infrastructure alarm.
+        logger.warning("corporate_news_diagnostic %s", json.dumps(diagnostic, ensure_ascii=True))
         if NEWS_SCAN_ACTIVITY.get("status") == "scanning":
             counts = NEWS_SCAN_ACTIVITY.setdefault("corporate_outcomes",{})
             if not recovery_only:
@@ -1652,6 +1695,9 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if endpoint and status in {"successful","no_recent"}:
                 connection.execute("DELETE FROM corporate_endpoint_backoff WHERE symbol=? AND endpoint=?", (target["symbol"], diagnostic_url(endpoint)))
             connection.execute("DELETE FROM corporate_endpoint_backoff WHERE retry_after<=?", (stamp,))
+            for host in newly_blocked:
+                connection.execute("INSERT OR REPLACE INTO corporate_host_backoff VALUES(?,?,?)", (target["symbol"], host, stamp+3600))
+            connection.execute("DELETE FROM corporate_host_backoff WHERE retry_after<=?", (stamp,))
             if platforms:
                 connection.execute("INSERT OR REPLACE INTO corporate_platform_profiles VALUES(?,?,?)", (target["symbol"], json.dumps(sorted(platforms)), stamp))
             if status == "successful" and endpoint:
