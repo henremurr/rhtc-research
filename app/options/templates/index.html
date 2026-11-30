@@ -277,7 +277,44 @@ const data=await response.json();list.replaceChildren();sourceCards=[];status.te
 for(const source of data.sources){
 const card=node('section','',list);card.style.cssText='border-top:1px solid #888;padding:12px 0;overflow-wrap:anywhere';sourceCards.push({source,card});
 node('h3',source.name,card);const link=node('a',source.website,card);link.href=source.website;link.target='_blank';link.rel='noopener noreferrer';
-for(const company of source.company_newsrooms||[]){const line=node('p',company.symbol+' — '+company.company+' · ',card);if(company.newsroom){const newsroom=node('a','Official newsroom',line);newsroom.href=company.newsroom;newsroom.target='_blank';newsroom.rel='noopener noreferrer';}else{node('span','Newsroom not confirmed; website search only',line);}const health=company.retrieval_health;if(health){const detail=node('p',health.status.replaceAll('_',' ')+' · '+health.articles+' articles · '+health.consecutive_failures+' consecutive failures'+(health.reason?' · '+health.reason:''),card);detail.style.color=health.status==='failed'?'#ef4444':health.status==='extraction_failed'?'#e4bc55':health.status==='successful'?'#22c55e':'inherit';}}
+for(const company of source.company_newsrooms||[]){
+ const line=node('p',company.symbol+' — '+company.company+' · ',card);
+ if(company.newsroom){
+  const newsroom=node('a','Official newsroom',line);newsroom.href=company.newsroom;
+  newsroom.target='_blank';newsroom.rel='noopener noreferrer';
+ }else node('span','Newsroom not confirmed; website search only',line);
+ const editor=node('details','',card);
+ node('summary','Edit media URL or retest',editor);
+ const form=node('form','',editor);
+ const label=node('label','Media URL ',form);
+ const url=node('input','',label);
+ url.type='url';url.required=true;url.maxLength=2000;url.value=company.newsroom||'';
+ url.placeholder='https://publisher.com/newsroom';
+ url.style.cssText='width:min(100%,36rem);margin:4px 8px 4px 0';
+ const retest=node('button','Save and retest',form);
+ retest.className='news-search-submit';
+ const result=node('p','',form);result.setAttribute('role','status');
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  retest.disabled=true;result.textContent='Retesting '+company.symbol+'…';
+  try{
+   const response=await fetch('/options/api/news/sources/watchlist/'+encodeURIComponent(company.symbol)+'/newsroom',{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:url.value.trim()})
+   });
+   const data=await response.json();
+   if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'HTTP '+response.status);
+   await load();
+   status.scrollIntoView({block:'nearest'});
+   status.textContent=company.symbol+' retest: '+data.status.replaceAll('_',' ')+' · '+data.articles+' recent articles'+(data.reason?' · '+data.reason:'');
+  }catch(e){result.textContent='Retest failed: '+e.message;}
+  finally{retest.disabled=false;}
+ };
+ const health=company.retrieval_health;
+ if(health){
+  const detail=node('p',health.status.replaceAll('_',' ')+' · '+health.articles+' articles · '+health.consecutive_failures+' consecutive failures'+(health.reason?' · '+health.reason:''),card);
+  detail.style.color=health.status==='failed'?'#ef4444':health.status==='extraction_failed'?'#e4bc55':health.status==='successful'?'#22c55e':'inherit';
+ }
+}
 for(const feed of source.feeds)node('p','RSS: '+feed,card);
 if(!source.feeds.length)node('p','Search discovery; no configured direct RSS',card);
 const label=node('label','Enabled ',card), toggle=node('input','',label);toggle.type='checkbox';toggle.checked=Boolean(source.enabled);

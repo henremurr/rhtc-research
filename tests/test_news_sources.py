@@ -374,6 +374,37 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertFalse(news.corporate_article_path(enb))
         self.assertTrue(news.corporate_article_path(enb + "?id=123894"))
 
+    def test_manual_newsroom_retest_saves_only_issuer_url_and_honors_cooldown(self):
+        import asyncio
+        from fastapi import HTTPException
+
+        with closing(news.connect_db()) as connection:
+            connection.execute("INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
+                               ("AEE", "Ameren", "https://ameren.com", "", "ameren.com", 0))
+            connection.execute("INSERT INTO news_source_settings VALUES(?,?,?,?)",
+                               ("ameren.com", 1, "EFM/I", "Corporate primary source"))
+            connection.execute("INSERT INTO corporate_host_backoff VALUES(?,?,?)",
+                               ("AEE", "ameren.mediaroom.com", int(news.time.time())+3600))
+            connection.commit()
+
+        async def run():
+            with self.assertRaises(HTTPException) as invalid:
+                await news.retest_watchlist_newsroom("AEE", news.NewsroomRetestInput(url="https://another.mediaroom.com/news"))
+            self.assertEqual(invalid.exception.status_code, 422)
+            url = "https://ameren.mediaroom.com/news-releases?pagetemplate=rss"
+            result = await news.retest_watchlist_newsroom("AEE", news.NewsroomRetestInput(url=url))
+            self.assertEqual(result["status"], "deferred")
+            self.assertEqual(len(result["attempts"]), 1)
+            self.assertEqual(result["url"], url)
+            with closing(news.connect_db()) as connection:
+                matched, _ = news.corporate_targets(connection, {"ameren.com": True}, "AEE")
+                self.assertEqual(matched[0]["newsroom"], url)
+                self.assertTrue(matched[0]["manual_newsroom"])
+
+        with patch.object(news, "SCAN_LOCK", asyncio.Lock()), patch.object(news, "corporate_public_url") as resolve:
+            asyncio.run(run())
+        resolve.assert_not_called()
+
     def test_corporate_rescan_defers_active_cooldown_without_recording_failure(self):
         import asyncio
         target = {"symbol": "TEST", "domain": "example.org", "blocked_hosts": {"example.org"},
