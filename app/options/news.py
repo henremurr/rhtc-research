@@ -926,6 +926,9 @@ def news_sources():
         settings["api.perplexity.ai"] = {"domain":"api.perplexity.ai", "enabled":1, "peak":"All", "credibility":"Search provider"}
         result = []
         newsrooms = [dict(r) for r in connection.execute("SELECT * FROM watchlist_newsrooms")]
+        connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
+            symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
+        diagnostics = {r["symbol"]: json.loads(r["payload"]) for r in connection.execute("SELECT symbol,payload FROM corporate_news_diagnostics")}
         for domain, row in settings.items():
             row["company_newsrooms"] = [r for r in newsrooms if r["domain"] == domain]
             row["name"] = SOURCE_NAMES.get(domain, domain)
@@ -936,6 +939,7 @@ def news_sources():
             for company in row["company_newsrooms"]:
                 health = connection.execute("SELECT * FROM corporate_retrieval_health WHERE symbol=?", (company["symbol"],)).fetchone()
                 company["retrieval_health"] = dict(health) if health else None
+                company["diagnostics"] = diagnostics.get(company["symbol"])
             row["last_attempt"] = connection.execute(
                 "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND attempts>0", (domain,)).fetchone()[0]
             row["last_success"] = connection.execute(
@@ -1077,6 +1081,25 @@ def corporate_failure_reason(exc):
     return str(exc)[:180] or type(exc).__name__
 
 
+def diagnostic_url(url):
+    # Strip query strings, fragments and credentials from persistent diagnostics.
+    parsed = urlparse(url)
+    return urlunparse((parsed.scheme, parsed.hostname or "", parsed.path, "", "", ""))[:500]
+
+
+def corporate_error_category(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return "not_found" if code in {404,410} else "blocked_or_rate_limited" if code in {401,403,429} else "server_error" if code >= 500 else "http_error"
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, httpx.ConnectError):
+        return "connection_or_tls"
+    if isinstance(exc, ET.ParseError):
+        return "invalid_feed"
+    return "validation_or_extraction"
+
+
 def corporate_page_articles(page, url):
     items = [{**item, "url": urljoin(url, item["url"])} for item in page.articles]
     meta = page.meta
@@ -1104,6 +1127,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     results = []
     status, method, endpoint = "failed", "", ""
     reasons = []
+    attempts = []
+    discovered = []
     reachable = False
     dated_evidence = False
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
@@ -1114,6 +1139,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         for redirect in range(4):
             address = await corporate_public_url(url, domain)
             if not address:
+                attempts.append({"url": diagnostic_url(url), "category": "address_or_domain", "status": None})
                 raise ValueError("Invalid or non-public publisher address")
             parsed = urlparse(url)
             ip_host = "[" + address + "]" if ":" in address else address
@@ -1127,6 +1153,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                             extensions={"sni_hostname": parsed.hostname},
                             headers={"Host": parsed.hostname, "User-Agent": "RHTC-News-Scanner/1.0",
                                      "Accept": "text/html,application/rss+xml,application/atom+xml,application/xml"}) as response:
+                            attempts.append({"url": diagnostic_url(url), "category": "http", "status": response.status_code})
                             if response.status_code in {301,302,303,307,308}:
                                 location = response.headers.get("location")
                                 if not location:
@@ -1142,8 +1169,9 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                             return bytes(chunks), url
                 except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPStatusError) as exc:
                     transient = not isinstance(exc,httpx.HTTPStatusError) or exc.response.status_code in {408,429,500,502,503,504}
+                    attempts.append({"url": diagnostic_url(url), "category": corporate_error_category(exc), "status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
                     if attempt == 0 and transient:
-                        await asyncio.sleep(0.75)
+                        await asyncio.sleep(1.0)
                         continue
                     raise
                 break
@@ -1182,6 +1210,11 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             return accept(parse_curated_feed(content, actual, seen_at, corporate=True)), "RSS/Atom", actual
         page = CorporatePage()
         page.feed(content.decode("utf-8", errors="replace"))
+        for href in page.links:
+            candidate = urljoin(actual, href)
+            p = urlparse(candidate)
+            if p.scheme == "https" and source_domain(publisher_host(candidate), [domain]) == domain and re.search(r"(?:newsroom|press-releases|news-releases|investor-relations|news-and-events|/news/?$|/rss/?$|/feed/?$)", p.path, re.I) and candidate != actual and candidate not in discovered:
+                discovered.append(candidate)
         found = accept(corporate_page_articles(page, actual))
         for feed in list(dict.fromkeys(page.feeds))[:2]:
             try:
@@ -1211,7 +1244,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                     parsed = CorporatePage()
                     parsed.feed(body.decode("utf-8",errors="replace"))
                     return accept(corporate_page_articles(parsed,address))
-                except (httpx.HTTPError,ValueError,ET.ParseError):
+                except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
+                    attempts.append({"url": diagnostic_url(candidate), "category": corporate_error_category(exc), "status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
                     return []
             for items in await asyncio.gather(*(article(link) for link in links[:4])):
                 found.extend(items)
@@ -1224,19 +1258,27 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             "https://"+domain+"/investor-relations") if x))
         async def attempt_sources():
             nonlocal results,method,endpoint,status
-            for url in candidates[:4]:
+            tried = set()
+            # Prefer verified endpoints and newsroom links discovered on official pages.
+            for _ in range(9):
+                pending = [u for u in candidates[:2] + discovered[:5] + candidates[2:] if u not in tried]
+                if not pending:
+                    break
+                url = pending[0]
+                tried.add(url)
                 try:
                     items, mode, actual = await extract(url)
                     if items:
                         results,method,endpoint = items,mode,actual
                         status = "successful"
                         return
-                    if dated_evidence:
-                        method,endpoint,status = mode,actual,"no_recent"
-                        return
+                    if dated_evidence and not endpoint:
+                        method,endpoint = mode,actual
+                    if not items:
+                        attempts.append({"url": diagnostic_url(actual), "category": "dated_but_no_recent" if dated_evidence else "no_verifiable_metadata", "status": None})
                 except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
                     reasons.append(corporate_failure_reason(exc))
-            status = "extraction_failed" if reachable else "failed"
+            status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
         try:
             await asyncio.wait_for(attempt_sources(),timeout=35)
         except asyncio.TimeoutError:
@@ -1247,6 +1289,13 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             reason = "No verifiable dated article metadata or feed"
         if status == "no_recent":
             reason = "Recognized feed or dated article evidence; no articles in 30-day window"
+        diagnostic = {"symbol": target["symbol"], "domain": domain, "status": status,
+                      "method": method, "endpoint": diagnostic_url(endpoint) if endpoint else "",
+                      "reason": reason, "elapsed_ms": round((time.monotonic()-started)*1000),
+                      "articles": len(results), "attempts": attempts[:60]}
+        # Emit structured, bounded diagnostics even for scheduled scans.
+        (logger.warning if status in {"failed","extraction_failed"} else logger.info)(
+            "corporate_news_diagnostic %s", json.dumps(diagnostic, ensure_ascii=True))
         if NEWS_SCAN_ACTIVITY.get("status") == "scanning":
             NEWS_SCAN_ACTIVITY["corporate_done"] = NEWS_SCAN_ACTIVITY.get("corporate_done",0)+1
             counts = NEWS_SCAN_ACTIVITY.setdefault("corporate_outcomes",{})
@@ -1256,6 +1305,10 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                             "success" if results else "error" if status=="failed" else "warning" if status=="extraction_failed" else "info")
         with closing(connect_db()) as connection:
             save_corporate_health(connection,target,status,reason,method,endpoint,len(results))
+            connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
+                symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
+            connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
+                (target["symbol"], int(time.time()), json.dumps(diagnostic)))
             source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
                          successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
             connection.commit()
