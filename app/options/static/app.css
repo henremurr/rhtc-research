@@ -360,6 +360,29 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   line-height: 1.12;
   letter-spacing: .075em;
   white-space: normal;
+  position: relative;
+  isolation: isolate;
+}
+.workspace-toolbar-heading .action-row-title::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset-inline: 4% 10%;
+  bottom: 5%;
+  height: clamp(38px, 8.4vw, 100px);
+  background: linear-gradient(180deg, #e9cf86 0%, #c9a957 60%, transparent 100%);
+  opacity: .25;
+  clip-path: polygon(
+    0% 100%, 5% 77%, 10% 51%, 14% 34%, 16% 31%, 18% 37%,
+    22% 52%, 27% 65%, 32% 76%, 36% 56%, 41% 28%, 46% 8%,
+    48% 4%, 51% 7%, 55% 17%, 60% 35%, 65% 59%, 69% 75%,
+    74% 54%, 79% 29%, 83% 12%, 85% 9%, 87% 14%, 90% 26%,
+    94% 47%, 97% 62%, 100% 73%, 100% 100%
+  );
+}
+@media (forced-colors: active) {
+  .workspace-toolbar-heading .action-row-title::before { display: none; }
 }
 .options-toolbar-filters{width:100%;flex:none;justify-content:flex-start}
 @media(max-width:760px){.workspace-toolbar{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}.workspace-toolbar-heading{width:100%}.options-toolbar-filters{flex-basis:auto;width:100%}}
