@@ -396,6 +396,10 @@ def connect_db() -> sqlite3.Connection:
         symbol TEXT NOT NULL, stamp INTEGER NOT NULL, status TEXT NOT NULL, prior_status TEXT NOT NULL,
         method TEXT NOT NULL, articles INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)""")
     connection.execute("CREATE INDEX IF NOT EXISTS corporate_recovery_events_stamp ON corporate_recovery_events(stamp)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_verified_endpoints (
+        symbol TEXT NOT NULL, endpoint TEXT NOT NULL, method TEXT NOT NULL,
+        verified_at INTEGER NOT NULL, articles INTEGER NOT NULL,
+        PRIMARY KEY(symbol, endpoint))""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_endpoint_backoff (
         symbol TEXT NOT NULL, endpoint TEXT NOT NULL, retry_after INTEGER NOT NULL,
         PRIMARY KEY(symbol, endpoint))""")
@@ -1024,8 +1028,12 @@ def corporate_targets(connection, settings, query=None):
     cooldowns = {}
     for entry in connection.execute("SELECT symbol,endpoint FROM corporate_endpoint_backoff WHERE retry_after>?", (int(time.time()),)):
         cooldowns.setdefault(entry["symbol"], set()).add(entry["endpoint"])
+    verified = {}
+    for entry in connection.execute("SELECT symbol,endpoint FROM corporate_verified_endpoints ORDER BY verified_at DESC, articles DESC"):
+        verified.setdefault(entry["symbol"], []).append(entry["endpoint"])
     for row in rows:
         row["cooldowns"] = cooldowns.get(row["symbol"], set())
+        row["verified_endpoints"] = verified.get(row["symbol"], [])[:3]
     term = (query or "").strip().casefold()
     matched = [r for r in rows if term and term in {
         r["symbol"].casefold(), r["company"].casefold(), r["domain"].casefold()}]
@@ -1220,6 +1228,25 @@ def corporate_endpoint_budget(remaining, preferred=False):
     return min(max(0.0, remaining), 12.0 if preferred else 7.0)
 
 
+def corporate_recovery_candidates(target, results):
+    """Search results are discovery hints, never verified acquisition evidence."""
+    urls = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or len(url) > 2000:
+            continue
+        if not url.startswith("https://") or not corporate_domain_allowed(publisher_host(url), target["domain"], target["symbol"]):
+            continue
+        if not corporate_article_path(url):
+            continue
+        url = canonical_news_url(url)
+        if url and url not in urls and url not in target.get("cooldowns", ()):
+            urls.append(url)
+    return urls[:3]
+
+
 async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=None):
     domain = target["domain"]
     queued_at = time.monotonic()
@@ -1400,14 +1427,20 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         verified = {"AMZN": "https://www.aboutamazon.com/news", "ASTS": "https://investors.ast-science.com/press-releases",
                     "AEM": "https://www.agnicoeagle.com/English/news-and-media/news-releases/default.aspx",
                     "CDNS": "https://newsroom.cadence.com/press-releases/"}
-        candidates = list(dict.fromkeys(x for x in (target.get("preferred_endpoint"), verified.get(target["symbol"]), target.get("newsroom"),
+        recovery_only = bool(target.get("recovery_candidates"))
+        candidates = list(dict.fromkeys(x for x in (
+            *target.get("recovery_candidates", []), *target.get("verified_endpoints", []),
+            target.get("preferred_endpoint"), verified.get(target["symbol"]), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
             "https://"+domain+"/investor-relations") if x))
+        if recovery_only:
+            candidates = list(target["recovery_candidates"])
+            deadline = started + 18
         async def attempt_sources():
             nonlocal results,method,endpoint,status
             tried = set()
             # Prefer verified endpoints and newsroom links discovered on official pages.
-            for _ in range(9):
+            for _ in range(3 if recovery_only else 9):
                 if deadline-time.monotonic() < 1:
                     break
                 pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls]
@@ -1429,7 +1462,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                     reasons.append(corporate_failure_reason(exc))
             status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
         try:
-            await asyncio.wait_for(attempt_sources(),timeout=35)
+            await asyncio.wait_for(attempt_sources(),timeout=18 if recovery_only else 35)
         except asyncio.TimeoutError:
             reasons.append("Source recovery time budget exceeded")
             status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
@@ -1441,15 +1474,20 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         diagnostic = {"symbol": target["symbol"], "domain": domain, "status": status,
                       "method": method, "endpoint": diagnostic_url(endpoint) if endpoint else "",
                       "reason": reason, "elapsed_ms": round((time.monotonic()-started)*1000),
-                      "queue_ms": queue_ms,
+                      "queue_ms": queue_ms, "recovery_retest": recovery_only,
                       "articles": len(results), "attempts": attempts[:60]}
         # Emit structured, bounded diagnostics even for scheduled scans.
         (logger.warning if status in {"failed","extraction_failed"} else logger.info)(
             "corporate_news_diagnostic %s", json.dumps(diagnostic, ensure_ascii=True))
         if NEWS_SCAN_ACTIVITY.get("status") == "scanning":
-            NEWS_SCAN_ACTIVITY["corporate_done"] = NEWS_SCAN_ACTIVITY.get("corporate_done",0)+1
             counts = NEWS_SCAN_ACTIVITY.setdefault("corporate_outcomes",{})
-            counts[status] = counts.get(status,0)+1
+            if not recovery_only:
+                NEWS_SCAN_ACTIVITY["corporate_done"] = NEWS_SCAN_ACTIVITY.get("corporate_done",0)+1
+                counts[status] = counts.get(status,0)+1
+            elif status == "successful" and target.get("health_status") in {"failed","extraction_failed"}:
+                prior_status = target["health_status"]
+                counts[prior_status] = max(0, counts.get(prior_status,0)-1)
+                counts[status] = counts.get(status,0)+1
             label = f"{len(results)} articles retrieved via {method}" if results else status.replace("_"," ") + (": "+reason if reason else "")
             news_scan_event(f'{target["symbol"]} · {domain}: {label}',
                             "success" if results else "error" if status=="failed" else "warning" if status=="extraction_failed" else "info")
@@ -1464,7 +1502,16 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if endpoint and status in {"successful","no_recent"}:
                 connection.execute("DELETE FROM corporate_endpoint_backoff WHERE symbol=? AND endpoint=?", (target["symbol"], diagnostic_url(endpoint)))
             connection.execute("DELETE FROM corporate_endpoint_backoff WHERE retry_after<=?", (stamp,))
-            save_corporate_health(connection,target,status,reason,method,endpoint,len(results))
+            if status == "successful" and endpoint:
+                # Persist reusable listings and feeds, not one-off press releases.
+                if not corporate_article_path(endpoint) or method == "RSS/Atom":
+                    connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
+                        (target["symbol"], endpoint, method, stamp, len(results)))
+                    connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
+                        (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
+                        (target["symbol"], target["symbol"]))
+            if not recovery_only or status == "successful":
+                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
@@ -1865,6 +1912,17 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     NEWS_SCAN_ACTIVITY["search_done"] = batch_index + 1
                     news_scan_event(f"Search batch {batch_index+1}: {len(data.get('results') or [])} candidates", "success")
                     if batch_index == 1 and enabled_domains and not (matched and batch_index == len(query_batches) - 1):
+                        if chosen and not scheduled:
+                            retests = []
+                            for target in chosen:
+                                urls = corporate_recovery_candidates(target, data.get("results") or [])
+                                if urls:
+                                    retests.append({**target, "health_status": target["status"], "recovery_candidates": urls})
+                            if retests:
+                                news_scan_event(f"Automatic recovery: verifying {len(retests)} failed sources using existing search results")
+                                async with httpx.AsyncClient(timeout=10.0, trust_env=False) as recovery_client:
+                                    recovered = await asyncio.gather(*(fetch_corporate_news(recovery_client, target, now_pacific().isoformat(), semaphore, request_gate) for target in retests))
+                                raw_results.extend(item for items in recovered for item in items)
                         with closing(connect_db()) as connection:
                             if chosen and not scheduled:
                                 connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("corporate_recovery_rotation", str(offset+len(chosen))))
