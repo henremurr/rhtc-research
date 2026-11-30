@@ -1073,6 +1073,13 @@ class CorporatePage(HTMLParser):
             self._json = None
 
 
+CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",)}
+
+
+def corporate_domain_allowed(host, domain, symbol):
+    return bool(host) and any(host == d or host.endswith("." + d) for d in (domain, *CORPORATE_ALIASES.get(symbol, ())))
+
+
 async def corporate_public_url(url, domain):
     parsed = urlparse(url)
     host = publisher_host(url)
@@ -1187,7 +1194,9 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         for redirect in range(4):
             if url in fetched:
                 return fetched[url]
-            address = await corporate_public_url(url, domain)
+            host = publisher_host(url)
+            allowed = next((d for d in (domain, *CORPORATE_ALIASES.get(target["symbol"], ())) if host and (host == d or host.endswith("." + d))), None)
+            address = await corporate_public_url(url, allowed) if allowed else False
             if not address:
                 attempts.append({"url": diagnostic_url(url), "category": "address_or_domain", "status": None})
                 raise ValueError("Invalid or non-public publisher address")
@@ -1236,7 +1245,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         accepted = []
         for item in items:
             cleaned = clean_result({**item,"date":item.get("date") or item.get("published_at")}, seen_at)
-            if not cleaned or source_domain(cleaned["source"], [domain]) != domain:
+            if not cleaned or not corporate_domain_allowed(cleaned["source"], domain, target["symbol"]):
                 continue
             stamp = _feed_item_date(cleaned["published_at"])
             if not stamp:
@@ -1267,7 +1276,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         for href in page.links:
             candidate = urljoin(actual, href)
             p = urlparse(candidate)
-            if p.scheme == "https" and source_domain(publisher_host(candidate), [domain]) == domain and re.search(r"(?:newsroom|press-releases|news-releases|investor-relations|news-and-events|/news/?$|/rss/?$|/feed/?$)", p.path, re.I) and candidate != actual and candidate not in discovered:
+            if p.scheme == "https" and corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and re.search(r"(?:newsroom|press-releases|news-releases|investor-relations|news-and-events|/news/?$|/rss/?$|/feed/?$)", p.path, re.I) and candidate != actual and candidate not in discovered:
                 discovered.append(candidate)
         found = accept(corporate_page_articles(page, actual))
         for feed in list(dict.fromkeys(page.feeds))[:2]:
@@ -1290,7 +1299,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                 candidate = urljoin(actual,href)
                 path = urlparse(candidate).path.rstrip("/")
                 if candidate != actual and corporate_article_path(candidate):
-                    if source_domain(publisher_host(candidate),[domain]) == domain and candidate not in links:
+                    if corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and candidate not in links:
                         links.append(candidate)
             async def article(candidate):
                 try:
@@ -1309,7 +1318,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     async with semaphore:
         news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
         # Same-domain endpoints confirmed reachable in production diagnostics.
-        verified = {"ASTS": "https://investors.ast-science.com/press-releases",
+        verified = {"AMZN": "https://www.aboutamazon.com/news", "ASTS": "https://investors.ast-science.com/press-releases",
                     "AEM": "https://www.agnicoeagle.com/English/news-and-media/news-releases/default.aspx",
                     "CDNS": "https://newsroom.cadence.com/press-releases/"}
         candidates = list(dict.fromkeys(x for x in (target.get("preferred_endpoint"), verified.get(target["symbol"]), target.get("newsroom"),
@@ -1342,7 +1351,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             await asyncio.wait_for(attempt_sources(),timeout=35)
         except asyncio.TimeoutError:
             reasons.append("Source recovery time budget exceeded")
-            status = "extraction_failed" if reachable else "failed"
+            status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
         reason = "; ".join(dict.fromkeys(reasons))[:500] if reasons else ""
         if status == "extraction_failed" and not reason:
             reason = "No verifiable dated article metadata or feed"
