@@ -1063,6 +1063,8 @@ class CorporatePage(HTMLParser):
         self.dates = []
         self._date_text = None
         self.visible_dates = []
+        self._editorial = []
+        self._main_depth = 0
         self.platforms = set()
         self._cards = []
         self._depth = 0
@@ -1089,13 +1091,15 @@ class CorporatePage(HTMLParser):
             self._depth = len(self._stack)
             if is_card:
                 self._cards.append({"depth": self._depth, "links": [], "dates": [], "anchor": None, "text": []})
+        if tag in {"main", "article"} and not self._main_depth:
+            self._main_depth = len(self._stack)
         if self._cards:
             card = self._cards[-1]
             if tag == "a" and attrs.get("href"):
                 card["anchor"] = (attrs["href"], [])
             if tag == "time" and attrs.get("datetime"):
                 card["dates"].append(attrs["datetime"])
-        if tag == "link" and attrs.get("type", "").lower() in {"application/rss+xml", "application/atom+xml"}:
+        if tag == "link" and (attrs.get("type") or "").lower() in {"application/rss+xml", "application/atom+xml"}:
             if attrs.get("href"):
                 self.feeds.append(attrs["href"])
         if tag == "meta":
@@ -1122,6 +1126,8 @@ class CorporatePage(HTMLParser):
                 self._script = []
 
     def handle_data(self, data):
+        if self._main_depth and not any(t in self._stack for t in ("script", "style", "nav", "footer")) and len(self._editorial) < 1200:
+            self._editorial.append(data[:2000])
         if self._cards:
             card = self._cards[-1]
             if card["anchor"]:
@@ -1157,6 +1163,8 @@ class CorporatePage(HTMLParser):
                 if len(links) == 1 and len(dates) == 1:
                     href, title = next(iter(links.items()))
                     self.articles.append({"url": href, "title": title, "date": dates.pop(), "snippet": ""})
+            if self._main_depth and closing_depth <= self._main_depth:
+                self._main_depth = 0
             del self._stack[closing_depth-1:]
             self._depth = len(self._stack)
         if self._date_text is not None and tag == self._date_text[0]:
@@ -1233,6 +1241,13 @@ CORPORATE_OFFICIAL_ENDPOINTS = {
     "ONTO": ("https://investors.ontoinnovation.com/news/",),
     "VRT": ("https://investors.vertiv.com/news/",),
     "STX": ("https://investors.seagate.com/news/",),
+    "CEG": ("https://www.constellationenergy.com/news",),
+    "EXC": ("https://www.exeloncorp.com/newsroom",),
+    "ANET": ("https://www.arista.com/en/company/news",),
+    "KTOS": ("https://www.kratosdefense.com/newsroom",),
+    "OKTA": ("https://www.okta.com/newsroom/",),
+    "PANW": ("https://www.paloaltonetworks.com/company/newsroom",),
+    "WDC": ("https://www.westerndigital.com/company/newsroom",),
 }
 
 
@@ -1311,11 +1326,24 @@ def corporate_date(value):
             return datetime.fromtimestamp(number / 1000 if number > 10**11 else number, tz=timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
             return ""
-    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%d-%b-%Y"):
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
         try:
             return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc).isoformat()
         except ValueError:
             continue
+    return ""
+
+
+def corporate_editorial_date(page, url):
+    """Use explicit publication evidence, not a guessed day from a month-only URL."""
+    if not corporate_article_path(url) or corporate_listing_path(url) or not page.heading:
+        return ""
+    text = " ".join(page._editorial)[:12000]
+    month = r"(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)"
+    pattern = r"(?:\b(?:Published(?:\s+on)?|Posted(?:\s+on)?|Released(?:\s+on)?|Publication date)\s*:?\s*|(?-i:\b[A-Z][A-Z .,-]{2,60})\s+[–—-]\s*)(" + month + r"\s+\d{1,2},?\s+20\d{2}|\d{1,2}\s+" + month + r"\s+20\d{2}|20\d{2}-\d{2}-\d{2})"
+    dates = {corporate_date(m.group(1)) for m in re.finditer(pattern, text, re.I)} - {""}
+    if len(dates) == 1:
+        return dates.pop()
     return ""
 
 
@@ -1329,9 +1357,11 @@ def corporate_page_articles(page, url):
         if len(dates) == 1:
             stamp = dates.pop()
     stamp = corporate_date(stamp)
+    if not stamp:
+        stamp = corporate_editorial_date(page, url)
     if not stamp and corporate_article_path(url) and not corporate_listing_path(url) and "Adobe Experience Manager" in page.platforms and page.heading:
         # Date embedded in an explicitly dated editorial article URL; require day precision.
-        match = re.search(r"/(20\d{2})/(\d{2})/(\d{2})/", urlparse(url).path)
+        match = re.search(r"/(20\d{2})[-/](\d{2})[-/](\d{2})(?:/|[-_])", urlparse(url).path)
         if match:
             stamp = corporate_date("-".join(match.groups()))
     if title and stamp and (corporate_article_path(url) or meta.get("og:type") == "article" or meta.get("article:published_time")):
@@ -1364,6 +1394,8 @@ def corporate_platform_feed_candidates(page, actual):
     """Only same-origin public feed hints; platform signatures do not authorize new hosts."""
     origin = urlparse(actual)
     candidates = list(page.feeds)
+    if "Adobe Experience Manager" in page.platforms:
+        candidates.extend(href for href in page.links if re.search(r"(?:rss|atom)[^/]*\.(?:xml|html)(?:\?|$)", href, re.I))
     if "Q4" in page.platforms:
         candidates.extend(("/rss/PressRelease.aspx", "/rss/pressrelease.aspx"))
         # Q4 installations commonly retain locale prefixes.
@@ -1386,14 +1418,14 @@ def corporate_wordpress_candidates(page, actual):
     if "WordPress" not in page.platforms:
         return []
     origin = urlparse(actual)
-    return [urlunparse((origin.scheme, origin.netloc, "/wp-json/wp/v2/posts", "", "per_page=10&_fields=link,date,title,excerpt", ""))]
+    return [urlunparse((origin.scheme, origin.netloc, "/wp-json/wp/v2/posts", "", "per_page=10&_fields=link,date,date_gmt,title,excerpt", ""))]
 
 
 def corporate_wordpress_articles(payload):
     if not isinstance(payload, list):
         return []
     return [{"url": row["link"], "title": row["title"]["rendered"],
-             "date": row["date"], "snippet": row.get("excerpt", {}).get("rendered", "")}
+             "date": row.get("date_gmt") or row["date"], "snippet": (row.get("excerpt") or {}).get("rendered", "") if isinstance(row.get("excerpt"), dict) else ""}
             for row in payload if isinstance(row, dict) and isinstance(row.get("link"), str)
             and isinstance(row.get("title"), dict) and isinstance(row["title"].get("rendered"), str)
             and isinstance(row.get("date"), str)]
@@ -1410,10 +1442,12 @@ def corporate_recovery_candidates(target, results):
             continue
         if not url.startswith("https://") or not corporate_domain_allowed(publisher_host(url), target["domain"], target["symbol"]):
             continue
+        if publisher_host(url) in target.get("blocked_hosts", ()):
+            continue
         if not (corporate_article_path(url) or corporate_listing_path(url)):
             continue
         url = canonical_news_url(url)
-        if url and url not in urls and url not in target.get("cooldowns", ()):
+        if url and url not in urls and diagnostic_url(url) not in target.get("cooldowns", ()):
             urls.append(url)
     urls.sort(key=lambda url: not corporate_listing_path(url))
     return urls[:3]
@@ -1702,14 +1736,14 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 connection.execute("INSERT OR REPLACE INTO corporate_platform_profiles VALUES(?,?,?)", (target["symbol"], json.dumps(sorted(platforms)), stamp))
             if status == "successful" and endpoint:
                 # Persist reusable listings and feeds, not one-off press releases.
-                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method == "RSS/Atom":
+                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST"}:
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
                         (target["symbol"], endpoint, method, stamp, len(results)))
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method == "RSS/Atom" else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST"} else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             if not recovery_only or status == "successful":
