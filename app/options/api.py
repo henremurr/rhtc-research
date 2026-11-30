@@ -17,6 +17,7 @@ import sqlite3
 import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
 from html import unescape
@@ -3332,6 +3333,44 @@ MARKET_INDEX_SYMBOLS = {"COMP": "^IXIC", "SPX": "^GSPC", "NYA": "^NYA"}
 _market_snapshot_cache: tuple[float, dict[str, Any]] | None = None
 _market_snapshot_lock = asyncio.Lock()
 
+_market_calendar_cache: tuple[date, float, dict[str, Any] | None] | None = None
+
+
+async def _market_calendar_day(provider: Tradier, today: date) -> dict[str, Any] | None:
+    global _market_calendar_cache
+    cached = _market_calendar_cache
+    if cached and cached[0] == today and (cached[2] is not None or time.monotonic() - cached[1] < 300):
+        return cached[2]
+    day = None
+    try:
+        payload = await provider.get("/markets/calendar", {"month": today.month, "year": today.year})
+        days = ((payload.get("calendar") or {}).get("days") or {}).get("day") or []
+        day = next((row for row in days if row.get("date") == today.isoformat()), None)
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        pass
+    _market_calendar_cache = (today, time.monotonic(), day)
+    return day
+
+
+def _calendar_market_session(day: dict[str, Any] | None, eastern_now: datetime) -> str | None:
+    if not day:
+        return None
+    if day.get("status") == "closed":
+        return "closed"
+    if day.get("status") != "open":
+        return None
+    now = eastern_now.strftime("%H:%M")
+    complete = True
+    for session in ("premarket", "open", "postmarket"):
+        window = day.get(session) or {}
+        start, end = window.get("start"), window.get("end")
+        if not all(isinstance(value, str) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value) for value in (start, end)):
+            complete = False
+            continue
+        if start <= now < end:
+            return session
+    return "closed" if complete else None
+
 
 async def _public_market_index(client: httpx.AsyncClient, symbol: str) -> dict[str, Any] | None:
     try:
@@ -3365,20 +3404,24 @@ async def market_snapshot() -> dict[str, Any]:
     async with _market_snapshot_lock:
         if _market_snapshot_cache and time.monotonic() - _market_snapshot_cache[0] < 60:
             return _market_snapshot_cache[1]
-        clock_data = quote_data = None
+        eastern_now = utc_now().astimezone(ZoneInfo("America/New_York"))
+        clock_data = quote_data = calendar_day = None
         if token:
             provider = Tradier(token)
             provider.client.timeout = httpx.Timeout(5)
             async with provider.client:
-                clock_data, quote_data = await asyncio.gather(
+                clock_data, quote_data, calendar_day = await asyncio.gather(
                     provider.get("/markets/clock", {}),
                     provider.get("/markets/quotes", {"symbols": ",".join(MARKET_INDEX_SYMBOLS)}),
+                    _market_calendar_day(provider, eastern_now.date()),
                     return_exceptions=True,
                 )
         if isinstance(clock_data, dict):
             session = (clock_data.get("clock") or {}).get("state")
             if session in ("premarket", "open", "postmarket", "closed"):
                 snapshot["session"] = session
+        if isinstance(calendar_day, dict):
+            snapshot["session"] = _calendar_market_session(calendar_day, eastern_now) or snapshot["session"]
         if isinstance(quote_data, dict):
             quotes = (quote_data.get("quotes") or {}).get("quote") or []
             for quote in quotes if isinstance(quotes, list) else [quotes]:
