@@ -8,7 +8,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=screener-totals-alignment-20261129">
+  <link rel="stylesheet" href="/options/static/app.css?v=trade-sheet-20261129">
   <style>
     #main-page { min-height: 36px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); padding: .25rem .4rem; font: 11px var(--mono); cursor: pointer; }
     :root[data-theme="dark"] #main-page { color-scheme: dark; }
@@ -36,9 +36,11 @@
   </div>
 </div><div class="guide-menu-wrap"><button class="guide-menu-toggle" id="guide-menu-toggle" type="button" aria-label="Open dashboard menu" aria-haspopup="true" aria-expanded="false" aria-controls="guide-menu">☰</button><nav class="guide-menu" id="guide-menu" role="menu" aria-label="Dashboard menu" hidden><button class="guide-menu-parent" id="reporting-submenu-toggle" type="button" role="menuitem" aria-haspopup="true" aria-expanded="false" aria-controls="reporting-submenu"><span>Reporting</span><span class="guide-menu-chevron" aria-hidden="true">⌄</span></button><div class="guide-submenu" id="reporting-submenu" role="group" aria-label="Reporting actions" hidden><a role="menuitem" href="/options/trading-import">Import CSV files</a><button class="guide-menu-action" role="menuitem" id="open-trade-report" type="button">Transaction report</button><button class="guide-menu-action" role="menuitem" id="open-tax-lot-report" type="button">Tax lot report · Form 8949</button><button class="guide-menu-action" role="menuitem" id="open-weekly-income-report" type="button">Weekly Income Summary Report</button><button class="guide-menu-action" role="menuitem" id="open-weekly-income-detail" type="button">Weekly Income Detail Report</button><button class="guide-menu-action" role="menuitem" id="open-ticker-tax-lot-report" type="button">Ticker tax lot report · Form 8949</button><button class="guide-menu-action" role="menuitem" id="open-open-tax-lot-report" type="button">Open tax lot report</button><button class="guide-menu-action" role="menuitem" id="open-cash-activity-report" type="button">Cash Activity Report</button><button class="guide-menu-action" role="menuitem" id="open-earnings-report" type="button">Earnings report</button></div><button class="guide-menu-parent" id="other-reports-submenu-toggle" type="button" role="menuitem" aria-haspopup="true" aria-expanded="false" aria-controls="other-reports-submenu"><span>Other Reports</span><span class="guide-menu-chevron" aria-hidden="true">⌄</span></button><div id="other-reports-submenu" class="guide-submenu" role="group" aria-label="Other Reports" hidden><a role="menuitem" id="open-long-game-report" href="/options/long-game-report">Long Game Report</a><a role="menuitem" id="open-prediction-markets" href="/options/prediction-markets">Prediction Market Intelligence</a><a role="menuitem" id="open-uncertainty-report" href="/options/uncertainty-report">Age of Structural Uncertainty</a></div><a role="menuitem" href="/options/api/youtube/connect">Connect YouTube</a><button class="guide-menu-action infra-audit-trigger" role="menuitem" id="infra-audit-btn" type="button" aria-haspopup="dialog">Infrastructure audit</button><button class="guide-menu-action" role="menuitem" id="menu-news-sources" type="button">News Source Manager</button><a role="menuitem" id="open-application-metrics" href="/options/application-metrics">Application Metrics and Cost Accounting</a><button class="guide-menu-action" role="menuitem" id="orphaned-tickers-btn" type="button">Orphaned tickers</button><button class="guide-menu-parent" id="guide-submenu-toggle" type="button" role="menuitem" aria-haspopup="true" aria-expanded="false" aria-controls="guide-submenu"><span>Documentation</span><span class="guide-menu-chevron" aria-hidden="true">⌄</span></button><div class="guide-submenu" id="guide-submenu" role="group" aria-label="Documentation actions" hidden><button class="guide-menu-action" role="menuitem" id="open-application-user-guide" type="button">Application User Guide</button><a role="menuitem" id="open-application-data-model" href="/options/api/application-data-model/pdf" target="_blank" rel="noopener noreferrer">Application Data Model (PDF)</a><a role="menuitem" id="open-application-use-calendar" href="/options/api/application-use-calendar/pdf" target="_blank" rel="noopener noreferrer">Application Use Calendar (PDF)</a></div></nav></div><button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode">☀</button><button class="logout-btn" id="dashboard-logout" type="button">Log out</button></div></header>
     <div class="content">
-      <div class="workspace-toolbar"><div class="checked-call-totals" role="status" aria-label="Checked call totals">
+      <div class="workspace-toolbar"><div class="checked-call-toolbar"><div class="checked-call-totals" role="status" aria-label="Checked call totals">
         <span title="Sum of displayed Qty × 100 × Last for checked calls">Selected Cost <strong id="checked-call-cost">$0.00</strong></span>
         <span title="Sum of displayed Income for checked calls">Selected Income <strong id="checked-call-income">$0.00</strong></span>
+      </div>
+      <button type="button" id="trade-sheet-open" class="batch-analysis-button" disabled>Trade Sheet</button>
       </div><div class="workspace-toolbar-heading"><div class="view-switcher" aria-label="Dashboard view"><button class="nav-item view-icon-button logo-icon-button active" type="button" aria-label="Covered Call Screener" title="Covered Call Screener"><img class="toolbar-logo" src="/options/static/rhtc-sidebar-logo.png?v=3" alt=""><span id="count-overview" hidden>127</span></button><button class="nav-item view-icon-button logo-icon-button" type="button" data-filter="news" aria-label="RHTC News" title="RHTC News"><img class="toolbar-logo" src="/options/static/rhtc-news-logo.png?v=1" alt=""><span id="count-news" hidden>—</span></button><span class="eyebrow news-research-title">Three Peaks Research</span></div><div class="eyebrow action-row-title">THREE PEAKS RESEARCH</div><div class="summary-actions"><span class="source-pill" id="source-pill"><span class="source-dot"></span> Loading ...</span><button class="manage-symbols-btn" id="manage-symbols" type="button">Watchlist Manager</button><label class="auto-reload-control" for="auto-reload"><span>Auto reload</span><select id="auto-reload" aria-label="Auto reload interval"><option value="0">Off</option><option value="30">30 sec</option><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="1800">30 min</option></select></label><button class="refresh-btn" id="refresh"><span class="refresh-icon">↻</span> Refresh quotes</button></div></div><div class="table-controls options-toolbar-filters" id="options-toolbar-filters"><label class="searchbox"><span>⌕</span><input id="search" type="search" placeholder="Search ticker" autocomplete="off"></label><label class="review-limit-control peak-filter-control"><select id="peak-filter" aria-label="Ticker filter"><option value="All Peaks">All watchlist</option><option value="Holdings" selected>Holdings only · all accounts</option><option value="account:No account">No account</option><option value="account:Fidelity Brokerage">Fidelity Brokerage</option><option value="account:Fidelity IRA">Fidelity IRA</option><option value="account:Schwab PRCA">Schwab PRCA</option><option value="account:Vanguard 401k">Vanguard 401k</option><option value="account:Vanguard IRA-M">Vanguard IRA-M</option><option value="AI/I">AI / Infrastructure</option><option value="EFM/I">Energy / Infrastructure</option><option value="DS/I">Defense / Space</option><option value="Other">Outside the Peaks</option></select></label><label class="review-limit-control score-missing-filter"><span>Stock / 5</span><select id="stock-score-filter" aria-label="Stock score filter"><option value="all" selected>All</option><option value="missing">Missing</option><option value="1">Avoid</option><option value="2">Sell</option><option value="3">Watch</option><option value="4">Grow</option><option value="5">Bargain</option></select></label><label class="review-limit-control score-missing-filter"><span>Call / 5</span><select id="call-score-filter" aria-label="Call score filter"><option value="all" selected>All</option><option value="missing">Missing</option><option value="1">&gt;=1</option><option value="2">&gt;=2</option><option value="3">&gt;=3</option><option value="4">&gt;=4</option></select></label><label class="review-limit-control"><span>Rows</span><select id="review-limit" aria-label="Rows to display"><option value="10">10</option><option value="30">30</option><option value="60">60</option><option value="90">90</option><option value="200">200</option><option value="300" selected>All</option></select></label><label class="max-last-control"><span>Invest</span><input id="max-spend" type="text" inputmode="numeric" value="$6,000" aria-label="Maximum spend for 100-share call positions" title="Max Spend limits new candidates; recorded holdings are included regardless of share price"></label><label class="sort-control"><span>Order by</span><select id="sort"><option value="income">Highest income</option><option value="rhtc_score" selected>RHTC</option><option value="stock_score">Stock score</option><option value="call_score">Call score</option><option value="premium_yield">Highest bid yield</option><option value="dte">Soonest expiry</option><option value="open_interest">Open interest</option><option value="iv">Implied volatility</option><option value="ticker_az">Ticker A-Z</option><option value="ticker_za">Ticker Z-A</option></select></label></div></div>
       <div id="options-view">
       
@@ -311,7 +313,7 @@ try{const response=await fetch('/options/api/news/sources',{method:'POST',header
 })();
 </script>
 <style>#source-scheduler{margin:8px 0}#source-scheduler summary{cursor:pointer;font-weight:700}#source-scheduler label[hidden]{display:none!important}@media print{#source-scheduler{display:none!important}}@media screen{#news-source-dialog.source-expanded[open]{position:fixed;inset:0;margin:0;width:100vw!important;max-width:none!important;height:100dvh;max-height:none!important;box-sizing:border-box;border-radius:0;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))!important}.source-manager-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.source-manager-heading h2{margin:0}.source-manager-heading #source-expand{min-height:44px}.source-filter-grid button{align-self:end}}#source-view-filters{margin:8px 0}#source-view-filters summary{cursor:pointer;font-weight:700} .source-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.source-filter-grid label{display:grid;gap:4px;min-width:0}.source-filter-grid label:first-child{grid-column:1/-1}.source-filter-grid :is(input,select){box-sizing:border-box;width:100%;min-width:0;min-height:40px;font-size:16px}#source-list section[hidden]{display:none!important}#news-source-dialog>div:first-child{position:static!important}@media print{#source-view-filters{display:none!important}}#news-source-dialog a,#news-source-dialog a:visited{color:var(--source-link,#e8c66b);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}#news-source-dialog{--source-link:#e8c66b}html[data-theme="light"] #news-source-dialog,body[data-theme="light"] #news-source-dialog{--source-link:#765400}#source-add-form:not([hidden]){display:grid;gap:8px;margin-top:12px}#source-add-form label{display:grid;gap:4px}#source-add-form input,#source-add-form select{min-width:0;width:100%;box-sizing:border-box}#source-add-form[hidden]{display:none}#source-watchlist-coverage{max-height:30dvh;overflow:auto;overflow-wrap:anywhere}@media print{#news-source-dialog a,#news-source-dialog a:visited{color:#222!important}#source-add-form{display:none!important}body:has(#news-source-dialog[open])>*:not(#news-source-dialog){display:none!important}#news-source-dialog[open]{position:static!important;width:100%!important;max-height:none!important;overflow:visible!important;background:white!important;color:black!important;border:0}#news-source-dialog button{display:none!important}}</style>
-<script src="/options/static/app.js?v=screener-totals-alignment-20261129"></script>
+<script src="/options/static/app.js?v=trade-sheet-20261129"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
@@ -604,7 +606,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    previewDownload.textContent='Print or save PDF';
  }
  let printRequest,printFile,preparedPdfUrl;
- const holdingsTrigger=get('holdings-preview-open');
+ const holdingsTrigger=get('holdings-preview-open'),tradeSheetTrigger=get('trade-sheet-open');
  const guideDialog=get('user-guide-report-dialog'),guidePreview=get('user-guide-preview-open'),guideStatus=get('user-guide-report-status');
  let guideRequest;
  get('open-application-user-guide').addEventListener('click',()=>{
@@ -664,14 +666,15 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      }
    }
  };
- function openHoldingsPreview(){
-   const snapshot=holdingsReportSnapshot();
+ function openTablePreview(snapshot, mode){
    clear();
-   reportMode='holdings';
+   reportMode=mode;
+   printStatus.textContent='';
+   const isTradeSheet=mode==='trade-sheet';
    incomeGrouping.hidden=true;
    tradeTicker.hidden=true;
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
-   const title=document.createElement('h2');title.id='preview-title';title.textContent='Holdings Report for '+snapshot.account;
+   const title=document.createElement('h2');title.id='preview-title';title.textContent=(isTradeSheet?'Trade Sheet for ':'Holdings Report for ')+snapshot.account;
    const caption=document.createElement('p');caption.textContent='As of '+snapshot.timestamp;
    const summary=document.createElement('p');summary.textContent=snapshot.rows.length?snapshot.summary:'No holdings for this account.';
    const results=document.createElement('div');
@@ -679,14 +682,15 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      const note=document.createElement('p');note.textContent='Totals exclude missing values ('+snapshot.note+').';results.append(note);
    }
    if(snapshot.rows.length){
-     const table=document.createElement('table');table.className='holdings-report-table';
+     const table=document.createElement('table');table.className=isTradeSheet?'trade-sheet-table':'holdings-report-table';
      const header=table.createTHead().insertRow();
      for(const label of snapshot.headings){
        const cell=document.createElement('th');cell.scope='col';cell.textContent=label;header.append(cell);
      }
      const body=table.createTBody();
-     for(const values of snapshot.rows){
+     for(const [rowIndex,values] of snapshot.rows.entries()){
        const row=body.insertRow();
+       if(snapshot.total_rows?.includes(rowIndex))row.classList.add('trade-sheet-total');
        values.forEach((value,index)=>{
          const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;
        });
@@ -702,13 +706,13 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    preview.showModal();
    pages.scrollTop=0;
    get('preview-close').focus();
-   if(snapshot.rows.length)void prepareHoldingsPdf(snapshot);
+   if(snapshot.rows.length)void prepareTablePdf(snapshot,mode);
  }
- async function prepareHoldingsPdf(snapshot){
+ async function prepareTablePdf(snapshot,mode){
    const request=new AbortController();printRequest=request;
    printStatus.textContent='Preparing PDF…';
    try{
-     const response=await fetch('/options/api/holdings-report/pdf',{
+     const response=await fetch(mode==='trade-sheet'?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf',{
        method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)
      });
      if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
@@ -728,8 +732,9 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      if(!request.signal.aborted)printRequest=undefined;
    }
  }
- holdingsTrigger.addEventListener('click',openHoldingsPreview);
- function pdfFilename(){if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?'Latest':year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
+ holdingsTrigger.addEventListener('click',()=>openTablePreview(holdingsReportSnapshot(),'holdings'));
+ tradeSheetTrigger.addEventListener('click',()=>openTablePreview(tradeSheetSnapshot(),'trade-sheet'));
+ function pdfFilename(){if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?'Latest':year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
  async function fetchPdf(url,signal){
    const response=await fetch(url,{signal,cache:'no-store'});
    if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
@@ -750,7 +755,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    }
  }
  async function savePdf(event){
-   if(reportMode==='holdings'&&!preparedPdfUrl){
+   if((reportMode==='holdings'||reportMode==='trade-sheet')&&!preparedPdfUrl){
      event.preventDefault();
      return;
    }
@@ -801,9 +806,10 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      guidePreview.focus();
      return;
    }
-   if(reportMode==='holdings'){
+   if(reportMode==='holdings'||reportMode==='trade-sheet'){
+     const trigger=reportMode==='trade-sheet'?tradeSheetTrigger:holdingsTrigger;
      clear();
-     holdingsTrigger.focus();
+     trigger.focus();
      return;
    }
    dialog.showModal();
@@ -811,7 +817,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  }
  get('preview-close').onclick=closePreview;
  preview.addEventListener('cancel',event=>{event.preventDefault();closePreview();});
- get('preview-return').onclick=()=>{preview.close();clear();if(reportMode==='holdings')window.hideSymbols();get('guide-menu-toggle').focus();};
+ get('preview-return').onclick=()=>{if(reportMode==='trade-sheet'){closePreview();return;}preview.close();clear();if(reportMode==='holdings')window.hideSymbols();get('guide-menu-toggle').focus();};
  preview.addEventListener('close',()=>{
    if(preparedPdfUrl){
      URL.revokeObjectURL(preparedPdfUrl);

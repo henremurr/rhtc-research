@@ -508,10 +508,11 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
     return output.getvalue()
 
 
-def build_holdings_report(account, timestamp, headings, rows, summary, note):
+def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
+                          title=None, column_widths=None, total_rows=()):
     output = BytesIO()
     width, height = landscape(letter)
-    title = f"Holdings Report for {account}"
+    title = title or f"Holdings Report for {account}"
     doc = SimpleDocTemplate(output, pagesize=(width, height), title=title,
                             leftMargin=34, rightMargin=34, topMargin=75, bottomMargin=38)
     ink = colors.HexColor("#182229")
@@ -535,11 +536,13 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note):
         canvas.restoreState()
 
     cells = [[Paragraph(escape(label), header) for label in headings]]
-    cells.extend([
-        [Paragraph(escape(value).replace("\n", "<br/>"), body) for value in row]
-        for row in rows
-    ])
-    table = LongTable(cells, colWidths=[49, 76, 49, 50, 62, 56, 66, 66, 240],
+    total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
+    total_rows = set(total_rows)
+    for index, row in enumerate(rows):
+        style = total if index in total_rows else body
+        cells.append([Paragraph(escape(value).replace("\n", "<br/>"), style) for value in row])
+
+    table = LongTable(cells, colWidths=column_widths or [49, 76, 49, 50, 62, 56, 66, 66, 240],
                       repeatRows=1, splitInRow=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), ink),
