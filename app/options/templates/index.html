@@ -485,6 +485,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    printRequest?.abort();
    printRequest=undefined;
    printFile=undefined;
+   printButton.disabled=false;
    sequence++;
    status.textContent='';
  }
@@ -708,10 +709,70 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    get('preview-close').focus();
    if(snapshot.rows.length)void prepareTablePdf(snapshot,mode);
  }
+ function renderTradeSheetResearch(points){
+   const section=document.createElement('section');
+   section.className='trade-sheet-research';
+   const title=document.createElement('h3');
+   title.textContent='Three Peaks trade analysis';
+   section.append(title);
+   const groups=new Map();
+   for(const point of points){
+     if(!groups.has(point.symbol))groups.set(point.symbol,[]);
+     groups.get(point.symbol).push(point);
+   }
+   for(const [symbol,items] of groups){
+     const heading=document.createElement('h4');
+     heading.textContent=symbol||'Three Peaks news context';
+     const list=document.createElement('ul');
+     for(const point of items){
+       const item=document.createElement('li');
+       const marker=document.createElement('strong');
+       marker.className='trade-sheet-tone '+point.tone;
+       marker.textContent=point.tone[0].toUpperCase()+point.tone.slice(1);
+       const label=document.createElement('b');
+       label.textContent=point.label+' ';
+       item.append(marker, label, document.createTextNode(point.text));
+       if(/^https?:\/\//.test(point.url||'')){
+         const source=document.createElement('a');
+         source.href=point.url;source.target='_blank';source.rel='noopener noreferrer';
+         source.textContent='Source';
+         item.append(document.createTextNode(' '),source);
+       }
+       list.append(item);
+     }
+     section.append(heading,list);
+   }
+   pages.append(section);
+ }
+ async function loadTradeSheetResearch(snapshot,signal){
+   let evidence=[];
+   try{
+     const response=await fetch('/options/api/trade-sheet/research',{
+       method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({symbols:snapshot.researchSymbols})
+     });
+     if(!response.ok)throw Error('Research unavailable');
+     evidence=(await response.json()).points;
+   }catch(error){
+     if(signal.aborted)throw error;
+     evidence=[{symbol:'',tone:'neutral',label:'Saved research unavailable',text:'The report includes the selected trade calculations. Reopen the Trade Sheet to retry saved research.'}];
+   }
+   const tickerOrder=[...Object.keys(snapshot.researchSymbols),''];
+   const toneOrder=['positive','negative','neutral'];
+   return [...snapshot.analysis,...evidence].sort((a,b)=>
+     tickerOrder.indexOf(a.symbol)-tickerOrder.indexOf(b.symbol)||toneOrder.indexOf(a.tone)-toneOrder.indexOf(b.tone));
+ }
  async function prepareTablePdf(snapshot,mode){
    const request=new AbortController();printRequest=request;
-   printStatus.textContent='Preparing PDF…';
    try{
+     if(mode==='trade-sheet'){
+       printButton.disabled=true;
+       printStatus.textContent='Reviewing saved Three Peaks research…';
+       snapshot.analysis=await loadTradeSheetResearch(snapshot,request.signal);
+       if(request.signal.aborted)return;
+       renderTradeSheetResearch(snapshot.analysis);
+       printButton.disabled=false;
+     }
+     printStatus.textContent='Preparing PDF…';
      const response=await fetch(mode==='trade-sheet'?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf',{
        method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)
      });
@@ -729,7 +790,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
        printStatus.textContent='PDF unavailable. Use Print report to print or save.';
      }
    }finally{
-     if(!request.signal.aborted)printRequest=undefined;
+     if(!request.signal.aborted){printButton.disabled=false;printRequest=undefined;}
    }
  }
  holdingsTrigger.addEventListener('click',()=>openTablePreview(holdingsReportSnapshot(),'holdings'));

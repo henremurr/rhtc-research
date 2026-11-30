@@ -244,8 +244,25 @@ function tradeSheetSnapshot() {
   ];
   const rows = [];
   const totalRows = [];
+  const analysis = [];
+  const researchSymbols = Object.create(null);
+  const add = (symbol, tone, label, text) => analysis.push({symbol, tone, label, text});
   for (const [symbol, group] of groups) {
     const shares = holdings.get(symbol);
+    researchSymbols[symbol] = [...new Set(group.map(call => call.row.expiry).filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value)))];
+    const selectedShares = group.reduce((sum, call) => sum + call.quantity * 100, 0);
+    if (selectedShares > 0) {
+      const shareText = fmt(selectedShares, 0);
+      if (shares == null) {
+        add(symbol, 'negative', 'Coverage unconfirmed', `The selected calls require ${shareText} shares. No share quantity is recorded in this account view.`);
+      } else if (selectedShares > shares) {
+        add(symbol, 'negative', 'Coverage shortfall', `The selected calls require ${shareText} shares, more than the ${shares.toLocaleString('en-US')} recorded in this account view.`);
+      } else {
+        add(symbol, 'neutral', 'Share coverage', `The selected calls require ${shareText} shares. Recorded holdings are ${shares.toLocaleString('en-US')}. Check shares already committed to open calls and coverage in the account placing each trade.`);
+      }
+    } else {
+      add(symbol, 'neutral', 'Zero contracts', 'The checked rows for this ticker have no contracts in the current quantities.');
+    }
     group.forEach((call, index) => {
       const {row, quantity} = call;
       rows.push([
@@ -255,6 +272,26 @@ function tradeSheetSnapshot() {
         contractLabel(row), fmt(quantity, 0),
         '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call)
       ]);
+      if (quantity === 0) return;
+      const bid = Number(row.bid), ask = Number(row.ask), strike = Number(row.strike);
+      const midpoint = (bid + ask) / 2;
+      const contract = contractLabel(row);
+      if (call.incomeCents > 0) {
+        const bidIncome = screenerDollars(Math.round(bid * quantity * 100 * 100));
+        add(symbol, bid > 0 ? 'positive' : 'neutral', contract + ' premium',
+          `Estimated premium is ${screenerDollars(call.incomeCents)} at the midpoint and ${bidIncome} at the displayed bid. Actual fills can differ.`);
+      }
+      if (bid <= 0 || ask < bid || (midpoint > 0 && (ask - bid) / midpoint >= .25)) {
+        add(symbol, 'negative', contract + ' fill risk',
+          bid <= 0 ? 'No positive bid is displayed. The midpoint may overstate what a seller could receive.'
+            : ask < bid ? 'The displayed ask is below the bid. Check the quote before relying on it.'
+              : 'The bid-to-ask gap is at least 25% of the midpoint. The quoted premium may be difficult to achieve.');
+      }
+      if (Number.isFinite(strike) && strike > 0) {
+        add(symbol, 'negative', contract + ' assignment and downside',
+          `Shares can be called away at $${fmt(strike)}. The stock can still lose value below the premium-adjusted reference price of $${fmt(Number(row.price) - midpoint)} (last price less midpoint premium).`);
+      }
+
     });
     totalRows.push(rows.length);
     rows.push([symbol + ' subtotal', '', '', '', '', '', ...totals(totalScreenerCalls(group))]);
@@ -272,6 +309,8 @@ function tradeSheetSnapshot() {
     headings: ['Ticker', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %'],
     rows,
     total_rows: totalRows,
+    analysis,
+    researchSymbols,
     summary: 'Cost = contracts × 100 × last stock price. Income uses the bid/ask midpoint. Return = income ÷ cost.'
   };
 }

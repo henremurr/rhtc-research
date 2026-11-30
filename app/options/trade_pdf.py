@@ -5,7 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from itertools import groupby
 from pathlib import Path
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
@@ -509,7 +509,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
 
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
-                          title=None, column_widths=None, total_rows=()):
+                          title=None, column_widths=None, total_rows=(), analysis=()):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -554,5 +554,25 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
     if note:
         story.append(Paragraph(f"Totals exclude missing values ({escape(note)}).", body))
     story.extend([Spacer(1, 10), table])
+    if analysis:
+        section = ParagraphStyle("TradeSheetSection", parent=total, fontSize=12, leading=15,
+                                 spaceBefore=12, spaceAfter=6, keepWithNext=True)
+        ticker = ParagraphStyle("TradeSheetTicker", parent=total, fontSize=10, leading=13,
+                                spaceBefore=8, spaceAfter=4, keepWithNext=True)
+        detail = ParagraphStyle("TradeSheetDetail", parent=body, spaceAfter=4)
+        tone_colors = {"positive": "#21633e", "negative": "#9a292c", "neutral": "#47596c"}
+        story.append(Paragraph("Three Peaks trade analysis", section))
+        previous_symbol = None
+        for point in analysis:
+            symbol = point["symbol"]
+            if symbol != previous_symbol:
+                story.append(Paragraph(escape(symbol or "Three Peaks news context"), ticker))
+                previous_symbol = symbol
+            tone = point["tone"]
+            marker = f'<font color="{tone_colors[tone]}"><b>{tone.title()}</b></font>'
+            url = point.get("url", "")
+            source = f' <link href={quoteattr(url)} color="#315980">Source</link>' if url else ""
+            story.append(Paragraph(f'{marker} &nbsp; <b>{escape(point["label"])}</b> '
+                                   f'{escape(point["text"])}{source}', detail))
     doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return output.getvalue()
