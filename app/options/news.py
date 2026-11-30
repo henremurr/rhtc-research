@@ -1331,7 +1331,7 @@ def corporate_page_articles(page, url):
     stamp = corporate_date(stamp)
     if not stamp and corporate_article_path(url) and not corporate_listing_path(url) and "Adobe Experience Manager" in page.platforms and page.heading:
         # Date embedded in an explicitly dated editorial article URL; require day precision.
-        match = re.search(r"/(20\\d{2})/(\\d{2})/(\\d{2})/", urlparse(url).path)
+        match = re.search(r"/(20\d{2})/(\d{2})/(\d{2})/", urlparse(url).path)
         if match:
             stamp = corporate_date("-".join(match.groups()))
     if title and stamp and (corporate_article_path(url) or meta.get("og:type") == "article" or meta.get("article:published_time")):
