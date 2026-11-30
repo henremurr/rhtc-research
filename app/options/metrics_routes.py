@@ -22,9 +22,10 @@ def application_metrics_data(period: str = Query("current")):
     try:
         result = aggregate(period)
         from contextlib import closing
-        from app.options.news import connect_db, corporate_recovery_summary
+        from app.options.news import connect_db, corporate_recovery_summary, corporate_coverage_history
         with closing(connect_db()) as connection:
             result['corporate_news'] = corporate_recovery_summary(connection, result['start'])
+            result['corporate_coverage_history'] = corporate_coverage_history(connection, result['start'])
     except Exception as exc:
         raise HTTPException(503, "Metrics storage is temporarily unavailable.") from exc
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
@@ -49,6 +50,11 @@ async def metrics_pdf(data: MetricsReportInput):
         report = await asyncio.to_thread(aggregate, data.period, data.end)
     except Exception as exc:
         raise HTTPException(503, "Metrics storage is temporarily unavailable.") from exc
+
+    from contextlib import closing
+    from app.options.news import connect_db, corporate_coverage_history
+    with closing(connect_db()) as connection:
+        coverage = corporate_coverage_history(connection, report['start'], data.end)
 
     def text(value):
         if value is None:
@@ -80,6 +86,7 @@ async def metrics_pdf(data: MetricsReportInput):
         section("HTTP application performance", "Route | Requests | Errors | Cancelled | Mean ms | Maximum ms\n"+rows(report["routes"],("operation","requests","errors","cancelled","avg_ms","max_ms"))),
         section("Prediction market intelligence", fields({"state":prediction.get("state"),"checks":prediction.get("check_count"),"audit timestamp":prediction.get("stamp")})+"\n"+fields(prediction.get("efficiency",{}))+"\n"+fields(prediction.get("limits",{}))),
         section("Database and sidecar storage (MiB)",fields(databases)),
+        section("Corporate news full-scan coverage", "UTC epoch | Sources | Successful | No recent | Extraction failures | Retrieval failures | Restricted (subset)\n"+rows(coverage,("stamp","total","successful","no_recent","extraction_failed","failed","restricted"))),
         section("Historical resource observations", "UTC epoch | CPU cores | Memory GB | Storage percent\n"+rows(report["resource_history"],("stamp","cpu_cores","memory_gb","storage_pct"))),
         section("Historical provider consumption", "UTC epoch | Provider | Requests | Tokens | Mean ms | Reported USD | Reported count | Estimated USD | Estimated count\n"+rows(report["traffic_history"],("stamp","provider","requests","tokens","avg_ms","reported_usd","reported_count","estimated_usd","estimated_count"))),
     ]
