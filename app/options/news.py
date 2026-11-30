@@ -1063,7 +1063,6 @@ class CorporatePage(HTMLParser):
         self.dates = []
         self._date_text = None
         self.visible_dates = []
-        self.editorial_dates = []
         self._editorial = []
         self._main_depth = 0
         self.platforms = set()
@@ -1327,7 +1326,7 @@ def corporate_date(value):
             return datetime.fromtimestamp(number / 1000 if number > 10**11 else number, tz=timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
             return ""
-    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%d-%b-%Y"):
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
         try:
             return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc).isoformat()
         except ValueError:
@@ -1339,9 +1338,9 @@ def corporate_editorial_date(page, url):
     """Use explicit publication evidence, not a guessed day from a month-only URL."""
     if not corporate_article_path(url) or corporate_listing_path(url) or not page.heading:
         return ""
-    text = " ".join(page._editorial)
+    text = " ".join(page._editorial)[:12000]
     month = r"(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)"
-    pattern = r"(?:\b(?:Published(?:\s+on)?|Posted(?:\s+on)?|Released(?:\s+on)?|Publication date)\s*:?\s*|\b[A-Z][A-Z .,-]{2,60}\s+[–—-]\s*)(" + month + r"\s+\d{1,2},?\s+20\d{2}|\d{1,2}\s+" + month + r"\s+20\d{2}|20\d{2}-\d{2}-\d{2})"
+    pattern = r"(?:\b(?:Published(?:\s+on)?|Posted(?:\s+on)?|Released(?:\s+on)?|Publication date)\s*:?\s*|(?-i:\b[A-Z][A-Z .,-]{2,60})\s+[–—-]\s*)(" + month + r"\s+\d{1,2},?\s+20\d{2}|\d{1,2}\s+" + month + r"\s+20\d{2}|20\d{2}-\d{2}-\d{2})"
     dates = {corporate_date(m.group(1)) for m in re.finditer(pattern, text, re.I)} - {""}
     if len(dates) == 1:
         return dates.pop()
@@ -1737,14 +1736,14 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 connection.execute("INSERT OR REPLACE INTO corporate_platform_profiles VALUES(?,?,?)", (target["symbol"], json.dumps(sorted(platforms)), stamp))
             if status == "successful" and endpoint:
                 # Persist reusable listings and feeds, not one-off press releases.
-                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method == "RSS/Atom":
+                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST"}:
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
                         (target["symbol"], endpoint, method, stamp, len(results)))
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method == "RSS/Atom" else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST"} else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             if not recovery_only or status == "successful":
