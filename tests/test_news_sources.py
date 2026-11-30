@@ -142,6 +142,39 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn("log.scrollTop=log.scrollHeight", script)
         self.assertIn("window.rhtcScanNews", template)
 
+    def test_corporate_health_persistence_and_priority(self):
+        with closing(news.connect_db()) as conn:
+            for symbol in ("AAA","ZZZ"):
+                domain = symbol.lower()+".example.org"
+                conn.execute("INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
+                    (symbol,symbol,"https://"+domain,"https://"+domain+"/news",domain,0))
+            news.save_corporate_health(conn,{"symbol":"AAA"},"successful","","RSS/Atom","https://aaa.example.org/rss",3)
+            news.save_corporate_health(conn,{"symbol":"ZZZ"},"failed","HTTP 503","","",0)
+            news.save_corporate_health(conn,{"symbol":"ZZZ"},"extraction_failed","Missing metadata","","",0)
+            health = conn.execute("SELECT * FROM corporate_retrieval_health WHERE symbol='ZZZ'").fetchone()
+            self.assertEqual(health["consecutive_failures"],2)
+            self.assertEqual(health["reason"],"Missing metadata")
+            _, rows = news.corporate_targets(conn,{"aaa.example.org":True,"zzz.example.org":True})
+            self.assertEqual([r["symbol"] for r in rows],["ZZZ","AAA"])
+            news.save_corporate_health(conn,{"symbol":"ZZZ"},"no_recent","","RSS/Atom","https://zzz.example.org/rss",0)
+            self.assertEqual(conn.execute("SELECT consecutive_failures FROM corporate_retrieval_health WHERE symbol='ZZZ'").fetchone()[0],0)
+
+    def test_corporate_open_graph_metadata(self):
+        page = news.CorporatePage()
+        page.feed('<meta property="og:title" content="A release"><meta property="article:published_time" content="2026-11-29T12:00:00Z"><meta property="og:url" content="/news/release">')
+        result = news.corporate_page_articles(page,"https://example.org/news/release")
+        self.assertEqual(result[0]["title"],"A release")
+        self.assertEqual(result[0]["url"],"https://example.org/news/release")
+        self.assertEqual(result[0]["date"],"2026-11-29T12:00:00Z")
+
+    def test_corporate_failure_reason(self):
+        import httpx
+        response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
+        with self.assertRaises(httpx.HTTPStatusError) as raised:
+            response.raise_for_status()
+        self.assertEqual(news.corporate_failure_reason(raised.exception),"HTTP 503")
+        self.assertEqual(news.corporate_failure_reason(httpx.ReadTimeout("test")),"Request timed out")
+
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertEqual(template.count("</html>"), 1)
