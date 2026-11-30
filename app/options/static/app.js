@@ -212,6 +212,32 @@ $('#rows').addEventListener('change', event => {
   updateCheckedCallTotals();
 });
 
+const checkedCallTotals = $('.checked-call-totals');
+const screenerContractHeading = $('#screener-contract-heading');
+const screenerIncomeHeading = $('#screener-income-heading');
+const screenerTableWrap = screenerContractHeading.closest('.table-wrap');
+
+function alignCheckedCallTotals() {
+  if (!screenerContractHeading.offsetWidth || !checkedCallTotals.offsetWidth) return;
+
+  const totals = checkedCallTotals.getBoundingClientRect();
+  const contract = screenerContractHeading.getBoundingClientRect();
+  const contractStart = contract.left + parseFloat(getComputedStyle(screenerContractHeading).paddingLeft);
+  const incomeValue = screenerTableWrap.querySelector('.screener-income-selection:has(.screener-call-check) .income-value');
+  const incomeEnd = incomeValue
+    ? incomeValue.getBoundingClientRect().right
+    : screenerIncomeHeading.getBoundingClientRect().right - parseFloat(getComputedStyle(screenerIncomeHeading).paddingRight);
+
+  checkedCallTotals.style.setProperty('--selected-cost-inset', `${Math.max(0, contractStart - totals.left)}px`);
+  checkedCallTotals.style.setProperty('--selected-income-inset', `${Math.max(0, totals.right - incomeEnd)}px`);
+}
+
+const screenerTotalsObserver = new ResizeObserver(alignCheckedCallTotals);
+screenerTotalsObserver.observe(screenerContractHeading);
+screenerTotalsObserver.observe(screenerIncomeHeading);
+screenerTotalsObserver.observe(screenerTableWrap);
+screenerTableWrap.addEventListener('scroll', alignCheckedCallTotals, {passive: true});
+
 function renderRows(){
   const status=$('#account-status');if(status)status.textContent=state.accountFilter==='all'?'Fidelity Brokerage: Taxable · Margin | Retirement accounts: Non-taxable · Cash':state.accountFilter+': '+accountStatus(state.accountFilter);
   let rows=state.rows.filter(r=>(!state.selectedOnly||state.watchlist.some(item=>item.symbol===r.symbol&&hasPositiveQuantity(item)))&&(!state.costOnly||hasHoldingDetails(r))&&(state.mode==='history'||belongsToAccountGroup(r.symbol,state.accountFilter))&&matchesStockScoreFilter(r)&&matchesCallScoreFilter(r));
@@ -224,7 +250,8 @@ function renderRows(){
     rows.sort((a,b)=>{const ai=incomeForRow(a),bi=incomeForRow(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
   }
   if(!rows.length){
-    $('#screen-stock-value').textContent='$'+fmt(0);
+    alignCheckedCallTotals();
+  $('#screen-stock-value').textContent='$'+fmt(0);
     $('#screen-premium').textContent='$'+fmt(0);
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
