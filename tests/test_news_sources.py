@@ -112,6 +112,36 @@ class NewsSourceManagerTests(unittest.TestCase):
         result = asyncio.run(news.get_news(peak=None,q="NOC",publication=None,topic=None,relevance=None,story_range="all",summary_preview=True))
         self.assertEqual(set(result["urls"]), {"https://news.northropgrumman.com/news","https://example.org/news"})
 
+    def test_scan_activity_events_and_status(self):
+        from unittest.mock import patch
+        with patch.object(news, "NEWS_SCAN_ACTIVITY", {"status":"scanning","run_id":"test","events":[]}):
+            news.news_scan_event("NOC: retrieving newsroom")
+            news.news_scan_event("NOC: 2 articles retrieved", "success")
+            activity = news.news_scan_status()["activity"]
+            self.assertEqual(activity["run_id"], "test")
+            self.assertEqual(len(activity["events"]), 2)
+            self.assertEqual(activity["events"][1]["level"], "success")
+            news.NEWS_SCAN_ACTIVITY["status"] = "completed"
+            news.news_scan_event("unexpected")
+            self.assertEqual(len(activity["events"]), 2)
+
+    def test_scan_activity_log_bounded(self):
+        with patch.object(news, "NEWS_SCAN_ACTIVITY", {"status":"scanning","events":[]}):
+            for i in range(650):
+                news.news_scan_event(str(i))
+            self.assertEqual(len(news.NEWS_SCAN_ACTIVITY["events"]), 600)
+            self.assertEqual(news.NEWS_SCAN_ACTIVITY["events"][0]["message"], "50")
+
+    def test_scan_activity_dialog_markup(self):
+        root = Path(__file__).resolve().parents[1]/"app/options"
+        template = (root/"templates/index.html").read_text()
+        script = (root/"static/app.js").read_text()
+        for name in ("news-scan-activity","news-scan-log","news-scan-results","news-scan-activity-reopen"):
+            self.assertEqual(template.count('id="'+name+'"'), 1)
+        self.assertIn("pollNewsScanActivity", script)
+        self.assertIn("log.scrollTop=log.scrollHeight", script)
+        self.assertIn("window.rhtcScanNews", template)
+
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertEqual(template.count("</html>"), 1)
