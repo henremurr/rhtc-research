@@ -401,9 +401,36 @@ class NewsSourceManagerTests(unittest.TestCase):
                 self.assertEqual(matched[0]["newsroom"], url)
                 self.assertTrue(matched[0]["manual_newsroom"])
 
-        with patch.object(news, "SCAN_LOCK", asyncio.Lock()), patch.object(news, "corporate_public_url") as resolve:
+        with patch.object(news, "SCAN_LOCK", asyncio.Lock()), patch.object(news, "corporate_public_url", return_value=False) as resolve:
             asyncio.run(run())
-        resolve.assert_not_called()
+        resolve.assert_awaited_once_with("https://another.mediaroom.com/news", "another.mediaroom.com")
+
+    def test_manual_newsroom_accepts_public_alternate_only_for_edited_issuer(self):
+        import asyncio
+
+        with closing(news.connect_db()) as connection:
+            connection.execute("INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
+                               ("TEST", "Test", "https://example.org", "", "example.org", 0))
+            connection.execute("INSERT INTO news_source_settings VALUES(?,?,?,?)",
+                               ("example.org", 1, "All", "Corporate primary source"))
+            connection.commit()
+        with patch.object(news, "SCAN_LOCK", asyncio.Lock()), patch.object(
+            news, "corporate_public_url", return_value="93.184.216.34"
+        ) as resolve:
+            with closing(news.connect_db()) as connection:
+                connection.execute("INSERT INTO corporate_host_backoff VALUES(?,?,?)",
+                                   ("TEST", "alternate.example.com", int(news.time.time())+3600))
+                connection.commit()
+            result = asyncio.run(news.retest_watchlist_newsroom(
+                "TEST", news.NewsroomRetestInput(url="https://alternate.example.com/news")
+            ))
+        resolve.assert_awaited_once_with("https://alternate.example.com/news", "alternate.example.com")
+        self.assertEqual(result["status"], "deferred")
+        with closing(news.connect_db()) as connection:
+            matched, _ = news.corporate_targets(connection, {"example.org": True}, "TEST")
+        self.assertTrue(news.corporate_target_host_allowed("alternate.example.com", matched[0]))
+        self.assertFalse(news.corporate_target_host_allowed("child.alternate.example.com", matched[0]))
+        self.assertFalse(news.corporate_target_host_allowed("alternate.example.com", {"domain": "example.org", "symbol": "OTHER"}))
 
     def test_corporate_rescan_defers_active_cooldown_without_recording_failure(self):
         import asyncio
@@ -451,6 +478,11 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_corporate_first_party_feed_aliases_are_issuer_specific(self):
         self.assertTrue(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "PEG"))
         self.assertTrue(news.corporate_domain_allowed("ameren.mediaroom.com", "ameren.com", "AEE"))
+        self.assertTrue(news.corporate_domain_allowed("amereninvestors.com", "ameren.com", "AEE"))
+        self.assertFalse(news.corporate_domain_allowed("amereninvestors.com", "example.com", "OTHER"))
+        listing = "https://www.amereninvestors.com/investors/financial-releases/default.aspx"
+        self.assertTrue(news.corporate_listing_path(listing))
+        self.assertTrue(news.corporate_article_path(listing.replace("default.aspx", "financial-releases-details/2026/results/default.aspx")))
         self.assertFalse(news.corporate_domain_allowed("other.mediaroom.com", "ameren.com", "AEE"))
         self.assertFalse(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "OTHER"))
 

@@ -1187,8 +1187,11 @@ async def retest_watchlist_newsroom(symbol: str, data: NewsroomRetestInput):
                 raise HTTPException(404, "Newsroom source not found.")
             if not row["enabled"]:
                 raise HTTPException(409, "Enable this source before retesting.")
-            if not url.startswith("https://") or not corporate_domain_allowed(publisher_host(url), row["domain"], symbol):
-                raise HTTPException(422, "Enter an HTTPS URL on the publisher’s domain or a supported issuer host.")
+            host = publisher_host(url)
+            if not url.startswith("https://") or not host:
+                raise HTTPException(422, "Enter a valid public HTTPS URL.")
+            if not corporate_domain_allowed(host, row["domain"], symbol) and not await corporate_public_url(url, host):
+                raise HTTPException(422, "The alternate host must resolve to a public internet address.")
             connection.execute("UPDATE watchlist_newsrooms SET newsroom=?, checked_at=? WHERE symbol=?",
                                (url, int(time.time()), symbol))
             connection.execute("INSERT OR IGNORE INTO manual_newsrooms VALUES (?)", (symbol,))
@@ -1460,7 +1463,7 @@ def corporate_feed_root(content):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"AEE": ("ameren.mediaroom.com",), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+CORPORATE_ALIASES = {"AEE": ("ameren.mediaroom.com", "amereninvestors.com"), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
     "AEE": ("https://ameren.mediaroom.com/news-releases?pagetemplate=rss",),
@@ -1542,10 +1545,17 @@ def corporate_domain_allowed(host, domain, symbol):
     return bool(host) and any(host == d or host.endswith("." + d) for d in (domain, *CORPORATE_ALIASES.get(symbol, ())))
 
 
+def corporate_target_host_allowed(host, target):
+    return bool(host) and (
+        corporate_domain_allowed(host, target["domain"], target["symbol"])
+        or (target.get("manual_newsroom") and host == publisher_host(target.get("newsroom") or ""))
+    )
+
+
 def corporate_source_domain(host, corporate_rows, registered_domains):
     """Attribute verified alias hosts to their registered owner, including disabled owners."""
     matches = {row["domain"] for row in corporate_rows
-               if row["domain"] and corporate_domain_allowed(host, row["domain"], row["symbol"])}
+               if row["domain"] and corporate_target_host_allowed(host, row)}
     return next(iter(matches)) if len(matches) == 1 else source_domain(host, registered_domains)
 
 
@@ -1614,7 +1624,7 @@ def corporate_article_path(url):
         return False
     if re.search(r"\.(?:pdf[f]?|zip|jpg|jpeg|png|ashx|docx?|xlsx?|pptx?|mp[34])$", path) or re.search(r"(?:media[-_]?contacts|media[-_]?resources|fact[-_]?sheet|annual[-_]?report|code-of-conduct|/podcasts?(?:/|$)|/social[-_]?media(?:[/.]|$)|/-/media/|/contact|/subscribe|/archive/?$|/presentations?(?:/|$)|/events(?:/default\.aspx)?$)", path):
         return False
-    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|press-release-details|news-releases-statements|releases?|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
+    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|financial-releases-details|press-release-details|news-releases-statements|releases?|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
 
 
 def corporate_date(value):
@@ -1695,7 +1705,7 @@ def corporate_listing_path(url):
     path = urlparse(url).path.lower().rstrip("/")
     if publisher_host(url) == "uraniumenergy.com" and re.fullmatch(r"/news/releases(?:/20\d{2}|/index\.php)?", path):
         return not any(key == "content_id" for key, _ in parse_qsl(urlparse(url).query))
-    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives|releases)(?:/default\.aspx|/index\.html|\.html)?$", path))
+    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|financial-releases|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives|releases)(?:/default\.aspx|/index\.html|\.html)?$", path))
 
 
 def corporate_platform_feed_candidates(page, actual):
@@ -1769,7 +1779,7 @@ def corporate_recovery_candidates(target, results):
         url = item.get("url")
         if not isinstance(url, str) or len(url) > 2000:
             continue
-        if not url.startswith("https://") or not corporate_domain_allowed(publisher_host(url), target["domain"], target["symbol"]):
+        if not url.startswith("https://") or not corporate_target_host_allowed(publisher_host(url), target):
             continue
         if publisher_host(url) in target.get("blocked_hosts", ()):
             continue
@@ -1837,8 +1847,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if host in blocked_hosts:
                 attempts.append({"url": diagnostic_url(url), "category": "host_access_restricted", "status": None})
                 raise ValueError("Host access restricted during scan")
-            allowed = next((d for d in (domain, *CORPORATE_ALIASES.get(target["symbol"], ())) if host and (host == d or host.endswith("." + d))), None)
-            address = await corporate_public_url(url, allowed) if allowed else False
+            address = await corporate_public_url(url, host) if corporate_target_host_allowed(host, target) else False
             if not address:
                 attempts.append({"url": diagnostic_url(url), "category": "address_or_domain", "status": None})
                 raise ValueError("Invalid or non-public publisher address")
@@ -1890,7 +1899,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         accepted = []
         for item in items:
             cleaned = clean_result({**item,"date":item.get("date") or item.get("published_at")}, seen_at)
-            if not cleaned or not corporate_domain_allowed(cleaned["source"], domain, target["symbol"]):
+            if not cleaned or not corporate_target_host_allowed(cleaned["source"], target):
                 continue
             stamp = _feed_item_date(cleaned["published_at"])
             if not stamp:
@@ -1934,7 +1943,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         for href in page.links:
             candidate = urljoin(actual, href)
             p = urlparse(candidate)
-            if p.scheme == "https" and corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and (corporate_listing_path(candidate) or re.search(r"/investor-relations/?$", p.path, re.I)) and candidate != actual and candidate not in discovered:
+            if p.scheme == "https" and corporate_target_host_allowed(publisher_host(candidate), target) and (corporate_listing_path(candidate) or re.search(r"/investor-relations/?$", p.path, re.I)) and candidate != actual and candidate not in discovered:
                 discovered.append(candidate)
         html_found = accept(corporate_page_articles(page, actual))
         found = []
@@ -1988,7 +1997,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 candidate = urljoin(actual,href)
                 path = urlparse(candidate).path.rstrip("/")
                 if candidate != actual and corporate_article_path(candidate) and not corporate_listing_path(candidate):
-                    if corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and candidate not in links:
+                    if corporate_target_host_allowed(publisher_host(candidate), target) and candidate not in links:
                         links.append(candidate)
             async def article(candidate):
                 try:
@@ -2114,7 +2123,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if status == "successful" and endpoint:
                 for item in results[:3]:
                     article_url = item.get("url", "")
-                    if corporate_article_path(article_url) and corporate_domain_allowed(publisher_host(article_url), domain, target["symbol"]):
+                    if corporate_article_path(article_url) and corporate_target_host_allowed(publisher_host(article_url), target):
                         connection.execute("INSERT OR REPLACE INTO corporate_verified_articles VALUES(?,?,?)", (target["symbol"], article_url, stamp))
                 connection.execute("DELETE FROM corporate_verified_articles WHERE verified_at<?", (stamp-30*86400,))
                 connection.execute("""DELETE FROM corporate_verified_articles WHERE symbol=? AND url NOT IN
@@ -2494,7 +2503,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             source_rows = {r["domain"]: dict(r) for r in connection.execute("SELECT * FROM news_source_settings")}
             settings = {d: bool(r["enabled"]) for d, r in source_rows.items()}
             matched, corporate = corporate_targets(connection, settings, query)
-            all_corporate = [dict(row) for row in connection.execute("SELECT symbol,domain FROM watchlist_newsrooms")]
+            all_corporate = [dict(row) for row in connection.execute("SELECT w.symbol,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)")]
         enabled_domains = [d for d, enabled in settings.items() if enabled and d != "drudgereport.com"]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
@@ -2849,7 +2858,7 @@ async def get_news(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
     with closing(connect_db()) as connection:
-        corporate_rows = [dict(r) for r in connection.execute("SELECT symbol,domain FROM watchlist_newsrooms") if r["domain"]]
+        corporate_rows = [dict(r) for r in connection.execute("SELECT w.symbol,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)") if r["domain"]]
         corporate_domains = {r["domain"] for r in corporate_rows}
     for row in rows:
         row["source_type"] = "Official Corporate News" if corporate_source_domain(row["source"], corporate_rows, corporate_domains) in corporate_domains else ""
