@@ -2448,7 +2448,7 @@ function renderNewsScanActivity(activity){
  if(activity.started){const elapsed=Math.max(0,Math.floor((Date.parse(activity.finished||new Date().toISOString())-Date.parse(activity.started))/1000));if(Number.isFinite(elapsed))parts.push(Math.floor(elapsed/60)+'m '+elapsed%60+'s');}
  if(activity.status==='scanning'&&activity.heartbeat){const age=Math.max(0,Math.round((Date.now()-Date.parse(activity.heartbeat))/1000));parts.push('Heartbeat '+age+'s ago');}
  if(Number.isFinite(activity.corporate_total))parts.push('Corporate sources '+(activity.corporate_done||0)+'/'+activity.corporate_total);
- if(activity.corporate_outcomes){const c=activity.corporate_outcomes;parts.push((c.successful||0)+' successful / '+(c.no_recent||0)+' no recent / '+(c.extraction_failed||0)+' extraction failures / '+(c.failed||0)+' failed');}
+ if(activity.corporate_outcomes){const c=activity.corporate_outcomes;parts.push((c.successful||0)+' successful / '+(c.no_recent||0)+' no recent / '+(c.extraction_failed||0)+' extraction failures / '+(c.failed||0)+' failed'+(c.deferred?' / '+c.deferred+' deferred by cooldown':''));}
  if(Number.isFinite(activity.search_total))parts.push('Search batches '+(activity.search_done||0)+'/'+activity.search_total);
  progress.textContent=parts.join(' · ');
  const r=activity.result||{};
