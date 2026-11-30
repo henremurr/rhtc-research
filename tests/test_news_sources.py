@@ -256,6 +256,15 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertFalse(news.corporate_domain_allowed("other.mediaroom.com", "boeing.com", "BA"))
         self.assertFalse(news.corporate_domain_allowed("boeing.mediaroom.com", "example.org", "AAA"))
 
+    def test_official_alias_attribution_and_disabled_owner(self):
+        corporate = [{"symbol": "BA", "domain": "boeing.com"}, {"symbol": "AMZN", "domain": "amazon.com"}]
+        registered = {"boeing.com": False, "amazon.com": True}
+        owner = news.corporate_source_domain("boeing.mediaroom.com", corporate, registered)
+        self.assertEqual(owner, "boeing.com")
+        self.assertFalse(registered[owner])
+        self.assertEqual(news.corporate_source_domain("aboutamazon.com", corporate, registered), "amazon.com")
+        self.assertEqual(news.corporate_source_domain("other.mediaroom.com", corporate, registered), "other.mediaroom.com")
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
