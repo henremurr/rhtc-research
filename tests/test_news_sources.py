@@ -341,6 +341,15 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertTrue(news.corporate_date("2026/11/17").startswith("2026-11-17"))
         self.assertIn("https://investors.exeloncorp.com/rss/news-releases.xml", news.CORPORATE_OFFICIAL_ENDPOINTS["EXC"])
 
+    def test_official_rss_priority_registry(self):
+        self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["INTC"][0], "https://www.intc.com/news-events/press-releases/rss")
+        self.assertTrue(news.corporate_domain_allowed("www.intc.com", "intel.com", "INTC"))
+        self.assertTrue(news.corporate_domain_allowed("investors.delltechnologies.com", "dell.com", "DELL"))
+        self.assertFalse(news.corporate_domain_allowed("other.delltechnologies.com", "dell.com", "DELL"))
+        page = news.CorporatePage()
+        page.feed('<link type="application/rss+xml" href="/rss/sec-filings.xml"><link type="application/rss+xml" href="/rss/news.xml"><link type="application/rss+xml" href="https://other.example/rss/news.xml">')
+        self.assertEqual(news.corporate_platform_feed_candidates(page, "https://example.org/news"), ["https://example.org/rss/news.xml"])
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
