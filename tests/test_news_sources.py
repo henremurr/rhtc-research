@@ -393,6 +393,36 @@ class NewsSourceManagerTests(unittest.TestCase):
             self.assertEqual(health["reason"], "Previous HTTP 429")
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM corporate_recovery_events").fetchone()[0], 0)
 
+    def test_corporate_article_prefers_primary_publication_date(self):
+        page = news.CorporatePage()
+        page.feed('<h1>Company announces manufacturing expansion</h1>'
+                  '<div class="article-sidebar-v-spacing">November 10th, 2026</div>'
+                  '<time>November 12, 2026</time><time>November 14, 2026</time>')
+        rows = news.corporate_page_articles(page, "https://example.org/news/press-release/facility")
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["date"].startswith("2026-11-10"))
+
+    def test_corporate_listing_cards_keep_headline_date_and_link_together(self):
+        page = news.CorporatePage()
+        page.feed('<div class="headline-card"><h4><a href="/news/press-release/expansion/">Company announces expansion</a></h4>'
+                  '<p class="publishDate">November 10th, 2026</p></div>'
+                  '<article class="news-result"><p class="p mt-0">November 11, 2026</p>'
+                  '<a href="/news/releases/other">Company announces another development</a></article>'
+                  '<div class="news-card"><h3><a href="/releases/new-results">Company reports new results</a></h3>'
+                  '<span class="news-card__date">November 12, 2026</span></div>')
+        rows = news.corporate_page_articles(page, "https://example.org/news")
+        self.assertEqual([(row["title"], row["date"][:10]) for row in rows], [
+            ("Company announces expansion", "2026-11-10"),
+            ("Company announces another development", "2026-11-11"),
+            ("Company reports new results", "2026-11-12"),
+        ])
+
+    def test_corporate_first_party_feed_aliases_are_issuer_specific(self):
+        self.assertTrue(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "PEG"))
+        self.assertTrue(news.corporate_domain_allowed("ameren.mediaroom.com", "ameren.com", "AEE"))
+        self.assertFalse(news.corporate_domain_allowed("other.mediaroom.com", "ameren.com", "AEE"))
+        self.assertFalse(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "OTHER"))
+
     def test_official_rss_priority_registry(self):
         self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["INTC"][0], "https://www.intc.com/news-events/press-releases/rss")
         self.assertTrue(news.corporate_domain_allowed("www.intc.com", "intel.com", "INTC"))
