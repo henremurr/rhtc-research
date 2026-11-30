@@ -225,6 +225,37 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(news.corporate_recovery_candidates(target, results), [
             "https://example.org/news/one", "https://example.org/news/two", "https://example.org/news/three"])
 
+    def test_platform_card_adapter_requires_local_date_and_single_headline(self):
+        fixtures = [
+            ("Q4", "module-news module-item"),
+            ("Notified", "nir-news-item"),
+            ("Adobe Experience Manager", "cmp-teaser"),
+            ("Drupal", "views-row"),
+            ("WordPress", "wp-block-post"),
+        ]
+        for platform, classes in fixtures:
+            with self.subTest(platform=platform):
+                page = news.CorporatePage()
+                page.feed(f'<div class="{classes}"><a href="/news/release-one">Company announces new production facility</a><time datetime="2026-11-29">November 29, 2026</time></div>')
+                rows = news.corporate_page_articles(page, "https://example.org/news")
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["url"], "https://example.org/news/release-one")
+                self.assertIn(platform, page.platforms)
+        page = news.CorporatePage()
+        page.feed('<article><a href="/news/one">Company opens production facility</a><a href="/news/two">Company announces second project</a><time datetime="2026-11-29">November 29, 2026</time></article>')
+        self.assertEqual(news.corporate_page_articles(page, "https://example.org/news"), [])
+
+    def test_recovery_listing_priority_and_explicit_boeing_alias(self):
+        target = {"symbol": "BA", "domain": "boeing.com"}
+        results = [{"url": u} for u in (
+            "https://boeing.mediaroom.com/news-releases-statements/2026-release",
+            "https://boeing.mediaroom.com/rss-feeds",
+            "https://other.mediaroom.com/news/releases",
+        )]
+        self.assertEqual(news.corporate_recovery_candidates(target, results)[0], "https://boeing.mediaroom.com/rss-feeds")
+        self.assertFalse(news.corporate_domain_allowed("other.mediaroom.com", "boeing.com", "BA"))
+        self.assertFalse(news.corporate_domain_allowed("boeing.mediaroom.com", "example.org", "AAA"))
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
