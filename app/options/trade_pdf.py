@@ -5,7 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from itertools import groupby
 from pathlib import Path
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
@@ -508,10 +508,11 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
     return output.getvalue()
 
 
-def build_holdings_report(account, timestamp, headings, rows, summary, note):
+def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
+                          title=None, column_widths=None, total_rows=(), analysis=()):
     output = BytesIO()
     width, height = landscape(letter)
-    title = f"Holdings Report for {account}"
+    title = title or f"Holdings Report for {account}"
     doc = SimpleDocTemplate(output, pagesize=(width, height), title=title,
                             leftMargin=34, rightMargin=34, topMargin=75, bottomMargin=38)
     ink = colors.HexColor("#182229")
@@ -535,11 +536,13 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note):
         canvas.restoreState()
 
     cells = [[Paragraph(escape(label), header) for label in headings]]
-    cells.extend([
-        [Paragraph(escape(value).replace("\n", "<br/>"), body) for value in row]
-        for row in rows
-    ])
-    table = LongTable(cells, colWidths=[49, 76, 49, 50, 62, 56, 66, 66, 240],
+    total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
+    total_rows = set(total_rows)
+    for index, row in enumerate(rows):
+        style = total if index in total_rows else body
+        cells.append([Paragraph(escape(value).replace("\n", "<br/>"), style) for value in row])
+
+    table = LongTable(cells, colWidths=column_widths or [49, 76, 49, 50, 62, 56, 66, 66, 240],
                       repeatRows=1, splitInRow=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), ink),
@@ -551,5 +554,27 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note):
     if note:
         story.append(Paragraph(f"Totals exclude missing values ({escape(note)}).", body))
     story.extend([Spacer(1, 10), table])
+    if analysis:
+        section = ParagraphStyle("TradeSheetSection", parent=total, fontSize=12, leading=15,
+                                 spaceBefore=12, spaceAfter=6, keepWithNext=True)
+        ticker = ParagraphStyle("TradeSheetTicker", parent=total, fontSize=10, leading=13,
+                                spaceBefore=8, spaceAfter=4, keepWithNext=True)
+        detail = ParagraphStyle("TradeSheetDetail", parent=body, spaceAfter=4)
+        tone_colors = {"positive": "#21633e", "negative": "#9a292c", "neutral": "#47596c"}
+        story.append(Paragraph("Three Peaks trade analysis", section))
+        story.append(Paragraph("Uses saved research and displayed quotes. News headlines without a saved impact "
+                               "assessment are shown as Neutral.", detail))
+        previous_symbol = None
+        for point in analysis:
+            symbol = point["symbol"]
+            if symbol != previous_symbol:
+                story.append(Paragraph(escape(symbol or "Three Peaks news context"), ticker))
+                previous_symbol = symbol
+            tone = point["tone"]
+            marker = f'<font color="{tone_colors[tone]}"><b>{tone.title()}</b></font>'
+            url = point.get("url", "")
+            source = f' <link href={quoteattr(url)} color="#315980">Source</link>' if url else ""
+            story.append(Paragraph(f'{marker} &nbsp; <b>{escape(point["label"])}</b> '
+                                   f'{escape(point["text"])}{source}', detail))
     doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return output.getvalue()

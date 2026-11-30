@@ -1988,7 +1988,16 @@ body.news-mode .news-research-title {
   .screener-table .call-set-alternative td[data-label="Call contract"]{grid-column:1/-1}
 }
 
+.checked-call-toolbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
 .checked-call-totals {
+  flex: 1;
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
@@ -1998,14 +2007,21 @@ body.news-mode .news-research-title {
 }
 @media (min-width: 901px) {
   .checked-call-totals {
-    padding-inline: var(--selected-cost-inset, 0px) var(--selected-income-inset, 0px);
+    padding-inline: var(--selected-cost-inset, 0px) max(106px, var(--selected-income-inset, 0px));
   }
+  .checked-call-toolbar { min-height: 34px; }
+  #trade-sheet-open { position: absolute; right: 0; }
 }
 .checked-call-totals strong { margin-left: .35em; }
 .screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
 .screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
 .screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
-body.news-mode .checked-call-totals { display: none; }
+body.news-mode .checked-call-toolbar { display: none; }
+#trade-sheet-open:disabled { opacity: .5; cursor: default; }
+#preview-pages .trade-sheet-table .trade-sheet-total td { font-weight: 700; border-top: 1px solid #b9944a; }
+@media screen and (max-width: 600px) {
+  #preview-pages .trade-sheet-table td:empty { display: none; }
+}
 
 .screener-call-qty {
   width: calc(5ch + 18px);
@@ -2020,3 +2036,12 @@ body.news-mode .checked-call-totals { display: none; }
   text-align: right;
 }
 .screener-call-qty[readonly] { border-color: transparent; }
+
+.trade-sheet-research { margin-top: 1.4rem; }
+.trade-sheet-research h4 { margin: 1rem 0 .4rem; }
+.trade-sheet-research ul { margin: 0; padding-inline-start: 1.25rem; }
+.trade-sheet-research li { margin: .4rem 0; line-height: 1.5; }
+.trade-sheet-tone { display: inline-block; margin-inline-end: .5em; }
+.trade-sheet-tone.positive { color: #21633e; }
+.trade-sheet-tone.negative { color: #9a292c; }
+.trade-sheet-tone.neutral { color: #47596c; }

@@ -34,7 +34,16 @@ async function initializeWatchlist(){try{const response=await fetch('/options/ap
 function setSymbolError(message=''){$('#symbol-error').textContent=message}
 function hasPositiveQuantity(r){const quantity=Number(r.quantity);return r.quantity!==null&&r.quantity!==undefined&&r.quantity!==''&&Number.isFinite(quantity)}
 function hasHoldingDetails(r){return hasPositiveQuantity(r)}
-function belongsToAccountGroup(symbol,account){if(!account||account==='all')return true;return state.watchlist.some(item=>item.symbol===symbol&&hasPositiveQuantity(item)&&(account==='No account'?!item.account:String(item.account||'')===account||(['Fidelity','Schwab','Vanguard'].includes(account)&&String(item.account||'').startsWith(account))))}
+function matchesScreenerAccount(item, account) {
+  if (!account || account === 'all') return true;
+  if (account === 'No account') return !item.account;
+  const name = String(item.account || '');
+  return name === account || (['Fidelity', 'Schwab', 'Vanguard'].includes(account) && name.startsWith(account));
+}
+function belongsToAccountGroup(symbol, account) {
+  if (!account || account === 'all') return true;
+  return state.watchlist.some(item => item.symbol === symbol && hasPositiveQuantity(item) && matchesScreenerAccount(item, account));
+}
 function stockScoreValue(r){if(r.stock_score===null||r.stock_score===undefined||String(r.stock_score).trim()==='')return null;const score=Number(r.stock_score);return Number.isFinite(score)&&score>=0&&score<=5?score:null}
 function isMissingStockScore(r){return stockScoreValue(r)===null}
 function matchesStockScoreFilter(r){const filter=state.stockScoreFilter;if(filter==='all')return true;if(filter==='missing')return isMissingStockScore(r);const score=stockScoreValue(r);if(score===null)return false;const lower=Number(filter);return Number.isFinite(lower)&&score>=lower&&(lower===5?score<=5:score<lower+1)}
@@ -186,14 +195,124 @@ function screenerQuantity(row) {
 
 const checkedScreenerCalls = new Set();
 
-function updateCheckedCallTotals() {
-  let cost = 0, income = 0;
-  for (const checkbox of $('#rows').querySelectorAll('.screener-call-check:checked')) {
-    cost += Number(checkbox.dataset.costCents);
-    income += Number(checkbox.dataset.incomeCents);
+const visibleScreenerCalls = new Map();
+
+function selectedScreenerCalls() {
+  return Array.from($('#rows').querySelectorAll('.screener-call-check:checked'),
+    checkbox => visibleScreenerCalls.get(checkbox.value));
+}
+
+function totalScreenerCalls(calls) {
+  let costCents = 0, incomeCents = 0;
+  for (const call of calls) {
+    costCents += call.costCents;
+    incomeCents += call.incomeCents;
   }
-  $('#checked-call-cost').textContent = '$' + fmt(cost / 100);
-  $('#checked-call-income').textContent = '$' + fmt(income / 100);
+  return {costCents, incomeCents};
+}
+
+function screenerDollars(cents) {
+  return '$' + fmt(cents / 100);
+}
+
+function updateCheckedCallTotals() {
+  const calls = selectedScreenerCalls();
+  const {costCents, incomeCents} = totalScreenerCalls(calls);
+  $('#checked-call-cost').textContent = screenerDollars(costCents);
+  $('#checked-call-income').textContent = screenerDollars(incomeCents);
+  $('#trade-sheet-open').disabled = calls.length === 0;
+}
+
+function tradeSheetSnapshot() {
+  const calls = selectedScreenerCalls();
+  const groups = new Map();
+  const account = state.accountFilter;
+  const holdings = new Map();
+  for (const item of state.watchlist) {
+    if (hasPositiveQuantity(item) && matchesScreenerAccount(item, account)) {
+      holdings.set(item.symbol, (holdings.get(item.symbol) ?? 0) + Number(item.quantity));
+    }
+  }
+  for (const call of calls) {
+    const symbol = call.row.symbol;
+    if (!groups.has(symbol)) groups.set(symbol, []);
+    groups.get(symbol).push(call);
+  }
+  const totals = ({costCents, incomeCents}) => [
+    screenerDollars(costCents), screenerDollars(incomeCents),
+    costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—'
+  ];
+  const rows = [];
+  const totalRows = [];
+  const analysis = [];
+  const researchSymbols = Object.create(null);
+  const add = (symbol, tone, label, text) => analysis.push({symbol, tone, label, text});
+  for (const [symbol, group] of groups) {
+    const shares = holdings.get(symbol);
+    researchSymbols[symbol] = [...new Set(group.map(call => call.row.expiry).filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value)))];
+    const selectedShares = group.reduce((sum, call) => sum + call.quantity * 100, 0);
+    if (selectedShares > 0) {
+      const shareText = fmt(selectedShares, 0);
+      if (shares == null) {
+        add(symbol, 'negative', 'Coverage unconfirmed', `The selected calls require ${shareText} shares. No share quantity is recorded in this account view.`);
+      } else if (selectedShares > shares) {
+        add(symbol, 'negative', 'Coverage shortfall', `The selected calls require ${shareText} shares, more than the ${shares.toLocaleString('en-US')} recorded in this account view.`);
+      } else {
+        add(symbol, 'neutral', 'Share coverage', `The selected calls require ${shareText} shares. Recorded holdings are ${shares.toLocaleString('en-US')}. Check shares already committed to open calls and coverage in the account placing each trade.`);
+      }
+    } else {
+      add(symbol, 'neutral', 'Zero contracts', 'The checked rows for this ticker have no contracts in the current quantities.');
+    }
+    group.forEach((call, index) => {
+      const {row, quantity} = call;
+      rows.push([
+        index === 0 ? symbol : '',
+        index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
+        index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
+        contractLabel(row), fmt(quantity, 0),
+        '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call)
+      ]);
+      if (quantity === 0) return;
+      const bid = Number(row.bid), ask = Number(row.ask), strike = Number(row.strike);
+      const midpoint = (bid + ask) / 2;
+      const contract = contractLabel(row);
+      if (call.incomeCents > 0) {
+        const bidIncome = screenerDollars(Math.round(bid * quantity * 100 * 100));
+        add(symbol, bid > 0 ? 'positive' : 'neutral', contract + ' premium',
+          `Estimated premium is ${screenerDollars(call.incomeCents)} at the midpoint and ${bidIncome} at the displayed bid. Actual fills can differ.`);
+      }
+      if (bid <= 0 || ask < bid || (midpoint > 0 && (ask - bid) / midpoint >= .25)) {
+        add(symbol, 'negative', contract + ' fill risk',
+          bid <= 0 ? 'No positive bid is displayed. The midpoint may overstate what a seller could receive.'
+            : ask < bid ? 'The displayed ask is below the bid. Check the quote before relying on it.'
+              : 'The bid-to-ask gap is at least 25% of the midpoint. The quoted premium may be difficult to achieve.');
+      }
+      if (Number.isFinite(strike) && strike > 0) {
+        add(symbol, 'negative', contract + ' assignment and downside',
+          `Shares can be called away at $${fmt(strike)}. The stock can still lose value below the premium-adjusted reference price of $${fmt(Number(row.price) - midpoint)} (last price less midpoint premium).`);
+      }
+
+    });
+    totalRows.push(rows.length);
+    rows.push([symbol + ' subtotal', '', '', '', '', '', ...totals(totalScreenerCalls(group))]);
+  }
+  if (calls.length) {
+    totalRows.push(rows.length);
+    rows.push(['Grand total', '', '', '', '', '', ...totals(totalScreenerCalls(calls))]);
+  }
+  const timestamp = new Intl.DateTimeFormat('en-US', {
+    dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
+  }).format(new Date()) + ' PT';
+  return {
+    account: account === 'all' ? 'All accounts' : account,
+    timestamp,
+    headings: ['Ticker', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %'],
+    rows,
+    total_rows: totalRows,
+    analysis,
+    researchSymbols,
+    summary: 'Cost = contracts × 100 × last stock price. Income uses the bid/ask midpoint. Return = income ÷ cost.'
+  };
 }
 
 $('#rows').addEventListener('change', event => {
@@ -249,14 +368,13 @@ function renderRows(){
   }else if(state.sort==='income'){
     rows.sort((a,b)=>{const ai=incomeForRow(a),bi=incomeForRow(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
   }
+  visibleScreenerCalls.clear();
   if(!rows.length){
-    alignCheckedCallTotals();
-  $('#screen-stock-value').textContent='$'+fmt(0);
+    $('#screen-stock-value').textContent='$'+fmt(0);
     $('#screen-premium').textContent='$'+fmt(0);
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
   let stockValue=0,premiumCents=0;
-  const visibleCalls = new Set();
   $('#rows').innerHTML=subset.flatMap(row=>[row,...(row.alternative_calls||[]).map(call=>({...row,...call,alternative:true}))]).map(r=>{
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?screenerQuantity(r):null,income=incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
     let checkbox = '';
@@ -268,11 +386,11 @@ function renderRows(){
         value="${qtyValue}" data-call-key="${safe(key)}"
         aria-label="Quantity for ${safe(r.symbol)} ${safe(contractLabel(r))}, maximum ${ceiling}"
         title="Maximum ${ceiling} contracts"${ceiling === 0 ? ' readonly' : ''}>`;
-      visibleCalls.add(key);
       const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
+      visibleScreenerCalls.set(key, {row: r, quantity: qtyValue, costCents, incomeCents: Math.round(income * 100)});
       checkbox = `<label class="screener-call-check-target"><input class="screener-call-check" type="checkbox"
         aria-label="Include ${safe(r.symbol)} ${safe(contractLabel(r))} in selected totals"
-        value="${safe(key)}" data-cost-cents="${costCents}" data-income-cents="${Math.round(income * 100)}"
+        value="${safe(key)}"
         ${checkedScreenerCalls.has(key) ? 'checked' : ''}></label>`;
     }
     if(!r.alternative&&!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
@@ -291,9 +409,10 @@ function renderRows(){
     return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}">${stockCells}<td data-label="Call contract"><div class="contract"><b>${noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r))}</b>${error&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   for (const key of checkedScreenerCalls) {
-    if (!visibleCalls.has(key)) checkedScreenerCalls.delete(key);
+    if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);
   }
   updateCheckedCallTotals();
+  alignCheckedCallTotals();
   $('#screen-stock-value').textContent='$'+fmt(stockValue);
   $('#screen-premium').textContent='$'+fmt(premiumCents/100);
   $('#showing').textContent=state.mode==='history'?`Showing ${subset.length} of ${orderedRows.length} saved rows`:`Showing ${subset.length} of ${rows.length} screened symbols`;

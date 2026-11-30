@@ -21,7 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 from html import unescape
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -3852,6 +3852,25 @@ class HoldingsReportPdfInput(BaseModel):
     note: str = Field(default="", max_length=180)
 
 
+class TradeSheetPoint(BaseModel):
+    symbol: str = Field(max_length=15)
+    tone: Literal["positive", "negative", "neutral"]
+    label: str = Field(max_length=120)
+    text: str = Field(max_length=900)
+    url: str = Field(default="", max_length=2048, pattern=r"^(?:https?://.*)?$")
+
+
+class TradeSheetPdfInput(HoldingsReportPdfInput):
+    rows: list[list[str]] = Field(min_length=1, max_length=5000)
+    total_rows: list[int] = Field(max_length=301)
+    analysis: list[TradeSheetPoint] = Field(default_factory=list, max_length=14000)
+
+
+class TradeSheetResearchInput(BaseModel):
+    symbols: dict[str, list[date | None]] = Field(min_length=1, max_length=300)
+
+
+
 @app.get("/long-game-report", response_class=HTMLResponse)
 def long_game_report():
     return FileResponse(BASE / "templates" / "long_game.html", media_type="text/html",
@@ -4283,6 +4302,45 @@ def create_holdings_report_pdf(data: HoldingsReportPdfInput):
     pdf = build_holdings_report(data.account, data.timestamp, data.headings, data.rows, data.summary, data.note)
     return Response(pdf, media_type="application/pdf", headers={
         "Content-Disposition": 'attachment; filename="RHTC_Holdings_Report.pdf"',
+        "Cache-Control": "private, no-store",
+    })
+
+
+@app.post("/api/trade-sheet/research")
+async def trade_sheet_research(data: TradeSheetResearchInput):
+    from app.options.news import now_pacific
+    from app.options.trade_sheet_research import collect_trade_sheet_research
+
+    if any(not SYMBOL_PATTERN.fullmatch(symbol) or len(expirations) > 16
+           for symbol, expirations in data.symbols.items()):
+        raise HTTPException(400, "Invalid ticker or expiration list.")
+
+    def collect():
+        symbols = {symbol: [value.isoformat() for value in expirations if value]
+                   for symbol, expirations in data.symbols.items()}
+        with closing(connect_watchlist_db()) as connection:
+            return collect_trade_sheet_research(symbols, connection, read_watchlist(), now_pacific().date())
+
+    return {"points": await asyncio.to_thread(collect)}
+
+
+@app.post("/api/trade-sheet/pdf")
+def create_trade_sheet_pdf(data: TradeSheetPdfInput):
+    from app.options.trade_pdf import build_holdings_report
+
+    if (any(len(label) > 40 for label in data.headings)
+            or any(len(row) != len(data.headings) or any(len(value) > 120 for value in row) for row in data.rows)
+            or any(index < 0 or index >= len(data.rows) for index in data.total_rows)):
+        raise HTTPException(400, "Invalid trade sheet table.")
+    pdf = build_holdings_report(
+        data.account, data.timestamp, data.headings, data.rows, data.summary, "",
+        title=f"Trade Sheet for {data.account}",
+        column_widths=[76, 66, 65, 110, 63, 85, 86, 83, 60],
+        total_rows=data.total_rows,
+        analysis=[point.model_dump() for point in data.analysis],
+    )
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": 'attachment; filename="RHTC_Trade_Sheet.pdf"',
         "Cache-Control": "private, no-store",
     })
 
