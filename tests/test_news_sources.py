@@ -282,6 +282,25 @@ class NewsSourceManagerTests(unittest.TestCase):
             self.assertFalse(news.corporate_article_path("https://example.org"+path))
         self.assertTrue(news.corporate_article_path("https://example.org/news/press-release-details/2026/new-facility/default.aspx"))
 
+    def test_aem_publication_date_metadata(self):
+        page = news.CorporatePage()
+        page.feed('<div class="cmp-teaser"><h1>Company expands clean energy production</h1><meta name="publish_date" content="2026-11-29"></div>')
+        self.assertEqual(len(news.corporate_page_articles(page, "https://example.org/news/2026/11/expansion.html")), 1)
+        page = news.CorporatePage()
+        page.feed('<div class="cmp-news"><h1>Company expands clean energy production</h1></div>')
+        self.assertEqual(len(news.corporate_page_articles(page, "https://example.org/news/2026/11/29/expansion.html")), 1)
+        self.assertEqual(news.corporate_page_articles(page, "https://example.org/news/2026/11/expansion.html"), [])
+
+    def test_wordpress_public_api_parser(self):
+        page = news.CorporatePage()
+        page.feed('<script src="/wp-content/theme.js"></script>')
+        urls = news.corporate_wordpress_candidates(page, "https://example.org/news")
+        self.assertEqual(len(urls), 1)
+        self.assertTrue(urls[0].startswith("https://example.org/wp-json/wp/v2/posts?"))
+        rows = news.corporate_wordpress_articles([{"link":"https://example.org/news/one","title":{"rendered":"Company announces facility"},"date":"2026-11-29T10:00:00","excerpt":{"rendered":"Details"}}, {"title":"invalid"}])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Company announces facility")
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
