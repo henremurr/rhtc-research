@@ -2919,7 +2919,7 @@ async function refreshMarketSnapshot(){
     // Leave unavailable values visible while the next refresh retries.
   }
   const extended = {premarket:'Premarket',postmarket:'After hours'};
-  session.textContent = extended[data.session] ? 'Extended' : '';
+  session.textContent = extended[data.session] ? 'Extended' : data.session === 'closed' ? 'Closed' : '';
   session.title = extended[data.session] || ({open:'Regular session open',closed:'Market closed'})[data.session] || 'Session status unavailable';
   session.closest('.market-snapshot').dataset.session = data.session || '';
   for(const [symbol,name] of [['COMP','Nasdaq Composite'],['SPX','S&P 500'],['NYA','NYSE Composite']]){
