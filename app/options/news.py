@@ -1203,6 +1203,13 @@ def corporate_domain_allowed(host, domain, symbol):
     return bool(host) and any(host == d or host.endswith("." + d) for d in (domain, *CORPORATE_ALIASES.get(symbol, ())))
 
 
+def corporate_source_domain(host, corporate_rows, registered_domains):
+    """Attribute verified alias hosts to their registered owner, including disabled owners."""
+    matches = {row["domain"] for row in corporate_rows
+               if row["domain"] and corporate_domain_allowed(host, row["domain"], row["symbol"])}
+    return next(iter(matches)) if len(matches) == 1 else source_domain(host, registered_domains)
+
+
 async def corporate_public_url(url, domain):
     parsed = urlparse(url)
     host = publisher_host(url)
@@ -1582,18 +1589,19 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 connection.execute("INSERT OR REPLACE INTO corporate_platform_profiles VALUES(?,?,?)", (target["symbol"], json.dumps(sorted(platforms)), stamp))
             if status == "successful" and endpoint:
                 # Persist reusable listings and feeds, not one-off press releases.
-                if not corporate_article_path(endpoint) or method == "RSS/Atom":
+                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method == "RSS/Atom":
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
                         (target["symbol"], endpoint, method, stamp, len(results)))
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method == "RSS/Atom" else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
-            connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
-                (target["symbol"], int(time.time()), json.dumps(diagnostic)))
+            if not recovery_only or status == "successful":
+                connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
+                    (target["symbol"], int(time.time()), json.dumps(diagnostic)))
             source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
                          successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
             connection.commit()
@@ -1887,6 +1895,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             source_rows = {r["domain"]: dict(r) for r in connection.execute("SELECT * FROM news_source_settings")}
             settings = {d: bool(r["enabled"]) for d, r in source_rows.items()}
             matched, corporate = corporate_targets(connection, settings, query)
+            all_corporate = [dict(row) for row in connection.execute("SELECT symbol,domain FROM watchlist_newsrooms")]
         enabled_domains = [d for d, enabled in settings.items() if enabled and d != "drudgereport.com"]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
@@ -2033,11 +2042,12 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             if isinstance(raw, dict):
                 cleaned = clean_result({**raw, "date": raw.get("date") or raw.get("published_at")}, seen_at)
                 if cleaned:
-                    registered = source_rows.get(source_domain(cleaned["source"], settings), {})
+                    owning_domain = corporate_source_domain(cleaned["source"], all_corporate, settings)
+                    registered = source_rows.get(owning_domain, {})
                     if registered.get("peak") in {"AI/I", "EFM/I", "DS/I"} and any(
                         r["domain"] == registered.get("domain") for r in corporate):
                         cleaned["peak"] = registered["peak"]
-                if cleaned and settings.get(source_domain(cleaned["source"], settings), True):
+                if cleaned and settings.get(owning_domain, True):
                     candidates.append(cleaned)
                     clean_items[cleaned["url"]] = cleaned
 
@@ -2051,7 +2061,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             seen_urls = set(existing_urls)
             counts = {}
             for item in candidates:
-                domain = source_domain(item["source"], settings)
+                domain = corporate_source_domain(item["source"], all_corporate, settings)
                 if domain not in settings:
                     continue
                 stats = counts.setdefault(domain, dict(retrieved=0, high=0, irrelevant=0, duplicates=0))
@@ -2080,7 +2090,8 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scan_count',?)", (str(len(clean_items)),))
             connection.commit()
             total = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
-        corporate_count = sum(source_domain(item["source"], settings) in {r["domain"] for r in corporate} for item in clean_items.values())
+        enabled_corporate_domains = {r["domain"] for r in corporate}
+        corporate_count = sum(corporate_source_domain(item["source"], all_corporate, settings) in enabled_corporate_domains for item in clean_items.values())
         news_scan_event(f"Saved {added} new articles; {corporate_count} corporate articles retrieved; {total} stories stored", "success")
 
         from app.application_metrics import estimate_cost
@@ -2209,9 +2220,10 @@ async def get_news(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
     with closing(connect_db()) as connection:
-        corporate_domains = {r["domain"] for r in connection.execute("SELECT domain FROM watchlist_newsrooms") if r["domain"]}
+        corporate_rows = [dict(r) for r in connection.execute("SELECT symbol,domain FROM watchlist_newsrooms") if r["domain"]]
+        corporate_domains = {r["domain"] for r in corporate_rows}
     for row in rows:
-        row["source_type"] = "Official Corporate News" if source_domain(row["source"], corporate_domains) in corporate_domains else ""
+        row["source_type"] = "Official Corporate News" if corporate_source_domain(row["source"], corporate_rows, corporate_domains) in corporate_domains else ""
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
         "items": rows,
