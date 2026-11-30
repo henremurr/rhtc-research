@@ -1460,7 +1460,7 @@ def corporate_feed_root(content):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"AEE": ("ameren.mediaroom.com",), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+CORPORATE_ALIASES = {"AEE": ("ameren.mediaroom.com", "amereninvestors.com"), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
     "AEE": ("https://ameren.mediaroom.com/news-releases?pagetemplate=rss",),
@@ -1614,7 +1614,7 @@ def corporate_article_path(url):
         return False
     if re.search(r"\.(?:pdf[f]?|zip|jpg|jpeg|png|ashx|docx?|xlsx?|pptx?|mp[34])$", path) or re.search(r"(?:media[-_]?contacts|media[-_]?resources|fact[-_]?sheet|annual[-_]?report|code-of-conduct|/podcasts?(?:/|$)|/social[-_]?media(?:[/.]|$)|/-/media/|/contact|/subscribe|/archive/?$|/presentations?(?:/|$)|/events(?:/default\.aspx)?$)", path):
         return False
-    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|press-release-details|news-releases-statements|releases?|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
+    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|financial-releases-details|press-release-details|news-releases-statements|releases?|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
 
 
 def corporate_date(value):
@@ -1695,7 +1695,7 @@ def corporate_listing_path(url):
     path = urlparse(url).path.lower().rstrip("/")
     if publisher_host(url) == "uraniumenergy.com" and re.fullmatch(r"/news/releases(?:/20\d{2}|/index\.php)?", path):
         return not any(key == "content_id" for key, _ in parse_qsl(urlparse(url).query))
-    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives|releases)(?:/default\.aspx|/index\.html|\.html)?$", path))
+    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|financial-releases|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives|releases)(?:/default\.aspx|/index\.html|\.html)?$", path))
 
 
 def corporate_platform_feed_candidates(page, actual):
