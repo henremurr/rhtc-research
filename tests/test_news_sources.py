@@ -451,6 +451,11 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_corporate_first_party_feed_aliases_are_issuer_specific(self):
         self.assertTrue(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "PEG"))
         self.assertTrue(news.corporate_domain_allowed("ameren.mediaroom.com", "ameren.com", "AEE"))
+        self.assertTrue(news.corporate_domain_allowed("amereninvestors.com", "ameren.com", "AEE"))
+        self.assertFalse(news.corporate_domain_allowed("amereninvestors.com", "example.com", "OTHER"))
+        listing = "https://www.amereninvestors.com/investors/financial-releases/default.aspx"
+        self.assertTrue(news.corporate_listing_path(listing))
+        self.assertTrue(news.corporate_article_path(listing.replace("default.aspx", "financial-releases-details/2026/results/default.aspx")))
         self.assertFalse(news.corporate_domain_allowed("other.mediaroom.com", "ameren.com", "AEE"))
         self.assertFalse(news.corporate_domain_allowed("investor.pseg.com", "corporate.pseg.com", "OTHER"))
 
