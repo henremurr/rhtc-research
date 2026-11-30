@@ -332,27 +332,22 @@ $('#rows').addEventListener('change', event => {
 });
 
 const checkedCallTotals = $('.checked-call-totals');
-const screenerContractHeading = $('#screener-contract-heading');
 const screenerIncomeHeading = $('#screener-income-heading');
-const screenerTableWrap = screenerContractHeading.closest('.table-wrap');
+const screenerTableWrap = screenerIncomeHeading.closest('.table-wrap');
 
 function alignCheckedCallTotals() {
-  if (!screenerContractHeading.offsetWidth || !checkedCallTotals.offsetWidth) return;
+  if (!screenerIncomeHeading.offsetWidth || !checkedCallTotals.offsetWidth) return;
 
   const totals = checkedCallTotals.getBoundingClientRect();
-  const contract = screenerContractHeading.getBoundingClientRect();
-  const contractStart = contract.left + parseFloat(getComputedStyle(screenerContractHeading).paddingLeft);
   const incomeValue = screenerTableWrap.querySelector('.screener-income-selection:has(.screener-call-check) .income-value');
   const incomeEnd = incomeValue
     ? incomeValue.getBoundingClientRect().right
     : screenerIncomeHeading.getBoundingClientRect().right - parseFloat(getComputedStyle(screenerIncomeHeading).paddingRight);
 
-  checkedCallTotals.style.setProperty('--selected-cost-inset', `${Math.max(0, contractStart - totals.left)}px`);
   checkedCallTotals.style.setProperty('--selected-income-inset', `${Math.max(0, totals.right - incomeEnd)}px`);
 }
 
 const screenerTotalsObserver = new ResizeObserver(alignCheckedCallTotals);
-screenerTotalsObserver.observe(screenerContractHeading);
 screenerTotalsObserver.observe(screenerIncomeHeading);
 screenerTotalsObserver.observe(screenerTableWrap);
 screenerTableWrap.addEventListener('scroll', alignCheckedCallTotals, {passive: true});

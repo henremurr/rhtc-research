@@ -1999,21 +1999,20 @@ body.news-mode .news-research-title {
 }
 .checked-call-totals {
   flex: 1;
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+  display: grid;
+  justify-content: end;
+  gap: 4px;
   color: var(--text);
   font: 12px var(--mono);
 }
 @media (min-width: 901px) {
   .checked-call-totals {
-    padding-inline: var(--selected-cost-inset, 0px) max(106px, var(--selected-income-inset, 0px));
+    padding-inline-end: max(120px, var(--selected-income-inset, 0px));
   }
   .checked-call-toolbar { min-height: 34px; }
   #trade-sheet-open { position: absolute; right: 0; }
 }
-.checked-call-totals strong { margin-left: .35em; }
+.checked-call-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
 .screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
 .screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
 .screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
