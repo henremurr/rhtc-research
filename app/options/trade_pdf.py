@@ -562,6 +562,8 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         detail = ParagraphStyle("TradeSheetDetail", parent=body, spaceAfter=4)
         tone_colors = {"positive": "#21633e", "negative": "#9a292c", "neutral": "#47596c"}
         story.append(Paragraph("Three Peaks trade analysis", section))
+        story.append(Paragraph("Uses saved research and displayed quotes. News headlines without a saved impact "
+                               "assessment are shown as Neutral.", detail))
         previous_symbol = None
         for point in analysis:
             symbol = point["symbol"]

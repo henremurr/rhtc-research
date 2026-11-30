@@ -4309,7 +4309,7 @@ def create_holdings_report_pdf(data: HoldingsReportPdfInput):
 @app.post("/api/trade-sheet/research")
 async def trade_sheet_research(data: TradeSheetResearchInput):
     from app.options.news import now_pacific
-    from app.options.trade_sheet_research import assess_trade_sheet_news, collect_trade_sheet_research
+    from app.options.trade_sheet_research import collect_trade_sheet_research
 
     if any(not SYMBOL_PATTERN.fullmatch(symbol) or len(expirations) > 16
            for symbol, expirations in data.symbols.items()):
@@ -4321,7 +4321,7 @@ async def trade_sheet_research(data: TradeSheetResearchInput):
         with closing(connect_watchlist_db()) as connection:
             return collect_trade_sheet_research(symbols, connection, read_watchlist(), now_pacific().date())
 
-    return {"points": await assess_trade_sheet_news(await asyncio.to_thread(collect))}
+    return {"points": await asyncio.to_thread(collect)}
 
 
 @app.post("/api/trade-sheet/pdf")

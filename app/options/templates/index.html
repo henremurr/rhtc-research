@@ -714,7 +714,9 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    section.className='trade-sheet-research';
    const title=document.createElement('h3');
    title.textContent='Three Peaks trade analysis';
-   section.append(title);
+   const note=document.createElement('p');
+   note.textContent='Uses saved research and displayed quotes. News headlines without a saved impact assessment are shown as Neutral.';
+   section.append(title,note);
    const groups=new Map();
    for(const point of points){
      if(!groups.has(point.symbol))groups.set(point.symbol,[]);
