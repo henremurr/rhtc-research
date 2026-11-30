@@ -399,6 +399,8 @@ def connect_db() -> sqlite3.Connection:
     connection.execute("""CREATE TABLE IF NOT EXISTS watchlist_newsrooms (
         symbol TEXT PRIMARY KEY, company TEXT NOT NULL, website TEXT NOT NULL,
         newsroom TEXT NOT NULL, domain TEXT NOT NULL, checked_at INTEGER NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS manual_newsrooms (
+        symbol TEXT PRIMARY KEY)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_retrieval_health (
         symbol TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL,
         method TEXT NOT NULL, endpoint TEXT NOT NULL, consecutive_failures INTEGER NOT NULL,
@@ -953,8 +955,11 @@ async def register_watchlist_newsroom(symbol: str):
             domain = source_domain(domain, domains)
             connection.execute("INSERT OR IGNORE INTO news_source_settings(domain,enabled,peak,credibility) VALUES(?,?,?,?)",
                                (domain, 1, targets[symbol], "Corporate primary source"))
-        connection.execute("INSERT OR REPLACE INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
-                           (symbol, company, website, newsroom, domain, int(time.time())))
+        connection.execute("""INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)
+            ON CONFLICT(symbol) DO UPDATE SET company=excluded.company, website=excluded.website,
+                newsroom=excluded.newsroom, domain=excluded.domain, checked_at=excluded.checked_at
+            WHERE NOT EXISTS(SELECT 1 FROM manual_newsrooms WHERE symbol=excluded.symbol)""",
+            (symbol, company, website, newsroom, domain, int(time.time())))
         connection.commit()
     return {"status": "registered" if newsroom else "website_only" if domain else "unresolved",
             "symbol": symbol, "company": company, "website": website, "newsroom": newsroom, "domain": domain}
@@ -1164,9 +1169,43 @@ def corporate_recovery_report():
         return {str(days): corporate_recovery_summary(connection, int(time.time())-days*86400) for days in (1,7,30,365)}
 
 
+class NewsroomRetestInput(BaseModel):
+    url: str = Field(max_length=2000)
+
+
+@router.put("/sources/watchlist/{symbol}/newsroom")
+async def retest_watchlist_newsroom(symbol: str, data: NewsroomRetestInput):
+    symbol = symbol.strip().upper()
+    url = data.url.strip()
+    if SCAN_LOCK.locked():
+        raise HTTPException(409, "Wait for the active news scan or newsroom retest to finish.")
+    async with SCAN_LOCK:
+        with closing(connect_db()) as connection:
+            row = connection.execute("""SELECT w.*, s.enabled FROM watchlist_newsrooms w
+                LEFT JOIN news_source_settings s USING(domain) WHERE w.symbol=?""", (symbol,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Newsroom source not found.")
+            if not row["enabled"]:
+                raise HTTPException(409, "Enable this source before retesting.")
+            if not url.startswith("https://") or not corporate_domain_allowed(publisher_host(url), row["domain"], symbol):
+                raise HTTPException(422, "Enter an HTTPS URL on the publisher’s domain or a supported issuer host.")
+            connection.execute("UPDATE watchlist_newsrooms SET newsroom=?, checked_at=? WHERE symbol=?",
+                               (url, int(time.time()), symbol))
+            connection.execute("INSERT OR IGNORE INTO manual_newsrooms VALUES (?)", (symbol,))
+            connection.commit()
+            matched, _ = corporate_targets(connection, {row["domain"]: True}, symbol)
+            target = next(item for item in matched if item["symbol"] == symbol)
+        await fetch_corporate_news(None, {**target, "retest_url": url}, now_pacific().isoformat(), asyncio.Semaphore(1))
+        with closing(connect_db()) as connection:
+            row = connection.execute("SELECT payload FROM corporate_news_diagnostics WHERE symbol=?", (symbol,)).fetchone()
+        return {"url": url, **json.loads(row["payload"])}
+
+
+
 def corporate_targets(connection, settings, query=None):
     rows = [dict(r) for r in connection.execute("""SELECT w.*, h.status AS health_status,
-        h.endpoint AS preferred_endpoint, h.consecutive_failures, h.checked_at AS health_checked_at
+        h.endpoint AS preferred_endpoint, h.consecutive_failures, h.checked_at AS health_checked_at,
+        EXISTS(SELECT 1 FROM manual_newsrooms m WHERE m.symbol=w.symbol) AS manual_newsroom
         FROM watchlist_newsrooms w LEFT JOIN corporate_retrieval_health h USING(symbol)
         ORDER BY CASE WHEN h.status IN ('failed','extraction_failed') THEN 0 ELSE 1 END,
         COALESCE(h.checked_at,0), w.symbol""")]
@@ -1980,12 +2019,16 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
         # Explicit publisher registry; every request still requires public DNS and TLS validation.
         recovery_only = bool(target.get("recovery_candidates"))
+        retest_url = target.get("retest_url")
         candidates = list(dict.fromkeys(x for x in (
+            target.get("newsroom") if target.get("manual_newsroom") else None,
             *target.get("recovery_candidates", []), *CORPORATE_OFFICIAL_FEEDS.get(target["symbol"], ()), *target.get("verified_endpoints", []),
             *CORPORATE_OFFICIAL_ENDPOINTS.get(target["symbol"], ()), target.get("preferred_endpoint"), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
             "https://"+domain+"/investor-relations", *target.get("verified_articles", [])) if x))
-        if recovery_only:
+        if retest_url:
+            candidates = [retest_url]
+        elif recovery_only:
             candidates = list(target["recovery_candidates"])
             deadline = started + 18
         async def attempt_sources():
@@ -1995,7 +2038,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             for _ in range(3 if recovery_only else 12):
                 if deadline-time.monotonic() < 1:
                     break
-                pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls]
+                pending = [u for u in candidates[:3] + ([] if retest_url else discovered[:5]) + candidates[3:]
+                           if u not in tried and u not in failed_urls]
                 if not pending:
                     break
                 url = pending[0]
@@ -2018,7 +2062,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         except asyncio.TimeoutError:
             reasons.append("Source recovery time budget exceeded")
             status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
-        if target.get("failed_source_rescan") and status == "failed" and attempts and all(
+        if (retest_url or target.get("failed_source_rescan")) and status == "failed" and attempts and all(
             attempt["category"] in {"cooldown", "host_access_restricted"} for attempt in attempts
         ):
             status = "deferred"
@@ -2092,7 +2136,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if status != "deferred":
                 source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
                              successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
-            if not recovery_only and NEWS_SCAN_ACTIVITY.get("phase") == "corporate":
+            if not recovery_only and not retest_url and NEWS_SCAN_ACTIVITY.get("phase") == "corporate":
                 connection.execute("INSERT OR REPLACE INTO news_scan_checkpoints VALUES(?,?,?,?,?)",
                     (NEWS_SCAN_ACTIVITY["run_id"],target["symbol"],domain,status,json.dumps(results)))
             connection.commit()
