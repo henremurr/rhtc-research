@@ -204,6 +204,12 @@ class NewsSourceManagerTests(unittest.TestCase):
             self.assertEqual(summary["article_candidates"], 3)
             self.assertEqual(news.corporate_recovery_summary(conn, 150)["failures"], 0)
 
+    def test_endpoint_budget_reserves_alternative_time(self):
+        self.assertEqual(news.corporate_endpoint_budget(35, True), 12)
+        self.assertEqual(news.corporate_endpoint_budget(35), 7)
+        self.assertEqual(news.corporate_endpoint_budget(3, True), 3)
+        self.assertEqual(news.corporate_endpoint_budget(-1), 0)
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
