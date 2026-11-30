@@ -37,11 +37,16 @@ SEARCH_URL = "https://api.perplexity.ai/search"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 SCAN_LOCK = asyncio.Lock()
 NEWS_SCAN_ACTIVITY: dict[str, Any] = {}
+NEWS_SCAN_TASK: asyncio.Task | None = None
+NEWS_SCAN_HEARTBEAT_SECONDS = 5
+NEWS_SCAN_STALL_SECONDS = 120
 
 
 def news_scan_event(message, level="info"):
     if NEWS_SCAN_ACTIVITY.get("status") != "scanning":
         return
+    NEWS_SCAN_ACTIVITY["last_progress"] = now_pacific().isoformat()
+    NEWS_SCAN_ACTIVITY["progress_monotonic"] = time.monotonic()
     events = NEWS_SCAN_ACTIVITY.setdefault("events", [])
     events.append({"time": now_pacific().isoformat(), "message": message, "level": level})
     if len(events) > 600:
@@ -382,6 +387,12 @@ def connect_db() -> sqlite3.Connection:
     connection.execute("""CREATE TABLE IF NOT EXISTS news_scan_history (
         id TEXT PRIMARY KEY, started TEXT NOT NULL, finished TEXT, trigger TEXT NOT NULL,
         status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_scan_checkpoints (
+        run_id TEXT NOT NULL, symbol TEXT NOT NULL, domain TEXT NOT NULL, outcome TEXT NOT NULL,
+        items TEXT NOT NULL, PRIMARY KEY(run_id,symbol))""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_scan_source_runs (
+        run_id TEXT PRIMARY KEY, query TEXT NOT NULL, failed_only INTEGER NOT NULL,
+        phase TEXT NOT NULL, created INTEGER NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS news_source_settings (
         domain TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1,
         peak TEXT NOT NULL, credibility TEXT NOT NULL)""")
@@ -1246,6 +1257,9 @@ class CorporatePage(HTMLParser):
 CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
+    "QCOM": ("https://investor.qualcomm.com/rss/pressrelease.aspx",),
+    "SNOW": ("https://investors.snowflake.com/rss/PressRelease.aspx",),
+    "STDN": ("https://ir.standardnuclear.com/news-events/press-releases/rss",),
     "INTC": ("https://www.intc.com/news-events/press-releases/rss",),
     "DELL": ("https://investors.delltechnologies.com/news-events/press-releases/rss",),
     "AVGO": ("https://investors.broadcom.com/rss/news-releases.xml",),
@@ -1525,13 +1539,14 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
 
     async def read(url):
         preferred = url in {target.get("preferred_endpoint"), target.get("newsroom")}
-        budget = corporate_endpoint_budget(deadline-time.monotonic(), preferred)
-        if budget <= 0:
-            raise asyncio.TimeoutError("Source budget exhausted")
         try:
-            async with asyncio.timeout(budget):
+            async with asyncio.timeout(max(0,deadline-time.monotonic())):
                 async with request_gate:
-                    return await read_endpoint(url)
+                    budget = corporate_endpoint_budget(deadline-time.monotonic(), preferred)
+                    if budget <= 0:
+                        raise asyncio.TimeoutError("Source budget exhausted")
+                    async with asyncio.timeout(budget):
+                        return await read_endpoint(url)
         except asyncio.TimeoutError:
             failed_urls.add(url)
             attempts.append({"url": diagnostic_url(url), "category": "endpoint_timeout", "status": None})
@@ -1760,6 +1775,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                       "reason": reason, "elapsed_ms": round((time.monotonic()-started)*1000),
                       "queue_ms": queue_ms, "recovery_retest": recovery_only, "platforms": sorted(platforms),
                       "articles": len(results), "attempts": attempts[:60]}
+        diagnostic["run_id"] = NEWS_SCAN_ACTIVITY.get("run_id")
         # Emit structured, bounded diagnostics even for scheduled scans.
         # Railway captures warning-level records reliably; this is a bounded audit event, not an infrastructure alarm.
         logger.warning("corporate_news_diagnostic %s", json.dumps(diagnostic, ensure_ascii=True))
@@ -1815,6 +1831,9 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                     (target["symbol"], int(time.time()), json.dumps(diagnostic)))
             source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
                          successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
+            if not recovery_only and NEWS_SCAN_ACTIVITY.get("phase") == "corporate":
+                connection.execute("INSERT OR REPLACE INTO news_scan_checkpoints VALUES(?,?,?,?,?)",
+                    (NEWS_SCAN_ACTIVITY["run_id"],target["symbol"],domain,status,json.dumps(results)))
             connection.commit()
     return results
 
@@ -2054,28 +2073,75 @@ def latest_news_scan_status(connection):
 @router.get("/scan/status")
 def news_scan_status():
     with closing(connect_db()) as connection:
-        return {**latest_news_scan_status(connection), "activity": dict(NEWS_SCAN_ACTIVITY)}
+        activity = dict(NEWS_SCAN_ACTIVITY)
+        if not activity:
+            row = connection.execute("""SELECT h.id,h.started,h.status,s.phase FROM news_scan_history h
+                JOIN news_scan_source_runs s ON h.id=s.run_id ORDER BY h.started DESC LIMIT 1""").fetchone()
+            if row and row["status"] in {"scanning","interrupted","failed","cancelled"}:
+                activity = {"run_id":row["id"],"started":row["started"],"status":"interrupted","phase":row["phase"],"events":[]}
+        if activity:
+            activity["resumable"] = activity.get("status") in {"interrupted","failed","cancelled"} and activity.get("phase") == "corporate"
+            activity.pop("progress_monotonic", None)
+        return {**latest_news_scan_status(connection), "activity": activity}
 
 
-async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed", failed_only: bool = False) -> dict[str, Any]:
+@router.post("/scan/cancel")
+async def cancel_news_scan():
+    if NEWS_SCAN_TASK is None or NEWS_SCAN_TASK.done():
+        raise HTTPException(409, "No active news scan.")
+    NEWS_SCAN_ACTIVITY["cancel_requested"] = True
+    news_scan_event("Cancellation requested")
+    NEWS_SCAN_TASK.cancel()
+    return {"status":"cancelling"}
+
+
+@router.post("/scan/resume")
+async def resume_news_scan(run_id: str = Query(max_length=64)):
+    with closing(connect_db()) as connection:
+        row = connection.execute("""SELECT s.*,h.status FROM news_scan_source_runs s JOIN news_scan_history h ON h.id=s.run_id
+            WHERE s.run_id=?""",(run_id,)).fetchone()
+        if not row or row["phase"] != "corporate" or row["status"] == "completed":
+            raise HTTPException(409,"This scan cannot resume without repeating paid searches.")
+        query, failed_only = row["query"], bool(row["failed_only"])
+    return await scan_news(query=query or None, failed_only=failed_only, resume_from=run_id)
+
+
+async def monitor_news_scan(task):
+    while not task.done():
+        await asyncio.sleep(NEWS_SCAN_HEARTBEAT_SECONDS)
+        NEWS_SCAN_ACTIVITY["heartbeat"] = now_pacific().isoformat()
+        if (NEWS_SCAN_ACTIVITY.get("phase") == "corporate" and
+            time.monotonic()-NEWS_SCAN_ACTIVITY.get("progress_monotonic",time.monotonic()) > NEWS_SCAN_STALL_SECONDS):
+            NEWS_SCAN_ACTIVITY["stall_detected"] = True
+            news_scan_event("Corporate acquisition stalled; stopping scan safely", "error")
+            task.cancel()
+            return
+
+
+async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed", failed_only: bool = False, resume_from: str | None = None) -> dict[str, Any]:
+    global NEWS_SCAN_TASK
     if SCAN_LOCK.locked() or NEWS_SCAN_ACTIVITY.get("status") == "scanning":
         raise HTTPException(409, "A news scan is already running.")
     run_id = uuid4().hex
     started = now_pacific().isoformat()
     NEWS_SCAN_ACTIVITY.clear()
-    NEWS_SCAN_ACTIVITY.update(run_id=run_id, started=started, status="scanning", events=[], origin="scheduled" if scheduled else origin, query=query or "")
+    NEWS_SCAN_ACTIVITY.update(run_id=run_id, started=started, status="scanning", events=[], origin="scheduled" if scheduled else origin, query=query or "", phase="corporate", heartbeat=started, resume_from=resume_from)
     news_scan_event("Scan started" + (f" — {query}" if query else " — all enabled sources"))
     with closing(connect_db()) as connection:
         connection.execute("INSERT INTO news_scan_history(id,started,trigger,status) VALUES(?,?,?,?)",
                            (run_id, started, "scheduled" if scheduled else "manual", "scanning"))
+        connection.execute("INSERT INTO news_scan_source_runs VALUES(?,?,?,?,?)",(run_id,query or "",int(failed_only),"corporate",int(time.time())))
+        if resume_from:
+            connection.execute("INSERT INTO news_scan_checkpoints SELECT ?,symbol,domain,outcome,items FROM news_scan_checkpoints WHERE run_id=?", (run_id,resume_from))
         connection.commit()
     result = {}
     state = "failed"
+    monitor = None
     try:
         try:
-            result = await asyncio.wait_for(
-                _perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only),
-                timeout=1800)
+            NEWS_SCAN_TASK = asyncio.create_task(_perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only))
+            monitor = asyncio.create_task(monitor_news_scan(NEWS_SCAN_TASK))
+            result = await asyncio.wait_for(NEWS_SCAN_TASK, timeout=1800)
         except asyncio.TimeoutError:
             raise HTTPException(504, "News scan exceeded its 30-minute safety limit; retry failed sources.")
         result["origin"] = "scheduled" if scheduled else origin
@@ -2085,18 +2151,29 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
         result = {"error": str(exc.detail)}
         raise
     except asyncio.CancelledError:
-        state = "interrupted"
+        state = "cancelled" if NEWS_SCAN_ACTIVITY.get("cancel_requested") else "interrupted"
+        result = {"error": "Scan cancelled" if state == "cancelled" else "Scan interrupted or stalled"}
+        if NEWS_SCAN_ACTIVITY.get("cancel_requested") or NEWS_SCAN_ACTIVITY.get("stall_detected"):
+            raise HTTPException(409 if state == "cancelled" else 504, result["error"])
         raise
     except Exception:
         logger.exception("News scan failed: %s", run_id)
         result = {"error": "Scan failed; see application logs."}
         raise
     finally:
+        if monitor is not None:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
+        NEWS_SCAN_TASK = None
         news_scan_event("Scan complete" if state == "completed" else result.get("error", "Scan interrupted"), "success" if state == "completed" else "error")
         NEWS_SCAN_ACTIVITY.update(status=state, finished=now_pacific().isoformat(), result=result)
         with closing(connect_db()) as connection:
             connection.execute("UPDATE news_scan_history SET finished=?,status=?,result=? WHERE id=?",
                                (now_pacific().isoformat(), state, json.dumps(result), run_id))
+            if state == "completed":
+                connection.execute("DELETE FROM news_scan_checkpoints WHERE run_id IN (?,?)", (run_id,resume_from or run_id))
+            connection.execute("DELETE FROM news_scan_checkpoints WHERE run_id IN (SELECT run_id FROM news_scan_source_runs WHERE created<?)", (int(time.time())-7*86400,))
+            connection.execute("DELETE FROM news_scan_source_runs WHERE created<?", (int(time.time())-7*86400,))
             connection.execute("DELETE FROM news_scan_history WHERE id NOT IN (SELECT id FROM news_scan_history ORDER BY started DESC LIMIT 500)")
             connection.commit()
 
@@ -2140,15 +2217,34 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 if failed_only:
                     direct_targets = [r for r in direct_targets if r.get("health_status") in {"failed","extraction_failed"}]
                     query_batches = []
-                NEWS_SCAN_ACTIVITY.update(corporate_total=len(direct_targets), corporate_done=0)
+                NEWS_SCAN_ACTIVITY.update(corporate_total=len(direct_targets), corporate_done=0, corporate_outcomes={})
+                if NEWS_SCAN_ACTIVITY.get("resume_from"):
+                    with closing(connect_db()) as connection:
+                        checkpoints = {r["symbol"]:dict(r) for r in connection.execute("SELECT * FROM news_scan_checkpoints WHERE run_id=?", (NEWS_SCAN_ACTIVITY["run_id"],))}
+                    restored = set()
+                    for target in direct_targets:
+                        saved = checkpoints.get(target["symbol"])
+                        if saved and saved["domain"] == target["domain"]:
+                            restored.add(target["symbol"])
+                            raw_results.extend(json.loads(saved["items"]))
+                            counts = NEWS_SCAN_ACTIVITY["corporate_outcomes"]
+                            counts[saved["outcome"]] = counts.get(saved["outcome"],0)+1
+                    NEWS_SCAN_ACTIVITY["corporate_done"] = len(restored)
+                    direct_pending = [r for r in direct_targets if r["symbol"] not in restored]
+                    news_scan_event(f"Resumed {len(restored)} completed sources from checkpoint")
+                else:
+                    direct_pending = direct_targets
                 news_scan_event(f"Corporate newsrooms: {len(direct_targets)} enabled targets")
                 async with httpx.AsyncClient(timeout=10.0, trust_env=False) as direct_client:
                     direct_results = await asyncio.gather(
                         *(fetch_corporate_news(direct_client, target, now_pacific().isoformat(), semaphore, request_gate)
-                          for target in direct_targets))
+                          for target in direct_pending))
                 raw_results.extend(item for items in direct_results for item in items)
                 news_scan_event(f"Corporate acquisition finished: {len(raw_results)} candidates")
-                NEWS_SCAN_ACTIVITY.update(search_total=len(query_batches), search_done=0)
+                NEWS_SCAN_ACTIVITY.update(search_total=len(query_batches), search_done=0, phase="search")
+                with closing(connect_db()) as connection:
+                    connection.execute("UPDATE news_scan_source_runs SET phase='search' WHERE run_id=?", (NEWS_SCAN_ACTIVITY["run_id"],))
+                    connection.commit()
                 for batch_index, queries in enumerate(query_batches):
                     news_scan_event(f"Search provider batch {batch_index+1}/{len(query_batches)}")
                     payload = {

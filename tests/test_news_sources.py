@@ -522,3 +522,47 @@ class NewsSourceManagerTests(unittest.TestCase):
         result = asyncio.run(news.create_news_summary_pdf(data))
         self.assertEqual(result.media_type, "application/pdf")
         self.assertTrue(result.body.startswith(b"%PDF"))
+
+    def test_scan_lifecycle_cancel_and_resume(self):
+        import asyncio
+        from fastapi import HTTPException
+        async def exercise():
+            started = asyncio.Event()
+            async def fake_scan(**kwargs):
+                started.set()
+                await asyncio.sleep(100)
+            async def finish(**kwargs):
+                return {"added": 0, "last_scan_at": None}
+            with patch.object(news, "SCAN_LOCK", asyncio.Lock()), patch.object(news, "NEWS_SCAN_ACTIVITY", {}), patch.object(news, "_perform_news_scan", fake_scan):
+                task = asyncio.create_task(news.scan_news(query="INTC"))
+                await started.wait()
+                run_id = news.NEWS_SCAN_ACTIVITY["run_id"]
+                with closing(news.connect_db()) as conn:
+                    conn.execute("INSERT INTO news_scan_checkpoints VALUES(?,?,?,?,?)", (run_id,"INTC","intel.com","successful","[]"))
+                    conn.commit()
+                with self.assertRaises(HTTPException) as duplicate:
+                    await news.scan_news()
+                self.assertEqual(duplicate.exception.status_code, 409)
+                self.assertEqual((await news.cancel_news_scan())["status"], "cancelling")
+                with self.assertRaises(HTTPException) as cancelled:
+                    await task
+                self.assertEqual(cancelled.exception.status_code, 409)
+                self.assertTrue(news.news_scan_status()["activity"]["resumable"])
+                self.assertIsNone(news.NEWS_SCAN_TASK)
+                with patch.object(news, "_perform_news_scan", finish):
+                    await news.resume_news_scan(run_id)
+                self.assertEqual(news.NEWS_SCAN_ACTIVITY["status"], "completed")
+                with closing(news.connect_db()) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM news_scan_checkpoints").fetchone()[0],0)
+        asyncio.run(exercise())
+
+    def test_scan_watchdog_interrupts_stalled_task(self):
+        import asyncio
+        async def exercise():
+            with patch.object(news, "NEWS_SCAN_ACTIVITY", {"status":"scanning","phase":"corporate","progress_monotonic":news.time.monotonic()-5}), patch.object(news, "NEWS_SCAN_HEARTBEAT_SECONDS",0.001), patch.object(news, "NEWS_SCAN_STALL_SECONDS",1):
+                task = asyncio.create_task(asyncio.sleep(100))
+                await news.monitor_news_scan(task)
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertTrue(news.NEWS_SCAN_ACTIVITY["stall_detected"])
+        asyncio.run(exercise())
