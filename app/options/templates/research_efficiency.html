@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research Acquisition Efficiency</title><link rel="stylesheet" href="/options/static/application_metrics.css"></head>
+<body><header><div class="brand">RHTC · THREE PEAKS RESEARCH</div><h1>Research Acquisition Efficiency</h1></header>
+<nav class="toolbar" aria-label="Metrics controls"><a href="/options/">Return to dashboard</a><label>Period <select id="period"><option value="current">Current</option><option value="24h">24-hour</option><option value="7d">7-day</option><option value="30d">30-day</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option><option value="all">All-Time</option></select></label><button id="refresh">Refresh</button><label class="toggle"><input id="auto" type="checkbox" checked> Auto-refresh</label><button id="preview" disabled>Preview report</button></nav>
+<main><p id="status" role="status" aria-live="polite">Loading metrics…</p><p id="scope" class="muted"></p><div id="report">
+<h2>Research acquisition efficiency</h2><div id="efficiency" class="cards"></div>
+<h2>Historical trends</h2><div id="charts" class="charts"></div>
+<h2>Recent completed scans</h2><div id="scans" class="table-wrap"></div>
+<p class="muted">RAES = 50 × (new articles + new high-relevance articles) / unique retrieved articles. Period totals count unique articles per scan, not distinct articles across all scans. Unknown search costs are not zero. Research value is a productivity proxy, not investment return.</p>
+</div></main>
+<dialog id="report-preview" aria-label="Research Acquisition Efficiency report preview"><nav class="toolbar"><button id="close-preview">Close preview</button><a href="/options/">Return to dashboard</a><button id="fullscreen" aria-pressed="false">Full screen</button><button id="print">Print or save PDF</button><button id="download">Download PDF</button></nav><p id="pdf-status" role="status"></p><article id="preview-content"></article></dialog>
+<script src="/options/static/research_efficiency.js" defer></script></body></html>

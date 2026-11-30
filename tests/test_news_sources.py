@@ -605,3 +605,37 @@ class NewsSourceManagerTests(unittest.TestCase):
                 news.record_corporate_coverage(conn,stamp,{"successful":1,"failed":1},2)
             conn.execute("UPDATE corporate_coverage_history SET total=999 WHERE stamp=?",(stamp,))
             self.assertEqual(news.coverage_integrity(news.corporate_coverage_history(conn,stamp,stamp))["status"],"invalid")
+
+
+    def test_research_efficiency_dashboard_periods_and_pdf(self):
+        import asyncio
+        from app.options.metrics_routes import MetricsReportInput, research_efficiency_pdf
+        from app.application_metrics import PERIODS
+        end = int(news.time.time())
+        with closing(news.connect_db()) as conn:
+            conn.executemany("INSERT INTO news_acquisition_efficiency VALUES(?,?,?,?,?,?,?,?)", [
+                ("old",end-1800,100,60,20,2,0.002,80),
+                ("latest",end-10,300,30,10,2,None,90)])
+            conn.commit()
+            latest=news.research_efficiency_dashboard(conn,"current",end)
+            self.assertEqual(latest["summary"]["scans"],1)
+            self.assertEqual(latest["recent_scans"][0]["run_id"],"latest")
+            self.assertIsNone(latest["summary"]["estimated_usd"])
+            day=news.research_efficiency_dashboard(conn,"24h",end)
+            self.assertEqual(day["summary"]["scans"],2)
+            self.assertEqual(day["summary"]["score"],15)
+            self.assertEqual(day["summary"]["cost_known"],1)
+            self.assertIsNone(day["summary"]["estimated_usd_per_high_relevance_new"])
+            for period in PERIODS:
+                result=news.research_efficiency_dashboard(conn,period,end)
+                self.assertEqual(result["period"],period)
+                self.assertLessEqual(len(result["history"]),121)
+                self.assertEqual(sum(x["retrieved"] for x in result["history"]),result["summary"]["retrieved"])
+            empty=news.research_efficiency_dashboard(conn,"current",end-86400)
+            self.assertIsNone(empty["summary"]["score"])
+        pdf=asyncio.run(research_efficiency_pdf(MetricsReportInput(period="24h",end=end)))
+        self.assertEqual(pdf.media_type,"application/pdf")
+        self.assertTrue(pdf.body.startswith(b"%PDF"))
+        template=(Path(__file__).resolve().parents[1]/"app/options/templates/research_efficiency.html").read_text()
+        for period in PERIODS:
+            self.assertIn('value="'+period+'"',template)

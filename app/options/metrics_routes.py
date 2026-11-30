@@ -101,3 +101,50 @@ async def metrics_pdf(data: MetricsReportInput):
         generated_at=datetime.fromtimestamp(data.end,timezone.utc).isoformat(), sections=sections))
     result.headers["Content-Disposition"] = 'attachment; filename="RHTC_Application_Metrics.pdf"'
     return result
+
+
+@router.get("/research-efficiency", include_in_schema=False)
+def research_efficiency_page():
+    return FileResponse(Path(__file__).parent / "templates" / "research_efficiency.html",
+                        media_type="text/html", headers={"Cache-Control":"private, no-store"})
+
+
+@router.get("/api/research-efficiency")
+def research_efficiency_data(period: str = Query("current")):
+    from contextlib import closing
+    from app.options.news import connect_db, research_efficiency_dashboard
+    if period not in PERIODS:
+        raise HTTPException(400,"Invalid metrics period.")
+    with closing(connect_db()) as connection:
+        result = research_efficiency_dashboard(connection,period,int(datetime.now(timezone.utc).timestamp()))
+    return JSONResponse(result,headers={"Cache-Control":"private, no-store"})
+
+
+@router.post("/api/research-efficiency/pdf")
+async def research_efficiency_pdf(data: MetricsReportInput):
+    from contextlib import closing
+    from app.options.news import connect_db, research_efficiency_dashboard
+    from app.options.api import TickerReportPdfInput, TickerReportPdfSection, create_ticker_report_pdf
+    if data.period not in PERIODS or data.end > int(datetime.now(timezone.utc).timestamp())+5:
+        raise HTTPException(400,"Invalid report period.")
+    with closing(connect_db()) as connection:
+        d=research_efficiency_dashboard(connection,data.period,data.end)
+    def text(v):
+        return "Unavailable" if v is None else f"{v:.6f}".rstrip("0").rstrip(".") if isinstance(v,float) else str(v)
+    def stamp(v):
+        return datetime.fromtimestamp(v,timezone.utc).isoformat() if v else "Not recorded"
+    def section(title,body):
+        return TickerReportPdfSection(title=title,text=body)
+    keys=("scans","score","retrieved","novel","novel_high","novelty_pct","paid_requests","estimated_usd","cost_known","elapsed_seconds","high_relevance_new_per_paid_request","estimated_usd_per_high_relevance_new")
+    def rows(records):
+        return "\n".join(stamp(r["stamp"])+" | "+" | ".join(text(r.get(k)) for k in keys) for r in records) or "No recorded observations."
+    headings="UTC time | "+" | ".join(k.replace("_"," ") for k in keys)
+    sections=[
+        section("Reporting scope",f"Period: {data.period}\nStart: {stamp(d['start'])}\nEnd: {stamp(d['end'])}\nCollection began: {stamp(d['collection_started'])}\n"+d["note"]),
+        section("Research acquisition efficiency","\n".join(k.replace("_"," ").capitalize()+": "+text(d["summary"][k]) for k in keys)+"\nRAES = 50 × (new articles + new high-relevance articles) / unique retrieved articles."),
+        section("Historical trend observations",headings+"\n"+rows(d["history"])),
+        section("Recent completed scans (up to 100)",headings+"\n"+rows(d["recent_scans"]))
+    ]
+    result=await create_ticker_report_pdf(TickerReportPdfInput(symbol="RHTC",title="Research Acquisition Efficiency",generated_at=stamp(data.end),sections=sections))
+    result.headers["Content-Disposition"]='attachment; filename="RHTC_Research_Efficiency.pdf"'
+    return result
