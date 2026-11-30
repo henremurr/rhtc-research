@@ -1600,6 +1600,20 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in matched))
                         payload["search_recency_filter"] = "month"
                     elif batch_index == 1:
+                        # Reuse one existing paid batch for rotating failed-source recovery.
+                        with closing(connect_db()) as connection:
+                            recovery = [dict(row) for row in connection.execute("""SELECT w.*, h.status
+                                FROM watchlist_newsrooms w JOIN corporate_retrieval_health h USING(symbol)
+                                WHERE h.status IN ('failed','extraction_failed') ORDER BY w.symbol""")
+                                if settings.get(row["domain"],False)]
+                            cursor = connection.execute("SELECT value FROM news_meta WHERE key='corporate_recovery_rotation'").fetchone()
+                            offset = (int(cursor["value"]) if cursor else 0) % len(recovery) if recovery else 0
+                            chosen = (recovery[offset:]+recovery[:offset])[:MAX_QUERIES_PER_REQUEST]
+                        if chosen and not scheduled:
+                            payload["query"] = [f'{r["company"]} {r["symbol"]} official newsroom press releases investor relations' for r in chosen]
+                            payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in chosen))
+                            payload["search_recency_filter"] = "month"
+                            news_scan_event("Targeted recovery search: "+", ".join(r["symbol"] for r in chosen))
                         if not enabled_domains:
                             continue
                         # Rotate bounded domain groups without increasing paid scan requests.
@@ -1608,8 +1622,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         with closing(connect_db()) as connection:
                             cursor = connection.execute("SELECT value FROM news_meta WHERE key='source_rotation'").fetchone()
                             group = (int(cursor["value"]) if cursor else 0) % group_count
-                        payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
-                        if group_count > 1:
+                        if not (chosen and not scheduled):
+                            payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
+                        if group_count > 1 and not (chosen and not scheduled):
                             payload["search_recency_filter"] = "week" if group_count <= 7 else "month"
                     started = time.monotonic()
                     status = 0
@@ -1637,10 +1652,13 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     news_scan_event(f"Search batch {batch_index+1}: {len(data.get('results') or [])} candidates", "success")
                     if batch_index == 1 and enabled_domains and not (matched and batch_index == len(query_batches) - 1):
                         with closing(connect_db()) as connection:
-                            connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
+                            if chosen and not scheduled:
+                                connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("corporate_recovery_rotation", str(offset+len(chosen))))
+                            else:
+                                connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
                             connection.commit()
-                news_scan_event("Retrieving enabled curated feeds")
-                feed_batches = await asyncio.gather(
+                news_scan_event("Retrieving enabled curated feeds" if not failed_only else "Failed-source rescan: skipping general feeds")
+                feed_batches = [] if failed_only else await asyncio.gather(
                     *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
                       if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
                     *([fetch_drudge_feed(client, now_pacific().isoformat())] if settings.get("drudgereport.com", True) else []),
