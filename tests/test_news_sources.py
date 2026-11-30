@@ -350,6 +350,13 @@ class NewsSourceManagerTests(unittest.TestCase):
         page.feed('<link type="application/rss+xml" href="/rss/sec-filings.xml"><link type="application/rss+xml" href="/rss/news.xml"><link type="application/rss+xml" href="https://other.example/rss/news.xml">')
         self.assertEqual(news.corporate_platform_feed_candidates(page, "https://example.org/news"), ["https://example.org/rss/news.xml"])
 
+    def test_rss_news_events_path_not_excluded(self):
+        page = news.CorporatePage()
+        page.feed('<link type="application/rss+xml" href="/news-events/press-releases/rss"><link type="application/rss+xml" href="/events/rss"><link type="application/rss+xml" href="/rss/sec-filings.xml">')
+        self.assertEqual(news.corporate_platform_feed_candidates(page, "https://example.org/news"), ["https://example.org/news-events/press-releases/rss"])
+        self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["FIX"][0], "https://investors.comfortsystemsusa.com/rss/news-releases.xml")
+        self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["NRG"][0], "https://investors.nrg.com/rss/news-releases.xml")
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
