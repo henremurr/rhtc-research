@@ -14,6 +14,9 @@ import os
 import sqlite3
 import xml.etree.ElementTree as ET
 from contextlib import closing
+from html.parser import HTMLParser
+import ipaddress
+import socket
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -676,7 +679,7 @@ def _feed_item_date(value: str) -> str:
     return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def parse_curated_feed(content: bytes, feed_url: str, seen_at: str) -> list[dict[str, str]]:
+def parse_curated_feed(content: bytes, feed_url: str, seen_at: str, *, corporate: bool = False) -> list[dict[str, str]]:
     """Convert RSS or Atom items into the same records used by web search."""
     try:
         root = ET.fromstring(content)
@@ -685,8 +688,8 @@ def parse_curated_feed(content: bytes, feed_url: str, seen_at: str) -> list[dict
         return []
     entries = [element for element in root.iter() if element.tag.rsplit("}", 1)[-1].lower() in {"item", "entry"}]
     results: list[dict[str, str]] = []
-    cutoff = datetime.now(timezone.utc) - timedelta(days=3)
-    for entry in entries[:30]:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30 if corporate else 3)
+    for entry in entries[:100 if corporate else 30]:
         title = _feed_child_text(entry, "title")
         link = ""
         for child in entry.iter():
@@ -708,7 +711,7 @@ def parse_curated_feed(content: bytes, feed_url: str, seen_at: str) -> list[dict
         snippet = " ".join(html.unescape(snippet).split())[:3000]
         searchable = _relevance_text(f"{title} {snippet}")
         relevant_terms = (*NEWS_RELEVANCE_WEAK_TERMS, *(term for terms in NEWS_RELEVANCE_TERMS.values() for term in terms))
-        if not any(_has_relevance_term(searchable, term) for term in relevant_terms):
+        if not corporate and not any(_has_relevance_term(searchable, term) for term in relevant_terms):
             continue
         result = clean_result({"title": title, "url": urljoin(feed_url, link), "date": normalized_date, "snippet": snippet}, seen_at)
         if result:
@@ -914,8 +917,16 @@ def news_sources():
             row["website"] = "https://" + domain
             row["feeds"] = list(DRUDGE_NEWS_FEEDS) if domain == "drudgereport.com" else [
                 u for u in CURATED_NEWS_FEEDS if source_domain(urlparse(u).hostname or "", settings) == domain]
+            row["corporate_newsroom_count"] = len(row["company_newsrooms"])
+            row["last_attempt"] = connection.execute(
+                "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND attempts>0", (domain,)).fetchone()[0]
             row["last_success"] = connection.execute(
                 "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND successes>0", (domain,)).fetchone()[0]
+            latest_attempt = connection.execute(
+                "SELECT failures,successes FROM news_source_events WHERE domain=? AND attempts>0 ORDER BY observed_at DESC,rowid DESC LIMIT 1", (domain,)).fetchone()
+            row["retrieval_status"] = ("Disabled" if not row["enabled"] else
+                "Not yet attempted" if latest_attempt is None else
+                "Retrieval failure" if latest_attempt["failures"] else "Retrieved successfully")
             row["periods"] = {}
             for days in (1,7,30):
                 stats = dict(connection.execute("""SELECT COALESCE(SUM(retrieved),0) retrieved,
@@ -948,6 +959,166 @@ def update_news_source(domain: str, data: NewsSourceSettings):
             raise HTTPException(404, "Unknown news source")
         connection.commit()
     return {"status":"saved"}
+
+
+def corporate_targets(connection, settings, query=None):
+    rows = [dict(r) for r in connection.execute("SELECT * FROM watchlist_newsrooms ORDER BY symbol")]
+    rows = [r for r in rows if r["domain"] and settings.get(r["domain"], False)]
+    term = (query or "").strip().casefold()
+    matched = [r for r in rows if term and term in {
+        r["symbol"].casefold(), r["company"].casefold(), r["domain"].casefold()}]
+    return matched, rows
+
+
+class CorporatePage(HTMLParser):
+    """Read syndicated feed links and machine-readable news metadata, not navigation titles."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.feeds = []
+        self.articles = []
+        self.links = []
+        self._json = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "link" and attrs.get("type", "").lower() in {"application/rss+xml", "application/atom+xml"}:
+            if attrs.get("href"):
+                self.feeds.append(attrs["href"])
+        if tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"])
+        if tag == "script" and attrs.get("type", "").lower() == "application/ld+json":
+            self._json = []
+
+    def handle_data(self, data):
+        if self._json is not None:
+            self._json.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != "script" or self._json is None:
+            return
+        try:
+            stack = [json.loads("".join(self._json))]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, list):
+                    stack.extend(node)
+                elif isinstance(node, dict):
+                    types = node.get("@type", [])
+                    types = [types] if isinstance(types, str) else types
+                    if isinstance(types, list) and any(t in {"NewsArticle", "Article", "PressRelease", "ReportageNewsArticle"} for t in types):
+                        url = node.get("url") or node.get("mainEntityOfPage")
+                        if isinstance(url, dict):
+                            url = url.get("@id")
+                        if isinstance(url, str):
+                            self.articles.append({"url": url, "title": node.get("headline") or node.get("name"),
+                                "date": node.get("datePublished"), "snippet": node.get("description")})
+                    stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+        except (ValueError, TypeError, RecursionError):
+            pass
+        finally:
+            self._json = None
+
+
+async def corporate_public_url(url, domain):
+    parsed = urlparse(url)
+    host = publisher_host(url)
+    if parsed.scheme != "https" or not host or source_domain(host, [domain]) != domain:
+        return False
+    try:
+        addresses = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
+            parsed.hostname, 443, type=socket.SOCK_STREAM), timeout=4)
+        if not addresses or not all(ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+            return False
+        return addresses[0][4][0]
+    except (OSError, ValueError, asyncio.TimeoutError):
+        return False
+
+
+async def fetch_corporate_news(client, target, seen_at, semaphore):
+    domain = target["domain"]
+    started = time.monotonic()
+    success = False
+    results = []
+    async def read(url):
+        address = await corporate_public_url(url, domain)
+        if not address:
+            raise ValueError("Corporate URL is not a public HTTPS publisher address")
+        parsed = urlparse(url)
+        # Pin the validated public address to avoid a second, potentially changed DNS answer.
+        # TLS certificate verification still uses the original publisher hostname.
+        ip_host = "[" + address + "]" if ":" in address else address
+        pinned = urlunparse(parsed._replace(netloc=ip_host))
+        async with client.stream("GET", pinned, follow_redirects=False, timeout=10,
+                                 extensions={"sni_hostname": parsed.hostname},
+                                 headers={"Host": parsed.hostname, "User-Agent": "RHTC-News-Scanner/1.0"}) as response:
+            response.raise_for_status()
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > 2_000_000:
+                    raise ValueError("Corporate page exceeds size limit")
+            return bytes(chunks)
+    async with semaphore:
+        try:
+            url = target["newsroom"] or target["website"]
+            content = await read(url)
+            try:
+                root = ET.fromstring(content)
+            except ET.ParseError:
+                root = None
+            if root is not None and root.tag.rsplit("}", 1)[-1].lower() in {"rss", "feed", "rdf"}:
+                results.extend(parse_curated_feed(content, url, seen_at, corporate=True))
+            else:
+                page = CorporatePage()
+                page.feed(content.decode("utf-8", errors="replace"))
+                for item in page.articles:
+                    item["url"] = urljoin(url, item["url"])
+                    results.append(item)
+                for feed in list(dict.fromkeys(page.feeds))[:2]:
+                    feed_url = urljoin(url, feed)
+                    try:
+                        results.extend(parse_curated_feed(await read(feed_url), feed_url, seen_at, corporate=True))
+                    except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
+                        logger.info("Corporate feed unavailable %s: %s", domain, exc)
+                if not results:
+                    # HTML-only newsrooms: follow a bounded set of same-domain article-like links.
+                    links = []
+                    for href in page.links:
+                        candidate = urljoin(url, href)
+                        path = urlparse(candidate).path.rstrip("/")
+                        if candidate != url and re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events)/.+", path, re.I):
+                            if source_domain(publisher_host(candidate), [domain]) == domain and candidate not in links:
+                                links.append(candidate)
+                    async def article(candidate):
+                        try:
+                            article_page = CorporatePage()
+                            article_page.feed((await read(candidate)).decode("utf-8", errors="replace"))
+                            return [{**item, "url": urljoin(candidate, item["url"])} for item in article_page.articles]
+                        except (httpx.HTTPError, ValueError, ET.ParseError):
+                            return []
+                    for items in await asyncio.gather(*(article(link) for link in links[:6])):
+                        results.extend(items)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+            accepted = []
+            for item in results:
+                cleaned = clean_result(item, seen_at)
+                if not cleaned or source_domain(cleaned["source"], [domain]) != domain:
+                    continue
+                stamp = _feed_item_date(cleaned["published_at"])
+                if not stamp or datetime.fromisoformat(stamp) < cutoff:
+                    continue
+                accepted.append(cleaned)
+            results = accepted
+            success = True
+        except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
+            logger.info("Corporate newsroom unavailable %s: %s", domain, exc)
+            results = []
+        finally:
+            with closing(connect_db()) as connection:
+                source_event(connection, domain, attempts=1, failures=int(not success),
+                             successes=int(success), elapsed_ms=round((time.monotonic()-started)*1000))
+                connection.commit()
+    return results
 
 
 async def fetch_curated_feed(client: httpx.AsyncClient, feed_url: str, seen_at: str) -> list[dict[str, str]]:
@@ -1229,11 +1400,15 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             raise HTTPException(503, "News search is not configured. Add PERPLEXITY_API_KEY to the Railway service variables.")
 
         with closing(connect_db()) as connection:
-            settings = {r["domain"]: bool(r["enabled"]) for r in connection.execute("SELECT domain,enabled FROM news_source_settings")}
+            source_rows = {r["domain"]: dict(r) for r in connection.execute("SELECT * FROM news_source_settings")}
+            settings = {d: bool(r["enabled"]) for d, r in source_rows.items()}
+            matched, corporate = corporate_targets(connection, settings, query)
         enabled_domains = [d for d, enabled in settings.items() if enabled and d != "drudgereport.com"]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
             topic = " ".join(query.split())[:200]
+            if matched:
+                topic = " ".join(f'{r["symbol"]} {r["company"]}' for r in matched)[:200]
             queries_to_run.append(
                 f"Current news about {topic}; prioritize credible reporting "
                 "and include direct relevance to business, financial markets, technology, AI, power, energy, "
@@ -1248,6 +1423,14 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
         paid_requests = 0
         try:
             async with httpx.AsyncClient(timeout=45.0) as client:
+                # First-party acquisition is independent of the paid search rotation.
+                semaphore = asyncio.Semaphore(8)
+                direct_targets = matched or corporate
+                async with httpx.AsyncClient(timeout=10.0, trust_env=False) as direct_client:
+                    direct_results = await asyncio.gather(
+                        *(fetch_corporate_news(direct_client, target, now_pacific().isoformat(), semaphore)
+                          for target in direct_targets))
+                raw_results.extend(item for items in direct_results for item in items)
                 for batch_index, queries in enumerate(query_batches):
                     payload = {
                         "query": queries,
@@ -1258,7 +1441,11 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     }
                     # Keep one batch open to broad discovery and one constrained
                     # to curated publications, public agencies, and research sites.
-                    if batch_index == 1:
+                    if matched and batch_index == len(query_batches) - 1:
+                        payload["query"] = [f'{r["company"]} {r["symbol"]} official press releases investor relations news' for r in matched][:MAX_QUERIES_PER_REQUEST]
+                        payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in matched))
+                        payload["search_recency_filter"] = "month"
+                    elif batch_index == 1:
                         if not enabled_domains:
                             continue
                         # Rotate bounded domain groups without increasing paid scan requests.
@@ -1292,7 +1479,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         logger.warning("RHTC news provider returned an unexpected response shape")
                         raise HTTPException(502, "The news provider returned an unexpected response. Try again later.")
                     raw_results.extend(data.get("results") or [])
-                    if batch_index == 1 and enabled_domains:
+                    if batch_index == 1 and enabled_domains and not (matched and batch_index == len(query_batches) - 1):
                         with closing(connect_db()) as connection:
                             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
                             connection.commit()
@@ -1317,7 +1504,12 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
         candidates = []
         for raw in raw_results:
             if isinstance(raw, dict):
-                cleaned = clean_result(raw, seen_at)
+                cleaned = clean_result({**raw, "date": raw.get("date") or raw.get("published_at")}, seen_at)
+                if cleaned:
+                    registered = source_rows.get(source_domain(cleaned["source"], settings), {})
+                    if registered.get("peak") in {"AI/I", "EFM/I", "DS/I"} and any(
+                        r["domain"] == registered.get("domain") for r in corporate):
+                        cleaned["peak"] = registered["peak"]
                 if cleaned and settings.get(source_domain(cleaned["source"], settings), True):
                     candidates.append(cleaned)
                     clean_items[cleaned["url"]] = cleaned
@@ -1439,9 +1631,15 @@ async def get_news(
     else:
         relevance_filter = ""
     if q and q.strip():
-        filters.append("(title LIKE ? OR snippet LIKE ? OR source LIKE ?)")
+        filters.append("""(title LIKE ? OR snippet LIKE ? OR source LIKE ? OR EXISTS (
+            SELECT 1 FROM watchlist_newsrooms w WHERE
+            (upper(w.symbol)=upper(?) OR lower(w.company)=lower(?))
+            AND (news_items.source=w.domain OR news_items.source LIKE '%.' || w.domain
+                 OR news_items.title LIKE '%' || w.company || '%'
+                 OR news_items.snippet LIKE '%' || w.company || '%')
+        ))""")
         term = f"%{q.strip()}%"
-        params.extend([term, term, term])
+        params.extend([term, term, term, q.strip(), q.strip()])
     where_clause = " WHERE " + " AND ".join(filters) if filters else ""
     if summary_preview:
         query = "SELECT url FROM news_items"
@@ -1476,7 +1674,10 @@ async def get_news(
         topics = [dict(row) for row in connection.execute(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
+    with closing(connect_db()) as connection:
+        corporate_domains = {r["domain"] for r in connection.execute("SELECT domain FROM watchlist_newsrooms") if r["domain"]}
     for row in rows:
+        row["source_type"] = "Official Corporate News" if source_domain(row["source"], corporate_domains) in corporate_domains else ""
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
         "items": rows,

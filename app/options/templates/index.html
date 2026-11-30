@@ -286,6 +286,9 @@ const save=node('button','Save',card);save.className='news-search-submit';
 if(source.domain==='api.perplexity.ai'){toggle.disabled=peak.disabled=credibility.disabled=save.disabled=true;}
 save.onclick=async()=>{save.disabled=true;try{const r=await fetch('/options/api/news/sources/'+encodeURIComponent(source.domain),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:toggle.checked,peak:peak.value,credibility:credibility.value})});if(!r.ok)throw Error('HTTP '+r.status);Object.assign(source,{enabled:toggle.checked,peak:peak.value,credibility:credibility.value});sortSourceCards();applySourceFilters();status.textContent='Saved '+source.name;}catch(e){status.textContent='Save failed: '+e.message;}finally{save.disabled=false;}};
 node('p','Last successful retrieval: '+(source.last_success?new Date(source.last_success*1000).toLocaleString():'Not observed'),card);
+const retrieval=node('p','Retrieval status: '+(source.retrieval_status||'Not yet attempted'),card);
+retrieval.style.color=source.retrieval_status==='Retrieval failure'?'#ef4444':source.retrieval_status==='Retrieved successfully'?'#22c55e':'inherit';
+node('p','Last attempted retrieval: '+(source.last_attempt?new Date(source.last_attempt*1000).toLocaleString():'Not observed'),card);
 for(const days of ['1','7','30']){const m=source.periods[days];const pct=v=>v===null?'N/A':v+'%';node('p',(days==='1'?'24h':days+'d')+' | Retrieved '+m.retrieved+' | High '+pct(m.high_pct)+' | Duplicate '+pct(m.duplicates_pct)+' | Irrelevant '+pct(m.irrelevant_pct)+' | Requests '+m.attempts+' | Failures '+m.failures+' | Average '+(m.avg_ms===null?'N/A':m.avg_ms+' ms')+' | Cost: '+(m.api_cost===null?'not attributed':'USD '+m.api_cost.toFixed(4)+' estimated'),card);}
 }
 sortSourceCards();applySourceFilters();

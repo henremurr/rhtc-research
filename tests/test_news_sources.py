@@ -73,6 +73,45 @@ class NewsSourceManagerTests(unittest.TestCase):
             {"symbol": "OKLO", "peak": "EFM/I"}]):
             self.assertEqual(news.watchlist_newsroom_targets(), {"MU": "AI/I", "OKLO": "EFM/I"})
 
+
+    def test_corporate_target_resolution_and_disabled_sources(self):
+        with closing(news.connect_db()) as conn:
+            for symbol, company, domain in (("NOC","Northrop Grumman","northropgrumman.com"),("AVAV","AeroVironment","avinc.com")):
+                conn.execute("INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
+                    (symbol,company,"https://"+domain,"https://"+domain+"/news",domain,0))
+            matched, all_targets = news.corporate_targets(conn, {"northropgrumman.com":True,"avinc.com":False}, "noc")
+            self.assertEqual([r["symbol"] for r in matched], ["NOC"])
+            self.assertEqual(matched, all_targets)
+            self.assertEqual(news.corporate_targets(conn, {"northropgrumman.com":True}, "Northrop Grumman")[0], matched)
+
+    def test_corporate_structured_news_and_rss_backfill(self):
+        from datetime import datetime, timedelta, timezone
+        import json
+        stamp = (datetime.now(timezone.utc)-timedelta(days=20)).isoformat()
+        page = news.CorporatePage()
+        page.feed('<link type="application/rss+xml" href="/rss"><script type="application/ld+json">' +
+                  json.dumps({"@graph":[{"@type":"NewsArticle","headline":"Company announcement","url":"/news/announcement","datePublished":stamp}]}) +
+                  '</script>')
+        self.assertEqual(page.feeds, ["/rss"])
+        self.assertEqual(page.articles[0]["title"], "Company announcement")
+        rss = ('<rss><channel><item><title>Company announcement</title><link>https://example.org/news/announcement</link>'
+               '<pubDate>'+stamp+'</pubDate></item></channel></rss>').encode()
+        result = news.parse_curated_feed(rss, "https://example.org/rss", stamp, corporate=True)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(news.parse_curated_feed(rss, "https://example.org/rss", stamp), [])
+
+    def test_corporate_ticker_search_matches_registered_domain_and_company(self):
+        import asyncio
+        with closing(news.connect_db()) as conn:
+            conn.execute("INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
+                ("NOC","Northrop Grumman","https://northropgrumman.com","https://northropgrumman.com/news","northropgrumman.com",0))
+            for domain,title in (("news.northropgrumman.com","Company announcement"),("example.org","Northrop Grumman wins contract"),("other.org","Unrelated item")):
+                conn.execute("INSERT INTO news_items(url,title,source,first_seen_at,last_seen_at) VALUES(?,?,?,?,?)",
+                    ("https://"+domain+"/news",title,domain,"2026-11-29","2026-11-29"))
+            conn.commit()
+        result = asyncio.run(news.get_news(peak=None,q="NOC",publication=None,topic=None,relevance=None,story_range="all",summary_preview=True))
+        self.assertEqual(set(result["urls"]), {"https://news.northropgrumman.com/news","https://example.org/news"})
+
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertEqual(template.count("</html>"), 1)
