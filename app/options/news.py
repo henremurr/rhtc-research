@@ -396,6 +396,8 @@ def connect_db() -> sqlite3.Connection:
         symbol TEXT NOT NULL, stamp INTEGER NOT NULL, status TEXT NOT NULL, prior_status TEXT NOT NULL,
         method TEXT NOT NULL, articles INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)""")
     connection.execute("CREATE INDEX IF NOT EXISTS corporate_recovery_events_stamp ON corporate_recovery_events(stamp)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_coverage_history (stamp INTEGER PRIMARY KEY, total INTEGER NOT NULL, successful INTEGER NOT NULL, no_recent INTEGER NOT NULL, extraction_failed INTEGER NOT NULL, failed INTEGER NOT NULL, restricted INTEGER NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_verified_articles (symbol TEXT NOT NULL, url TEXT NOT NULL, verified_at INTEGER NOT NULL, PRIMARY KEY(symbol,url))""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_platform_profiles (symbol TEXT PRIMARY KEY, platforms TEXT NOT NULL, checked_at INTEGER NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_verified_endpoints (
         symbol TEXT NOT NULL, endpoint TEXT NOT NULL, method TEXT NOT NULL,
@@ -991,7 +993,7 @@ def news_sources():
                     status = (company["retrieval_health"] or {}).get("status", "unattempted")
                     coverage[status] = coverage.get(status, 0) + 1
         history = corporate_recovery_summary(connection, now-30*86400)
-        return {"sources":result, "corporate_coverage":coverage, "corporate_recovery_history":history, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
+        return {"sources":result, "corporate_coverage":coverage, "corporate_coverage_history":corporate_coverage_history(connection, now-30*86400), "corporate_recovery_history":history, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
 
 
 @router.put("/sources/{domain}")
@@ -1003,6 +1005,19 @@ def update_news_source(domain: str, data: NewsSourceSettings):
             raise HTTPException(404, "Unknown news source")
         connection.commit()
     return {"status":"saved"}
+
+
+def corporate_coverage_history(connection, since, until=None):
+    return [dict(row) for row in connection.execute(
+        "SELECT * FROM corporate_coverage_history WHERE stamp>=? AND stamp<=? ORDER BY stamp",
+        (since, until if until is not None else int(time.time())))]
+
+def record_corporate_coverage(connection, stamp, outcomes, restricted):
+    keys = ("successful", "no_recent", "extraction_failed", "failed")
+    values = [int(outcomes.get(k, 0)) for k in keys]
+    connection.execute("INSERT OR REPLACE INTO corporate_coverage_history VALUES(?,?,?,?,?,?,?)",
+                       (stamp, sum(values), *values, restricted))
+    connection.execute("DELETE FROM corporate_coverage_history WHERE stamp<?", (stamp-366*86400,))
 
 
 def corporate_recovery_summary(connection, since):
@@ -1035,6 +1050,9 @@ def corporate_targets(connection, settings, query=None):
     verified = {}
     for entry in connection.execute("SELECT symbol,endpoint FROM corporate_verified_endpoints ORDER BY verified_at DESC, articles DESC"):
         verified.setdefault(entry["symbol"], []).append(entry["endpoint"])
+    article_hints = {}
+    for entry in connection.execute("SELECT symbol,url FROM corporate_verified_articles WHERE verified_at>? ORDER BY verified_at DESC", (int(time.time())-30*86400,)):
+        article_hints.setdefault(entry["symbol"], []).append(entry["url"])
     host_backoffs = {}
     for entry in connection.execute("SELECT symbol,host FROM corporate_host_backoff WHERE retry_after>?", (int(time.time()),)):
         host_backoffs.setdefault(entry["symbol"], set()).add(entry["host"])
@@ -1042,6 +1060,7 @@ def corporate_targets(connection, settings, query=None):
         row["blocked_hosts"] = host_backoffs.get(row["symbol"], set())
         row["cooldowns"] = cooldowns.get(row["symbol"], set())
         row["verified_endpoints"] = verified.get(row["symbol"], [])[:3]
+        row["verified_articles"] = article_hints.get(row["symbol"], [])[:3]
     term = (query or "").strip().casefold()
     matched = [r for r in rows if term and term in {
         r["symbol"].casefold(), r["company"].casefold(), r["domain"].casefold()}]
@@ -1577,6 +1596,11 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         nonlocal reachable, dated_evidence
         content, actual = await read(url)
         reachable = True
+        if "/wp-json/" in urlparse(actual).path:
+            try:
+                return accept(corporate_wordpress_articles(json.loads(content))), "WordPress REST", actual
+            except (ValueError,TypeError,AttributeError):
+                return [], "WordPress REST", actual
         try:
             root = ET.fromstring(content)
         except ET.ParseError:
@@ -1735,6 +1759,13 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             if platforms:
                 connection.execute("INSERT OR REPLACE INTO corporate_platform_profiles VALUES(?,?,?)", (target["symbol"], json.dumps(sorted(platforms)), stamp))
             if status == "successful" and endpoint:
+                for item in results[:3]:
+                    article_url = item.get("url", "")
+                    if corporate_article_path(article_url) and corporate_domain_allowed(publisher_host(article_url), domain, target["symbol"]):
+                        connection.execute("INSERT OR REPLACE INTO corporate_verified_articles VALUES(?,?,?)", (target["symbol"], article_url, stamp))
+                connection.execute("DELETE FROM corporate_verified_articles WHERE verified_at<?", (stamp-30*86400,))
+                connection.execute("""DELETE FROM corporate_verified_articles WHERE symbol=? AND url NOT IN
+                    (SELECT url FROM corporate_verified_articles WHERE symbol=? ORDER BY verified_at DESC LIMIT 3)""", (target["symbol"],target["symbol"]))
                 # Persist reusable listings and feeds, not one-off press releases.
                 if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST"}:
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
@@ -2097,10 +2128,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     elif batch_index == 1:
                         # Reuse one existing paid batch for rotating failed-source recovery.
                         with closing(connect_db()) as connection:
-                            recovery = [dict(row) for row in connection.execute("""SELECT w.*, h.status
-                                FROM watchlist_newsrooms w JOIN corporate_retrieval_health h USING(symbol)
-                                WHERE h.status IN ('failed','extraction_failed') ORDER BY w.symbol""")
-                                if settings.get(row["domain"],False)]
+                            _, fresh_targets = corporate_targets(connection, settings)
+                            recovery = [{**row,"status":row["health_status"]} for row in fresh_targets if row["health_status"] in {"failed","extraction_failed"}]
+                            recovery.sort(key=lambda row: row["symbol"])
                             cursor = connection.execute("SELECT value FROM news_meta WHERE key='corporate_recovery_rotation'").fetchone()
                             offset = (int(cursor["value"]) if cursor else 0) % len(recovery) if recovery else 0
                             chosen = (recovery[offset:]+recovery[:offset])[:MAX_QUERIES_PER_REQUEST]
@@ -2235,6 +2265,11 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             assign_news_relevance(connection, symbols=symbols)
             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scan_at',?)", (seen_at,))
             connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('last_scan_count',?)", (str(len(clean_items)),))
+            if not matched and not query and not failed_only and len(direct_targets)==len(corporate):
+                outcomes = NEWS_SCAN_ACTIVITY.get("corporate_outcomes", {})
+                if sum(outcomes.values()) == len(corporate) and corporate:
+                    restricted = connection.execute("""SELECT COUNT(DISTINCT b.symbol) FROM corporate_host_backoff b JOIN corporate_retrieval_health h USING(symbol) JOIN watchlist_newsrooms w USING(symbol) JOIN news_source_settings s ON s.domain=w.domain WHERE b.retry_after>? AND s.enabled=1 AND h.status IN ('failed','extraction_failed')""", (int(time.time()),)).fetchone()[0]
+                    record_corporate_coverage(connection,int(time.time()),outcomes,restricted)
             connection.commit()
             total = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
         enabled_corporate_domains = {r["domain"] for r in corporate}
