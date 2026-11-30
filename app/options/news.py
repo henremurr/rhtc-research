@@ -735,6 +735,10 @@ def parse_curated_feed(content: bytes, feed_url: str, seen_at: str, *, corporate
     except ET.ParseError:
         logger.warning("RHTC curated feed returned invalid XML: %s", urlparse(feed_url).hostname)
         return []
+    return curated_feed_items(root, feed_url, seen_at, corporate=corporate)
+
+
+def curated_feed_items(root, feed_url, seen_at, *, corporate=False):
     entries = [element for element in root.iter() if element.tag.rsplit("}", 1)[-1].lower() in {"item", "entry"}]
     results: list[dict[str, str]] = []
     cutoff = datetime.now(timezone.utc) - timedelta(days=30 if corporate else 3)
@@ -747,8 +751,12 @@ def parse_curated_feed(content: bytes, feed_url: str, seen_at: str, *, corporate
             link = child.attrib.get("href", "").strip() or (child.text or "").strip()
             if link:
                 break
+        if corporate and not link:
+            continue
         date = _feed_child_text(entry, "pubdate", "published", "updated", "date")
         normalized_date = _feed_item_date(date)
+        if corporate and not normalized_date:
+            continue
         if normalized_date:
             try:
                 if datetime.fromisoformat(normalized_date) < cutoff:
@@ -1226,18 +1234,20 @@ class CorporatePage(HTMLParser):
         # Recognized listing cards: only pair a single dated headline with its
         # own link. Never assign a listing-wide date to multiple articles.
         classes = set((attrs.get("class") or "").lower().split())
-        is_card = tag == "article" or bool(classes & {"module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "cmp-list__item", "cmp-contentfragment", "wp-block-post", "node--type-news", "node--type-press-release", "nir-news-item"})
+        is_card = tag in {"article", "tr"} or bool(classes & {"news-feed-item", "newsroom-list__link", "news-line-item", "blog-roll-item", "module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "cmp-list__item", "cmp-contentfragment", "wp-block-post", "node--type-news", "node--type-press-release", "nir-news-item"})
         if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
             self._stack.append(tag)
             self._depth = len(self._stack)
             if is_card:
-                self._cards.append({"depth": self._depth, "links": [], "dates": [], "anchor": None, "text": []})
+                self._cards.append({"depth": self._depth, "links": [], "dates": [], "anchor": None, "heading": None, "title": ""})
         if tag in {"main", "article"} and not self._main_depth:
             self._main_depth = len(self._stack)
         if self._cards:
             card = self._cards[-1]
-            if tag == "a" and attrs.get("href"):
+            if tag == "a" and attrs.get("href") and not attrs["href"].startswith("#"):
                 card["anchor"] = (attrs["href"], [])
+            if tag in {"h2", "h3", "h4"} or "news-title" in classes:
+                card["heading"] = (tag, [])
             if tag == "time" and attrs.get("datetime"):
                 card["dates"].append(attrs["datetime"])
         # Literal, publisher-declared JSON endpoints; never evaluate script or load executable resources.
@@ -1258,7 +1268,7 @@ class CorporatePage(HTMLParser):
             if re.search(r"(?:/rss(?:[./?]|$)|/feed(?:[./?]|$)|\.rss(?:[?]|$)|\.atom(?:[?]|$))", attrs["href"], re.I):
                 self.feeds.append(attrs["href"])
         classes = (attrs.get("class") or "").lower().split()
-        if tag in {"time", "span", "div", "p"} and self._date_text is None and (tag == "time" or attrs.get("itemprop") == "datePublished" or any(c in {"date", "publish-date", "publication-date", "release-date", "news-date", "article-date", "published-date", "module-date", "module_date", "cmp-teaser__date", "cmp-news-date", "article-publish-date", "field--name-field-publication-date", "field--name-field-publish-date", "nir-news-date", "wp-block-post-date"} for c in classes)):
+        if tag in {"time", "span", "div", "p", "td"} and self._date_text is None and (tag in {"time", "td"} or attrs.get("itemprop") == "datePublished" or any(c in {"date", "publish-date", "news-feed-date", "newsroom-list__date", "publication-date", "release-date", "news-date", "article-date", "published-date", "module-date", "module_date", "cmp-teaser__date", "cmp-news-date", "article-publish-date", "field--name-field-publication-date", "field--name-field-publish-date", "nir-news-date", "wp-block-post-date"} for c in classes)):
             self._date_text = (tag, [])
         if tag in {"h1", "title"}:
             self._heading = (tag, [])
@@ -1279,8 +1289,8 @@ class CorporatePage(HTMLParser):
             card = self._cards[-1]
             if card["anchor"]:
                 card["anchor"][1].append(data)
-            if len(card["text"]) < 100:
-                card["text"].append(data)
+            if card["heading"]:
+                card["heading"][1].append(data)
         if self._heading is not None:
             self._heading[1].append(data)
         if self._date_text is not None:
@@ -1293,14 +1303,20 @@ class CorporatePage(HTMLParser):
     def handle_endtag(self, tag):
         if self._cards:
             card = self._cards[-1]
+            if card["heading"] and tag == card["heading"][0]:
+                card["title"] = " ".join("".join(card["heading"][1]).split())
+                card["heading"] = None
             if tag == "a" and card["anchor"]:
                 href, parts = card["anchor"]
                 title = " ".join("".join(parts).split())
-                if title and len(title) >= 12 and title.lower() not in {"read more", "learn more", "view press release"}:
+                if title.lower() in {"read more", "learn more", "view press release"}:
+                    title = card["title"]
+                if len(title) >= 12:
                     card["links"].append((href, title))
                 card["anchor"] = None
             if self._date_text and tag == self._date_text[0]:
-                card["dates"].append(" ".join("".join(self._date_text[1]).split()))
+                value = " ".join("".join(self._date_text[1]).split())
+                card["dates"].append(re.split(r"\s+-\s+", value, maxsplit=1)[0])
         if tag in self._stack:
             closing_depth = len(self._stack) - self._stack[::-1].index(tag)
             while self._cards and self._cards[-1]["depth"] >= closing_depth:
@@ -1309,7 +1325,7 @@ class CorporatePage(HTMLParser):
                 dates = {corporate_date(value) for value in card["dates"]} - {""}
                 if len(links) == 1 and len(dates) == 1:
                     href, title = next(iter(links.items()))
-                    self.articles.append({"url": href, "title": title, "date": dates.pop(), "snippet": ""})
+                    self.articles.append({"url": href, "title": card["title"] or title, "date": dates.pop(), "snippet": ""})
             if self._main_depth and closing_depth <= self._main_depth:
                 self._main_depth = 0
             del self._stack[closing_depth-1:]
@@ -1370,8 +1386,24 @@ class CorporatePage(HTMLParser):
             pass
 
 
+def corporate_feed_root(content):
+    """Repair common unescaped ampersands in RSS/Atom while retaining strict XML parsing."""
+    try:
+        return ET.fromstring(content)
+    except ET.ParseError:
+        if not re.search(rb"<(?:rss|feed|rdf:RDF)\b", content[:2048], re.I):
+            raise
+        repaired = re.sub(
+            rb"<!\[CDATA\[.*?\]\]>|<!--.*?-->|&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)",
+            lambda match: b"&amp;" if match.group() == b"&" else match.group(),
+            content,
+            flags=re.S,
+        )
+        return ET.fromstring(repaired)
+
+
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+CORPORATE_ALIASES = {"HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
     "QCOM": ("https://investor.qualcomm.com/rss/pressrelease.aspx",),
@@ -1381,17 +1413,23 @@ CORPORATE_OFFICIAL_FEEDS = {
     "INTC": ("https://www.intc.com/news-events/press-releases/rss",),
     "DELL": ("https://investors.delltechnologies.com/news-events/press-releases/rss",),
     "AVGO": ("https://investors.broadcom.com/rss/news-releases.xml",),
-    "HPE": ("https://investors.hpe.com/rss/news",),
+    "HPE": ("https://www.hpe.com/us/en/newsroom/rss.xml", "https://investors.hpe.com/rss/news"),
     "CEG": ("https://investors.constellationenergy.com/rss.xml",),
     "PANW": ("https://investors.paloaltonetworks.com/rss/news-releases.xml",),
     "KTOS": ("https://ir.kratosdefense.com/rss.xml",),
     "MRCY": ("https://ir.mrcy.com/rss.xml",),
 }
 CORPORATE_OFFICIAL_ENDPOINTS = {
+    "AAOI": ("https://newsroom.ao-inc.com/news-releases/", "https://investors.ao-inc.com/news-releases"),
+    "ENB": ("https://www.enbridge.com/media-center/news",),
+    "HUBB": ("https://hubbell.gcs-web.com/news-releases",),
+    "PEG": ("https://corporate.pseg.com/newsroom",),
+    "PG": ("https://us.pg.com/newsroom/news-releases/",),
+    "UEC": ("https://www.uraniumenergy.com/news/releases/",),
     "INTC": ("https://www.intc.com/news-events/press-releases",),
     "DELL": ("https://investors.delltechnologies.com/news-events/press-releases",),
     "AVGO": ("https://investors.broadcom.com/rss-feeds",),
-    "HPE": ("https://investors.hpe.com/site-services/rss",),
+    "HPE": ("https://www.hpe.com/us/en/newsroom.html", "https://investors.hpe.com/news-and-events", "https://investors.hpe.com/site-services/rss"),
     "QCOM": ("https://investor.qualcomm.com/news-events/press-releases/default.aspx",),
     "NEE": ("https://www.investor.nexteraenergy.com/news-and-events/news-releases",),
     "AMZN": ("https://www.aboutamazon.com/news",),
@@ -1485,7 +1523,17 @@ def corporate_error_category(exc):
 
 
 def corporate_article_path(url):
-    path = urlparse(url).path.lower().rstrip("/")
+    parsed = urlparse(url)
+    path = parsed.path.lower().rstrip("/")
+    # These publisher detail routes identify the article in a query parameter.
+    if publisher_host(url) == "uraniumenergy.com" and re.fullmatch(r"/news/releases(?:/20\d{2})?/index\.php", path):
+        return any(key == "content_id" and value.isdigit() for key, value in parse_qsl(parsed.query))
+    if publisher_host(url) == "enbridge.com" and path == "/media-center/news/details":
+        return any(key == "id" and value.isdigit() for key, value in parse_qsl(parsed.query))
+    if publisher_host(url) == "investors.ao-inc.com" and re.fullmatch(r"/20\d{2}-\d{2}-\d{2}-[^/]+", path):
+        return True
+    if corporate_listing_path(url):
+        return False
     if re.search(r"\.(?:pdf[f]?|zip|jpg|jpeg|png|ashx|docx?|xlsx?|pptx?|mp[34])$", path) or re.search(r"(?:media[-_]?contacts|media[-_]?resources|fact[-_]?sheet|annual[-_]?report|code-of-conduct|/podcasts?(?:/|$)|/social[-_]?media(?:[/.]|$)|/-/media/|/contact|/subscribe|/archive/?$|/presentations?(?:/|$)|/events(?:/default\.aspx)?$)", path):
         return False
     return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|press-release-details|news-releases-statements|release|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
@@ -1504,7 +1552,7 @@ def corporate_date(value):
             return datetime.fromtimestamp(number / 1000 if number > 10**11 else number, tz=timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
             return ""
-    for fmt in ("%Y/%m/%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
+    for fmt in ("%Y/%m/%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%m/%d/%y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
         try:
             return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc).isoformat()
         except ValueError:
@@ -1565,7 +1613,9 @@ def corporate_endpoint_budget(remaining, preferred=False):
 
 def corporate_listing_path(url):
     path = urlparse(url).path.lower().rstrip("/")
-    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives)(?:/default\.aspx|/index\.html)?$", path))
+    if publisher_host(url) == "uraniumenergy.com" and re.fullmatch(r"/news/releases(?:/20\d{2}|/index\.php)?", path):
+        return not any(key == "content_id" for key, _ in parse_qsl(urlparse(url).query))
+    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives)(?:/default\.aspx|/index\.html|\.html)?$", path))
 
 
 def corporate_platform_feed_candidates(page, actual):
@@ -1697,7 +1747,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         if url in failed_urls:
             raise ValueError("Endpoint already failed during this scan")
         original = url
-        if diagnostic_url(url) in cooldowns and url not in {target.get("preferred_endpoint"), target.get("newsroom")}:
+        if diagnostic_url(url) in cooldowns:
             attempts.append({"url": diagnostic_url(url), "category": "cooldown", "status": None})
             raise ValueError("Endpoint in bounded cooldown")
         for redirect in range(4):
@@ -1790,14 +1840,14 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             except (ValueError,TypeError,AttributeError):
                 return [], "WordPress REST", actual
         try:
-            root = ET.fromstring(content)
+            root = corporate_feed_root(content)
         except ET.ParseError:
             root = None
         if root is not None and root.tag.rsplit("}",1)[-1].lower() in {"rss","feed","rdf"}:
             entries = [x for x in root.iter() if x.tag.rsplit("}",1)[-1].lower() in {"item","entry"}]
             if not entries or any(_feed_item_date(_feed_child_text(e,"pubdate","published","updated","date")) for e in entries):
                 dated_evidence = True
-            return accept(parse_curated_feed(content, actual, seen_at, corporate=True)), "RSS/Atom", actual
+            return accept(curated_feed_items(root, actual, seen_at, corporate=True)), "RSS/Atom", actual
         page = CorporatePage()
         page.feed(content.decode("utf-8", errors="replace"))
         platforms.update(page.platforms)
@@ -1826,13 +1876,13 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 continue
             try:
                 feed_content, feed_actual = await read(urljoin(actual,feed))
-                root = ET.fromstring(feed_content)
+                root = corporate_feed_root(feed_content)
                 if root.tag.rsplit("}",1)[-1].lower() not in {"rss","feed","rdf"}:
                     continue
                 entries = [x for x in root.iter() if x.tag.rsplit("}",1)[-1].lower() in {"item","entry"}]
                 if not entries or any(_feed_item_date(_feed_child_text(e,"pubdate","published","updated","date")) for e in entries):
                     dated_evidence = True
-                found.extend(accept(parse_curated_feed(feed_content,feed_actual,seen_at,corporate=True)))
+                found.extend(accept(curated_feed_items(root, feed_actual, seen_at, corporate=True)))
                 if found:
                     return found,"RSS/Atom",feed_actual
             except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
@@ -1886,7 +1936,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         recovery_only = bool(target.get("recovery_candidates"))
         candidates = list(dict.fromkeys(x for x in (
             *target.get("recovery_candidates", []), *CORPORATE_OFFICIAL_FEEDS.get(target["symbol"], ()), *target.get("verified_endpoints", []),
-            target.get("preferred_endpoint"), *CORPORATE_OFFICIAL_ENDPOINTS.get(target["symbol"], ()), target.get("newsroom"),
+            *CORPORATE_OFFICIAL_ENDPOINTS.get(target["symbol"], ()), target.get("preferred_endpoint"), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
             "https://"+domain+"/investor-relations", *target.get("verified_articles", [])) if x))
         if recovery_only:
@@ -1922,6 +1972,10 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         except asyncio.TimeoutError:
             reasons.append("Source recovery time budget exceeded")
             status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
+        if target.get("failed_source_rescan") and status == "failed" and attempts and all(
+            attempt["category"] in {"cooldown", "host_access_restricted"} for attempt in attempts
+        ):
+            status = "deferred"
         reason = "; ".join(dict.fromkeys(reasons))[:500] if reasons else ""
         if status == "extraction_failed" and not reason:
             reason = "No verifiable dated article metadata or feed"
@@ -1952,7 +2006,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         with closing(connect_db()) as connection:
             prior = connection.execute("SELECT status FROM corporate_retrieval_health WHERE symbol=?", (target["symbol"],)).fetchone()
             stamp = int(time.time())
-            connection.execute("INSERT INTO corporate_recovery_events VALUES(?,?,?,?,?,?,?)", (target["symbol"], stamp, status, prior["status"] if prior else "", method, len(results), diagnostic["elapsed_ms"]))
+            if status != "deferred":
+                connection.execute("INSERT INTO corporate_recovery_events VALUES(?,?,?,?,?,?,?)", (target["symbol"], stamp, status, prior["status"] if prior else "", method, len(results), diagnostic["elapsed_ms"]))
             connection.execute("DELETE FROM corporate_recovery_events WHERE stamp < ?", (stamp-366*86400,))
             maintain_corporate_endpoints(connection,target["symbol"],attempts,stamp,endpoint if status in {"successful","no_recent"} else "")
             for attempt in attempts:
@@ -1981,15 +2036,16 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
-            if not recovery_only or status == "successful":
+            if status != "deferred" and (not recovery_only or status == "successful"):
                 save_corporate_health(connection,target,status,reason,method,endpoint if not corporate_article_path(endpoint) or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST", "Public JSON"} else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             if not recovery_only or status == "successful":
                 connection.execute("INSERT OR REPLACE INTO corporate_news_diagnostics VALUES(?,?,?)",
                     (target["symbol"], int(time.time()), json.dumps(diagnostic)))
-            source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
-                         successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
+            if status != "deferred":
+                source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
+                             successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
             if not recovery_only and NEWS_SCAN_ACTIVITY.get("phase") == "corporate":
                 connection.execute("INSERT OR REPLACE INTO news_scan_checkpoints VALUES(?,?,?,?,?)",
                     (NEWS_SCAN_ACTIVITY["run_id"],target["symbol"],domain,status,json.dumps(results)))
@@ -2341,7 +2397,7 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
 async def _perform_news_scan(*, scheduled: bool = False, query: str | None = None, failed_only: bool = False) -> dict[str, Any]:
     async with SCAN_LOCK:
         api_key = os.getenv("PERPLEXITY_API_KEY")
-        if not api_key:
+        if not api_key and not failed_only:
             raise HTTPException(503, "News search is not configured. Add PERPLEXITY_API_KEY to the Railway service variables.")
 
         with closing(connect_db()) as connection:
@@ -2375,7 +2431,8 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 request_gate = asyncio.Semaphore(12)
                 direct_targets = matched or corporate
                 if failed_only:
-                    direct_targets = [r for r in direct_targets if r.get("health_status") in {"failed","extraction_failed"}]
+                    direct_targets = [{**r, "failed_source_rescan": True} for r in direct_targets
+                                      if r.get("health_status") in {"failed","extraction_failed"}]
                     query_batches = []
                 NEWS_SCAN_ACTIVITY.update(corporate_total=len(direct_targets), corporate_done=0, corporate_outcomes={})
                 if NEWS_SCAN_ACTIVITY.get("resume_from"):

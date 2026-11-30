@@ -341,6 +341,58 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertTrue(news.corporate_date("2026/11/17").startswith("2026-11-17"))
         self.assertIn("https://investors.exeloncorp.com/rss/news-releases.xml", news.CORPORATE_OFFICIAL_ENDPOINTS["EXC"])
 
+    def test_corporate_feed_recovers_bare_ampersand_and_requires_article_url(self):
+        published = news.datetime.now(news.timezone.utc).isoformat()
+        root = news.corporate_feed_root(f"""<rss><channel>
+          <item><title>Operations &amp; Research & Development</title>
+            <link>https://example.org/news/release?id=4&amp;lang=en</link>
+            <pubDate>{published}</pubDate><description><![CDATA[A & B]]></description></item>
+          <item><title>Missing article link</title><pubDate>{published}</pubDate></item>
+        </channel></rss>""".encode())
+        items = news.curated_feed_items(root, "https://example.org/rss.xml", published, corporate=True)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Operations & Research & Development")
+        self.assertEqual(items[0]["snippet"], "A & B")
+        self.assertEqual(items[0]["url"], "https://example.org/news/release?id=4&lang=en")
+
+    def test_corporate_listing_table_and_issuer_article_routes(self):
+        page = news.CorporatePage()
+        page.feed('<table><tr><td>10/27/26</td><td><a href="/news-releases/news-release-details/results">Hubbell reports results</a></td></tr></table>')
+        items = news.corporate_page_articles(page, "https://hubbell.gcs-web.com/news-releases")
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]["date"].startswith("2026-10-27"))
+        uec = "https://www.uraniumenergy.com/news/releases/index.php"
+        self.assertTrue(news.corporate_listing_path(uec))
+        self.assertTrue(news.corporate_article_path(uec + "?content_id=1143"))
+        page = news.CorporatePage()
+        page.feed('<div class="news-line-item"><a href="index.php?content_id=1143">'
+                  '<div class="news-date">Nov 5, 2026</div><div class="news-title">Uranium Energy reports results</div></a></div>')
+        items = news.corporate_page_articles(page, "https://www.uraniumenergy.com/news/releases/2026/")
+        self.assertEqual(items[0]["title"], "Uranium Energy reports results")
+        self.assertTrue(items[0]["date"].startswith("2026-11-05"))
+        enb = "https://www.enbridge.com/media-center/news/details"
+        self.assertFalse(news.corporate_article_path(enb))
+        self.assertTrue(news.corporate_article_path(enb + "?id=123894"))
+
+    def test_corporate_rescan_defers_active_cooldown_without_recording_failure(self):
+        import asyncio
+        target = {"symbol": "TEST", "domain": "example.org", "blocked_hosts": {"example.org"},
+                  "failed_source_rescan": True}
+        with closing(news.connect_db()) as connection:
+            news.save_corporate_health(connection, target, "failed", "Previous HTTP 429", "", "", 0)
+            connection.commit()
+        activity = {"status": "scanning", "phase": "corporate", "run_id": "test", "events": []}
+        with patch.object(news, "NEWS_SCAN_ACTIVITY", activity), patch.object(news, "corporate_public_url") as resolve:
+            results = asyncio.run(news.fetch_corporate_news(None, target, news.now_pacific().isoformat(), asyncio.Semaphore(1)))
+        self.assertEqual(results, [])
+        resolve.assert_not_called()
+        self.assertEqual(activity["corporate_outcomes"], {"deferred": 1})
+        with closing(news.connect_db()) as connection:
+            health = connection.execute("SELECT * FROM corporate_retrieval_health WHERE symbol='TEST'").fetchone()
+            self.assertEqual(health["consecutive_failures"], 1)
+            self.assertEqual(health["reason"], "Previous HTTP 429")
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM corporate_recovery_events").fetchone()[0], 0)
+
     def test_official_rss_priority_registry(self):
         self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["INTC"][0], "https://www.intc.com/news-events/press-releases/rss")
         self.assertTrue(news.corporate_domain_allowed("www.intc.com", "intel.com", "INTC"))
