@@ -1246,11 +1246,6 @@ class CorporatePage(HTMLParser):
 CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
-    "QCOM": ("https://investor.qualcomm.com/rss/pressrelease.aspx",),
-    "SNOW": ("https://investors.snowflake.com/rss/PressRelease.aspx",),
-    "STDN": ("https://ir.standardnuclear.com/news-events/press-releases/rss",),
-    "FIX": ("https://investors.comfortsystemsusa.com/rss/news-releases.xml",),
-    "NRG": ("https://investors.nrg.com/rss/news-releases.xml",),
     "INTC": ("https://www.intc.com/news-events/press-releases/rss",),
     "DELL": ("https://investors.delltechnologies.com/news-events/press-releases/rss",),
     "AVGO": ("https://investors.broadcom.com/rss/news-releases.xml",),
@@ -1262,10 +1257,6 @@ CORPORATE_OFFICIAL_FEEDS = {
 }
 CORPORATE_OFFICIAL_ENDPOINTS = {
     "INTC": ("https://www.intc.com/news-events/press-releases",),
-    "FIX": ("https://investors.comfortsystemsusa.com/RSS-Feeds",),
-    "NRG": ("https://investors.nrg.com/investor-news-releases",),
-    "SMTC": ("https://investors.semtech.com/news-events/press-announcements",),
-    "PG": ("https://us.pg.com/newsroom/news-releases/",),
     "DELL": ("https://investors.delltechnologies.com/news-events/press-releases",),
     "AVGO": ("https://investors.broadcom.com/rss-feeds",),
     "HPE": ("https://investors.hpe.com/site-services/rss",),
@@ -1449,7 +1440,7 @@ def corporate_platform_feed_candidates(page, actual):
     """Only same-origin public feed hints; platform signatures do not authorize new hosts."""
     origin = urlparse(actual)
     candidates = list(page.feeds)
-    candidates = [hint for hint in candidates if not re.search(r"(?:sec[-_/]?filings|/(?:events|calendar)(?:/|\.|$)|annual[-_/]?reports|stock[-_/]?quotes)", urlparse(hint).path, re.I)]
+    candidates = [hint for hint in candidates if not re.search(r"(?:sec[-_/]?filings|/events|/calendar|annual[-_/]?reports|stock[-_/]?quotes)", urlparse(hint).path, re.I)]
     candidates.extend(href for href in page.links if re.search(r"/rss/(?:news-releases|press-releases)\.xml(?:\?|$)", href, re.I))
     if "Adobe Experience Manager" in page.platforms:
         candidates.extend(href for href in page.links if re.search(r"(?:rss|atom)[^/]*\.(?:xml|html)(?:\?|$)", href, re.I))
@@ -1659,8 +1650,18 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         html_found = accept(corporate_page_articles(page, actual))
         found = []
         # Prefer explicitly advertised news feeds, but preserve valid HTML as fallback.
+        for api in corporate_wordpress_candidates(page, actual) if not html_found and not page.feeds else []:
+            if deadline-time.monotonic() < 5:
+                break
+            try:
+                body, address = await read(api)
+                found = accept(corporate_wordpress_articles(json.loads(body)))
+                if found:
+                    return found, "WordPress REST", address
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+                pass
         for feed in corporate_platform_feed_candidates(page, actual) if not html_found or page.feeds else []:
-            if deadline-time.monotonic() < 5 or (html_found and deadline-time.monotonic() < 12):
+            if deadline-time.monotonic() < 5:
                 break
             if html_found and feed not in [urljoin(actual, hint) for hint in page.feeds]:
                 continue
@@ -1677,16 +1678,6 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                     return found,"RSS/Atom",feed_actual
             except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
                 reasons.append(corporate_failure_reason(exc))
-        for api in corporate_wordpress_candidates(page, actual) if not html_found else []:
-            if deadline-time.monotonic() < 5:
-                break
-            try:
-                body, address = await read(api)
-                found = accept(corporate_wordpress_articles(json.loads(body)))
-                if found:
-                    return found, "WordPress REST", address
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-                pass
         if html_found:
             return html_found, "HTML metadata", actual
         if not found:
@@ -1736,9 +1727,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             for _ in range(3 if recovery_only else 12):
                 if deadline-time.monotonic() < 1:
                     break
-                pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls and publisher_host(u) not in blocked_hosts]
-                if not pending and any(publisher_host(u) in blocked_hosts for u in candidates):
-                    reasons.append("Host access restricted during scan")
+                pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls]
                 if not pending:
                     break
                 url = pending[0]
@@ -2069,7 +2058,7 @@ def news_scan_status():
 
 
 async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed", failed_only: bool = False) -> dict[str, Any]:
-    if SCAN_LOCK.locked():
+    if SCAN_LOCK.locked() or NEWS_SCAN_ACTIVITY.get("status") == "scanning":
         raise HTTPException(409, "A news scan is already running.")
     run_id = uuid4().hex
     started = now_pacific().isoformat()
@@ -2083,7 +2072,12 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
     result = {}
     state = "failed"
     try:
-        result = await _perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only)
+        try:
+            result = await asyncio.wait_for(
+                _perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only),
+                timeout=1800)
+        except asyncio.TimeoutError:
+            raise HTTPException(504, "News scan exceeded its 30-minute safety limit; retry failed sources.")
         result["origin"] = "scheduled" if scheduled else origin
         state = "completed"
         return result
@@ -2094,6 +2088,7 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
         state = "interrupted"
         raise
     except Exception:
+        logger.exception("News scan failed: %s", run_id)
         result = {"error": "Scan failed; see application logs."}
         raise
     finally:
