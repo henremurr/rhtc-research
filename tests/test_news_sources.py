@@ -322,6 +322,17 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(rows[0]["date"], "2026-11-29T18:00:00")
         self.assertEqual(rows[0]["snippet"], "")
 
+    def test_full_scan_coverage_reconciliation(self):
+        with news.closing(news.connect_db()) as connection:
+            now = int(news.time.time())
+            news.record_corporate_coverage(connection, now, {"successful": 122, "no_recent":31, "extraction_failed":51, "failed":30}, 34)
+            rows = news.corporate_coverage_history(connection, now, now)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["total"], 234)
+            self.assertEqual(rows[0]["successful"] + rows[0]["no_recent"] + rows[0]["extraction_failed"] + rows[0]["failed"], 234)
+            self.assertEqual(rows[0]["restricted"], 34)
+            self.assertEqual(news.corporate_coverage_history(connection, now+1), [])
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
