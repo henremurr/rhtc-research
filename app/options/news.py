@@ -1683,7 +1683,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             *target.get("recovery_candidates", []), *target.get("verified_endpoints", []),
             target.get("preferred_endpoint"), *CORPORATE_OFFICIAL_ENDPOINTS.get(target["symbol"], ()), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
-            "https://"+domain+"/investor-relations") if x))
+            "https://"+domain+"/investor-relations", *target.get("verified_articles", [])) if x))
         if recovery_only:
             candidates = list(target["recovery_candidates"])
             deadline = started + 18
@@ -1691,7 +1691,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             nonlocal results,method,endpoint,status
             tried = set()
             # Prefer verified endpoints and newsroom links discovered on official pages.
-            for _ in range(3 if recovery_only else 9):
+            for _ in range(3 if recovery_only else 12):
                 if deadline-time.monotonic() < 1:
                     break
                 pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls]
@@ -1774,7 +1774,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not recovery_only or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST"} else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not corporate_article_path(endpoint) or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST"} else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             if not recovery_only or status == "successful":
