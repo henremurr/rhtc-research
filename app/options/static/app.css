@@ -371,8 +371,9 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   inset-inline: 4% 10%;
   bottom: 5%;
   height: clamp(38px, 8.4vw, 100px);
-  background: linear-gradient(180deg, #e9cf86 0%, #c9a957 60%, transparent 100%);
-  opacity: .25;
+  background: url("./rhtc-emblem-mountains.webp") center / 100% 100% no-repeat;
+  mask-image: linear-gradient(#000 42%, rgb(0 0 0 / .6) 70%, transparent 100%);
+  opacity: .72;
   /* Ridgeline traced from the black-and-gold RHTC emblem. */
   clip-path: polygon(
     0.0% 86.7%, 2.1% 82.8%, 3.0% 83.6%, 4.7% 77.8%, 5.7% 76.2%, 6.6% 78.3%,
