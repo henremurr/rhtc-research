@@ -333,6 +333,14 @@ class NewsSourceManagerTests(unittest.TestCase):
             self.assertEqual(rows[0]["restricted"], 34)
             self.assertEqual(news.corporate_coverage_history(connection, now+1), [])
 
+    def test_issuer_specific_newsroom_registry(self):
+        self.assertTrue(news.corporate_domain_allowed("unusual-machines-inc.suite.accessnewswire.com", "unusualmachines.com", "UMAC"))
+        self.assertFalse(news.corporate_domain_allowed("another.suite.accessnewswire.com", "unusualmachines.com", "UMAC"))
+        self.assertFalse(news.corporate_domain_allowed("unusual-machines-inc.suite.accessnewswire.com", "example.com", "AAA"))
+        self.assertTrue(news.corporate_listing_path("https://pr.tsmc.com/english/latest-news"))
+        self.assertTrue(news.corporate_date("2026/11/17").startswith("2026-11-17"))
+        self.assertIn("https://investors.exeloncorp.com/rss/news-releases.xml", news.CORPORATE_OFFICIAL_ENDPOINTS["EXC"])
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
