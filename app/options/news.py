@@ -388,6 +388,10 @@ def connect_db() -> sqlite3.Connection:
     connection.execute("""CREATE TABLE IF NOT EXISTS watchlist_newsrooms (
         symbol TEXT PRIMARY KEY, company TEXT NOT NULL, website TEXT NOT NULL,
         newsroom TEXT NOT NULL, domain TEXT NOT NULL, checked_at INTEGER NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_retrieval_health (
+        symbol TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL,
+        method TEXT NOT NULL, endpoint TEXT NOT NULL, consecutive_failures INTEGER NOT NULL,
+        checked_at INTEGER NOT NULL, articles INTEGER NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS news_source_events (
         domain TEXT NOT NULL, observed_at INTEGER NOT NULL, retrieved INTEGER NOT NULL DEFAULT 0,
         high INTEGER NOT NULL DEFAULT 0, irrelevant INTEGER NOT NULL DEFAULT 0,
@@ -929,6 +933,9 @@ def news_sources():
             row["feeds"] = list(DRUDGE_NEWS_FEEDS) if domain == "drudgereport.com" else [
                 u for u in CURATED_NEWS_FEEDS if source_domain(urlparse(u).hostname or "", settings) == domain]
             row["corporate_newsroom_count"] = len(row["company_newsrooms"])
+            for company in row["company_newsrooms"]:
+                health = connection.execute("SELECT * FROM corporate_retrieval_health WHERE symbol=?", (company["symbol"],)).fetchone()
+                company["retrieval_health"] = dict(health) if health else None
             row["last_attempt"] = connection.execute(
                 "SELECT MAX(observed_at) FROM news_source_events WHERE domain=? AND attempts>0", (domain,)).fetchone()[0]
             row["last_success"] = connection.execute(
@@ -958,7 +965,13 @@ def news_sources():
                         stats["api_cost"] = round(rate * (stats["attempts"] - stats["failures"]), 6)
                 row["periods"][str(days)] = stats
             result.append(row)
-        return {"sources":result, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
+        coverage = {}
+        for row in result:
+            if row["enabled"]:
+                for company in row["company_newsrooms"]:
+                    status = (company["retrieval_health"] or {}).get("status", "unattempted")
+                    coverage[status] = coverage.get(status, 0) + 1
+        return {"sources":result, "corporate_coverage":coverage, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
 
 
 @router.put("/sources/{domain}")
@@ -973,7 +986,11 @@ def update_news_source(domain: str, data: NewsSourceSettings):
 
 
 def corporate_targets(connection, settings, query=None):
-    rows = [dict(r) for r in connection.execute("SELECT * FROM watchlist_newsrooms ORDER BY symbol")]
+    rows = [dict(r) for r in connection.execute("""SELECT w.*, h.status AS health_status,
+        h.endpoint AS preferred_endpoint, h.consecutive_failures, h.checked_at AS health_checked_at
+        FROM watchlist_newsrooms w LEFT JOIN corporate_retrieval_health h USING(symbol)
+        ORDER BY CASE WHEN h.status IN ('failed','extraction_failed') THEN 0 ELSE 1 END,
+        COALESCE(h.checked_at,0), w.symbol""")]
     rows = [r for r in rows if r["domain"] and settings.get(r["domain"], False)]
     term = (query or "").strip().casefold()
     matched = [r for r in rows if term and term in {
@@ -988,6 +1005,7 @@ class CorporatePage(HTMLParser):
         self.feeds = []
         self.articles = []
         self.links = []
+        self.meta = {}
         self._json = None
 
     def handle_starttag(self, tag, attrs):
@@ -995,6 +1013,10 @@ class CorporatePage(HTMLParser):
         if tag == "link" and attrs.get("type", "").lower() in {"application/rss+xml", "application/atom+xml"}:
             if attrs.get("href"):
                 self.feeds.append(attrs["href"])
+        if tag == "meta":
+            key = attrs.get("property") or attrs.get("name") or attrs.get("itemprop")
+            if key and attrs.get("content"):
+                self.meta[key.lower()] = attrs["content"]
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
         if tag == "script" and attrs.get("type", "").lower() == "application/ld+json":
@@ -1040,99 +1062,203 @@ async def corporate_public_url(url, domain):
             parsed.hostname, 443, type=socket.SOCK_STREAM), timeout=4)
         if not addresses or not all(ipaddress.ip_address(a[4][0]).is_global for a in addresses):
             return False
-        return addresses[0][4][0]
+        return next((a[4][0] for a in addresses if a[0] == socket.AF_INET), addresses[0][4][0])
     except (OSError, ValueError, asyncio.TimeoutError):
         return False
+
+
+def corporate_failure_reason(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.TimeoutException):
+        return "Request timed out"
+    if isinstance(exc, httpx.ConnectError):
+        return "Connection or TLS verification failed"
+    return str(exc)[:180] or type(exc).__name__
+
+
+def corporate_page_articles(page, url):
+    items = [{**item, "url": urljoin(url, item["url"])} for item in page.articles]
+    meta = page.meta
+    stamp = meta.get("article:published_time") or meta.get("datepublished") or meta.get("date")
+    title = meta.get("og:title") or meta.get("twitter:title")
+    if title and stamp:
+        items.append({"title": title, "date": stamp, "url": urljoin(url, meta.get("og:url") or url),
+                      "snippet": meta.get("og:description") or meta.get("description") or ""})
+    return items
+
+
+def save_corporate_health(connection, target, status, reason, method, endpoint, articles):
+    prior = connection.execute("SELECT consecutive_failures,endpoint,method FROM corporate_retrieval_health WHERE symbol=?",
+                               (target["symbol"],)).fetchone()
+    failures = (int(prior["consecutive_failures"]) if prior else 0) + 1 if status in {"failed","extraction_failed"} else 0
+    if status in {"failed","extraction_failed"} and prior and prior["endpoint"]:
+        endpoint, method = prior["endpoint"], prior["method"]
+    connection.execute("""INSERT OR REPLACE INTO corporate_retrieval_health VALUES(?,?,?,?,?,?,?,?)""",
+        (target["symbol"],status,reason,method,endpoint,failures,int(time.time()),articles))
 
 
 async def fetch_corporate_news(client, target, seen_at, semaphore):
     domain = target["domain"]
     started = time.monotonic()
-    success = False
     results = []
+    status, method, endpoint = "failed", "", ""
+    reasons = []
+    reachable = False
+    dated_evidence = False
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+
     async def read(url):
-        address = await corporate_public_url(url, domain)
-        if not address:
-            raise ValueError("Corporate URL is not a public HTTPS publisher address")
-        parsed = urlparse(url)
-        # Pin the validated public address to avoid a second, potentially changed DNS answer.
-        # TLS certificate verification still uses the original publisher hostname.
-        ip_host = "[" + address + "]" if ":" in address else address
-        pinned = urlunparse(parsed._replace(netloc=ip_host))
-        async with client.stream("GET", pinned, follow_redirects=False, timeout=10,
-                                 extensions={"sni_hostname": parsed.hostname},
-                                 headers={"Host": parsed.hostname, "User-Agent": "RHTC-News-Scanner/1.0"}) as response:
-            response.raise_for_status()
-            chunks = bytearray()
-            async for chunk in response.aiter_bytes():
-                chunks.extend(chunk)
-                if len(chunks) > 2_000_000:
-                    raise ValueError("Corporate page exceeds size limit")
-            return bytes(chunks)
+        # Revalidate and pin each redirect independently. Never follow off-domain
+        # redirects or disable TLS certificate validation.
+        for redirect in range(4):
+            address = await corporate_public_url(url, domain)
+            if not address:
+                raise ValueError("Invalid or non-public publisher address")
+            parsed = urlparse(url)
+            ip_host = "[" + address + "]" if ":" in address else address
+            pinned = urlunparse(parsed._replace(netloc=ip_host))
+            for attempt in range(2):
+                try:
+                    # No pooled connections across different TLS hostnames.
+                    async with httpx.AsyncClient(timeout=8, trust_env=False,
+                        limits=httpx.Limits(max_keepalive_connections=0)) as isolated:
+                        async with isolated.stream("GET", pinned, follow_redirects=False,
+                            extensions={"sni_hostname": parsed.hostname},
+                            headers={"Host": parsed.hostname, "User-Agent": "RHTC-News-Scanner/1.0",
+                                     "Accept": "text/html,application/rss+xml,application/atom+xml,application/xml"}) as response:
+                            if response.status_code in {301,302,303,307,308}:
+                                location = response.headers.get("location")
+                                if not location:
+                                    raise ValueError("Redirect missing location")
+                                url = urljoin(url, location)
+                                break
+                            response.raise_for_status()
+                            chunks = bytearray()
+                            async for chunk in response.aiter_bytes():
+                                chunks.extend(chunk)
+                                if len(chunks) > 2_000_000:
+                                    raise ValueError("Page exceeds size limit")
+                            return bytes(chunks), url
+                except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPStatusError) as exc:
+                    transient = not isinstance(exc,httpx.HTTPStatusError) or exc.response.status_code in {408,429,500,502,503,504}
+                    if attempt == 0 and transient:
+                        await asyncio.sleep(0.75)
+                        continue
+                    raise
+                break
+        raise ValueError("Redirect limit exceeded")
+
+    def accept(items):
+        nonlocal dated_evidence
+        accepted = []
+        for item in items:
+            cleaned = clean_result({**item,"date":item.get("date") or item.get("published_at")}, seen_at)
+            if not cleaned or source_domain(cleaned["source"], [domain]) != domain:
+                continue
+            stamp = _feed_item_date(cleaned["published_at"])
+            if not stamp:
+                continue
+            date = datetime.fromisoformat(stamp)
+            if date > datetime.now(timezone.utc) + timedelta(days=1):
+                continue
+            dated_evidence = True
+            if date >= cutoff:
+                accepted.append(cleaned)
+        return accepted
+
+    async def extract(url):
+        nonlocal reachable, dated_evidence
+        content, actual = await read(url)
+        reachable = True
+        try:
+            root = ET.fromstring(content)
+        except ET.ParseError:
+            root = None
+        if root is not None and root.tag.rsplit("}",1)[-1].lower() in {"rss","feed","rdf"}:
+            entries = [x for x in root.iter() if x.tag.rsplit("}",1)[-1].lower() in {"item","entry"}]
+            if not entries or any(_feed_item_date(_feed_child_text(e,"pubdate","published","updated","date")) for e in entries):
+                dated_evidence = True
+            return accept(parse_curated_feed(content, actual, seen_at, corporate=True)), "RSS/Atom", actual
+        page = CorporatePage()
+        page.feed(content.decode("utf-8", errors="replace"))
+        found = accept(corporate_page_articles(page, actual))
+        for feed in list(dict.fromkeys(page.feeds))[:2]:
+            try:
+                feed_content, feed_actual = await read(urljoin(actual,feed))
+                root = ET.fromstring(feed_content)
+                if root.tag.rsplit("}",1)[-1].lower() not in {"rss","feed","rdf"}:
+                    continue
+                entries = [x for x in root.iter() if x.tag.rsplit("}",1)[-1].lower() in {"item","entry"}]
+                if not entries or any(_feed_item_date(_feed_child_text(e,"pubdate","published","updated","date")) for e in entries):
+                    dated_evidence = True
+                found.extend(accept(parse_curated_feed(feed_content,feed_actual,seen_at,corporate=True)))
+                if found:
+                    return found,"RSS/Atom",feed_actual
+            except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
+                reasons.append(corporate_failure_reason(exc))
+        if not found:
+            links = []
+            for href in page.links:
+                candidate = urljoin(actual,href)
+                path = urlparse(candidate).path.rstrip("/")
+                if candidate != actual and re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|release)/.+",path,re.I):
+                    if source_domain(publisher_host(candidate),[domain]) == domain and candidate not in links:
+                        links.append(candidate)
+            async def article(candidate):
+                try:
+                    body, address = await read(candidate)
+                    parsed = CorporatePage()
+                    parsed.feed(body.decode("utf-8",errors="replace"))
+                    return accept(corporate_page_articles(parsed,address))
+                except (httpx.HTTPError,ValueError,ET.ParseError):
+                    return []
+            for items in await asyncio.gather(*(article(link) for link in links[:4])):
+                found.extend(items)
+        return found,"HTML metadata",actual
+
     async with semaphore:
         news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
+        candidates = list(dict.fromkeys(x for x in (target.get("preferred_endpoint"),target.get("newsroom"),
+            target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
+            "https://"+domain+"/investor-relations") if x))
+        async def attempt_sources():
+            nonlocal results,method,endpoint,status
+            for url in candidates[:4]:
+                try:
+                    items, mode, actual = await extract(url)
+                    if items:
+                        results,method,endpoint = items,mode,actual
+                        status = "successful"
+                        return
+                    if dated_evidence:
+                        method,endpoint,status = mode,actual,"no_recent"
+                        return
+                except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
+                    reasons.append(corporate_failure_reason(exc))
+            status = "extraction_failed" if reachable else "failed"
         try:
-            url = target["newsroom"] or target["website"]
-            content = await read(url)
-            try:
-                root = ET.fromstring(content)
-            except ET.ParseError:
-                root = None
-            if root is not None and root.tag.rsplit("}", 1)[-1].lower() in {"rss", "feed", "rdf"}:
-                results.extend(parse_curated_feed(content, url, seen_at, corporate=True))
-            else:
-                page = CorporatePage()
-                page.feed(content.decode("utf-8", errors="replace"))
-                for item in page.articles:
-                    item["url"] = urljoin(url, item["url"])
-                    results.append(item)
-                for feed in list(dict.fromkeys(page.feeds))[:2]:
-                    feed_url = urljoin(url, feed)
-                    try:
-                        results.extend(parse_curated_feed(await read(feed_url), feed_url, seen_at, corporate=True))
-                    except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
-                        logger.info("Corporate feed unavailable %s: %s", domain, exc)
-                if not results:
-                    # HTML-only newsrooms: follow a bounded set of same-domain article-like links.
-                    links = []
-                    for href in page.links:
-                        candidate = urljoin(url, href)
-                        path = urlparse(candidate).path.rstrip("/")
-                        if candidate != url and re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events)/.+", path, re.I):
-                            if source_domain(publisher_host(candidate), [domain]) == domain and candidate not in links:
-                                links.append(candidate)
-                    async def article(candidate):
-                        try:
-                            article_page = CorporatePage()
-                            article_page.feed((await read(candidate)).decode("utf-8", errors="replace"))
-                            return [{**item, "url": urljoin(candidate, item["url"])} for item in article_page.articles]
-                        except (httpx.HTTPError, ValueError, ET.ParseError):
-                            return []
-                    for items in await asyncio.gather(*(article(link) for link in links[:6])):
-                        results.extend(items)
-            cutoff = datetime.now(timezone.utc) - timedelta(days=30)
-            accepted = []
-            for item in results:
-                cleaned = clean_result(item, seen_at)
-                if not cleaned or source_domain(cleaned["source"], [domain]) != domain:
-                    continue
-                stamp = _feed_item_date(cleaned["published_at"])
-                if not stamp or datetime.fromisoformat(stamp) < cutoff:
-                    continue
-                accepted.append(cleaned)
-            results = accepted
-            success = True
-        except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
-            logger.info("Corporate newsroom unavailable %s: %s", domain, exc)
-            results = []
-        finally:
-            if NEWS_SCAN_ACTIVITY.get("status") == "scanning":
-                NEWS_SCAN_ACTIVITY["corporate_done"] = NEWS_SCAN_ACTIVITY.get("corporate_done", 0) + 1
-                news_scan_event(f'{target["symbol"]} · {domain}: {len(results)} articles retrieved' if success else f'{target["symbol"]} · {domain}: retrieval failed', "success" if success and results else "warning")
-            with closing(connect_db()) as connection:
-                source_event(connection, domain, attempts=1, failures=int(not success),
-                             successes=int(success), elapsed_ms=round((time.monotonic()-started)*1000))
-                connection.commit()
+            await asyncio.wait_for(attempt_sources(),timeout=35)
+        except asyncio.TimeoutError:
+            reasons.append("Source recovery time budget exceeded")
+            status = "extraction_failed" if reachable else "failed"
+        reason = "; ".join(dict.fromkeys(reasons))[:500] if reasons else ""
+        if status == "extraction_failed" and not reason:
+            reason = "No verifiable dated article metadata or feed"
+        if status == "no_recent":
+            reason = "Recognized feed or dated article evidence; no articles in 30-day window"
+        if NEWS_SCAN_ACTIVITY.get("status") == "scanning":
+            NEWS_SCAN_ACTIVITY["corporate_done"] = NEWS_SCAN_ACTIVITY.get("corporate_done",0)+1
+            counts = NEWS_SCAN_ACTIVITY.setdefault("corporate_outcomes",{})
+            counts[status] = counts.get(status,0)+1
+            label = f"{len(results)} articles retrieved via {method}" if results else status.replace("_"," ") + (": "+reason if reason else "")
+            news_scan_event(f'{target["symbol"]} · {domain}: {label}',
+                            "success" if results else "error" if status=="failed" else "warning" if status=="extraction_failed" else "info")
+        with closing(connect_db()) as connection:
+            save_corporate_health(connection,target,status,reason,method,endpoint,len(results))
+            source_event(connection,domain,attempts=1,failures=int(status in {"failed","extraction_failed"}),
+                         successes=int(status in {"successful","no_recent"}),elapsed_ms=round((time.monotonic()-started)*1000))
+            connection.commit()
     return results
 
 
@@ -1374,7 +1500,7 @@ def news_scan_status():
         return {**latest_news_scan_status(connection), "activity": dict(NEWS_SCAN_ACTIVITY)}
 
 
-async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed") -> dict[str, Any]:
+async def scan_news(*, scheduled: bool = False, query: str | None = None, origin: str = "feed", failed_only: bool = False) -> dict[str, Any]:
     if SCAN_LOCK.locked():
         raise HTTPException(409, "A news scan is already running.")
     run_id = uuid4().hex
@@ -1389,7 +1515,7 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
     result = {}
     state = "failed"
     try:
-        result = await _perform_news_scan(scheduled=scheduled, query=query)
+        result = await _perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only)
         result["origin"] = "scheduled" if scheduled else origin
         state = "completed"
         return result
@@ -1413,7 +1539,7 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
 
 
 @metric_workflow("News Scan")
-async def _perform_news_scan(*, scheduled: bool = False, query: str | None = None) -> dict[str, Any]:
+async def _perform_news_scan(*, scheduled: bool = False, query: str | None = None, failed_only: bool = False) -> dict[str, Any]:
     async with SCAN_LOCK:
         api_key = os.getenv("PERPLEXITY_API_KEY")
         if not api_key:
@@ -1446,6 +1572,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 # First-party acquisition is independent of the paid search rotation.
                 semaphore = asyncio.Semaphore(8)
                 direct_targets = matched or corporate
+                if failed_only:
+                    direct_targets = [r for r in direct_targets if r.get("health_status") in {"failed","extraction_failed"}]
+                    query_batches = []
                 NEWS_SCAN_ACTIVITY.update(corporate_total=len(direct_targets), corporate_done=0)
                 news_scan_event(f"Corporate newsrooms: {len(direct_targets)} enabled targets")
                 async with httpx.AsyncClient(timeout=10.0, trust_env=False) as direct_client:
@@ -1471,6 +1600,20 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in matched))
                         payload["search_recency_filter"] = "month"
                     elif batch_index == 1:
+                        # Reuse one existing paid batch for rotating failed-source recovery.
+                        with closing(connect_db()) as connection:
+                            recovery = [dict(row) for row in connection.execute("""SELECT w.*, h.status
+                                FROM watchlist_newsrooms w JOIN corporate_retrieval_health h USING(symbol)
+                                WHERE h.status IN ('failed','extraction_failed') ORDER BY w.symbol""")
+                                if settings.get(row["domain"],False)]
+                            cursor = connection.execute("SELECT value FROM news_meta WHERE key='corporate_recovery_rotation'").fetchone()
+                            offset = (int(cursor["value"]) if cursor else 0) % len(recovery) if recovery else 0
+                            chosen = (recovery[offset:]+recovery[:offset])[:MAX_QUERIES_PER_REQUEST]
+                        if chosen and not scheduled:
+                            payload["query"] = [f'{r["company"]} {r["symbol"]} official newsroom press releases investor relations' for r in chosen]
+                            payload["search_domain_filter"] = list(dict.fromkeys(r["domain"] for r in chosen))
+                            payload["search_recency_filter"] = "month"
+                            news_scan_event("Targeted recovery search: "+", ".join(r["symbol"] for r in chosen))
                         if not enabled_domains:
                             continue
                         # Rotate bounded domain groups without increasing paid scan requests.
@@ -1479,8 +1622,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         with closing(connect_db()) as connection:
                             cursor = connection.execute("SELECT value FROM news_meta WHERE key='source_rotation'").fetchone()
                             group = (int(cursor["value"]) if cursor else 0) % group_count
-                        payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
-                        if group_count > 1:
+                        if not (chosen and not scheduled):
+                            payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
+                        if group_count > 1 and not (chosen and not scheduled):
                             payload["search_recency_filter"] = "week" if group_count <= 7 else "month"
                     started = time.monotonic()
                     status = 0
@@ -1508,10 +1652,13 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     news_scan_event(f"Search batch {batch_index+1}: {len(data.get('results') or [])} candidates", "success")
                     if batch_index == 1 and enabled_domains and not (matched and batch_index == len(query_batches) - 1):
                         with closing(connect_db()) as connection:
-                            connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
+                            if chosen and not scheduled:
+                                connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("corporate_recovery_rotation", str(offset+len(chosen))))
+                            else:
+                                connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
                             connection.commit()
-                news_scan_event("Retrieving enabled curated feeds")
-                feed_batches = await asyncio.gather(
+                news_scan_event("Retrieving enabled curated feeds" if not failed_only else "Failed-source rescan: skipping general feeds")
+                feed_batches = [] if failed_only else await asyncio.gather(
                     *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
                       if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
                     *([fetch_drudge_feed(client, now_pacific().isoformat())] if settings.get("drudgereport.com", True) else []),
@@ -1568,7 +1715,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 source_event(connection, domain, successes=1, **stats)
             connection.execute("DELETE FROM news_source_events WHERE observed_at < ?", (int(time.time())-31*86400,))
             added = sum(url not in existing_urls for url in clean_items)
-            news_scan_event(f"Deduplication: {added} new, {len(candidates)-added} duplicate or previously stored candidates")
+            news_scan_event(f"Deduplication: {added} new, {len(existing_urls)} already stored, {len(candidates)-len(clean_items)} repeated candidates")
             connection.executemany(
                 """INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at)
                    VALUES(:url,:title,:source,:published_at,:snippet,:peak,:seen_at,:seen_at)
@@ -1597,7 +1744,9 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             "added": added,
             "retrieved": len(clean_items),
             "total": total,
-            "duplicates": len(candidates) - added,
+            "duplicates": len(existing_urls),
+            "repeated_candidates": len(candidates)-len(clean_items),
+            "corporate_outcomes": dict(NEWS_SCAN_ACTIVITY.get("corporate_outcomes",{})),
             "high_relevance": sum(rank_news_relevance(item["title"], item["snippet"], symbols) >= 4 for item in clean_items.values()),
         }
 
@@ -2231,8 +2380,8 @@ async def deduplicate_news() -> dict[str, Any]:
 
 
 @router.post("/scan")
-async def scan_now(q: str | None = Query(default=None, max_length=200), origin: Literal["feed", "scheduler"] = "feed"):
-    return await scan_news(query=q, origin=origin)
+async def scan_now(q: str | None = Query(default=None, max_length=200), origin: Literal["feed", "scheduler"] = "feed", failed_only: bool = False):
+    return await scan_news(query=q, origin=origin, failed_only=failed_only)
 
 
 @router.post("/translate")
