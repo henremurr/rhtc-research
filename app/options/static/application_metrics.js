@@ -71,6 +71,23 @@ function render(d){
   card($("performance"),"Corporate news recoveries",fmt(news.recoveries),"Failed to successful or no recent news");
   card($("performance"),"Corporate article candidates",fmt(news.article_candidates),"Before final deduplication · mean "+fmt(news.avg_ms,1)+" ms per source");
  }
+ const coverage=d.corporate_coverage_history||[];
+ if(coverage.length){
+  const last=coverage[coverage.length-1];
+  card($("performance"),"Latest full-scan corporate coverage",fmt(pct(last.successful+last.no_recent,last.total),1)+"%",fmt(last.successful)+" retrieved · "+fmt(last.no_recent)+" no recent · "+fmt(last.restricted)+" restricted (subset of failures)");
+  const host=$("performance");
+  const panel=document.createElement("div");
+  panel.style.cssText="grid-column:1/-1;padding:12px;border:1px solid #666;border-radius:8px";
+  const heading=document.createElement("h3");heading.textContent="Historical corporate coverage";panel.appendChild(heading);
+  for(const point of coverage.slice(-20)){
+   const row=document.createElement("div");row.style.cssText="margin:8px 0";
+   const label=document.createElement("div");label.textContent=new Date(point.stamp*1000).toLocaleString()+" · "+fmt(pct(point.successful+point.no_recent,point.total),1)+"% non-failing";row.appendChild(label);
+   const bar=document.createElement("div");bar.style.cssText="display:flex;height:8px;border-radius:4px;overflow:hidden";
+   for(const [key,color] of [["successful","#22965a"],["no_recent","#8993a1"],["extraction_failed","#cc8a32"],["failed","#c34f50"]]){const part=document.createElement("span");part.style.width=(point.total?100*point[key]/point.total:0)+"%";part.style.background=color;part.title=key.replaceAll("_"," ")+": "+point[key];bar.appendChild(part);}
+   row.appendChild(bar);panel.appendChild(row);
+  }
+  host.appendChild(panel);
+ }
  const pheads=["Provider","Requests","Errors","429","Input tokens","Output tokens","Cached*","Reasoning*","Unmetered AI","Reported USD","Estimated USD","Unknown cost","Mean ms"];
  const pfields=r=>[label(r,"requests"),label(r,"errors"),label(r,"rate_limited"),r.token_known?label(r,"input_tokens"):"—",r.token_known?label(r,"output_tokens"):"—",r.token_known?label(r,"cached_tokens"):"—",r.token_known?label(r,"reasoning_tokens"):"—",label(r,"token_unknown"),knownCost(r,"reported_usd","reported_count"),knownCost(r,"estimated_usd","estimated_count"),label(r,"cost_unknown"),fmt(r.avg_ms,1)];
  const providers=[...new Set([...d.provider_names,...d.providers.map(x=>x.provider)])].map(p=>[p,...pfields(d.providers.find(x=>x.provider===p)||{})]);
