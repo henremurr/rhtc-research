@@ -408,6 +408,14 @@ def connect_db() -> sqlite3.Connection:
         method TEXT NOT NULL, articles INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)""")
     connection.execute("CREATE INDEX IF NOT EXISTS corporate_recovery_events_stamp ON corporate_recovery_events(stamp)")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_coverage_history (stamp INTEGER PRIMARY KEY, total INTEGER NOT NULL, successful INTEGER NOT NULL, no_recent INTEGER NOT NULL, extraction_failed INTEGER NOT NULL, failed INTEGER NOT NULL, restricted INTEGER NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_endpoint_lifecycle (
+        symbol TEXT NOT NULL, endpoint TEXT NOT NULL, state TEXT NOT NULL,
+        consecutive_failures INTEGER NOT NULL, checked_at INTEGER NOT NULL,
+        retry_after INTEGER NOT NULL, PRIMARY KEY(symbol,endpoint))""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_acquisition_efficiency (
+        run_id TEXT PRIMARY KEY, stamp INTEGER NOT NULL, retrieved INTEGER NOT NULL,
+        novel INTEGER NOT NULL, novel_high INTEGER NOT NULL, paid_requests INTEGER NOT NULL,
+        estimated_usd REAL, elapsed_seconds REAL NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_verified_articles (symbol TEXT NOT NULL, url TEXT NOT NULL, verified_at INTEGER NOT NULL, PRIMARY KEY(symbol,url))""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_platform_profiles (symbol TEXT PRIMARY KEY, platforms TEXT NOT NULL, checked_at INTEGER NOT NULL)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS corporate_verified_endpoints (
@@ -966,6 +974,8 @@ def news_sources():
                 health = connection.execute("SELECT * FROM corporate_retrieval_health WHERE symbol=?", (company["symbol"],)).fetchone()
                 company["retrieval_health"] = dict(health) if health else None
                 company["diagnostics"] = diagnostics.get(company["symbol"])
+                company["failure_class"] = corporate_failure_class(company["diagnostics"]) if company["diagnostics"] else "unattempted"
+                company["endpoint_maintenance"] = [dict(x) for x in connection.execute("SELECT endpoint,state,consecutive_failures,retry_after FROM corporate_endpoint_lifecycle WHERE symbol=? ORDER BY checked_at DESC LIMIT 12",(company["symbol"],))]
                 profile = connection.execute("SELECT platforms FROM corporate_platform_profiles WHERE symbol=?", (company["symbol"],)).fetchone()
                 company["platforms"] = json.loads(profile["platforms"]) if profile else []
             row["last_attempt"] = connection.execute(
@@ -1004,7 +1014,8 @@ def news_sources():
                     status = (company["retrieval_health"] or {}).get("status", "unattempted")
                     coverage[status] = coverage.get(status, 0) + 1
         history = corporate_recovery_summary(connection, now-30*86400)
-        return {"sources":result, "corporate_coverage":coverage, "corporate_coverage_history":corporate_coverage_history(connection, now-30*86400), "corporate_recovery_history":history, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
+        coverage_rows = corporate_coverage_history(connection, now-30*86400)
+        return {"coverage_integrity":coverage_integrity(coverage_rows),"acquisition_efficiency":acquisition_efficiency(connection,now-30*86400),"sources":result, "corporate_coverage":coverage, "corporate_coverage_history":corporate_coverage_history(connection, now-30*86400), "corporate_recovery_history":history, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
 
 
 @router.put("/sources/{domain}")
@@ -1018,6 +1029,63 @@ def update_news_source(domain: str, data: NewsSourceSettings):
     return {"status":"saved"}
 
 
+def corporate_failure_class(diagnostic):
+    if diagnostic.get("status") in {"successful","no_recent"}:
+        return "healthy"
+    attempts = diagnostic.get("attempts", [])
+    codes = {a.get("status") for a in attempts}
+    categories = {a.get("category") for a in attempts}
+    if codes & {401,403,429} or "host_access_restricted" in categories:
+        return "access_restricted"
+    if categories & {"timeout","endpoint_timeout","connection_or_tls","server_error","cooldown"} or "budget exceeded" in diagnostic.get("reason",""):
+        return "temporary"
+    if 200 in codes or diagnostic.get("status") == "extraction_failed":
+        return "extraction_required"
+    if codes & {404,410}:
+        return "endpoint_missing"
+    return "unresolved"
+
+
+def maintain_corporate_endpoints(connection, symbol, attempts, stamp, successful_endpoint=""):
+    """Retire endpoint evidence, never disable a company on a single failure."""
+    for attempt in attempts:
+        url = attempt.get("url","")
+        if not url or attempt.get("category") != "not_found":
+            continue
+        code = attempt.get("status")
+        if code not in {404,410}:
+            continue
+        prior = connection.execute("SELECT * FROM corporate_endpoint_lifecycle WHERE symbol=? AND endpoint=?", (symbol,url)).fetchone()
+        if prior and prior["checked_at"] >= stamp-3600:
+            continue
+        failures = (prior["consecutive_failures"] if prior else 0)+1
+        state = "retired" if code == 410 or failures >= 3 else "temporary_missing"
+        retry = stamp + (30*86400 if state == "retired" else 86400)
+        connection.execute("INSERT OR REPLACE INTO corporate_endpoint_lifecycle VALUES(?,?,?,?,?,?)",(symbol,url,state,failures,stamp,retry))
+    if successful_endpoint:
+        connection.execute("DELETE FROM corporate_endpoint_lifecycle WHERE symbol=? AND endpoint=?", (symbol,diagnostic_url(successful_endpoint)))
+    connection.execute("DELETE FROM corporate_endpoint_lifecycle WHERE checked_at<?",(stamp-366*86400,))
+
+
+def coverage_integrity(rows):
+    invalid = [r["stamp"] for r in rows if any(r[k]<0 for k in ("total","successful","no_recent","extraction_failed","failed","restricted")) or r["total"] != sum(r[k] for k in ("successful","no_recent","extraction_failed","failed")) or r["restricted"]>r["failed"]+r["extraction_failed"]]
+    return {"observations":len(rows),"invalid_observations":len(invalid),"invalid_stamps":invalid,"status":"invalid" if invalid else "verified" if rows else "no_data"}
+
+
+def acquisition_efficiency(connection,since,until=None):
+    row = dict(connection.execute("""SELECT COUNT(*) scans, COALESCE(SUM(retrieved),0) retrieved,
+        COALESCE(SUM(novel),0) novel, COALESCE(SUM(novel_high),0) novel_high,
+        COALESCE(SUM(paid_requests),0) paid_requests, SUM(estimated_usd) estimated_usd,
+        COUNT(estimated_usd) cost_known, COALESCE(SUM(elapsed_seconds),0) elapsed_seconds
+        FROM news_acquisition_efficiency WHERE stamp>=? AND stamp<=?""",(since,until if until is not None else int(time.time()))).fetchone())
+    n = row["retrieved"]
+    # Transparent 0-100 proxy: half novelty, half high-relevance novelty.
+    row["score"] = round(50*(row["novel"]+row["novel_high"])/n,1) if n else None
+    row["high_relevance_new_per_paid_request"] = round(row["novel_high"]/row["paid_requests"],2) if row["paid_requests"] else None
+    row["estimated_usd_per_high_relevance_new"] = round(row["estimated_usd"]/row["novel_high"],6) if row["novel_high"] and row["cost_known"]==row["scans"] and row["estimated_usd"] is not None else None
+    return row
+
+
 def corporate_coverage_history(connection, since, until=None):
     return [dict(row) for row in connection.execute(
         "SELECT * FROM corporate_coverage_history WHERE stamp>=? AND stamp<=? ORDER BY stamp",
@@ -1026,6 +1094,8 @@ def corporate_coverage_history(connection, since, until=None):
 def record_corporate_coverage(connection, stamp, outcomes, restricted):
     keys = ("successful", "no_recent", "extraction_failed", "failed")
     values = [int(outcomes.get(k, 0)) for k in keys]
+    if any(v<0 for v in values) or not 0<=restricted<=values[2]+values[3]:
+        raise ValueError("Invalid corporate coverage counts")
     connection.execute("INSERT OR REPLACE INTO corporate_coverage_history VALUES(?,?,?,?,?,?,?)",
                        (stamp, sum(values), *values, restricted))
     connection.execute("DELETE FROM corporate_coverage_history WHERE stamp<?", (stamp-366*86400,))
@@ -1058,6 +1128,8 @@ def corporate_targets(connection, settings, query=None):
     cooldowns = {}
     for entry in connection.execute("SELECT symbol,endpoint FROM corporate_endpoint_backoff WHERE retry_after>?", (int(time.time()),)):
         cooldowns.setdefault(entry["symbol"], set()).add(entry["endpoint"])
+    for entry in connection.execute("SELECT symbol,endpoint FROM corporate_endpoint_lifecycle WHERE retry_after>?",(int(time.time()),)):
+        cooldowns.setdefault(entry["symbol"],set()).add(entry["endpoint"])
     verified = {}
     for entry in connection.execute("SELECT symbol,endpoint FROM corporate_verified_endpoints ORDER BY verified_at DESC, articles DESC"):
         verified.setdefault(entry["symbol"], []).append(entry["endpoint"])
@@ -1083,6 +1155,7 @@ class CorporatePage(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.feeds = []
+        self.data_endpoints = []
         self.articles = []
         self.links = []
         self.meta = {}
@@ -1129,6 +1202,12 @@ class CorporatePage(HTMLParser):
                 card["anchor"] = (attrs["href"], [])
             if tag == "time" and attrs.get("datetime"):
                 card["dates"].append(attrs["datetime"])
+        # Literal, publisher-declared JSON endpoints; never evaluate script or load executable resources.
+        if tag == "link" and (attrs.get("type") or "").lower() == "application/json" and attrs.get("href"):
+            self.data_endpoints.append(attrs["href"])
+        for key in ("data-news-url","data-news-endpoint","data-press-releases-url","data-feed-url"):
+            if attrs.get(key):
+                self.data_endpoints.append(attrs[key])
         if tag == "link" and (attrs.get("type") or "").lower() in {"application/rss+xml", "application/atom+xml"}:
             if attrs.get("href"):
                 self.feeds.append(attrs["href"])
@@ -1258,6 +1337,7 @@ CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com"
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
     "QCOM": ("https://investor.qualcomm.com/rss/pressrelease.aspx",),
+    "FIX": ("https://investors.comfortsystemsusa.com/rss/news-releases.xml",),
     "SNOW": ("https://investors.snowflake.com/rss/PressRelease.aspx",),
     "STDN": ("https://ir.standardnuclear.com/news-events/press-releases/rss",),
     "INTC": ("https://www.intc.com/news-events/press-releases/rss",),
@@ -1476,6 +1556,25 @@ def corporate_platform_feed_candidates(page, actual):
     return output[:3]
 
 
+def corporate_dynamic_candidates(page, actual):
+    """Bounded, same-origin public JSON only, no browser or JavaScript execution."""
+    origin = urlparse(actual)
+    result = []
+    for hint in page.data_endpoints[:20]:
+        try:
+            url = urljoin(actual, hint)
+            p = urlparse(url)
+            if p.scheme != "https" or p.hostname != origin.hostname or p.username or p.password or p.port not in (None,443) or p.query or p.fragment:
+                continue
+            if not re.search(r"(?:news|press|release)",p.path,re.I) or not p.path.lower().endswith((".json",".model.json")):
+                continue
+            if url not in result:
+                result.append(url)
+        except ValueError:
+            continue
+    return result[:1]
+
+
 def corporate_wordpress_candidates(page, actual):
     if "WordPress" not in page.platforms:
         return []
@@ -1640,6 +1739,13 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         nonlocal reachable, dated_evidence
         content, actual = await read(url)
         reachable = True
+        if urlparse(actual).path.lower().endswith(".json") and "/wp-json/" not in urlparse(actual).path:
+            try:
+                parsed = CorporatePage()
+                parsed.read_json(json.loads(content))
+                return accept(corporate_page_articles(parsed,actual)), "Public JSON", actual
+            except (ValueError,TypeError,RecursionError):
+                return [],"Public JSON",actual
         if "/wp-json/" in urlparse(actual).path:
             try:
                 return accept(corporate_wordpress_articles(json.loads(content))), "WordPress REST", actual
@@ -1695,6 +1801,19 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 reasons.append(corporate_failure_reason(exc))
         if html_found:
             return html_found, "HTML metadata", actual
+        # Only try a publisher-declared data endpoint after normal methods fail.
+        for api in corporate_dynamic_candidates(page,actual):
+            if deadline-time.monotonic()<8 or publisher_host(api) in blocked_hosts:
+                break
+            try:
+                body,address = await read(api)
+                parsed = CorporatePage()
+                parsed.read_json(json.loads(body))
+                found = accept(corporate_page_articles(parsed,address))
+                if found:
+                    return found,"Public JSON",address
+            except (httpx.HTTPError,ValueError,TypeError,RecursionError) as exc:
+                reasons.append(corporate_failure_reason(exc))
         if not found:
             links = []
             for href in page.links:
@@ -1775,6 +1894,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                       "reason": reason, "elapsed_ms": round((time.monotonic()-started)*1000),
                       "queue_ms": queue_ms, "recovery_retest": recovery_only, "platforms": sorted(platforms),
                       "articles": len(results), "attempts": attempts[:60]}
+        diagnostic["failure_class"] = corporate_failure_class(diagnostic)
         diagnostic["run_id"] = NEWS_SCAN_ACTIVITY.get("run_id")
         # Emit structured, bounded diagnostics even for scheduled scans.
         # Railway captures warning-level records reliably; this is a bounded audit event, not an infrastructure alarm.
@@ -1796,6 +1916,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             stamp = int(time.time())
             connection.execute("INSERT INTO corporate_recovery_events VALUES(?,?,?,?,?,?,?)", (target["symbol"], stamp, status, prior["status"] if prior else "", method, len(results), diagnostic["elapsed_ms"]))
             connection.execute("DELETE FROM corporate_recovery_events WHERE stamp < ?", (stamp-366*86400,))
+            maintain_corporate_endpoints(connection,target["symbol"],attempts,stamp,endpoint if status in {"successful","no_recent"} else "")
             for attempt in attempts:
                 if attempt.get("status") in {404,410} and attempt.get("category") == "not_found":
                     connection.execute("INSERT OR REPLACE INTO corporate_endpoint_backoff VALUES(?,?,?)", (target["symbol"], attempt["url"], stamp+86400))
@@ -1816,14 +1937,14 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 connection.execute("""DELETE FROM corporate_verified_articles WHERE symbol=? AND url NOT IN
                     (SELECT url FROM corporate_verified_articles WHERE symbol=? ORDER BY verified_at DESC LIMIT 3)""", (target["symbol"],target["symbol"]))
                 # Persist reusable listings and feeds, not one-off press releases.
-                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST"}:
+                if corporate_listing_path(endpoint) or not corporate_article_path(endpoint) or method in {"RSS/Atom", "WordPress REST", "Public JSON"}:
                     connection.execute("INSERT OR REPLACE INTO corporate_verified_endpoints VALUES(?,?,?,?,?)",
                         (target["symbol"], endpoint, method, stamp, len(results)))
                     connection.execute("""DELETE FROM corporate_verified_endpoints WHERE symbol=? AND endpoint NOT IN
                         (SELECT endpoint FROM corporate_verified_endpoints WHERE symbol=? ORDER BY verified_at DESC,articles DESC LIMIT 3)""",
                         (target["symbol"], target["symbol"]))
             if not recovery_only or status == "successful":
-                save_corporate_health(connection,target,status,reason,method,endpoint if not corporate_article_path(endpoint) or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST"} else target.get("preferred_endpoint") or "",len(results))
+                save_corporate_health(connection,target,status,reason,method,endpoint if not corporate_article_path(endpoint) or corporate_listing_path(endpoint) or method in {"RSS/Atom", "WordPress REST", "Public JSON"} else target.get("preferred_endpoint") or "",len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")
             if not recovery_only or status == "successful":
@@ -2207,6 +2328,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             for index in range(0, len(queries_to_run), MAX_QUERIES_PER_REQUEST)
         ]
         raw_results: list[Any] = []
+        efficiency_started = time.monotonic()
         paid_requests = 0
         try:
             async with httpx.AsyncClient(timeout=45.0) as client:
@@ -2413,6 +2535,11 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
 
         from app.application_metrics import estimate_cost
         rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
+        novel_high = sum(url not in existing_urls and rank_news_relevance(item["title"],item["snippet"],symbols)>=4 for url,item in clean_items.items())
+        with closing(connect_db()) as connection:
+            connection.execute("INSERT OR REPLACE INTO news_acquisition_efficiency VALUES(?,?,?,?,?,?,?,?)",(NEWS_SCAN_ACTIVITY["run_id"],int(time.time()),len(clean_items),added,novel_high,paid_requests,round(paid_requests*rate,6) if rate is not None else None,time.monotonic()-efficiency_started))
+            connection.execute("DELETE FROM news_acquisition_efficiency WHERE stamp<?",(int(time.time())-366*86400,))
+            connection.commit()
         return {
             "paid_requests": paid_requests,
             "corporate_retrieved": corporate_count,

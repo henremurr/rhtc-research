@@ -22,10 +22,12 @@ def application_metrics_data(period: str = Query("current")):
     try:
         result = aggregate(period)
         from contextlib import closing
-        from app.options.news import connect_db, corporate_recovery_summary, corporate_coverage_history
+        from app.options.news import connect_db, corporate_recovery_summary, corporate_coverage_history, coverage_integrity, acquisition_efficiency
         with closing(connect_db()) as connection:
             result['corporate_news'] = corporate_recovery_summary(connection, result['start'])
             result['corporate_coverage_history'] = corporate_coverage_history(connection, result['start'])
+            result['coverage_integrity'] = coverage_integrity(result['corporate_coverage_history'])
+            result['acquisition_efficiency'] = acquisition_efficiency(connection,result['start'])
     except Exception as exc:
         raise HTTPException(503, "Metrics storage is temporarily unavailable.") from exc
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
@@ -52,9 +54,11 @@ async def metrics_pdf(data: MetricsReportInput):
         raise HTTPException(503, "Metrics storage is temporarily unavailable.") from exc
 
     from contextlib import closing
-    from app.options.news import connect_db, corporate_coverage_history
+    from app.options.news import connect_db, corporate_coverage_history, coverage_integrity, acquisition_efficiency
     with closing(connect_db()) as connection:
         coverage = corporate_coverage_history(connection, report['start'], data.end)
+        integrity = coverage_integrity(coverage)
+        efficiency = acquisition_efficiency(connection,report['start'],data.end)
 
     def text(value):
         if value is None:
@@ -78,6 +82,8 @@ async def metrics_pdf(data: MetricsReportInput):
     prediction = report.get("prediction") or {}
     keys = ("provider","requests","errors","rate_limited","input_tokens","output_tokens","token_known","token_unknown","reported_usd","reported_count","estimated_usd","estimated_count","cost_unknown","avg_ms")
     sections = [
+        section("News coverage integrity",fields(integrity)),
+        section("News acquisition efficiency",fields(efficiency)+"\nScore = 50 × (new articles + new high-relevance articles) / unique retrieved articles. Search cost only; excludes infrastructure and downstream analysis."),
         section("Scope and accounting coverage", report["scope"]+"\nReport period: "+data.period+"\nCollection began (UTC epoch): "+text(report["collection_started"])+"\nUnknown cost and token counts are not zero; cost amounts are partial subtotals.\nDropped events: "+str(report["dropped_events"])),
         section("Current capacity", fields(resources)),
         section("Period resource statistics", fields(report["resource_summary"])),

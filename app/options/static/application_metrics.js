@@ -71,6 +71,11 @@ function render(d){
   card($("performance"),"Corporate news recoveries",fmt(news.recoveries),"Failed to successful or no recent news");
   card($("performance"),"Corporate article candidates",fmt(news.article_candidates),"Before final deduplication · mean "+fmt(news.avg_ms,1)+" ms per source");
  }
+ const integrity=d.coverage_integrity||{}, efficiency=d.acquisition_efficiency||{};
+ card($("performance"),"News coverage integrity",integrity.status||"No data",fmt(integrity.observations)+" observations · "+fmt(integrity.invalid_observations)+" invalid");
+ card($("performance"),"Research acquisition efficiency",efficiency.score==null?"No data":fmt(efficiency.score,1)+"/100","Novelty + high-relevance novelty; not investment return");
+ card($("performance"),"New high-relevance articles",fmt(efficiency.novel_high),fmt(efficiency.novel)+" new · "+fmt(efficiency.paid_requests)+" paid requests");
+ card($("performance"),"Estimated search cost per new high-relevance article",efficiency.estimated_usd_per_high_relevance_new==null?"Unavailable":"$"+Number(efficiency.estimated_usd_per_high_relevance_new).toFixed(6),"Search charges only; not total research cost");
  const coverage=d.corporate_coverage_history||[];
  if(coverage.length){
   const last=coverage[coverage.length-1];

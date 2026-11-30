@@ -566,3 +566,42 @@ class NewsSourceManagerTests(unittest.TestCase):
                     await task
                 self.assertTrue(news.NEWS_SCAN_ACTIVITY["stall_detected"])
         asyncio.run(exercise())
+
+    def test_public_json_discovery_security(self):
+        page = news.CorporatePage()
+        page.feed('<div data-news-endpoint="https://evil.example/news.json"></div><div data-news-endpoint="https://example.org:444/news.json"></div><div data-news-endpoint="/news.model.json?token=secret"></div><div data-news-endpoint="/news.model.json"></div>')
+        self.assertEqual(news.corporate_dynamic_candidates(page,"https://example.org/news"),["https://example.org/news.model.json"])
+        page.read_json({"items":[{"title":"Company announces new technology","datePublished":"2026-11-29","url":"/news/new-technology"}]})
+        self.assertEqual(len(news.corporate_page_articles(page,"https://example.org/news.model.json")),1)
+
+    def test_failure_classes_and_maintenance(self):
+        self.assertEqual(news.corporate_failure_class({"status":"failed","attempts":[{"status":403}]}),"access_restricted")
+        self.assertEqual(news.corporate_failure_class({"status":"failed","attempts":[{"category":"timeout"}]}),"temporary")
+        self.assertEqual(news.corporate_failure_class({"status":"extraction_failed","attempts":[{"status":200}]}),"extraction_required")
+        self.assertEqual(news.corporate_failure_class({"status":"failed","attempts":[{"status":404}]}),"endpoint_missing")
+        with closing(news.connect_db()) as conn:
+            attempt = {"url":"https://example.org/news","category":"not_found","status":404}
+            now = int(news.time.time())
+            for offset in (0,86400,172800):
+                news.maintain_corporate_endpoints(conn,"TEST",[attempt],now+offset)
+            row=conn.execute("SELECT * FROM corporate_endpoint_lifecycle").fetchone()
+            self.assertEqual(row["state"],"retired")
+            self.assertEqual(row["consecutive_failures"],3)
+            news.maintain_corporate_endpoints(conn,"TEST",[],now+172801,attempt["url"])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM corporate_endpoint_lifecycle").fetchone()[0],0)
+
+    def test_acquisition_efficiency_and_coverage_integrity(self):
+        with closing(news.connect_db()) as conn:
+            stamp = int(news.time.time())
+            conn.execute("INSERT INTO news_acquisition_efficiency VALUES(?,?,?,?,?,?,?,?)",("test",stamp,100,60,20,2,0.002,80))
+            result=news.acquisition_efficiency(conn,stamp-1,stamp)
+            self.assertEqual(result["score"],40)
+            self.assertEqual(result["high_relevance_new_per_paid_request"],10)
+            self.assertAlmostEqual(result["estimated_usd_per_high_relevance_new"],0.0001)
+            self.assertIsNone(news.acquisition_efficiency(conn,stamp+1,stamp+2)["score"])
+            news.record_corporate_coverage(conn,stamp,{"successful":134,"no_recent":35,"failed":19,"extraction_failed":46},25)
+            self.assertEqual(news.coverage_integrity(news.corporate_coverage_history(conn,stamp,stamp))["status"],"verified")
+            with self.assertRaises(ValueError):
+                news.record_corporate_coverage(conn,stamp,{"successful":1,"failed":1},2)
+            conn.execute("UPDATE corporate_coverage_history SET total=999 WHERE stamp=?",(stamp,))
+            self.assertEqual(news.coverage_integrity(news.corporate_coverage_history(conn,stamp,stamp))["status"],"invalid")
