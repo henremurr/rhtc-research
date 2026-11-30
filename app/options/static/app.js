@@ -2422,6 +2422,15 @@ let newsActivityTimer=null,newsActivityBusy=false,newsActivityRun=null;
 function showNewsScanActivity(reset=false){
  const dialog=$('#news-scan-activity');
  if(reset){newsActivityRun=null;$('#news-scan-log').replaceChildren();$('#news-scan-results').textContent='';$('#news-scan-progress').textContent='Starting scan…';}
+ if(!$('#news-scan-cancel')){
+  const controls=document.createElement('div');controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0';
+  for(const [id,label] of [['news-scan-cancel','Cancel Scan'],['news-scan-resume','Resume Scan']]){
+   const b=document.createElement('button');b.id=id;b.type='button';b.textContent=label;b.className='btn';b.hidden=true;controls.append(b);
+  }
+  $('#news-scan-progress').after(controls);
+  $('#news-scan-cancel').onclick=async()=>{try{const r=await fetch('/options/api/news/scan/cancel',{method:'POST'});if(!r.ok)throw Error((await r.json()).detail||'Cancel failed');await pollNewsScanActivity();}catch(e){toast(e.message);}};
+  $('#news-scan-resume').onclick=async()=>{const b=$('#news-scan-resume');b.disabled=true;try{const r=await fetch('/options/api/news/scan/resume?run_id='+encodeURIComponent(newsActivityRun),{method:'POST'});if(!r.ok)throw Error((await r.json()).detail||'Resume failed');await loadNews({quiet:true});}catch(e){toast(e.message);}finally{b.disabled=false;await pollNewsScanActivity();}};
+ }
  if(!dialog.open)dialog.showModal();
  if(newsActivityTimer===null)newsActivityTimer=setInterval(pollNewsScanActivity,1800);
 }
@@ -2432,14 +2441,19 @@ function renderNewsScanActivity(activity){
  newsActivityRun=activity.run_id;
  const lines=(activity.events||[]).map(event=>{const row=document.createElement('div');row.className='scan-event '+event.level;const stamp=event.time?new Date(event.time).toLocaleTimeString():'';row.textContent=stamp+'  '+event.message;return row;});
  log.replaceChildren(...lines);if(follow)log.scrollTop=log.scrollHeight;
- const parts=[activity.status==='scanning'?'Scanning':activity.status==='completed'?'Completed':activity.status==='failed'?'Failed':'Interrupted'];
+ const parts=[activity.status==='scanning'?(activity.cancel_requested?'Cancelling':'Scanning'):activity.status==='completed'?'Completed':activity.status==='failed'?'Failed':activity.status==='cancelled'?'Cancelled':'Interrupted'];
+ const cancel=$('#news-scan-cancel'),resume=$('#news-scan-resume');
+ if(cancel){cancel.hidden=activity.status!=='scanning';cancel.disabled=!!activity.cancel_requested;}
+ if(resume)resume.hidden=!activity.resumable;
+ if(activity.started){const elapsed=Math.max(0,Math.floor((Date.parse(activity.finished||new Date().toISOString())-Date.parse(activity.started))/1000));if(Number.isFinite(elapsed))parts.push(Math.floor(elapsed/60)+'m '+elapsed%60+'s');}
+ if(activity.status==='scanning'&&activity.heartbeat){const age=Math.max(0,Math.round((Date.now()-Date.parse(activity.heartbeat))/1000));parts.push('Heartbeat '+age+'s ago');}
  if(Number.isFinite(activity.corporate_total))parts.push('Corporate sources '+(activity.corporate_done||0)+'/'+activity.corporate_total);
  if(activity.corporate_outcomes){const c=activity.corporate_outcomes;parts.push((c.successful||0)+' successful / '+(c.no_recent||0)+' no recent / '+(c.extraction_failed||0)+' extraction failures / '+(c.failed||0)+' failed');}
  if(Number.isFinite(activity.search_total))parts.push('Search batches '+(activity.search_done||0)+'/'+activity.search_total);
  progress.textContent=parts.join(' · ');
  const r=activity.result||{};
  if(activity.status==='completed')results.textContent=[(r.added||0)+' new',(r.retrieved||0)+' retrieved',(r.corporate_retrieved||0)+' corporate',(r.duplicates||0)+' already stored',(r.repeated_candidates||0)+' repeated candidates',(r.high_relevance||0)+' high relevance',(r.total||0)+' stored',(r.paid_requests||0)+' paid requests',r.estimated_api_cost==null?'Cost unavailable':'Estimated cost $'+Number(r.estimated_api_cost).toFixed(4)].join(' · ');
- else if(activity.status==='failed'||activity.status==='interrupted')results.textContent=r.error||'Scan interrupted.';
+ else if(['failed','interrupted','cancelled'].includes(activity.status))results.textContent=r.error||(activity.resumable?'Scan interrupted. Resume from saved corporate checkpoints.':'Scan interrupted. Start a new scan.');
 }
 async function pollNewsScanActivity(){
  if(newsActivityBusy)return;
