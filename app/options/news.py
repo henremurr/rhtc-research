@@ -1011,6 +1011,9 @@ class CorporatePage(HTMLParser):
         self.links = []
         self.meta = {}
         self._json = None
+        self._heading = None
+        self.heading = ""
+        self.dates = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -1023,14 +1026,25 @@ class CorporatePage(HTMLParser):
                 self.meta[key.lower()] = attrs["content"]
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
-        if tag == "script" and attrs.get("type", "").lower() == "application/ld+json":
+        if tag in {"h1", "title"}:
+            self._heading = (tag, [])
+        if tag == "time" and attrs.get("datetime"):
+            self.dates.append(attrs["datetime"])
+        if tag == "script" and (attrs.get("type", "").lower() in {"application/ld+json", "application/json"} or attrs.get("id") == "__NEXT_DATA__"):
             self._json = []
 
     def handle_data(self, data):
+        if self._heading is not None:
+            self._heading[1].append(data)
         if self._json is not None:
             self._json.append(data)
 
     def handle_endtag(self, tag):
+        if self._heading is not None and tag == self._heading[0]:
+            heading = " ".join("".join(self._heading[1]).split())
+            if tag == "h1" or not self.heading:
+                self.heading = heading
+            self._heading = None
         if tag != "script" or self._json is None:
             return
         try:
@@ -1042,18 +1056,28 @@ class CorporatePage(HTMLParser):
                 elif isinstance(node, dict):
                     types = node.get("@type", [])
                     types = [types] if isinstance(types, str) else types
-                    if isinstance(types, list) and any(t in {"NewsArticle", "Article", "PressRelease", "ReportageNewsArticle"} for t in types):
-                        url = node.get("url") or node.get("mainEntityOfPage")
+                    known_type = isinstance(types, list) and any(t in {"NewsArticle", "Article", "PressRelease", "ReportageNewsArticle", "BlogPosting"} for t in types)
+                    stamp = node.get("datePublished") or node.get("publishedAt") or node.get("publishDate") or node.get("publicationDate")
+                    headline = node.get("headline") or node.get("title") or (node.get("name") if known_type else None)
+                    if known_type or (isinstance(stamp, str) and isinstance(headline, str)):
+                        url = node.get("url") or node.get("mainEntityOfPage") or node.get("canonicalUrl") or node.get("path")
                         if isinstance(url, dict):
                             url = url.get("@id")
                         if isinstance(url, str):
-                            self.articles.append({"url": url, "title": node.get("headline") or node.get("name"),
-                                "date": node.get("datePublished"), "snippet": node.get("description")})
+                            self.articles.append({"url": url, "title": headline,
+                                "date": stamp, "snippet": node.get("description") or node.get("summary")})
                     stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
         except (ValueError, TypeError, RecursionError):
             pass
         finally:
             self._json = None
+
+
+CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",)}
+
+
+def corporate_domain_allowed(host, domain, symbol):
+    return bool(host) and any(host == d or host.endswith("." + d) for d in (domain, *CORPORATE_ALIASES.get(symbol, ())))
 
 
 async def corporate_public_url(url, domain):
@@ -1100,15 +1124,39 @@ def corporate_error_category(exc):
     return "validation_or_extraction"
 
 
+def corporate_article_path(url):
+    path = urlparse(url).path.lower().rstrip("/")
+    if re.search(r"\.(?:pdf|zip|jpg|png|ashx|docx?|xlsx?)$", path) or re.search(r"(?:media-contacts|media-resources|fact-sheet|annual-report|/contact|/subscribe|/archive/?$)", path):
+        return False
+    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|release|press-release)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
+
+
+def corporate_date(value):
+    if not isinstance(value, str):
+        return ""
+    stamp = _feed_item_date(value)
+    if stamp:
+        return stamp
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%d %B %Y"):
+        try:
+            return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc).isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
 def corporate_page_articles(page, url):
     items = [{**item, "url": urljoin(url, item["url"])} for item in page.articles]
     meta = page.meta
-    stamp = meta.get("article:published_time") or meta.get("datepublished") or meta.get("date")
-    title = meta.get("og:title") or meta.get("twitter:title")
-    if title and stamp:
+    stamp = next((meta[k] for k in ("article:published_time", "datepublished", "date", "pubdate", "publishdate", "publication_date", "dc.date.issued", "parsely-pub-date", "date_published") if meta.get(k)), None)
+    title = meta.get("og:title") or meta.get("twitter:title") or page.heading
+    if not stamp and corporate_article_path(url) and len(set(page.dates)) == 1:
+        stamp = page.dates[0]
+    stamp = corporate_date(stamp)
+    if title and stamp and (corporate_article_path(url) or meta.get("og:type") == "article" or meta.get("article:published_time")):
         items.append({"title": title, "date": stamp, "url": urljoin(url, meta.get("og:url") or url),
                       "snippet": meta.get("og:description") or meta.get("description") or ""})
-    return items
+    return [{**item, "date": corporate_date(item.get("date"))} for item in items if corporate_date(item.get("date"))]
 
 
 def save_corporate_health(connection, target, status, reason, method, endpoint, articles):
@@ -1129,6 +1177,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     reasons = []
     attempts = []
     discovered = []
+    fetched = {}
+    failed_urls = set()
     reachable = False
     dated_evidence = False
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
@@ -1136,8 +1186,17 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     async def read(url):
         # Revalidate and pin each redirect independently. Never follow off-domain
         # redirects or disable TLS certificate validation.
+        if url in fetched:
+            return fetched[url]
+        if url in failed_urls:
+            raise ValueError("Endpoint already failed during this scan")
+        original = url
         for redirect in range(4):
-            address = await corporate_public_url(url, domain)
+            if url in fetched:
+                return fetched[url]
+            host = publisher_host(url)
+            allowed = next((d for d in (domain, *CORPORATE_ALIASES.get(target["symbol"], ())) if host and (host == d or host.endswith("." + d))), None)
+            address = await corporate_public_url(url, allowed) if allowed else False
             if not address:
                 attempts.append({"url": diagnostic_url(url), "category": "address_or_domain", "status": None})
                 raise ValueError("Invalid or non-public publisher address")
@@ -1166,13 +1225,17 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                                 chunks.extend(chunk)
                                 if len(chunks) > 2_000_000:
                                     raise ValueError("Page exceeds size limit")
-                            return bytes(chunks), url
+                            result = bytes(chunks), url
+                            if len(fetched) < 16:
+                                fetched[original] = fetched[url] = result
+                            return result
                 except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPStatusError) as exc:
                     transient = not isinstance(exc,httpx.HTTPStatusError) or exc.response.status_code in {408,429,500,502,503,504}
                     attempts.append({"url": diagnostic_url(url), "category": corporate_error_category(exc), "status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
                     if attempt == 0 and transient:
                         await asyncio.sleep(1.0)
                         continue
+                    failed_urls.update((original, url))
                     raise
                 break
         raise ValueError("Redirect limit exceeded")
@@ -1182,7 +1245,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         accepted = []
         for item in items:
             cleaned = clean_result({**item,"date":item.get("date") or item.get("published_at")}, seen_at)
-            if not cleaned or source_domain(cleaned["source"], [domain]) != domain:
+            if not cleaned or not corporate_domain_allowed(cleaned["source"], domain, target["symbol"]):
                 continue
             stamp = _feed_item_date(cleaned["published_at"])
             if not stamp:
@@ -1213,7 +1276,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         for href in page.links:
             candidate = urljoin(actual, href)
             p = urlparse(candidate)
-            if p.scheme == "https" and source_domain(publisher_host(candidate), [domain]) == domain and re.search(r"(?:newsroom|press-releases|news-releases|investor-relations|news-and-events|/news/?$|/rss/?$|/feed/?$)", p.path, re.I) and candidate != actual and candidate not in discovered:
+            if p.scheme == "https" and corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and re.search(r"(?:newsroom|press-releases|news-releases|investor-relations|news-and-events|/news/?$|/rss/?$|/feed/?$)", p.path, re.I) and candidate != actual and candidate not in discovered:
                 discovered.append(candidate)
         found = accept(corporate_page_articles(page, actual))
         for feed in list(dict.fromkeys(page.feeds))[:2]:
@@ -1235,8 +1298,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             for href in page.links:
                 candidate = urljoin(actual,href)
                 path = urlparse(candidate).path.rstrip("/")
-                if candidate != actual and re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|release)/.+",path,re.I):
-                    if source_domain(publisher_host(candidate),[domain]) == domain and candidate not in links:
+                if candidate != actual and corporate_article_path(candidate):
+                    if corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and candidate not in links:
                         links.append(candidate)
             async def article(candidate):
                 try:
@@ -1247,13 +1310,18 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                 except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
                     attempts.append({"url": diagnostic_url(candidate), "category": corporate_error_category(exc), "status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
                     return []
-            for items in await asyncio.gather(*(article(link) for link in links[:4])):
+            links.sort(key=lambda u: (not bool(re.search(r"/(?:19|20)\d{2}/|news-details|news-detail|press-release", urlparse(u).path, re.I)), -len(urlparse(u).path)))
+            for items in await asyncio.gather(*(article(link) for link in links[:6])):
                 found.extend(items)
         return found,"HTML metadata",actual
 
     async with semaphore:
         news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
-        candidates = list(dict.fromkeys(x for x in (target.get("preferred_endpoint"),target.get("newsroom"),
+        # Same-domain endpoints confirmed reachable in production diagnostics.
+        verified = {"AMZN": "https://www.aboutamazon.com/news", "ASTS": "https://investors.ast-science.com/press-releases",
+                    "AEM": "https://www.agnicoeagle.com/English/news-and-media/news-releases/default.aspx",
+                    "CDNS": "https://newsroom.cadence.com/press-releases/"}
+        candidates = list(dict.fromkeys(x for x in (target.get("preferred_endpoint"), verified.get(target["symbol"]), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
             "https://"+domain+"/investor-relations") if x))
         async def attempt_sources():
@@ -1261,7 +1329,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             tried = set()
             # Prefer verified endpoints and newsroom links discovered on official pages.
             for _ in range(9):
-                pending = [u for u in candidates[:2] + discovered[:5] + candidates[2:] if u not in tried]
+                pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls]
                 if not pending:
                     break
                 url = pending[0]
@@ -1283,7 +1351,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             await asyncio.wait_for(attempt_sources(),timeout=35)
         except asyncio.TimeoutError:
             reasons.append("Source recovery time budget exceeded")
-            status = "extraction_failed" if reachable else "failed"
+            status = "no_recent" if dated_evidence else "extraction_failed" if reachable else "failed"
         reason = "; ".join(dict.fromkeys(reasons))[:500] if reasons else ""
         if status == "extraction_failed" and not reason:
             reason = "No verifiable dated article metadata or feed"

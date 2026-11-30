@@ -165,7 +165,21 @@ class NewsSourceManagerTests(unittest.TestCase):
         result = news.corporate_page_articles(page,"https://example.org/news/release")
         self.assertEqual(result[0]["title"],"A release")
         self.assertEqual(result[0]["url"],"https://example.org/news/release")
-        self.assertEqual(result[0]["date"],"2026-11-29T12:00:00Z")
+        self.assertEqual(result[0]["date"],"2026-11-29T12:00:00+00:00")
+
+    def test_corporate_embedded_json_and_article_dates(self):
+        page = news.CorporatePage()
+        page.feed('<script id="__NEXT_DATA__" type="application/json">{"props":{"items":[{"title":"Company opens plant","publishDate":"November 29, 2026","path":"/news/company-opens-plant"}]}}</script>')
+        items = news.corporate_page_articles(page, "https://example.org/news")
+        self.assertEqual(items[0]["url"], "https://example.org/news/company-opens-plant")
+        self.assertEqual(items[0]["date"], "2026-11-29T00:00:00+00:00")
+        page = news.CorporatePage()
+        page.feed('<h1>Plant opening</h1><time datetime="2026-11-29">November 29</time>')
+        self.assertEqual(news.corporate_page_articles(page, "https://example.org/news/plant-opening")[0]["title"], "Plant opening")
+        self.assertEqual(news.corporate_page_articles(page, "https://example.org/news"), [])
+        self.assertFalse(news.corporate_article_path("https://example.org/news/media-contacts.html"))
+        self.assertFalse(news.corporate_article_path("https://example.org/media/annual-report.ashx"))
+        self.assertTrue(news.corporate_article_path("https://example.org/news/news-details/2026/new-plant/default.aspx"))
 
     def test_corporate_failure_reason(self):
         import httpx
