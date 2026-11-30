@@ -1021,6 +1021,11 @@ def corporate_targets(connection, settings, query=None):
         ORDER BY CASE WHEN h.status IN ('failed','extraction_failed') THEN 0 ELSE 1 END,
         COALESCE(h.checked_at,0), w.symbol""")]
     rows = [r for r in rows if r["domain"] and settings.get(r["domain"], False)]
+    cooldowns = {}
+    for entry in connection.execute("SELECT symbol,endpoint FROM corporate_endpoint_backoff WHERE retry_after>?", (int(time.time()),)):
+        cooldowns.setdefault(entry["symbol"], set()).add(entry["endpoint"])
+    for row in rows:
+        row["cooldowns"] = cooldowns.get(row["symbol"], set())
     term = (query or "").strip().casefold()
     matched = [r for r in rows if term and term in {
         r["symbol"].casefold(), r["company"].casefold(), r["domain"].casefold()}]
@@ -1210,9 +1215,18 @@ def save_corporate_health(connection, target, status, reason, method, endpoint, 
         (target["symbol"],status,reason,method,endpoint,failures,int(time.time()),articles))
 
 
-async def fetch_corporate_news(client, target, seen_at, semaphore):
+def corporate_endpoint_budget(remaining, preferred=False):
+    # Reserve enough of the source budget to try alternatives.
+    return min(max(0.0, remaining), 12.0 if preferred else 7.0)
+
+
+async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=None):
     domain = target["domain"]
-    started = time.monotonic()
+    queued_at = time.monotonic()
+    started = queued_at
+    deadline = queued_at
+    queue_ms = 0
+    request_gate = request_gate if request_gate is not None else asyncio.Semaphore(4)
     results = []
     status, method, endpoint = "failed", "", ""
     reasons = []
@@ -1220,13 +1234,26 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     discovered = []
     fetched = {}
     failed_urls = set()
-    with closing(connect_db()) as connection:
-        cooldowns = {r["endpoint"] for r in connection.execute("SELECT endpoint FROM corporate_endpoint_backoff WHERE symbol=? AND retry_after>?", (target["symbol"], int(time.time())))}
+    cooldowns = set(target.get("cooldowns", ()))
     reachable = False
     dated_evidence = False
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
 
     async def read(url):
+        preferred = url in {target.get("preferred_endpoint"), target.get("newsroom")}
+        budget = corporate_endpoint_budget(deadline-time.monotonic(), preferred)
+        if budget <= 0:
+            raise asyncio.TimeoutError("Source budget exhausted")
+        try:
+            async with asyncio.timeout(budget):
+                async with request_gate:
+                    return await read_endpoint(url)
+        except asyncio.TimeoutError:
+            failed_urls.add(url)
+            attempts.append({"url": diagnostic_url(url), "category": "endpoint_timeout", "status": None})
+            raise httpx.ReadTimeout("Endpoint recovery allowance exceeded")
+
+    async def read_endpoint(url):
         # Revalidate and pin each redirect independently. Never follow off-domain
         # redirects or disable TLS certificate validation.
         if url in fetched:
@@ -1252,7 +1279,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             for attempt in range(2):
                 try:
                     # No pooled connections across different TLS hostnames.
-                    async with httpx.AsyncClient(timeout=8, trust_env=False,
+                    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0), trust_env=False,
                         limits=httpx.Limits(max_keepalive_connections=0)) as isolated:
                         async with isolated.stream("GET", pinned, follow_redirects=False,
                             extensions={"sni_hostname": parsed.hostname},
@@ -1357,11 +1384,17 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
                     attempts.append({"url": diagnostic_url(candidate), "category": corporate_error_category(exc), "status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
                     return []
             links.sort(key=lambda u: (not bool(re.search(r"/(?:19|20)\d{2}/|news-details|news-detail|press-release", urlparse(u).path, re.I)), -len(urlparse(u).path)))
-            for items in await asyncio.gather(*(article(link) for link in links[:6])):
-                found.extend(items)
+            for offset in range(0, min(len(links), 6), 2):
+                if deadline-time.monotonic() < 2:
+                    break
+                for items in await asyncio.gather(*(article(link) for link in links[offset:offset+2])):
+                    found.extend(items)
         return found,"HTML metadata",actual
 
     async with semaphore:
+        started = time.monotonic()
+        queue_ms = round((started-queued_at)*1000)
+        deadline = started + 35
         news_scan_event(f'{target["symbol"]} · {domain}: retrieving newsroom')
         # Same-domain endpoints confirmed reachable in production diagnostics.
         verified = {"AMZN": "https://www.aboutamazon.com/news", "ASTS": "https://investors.ast-science.com/press-releases",
@@ -1375,6 +1408,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             tried = set()
             # Prefer verified endpoints and newsroom links discovered on official pages.
             for _ in range(9):
+                if deadline-time.monotonic() < 1:
+                    break
                 pending = [u for u in candidates[:3] + discovered[:5] + candidates[3:] if u not in tried and u not in failed_urls]
                 if not pending:
                     break
@@ -1406,6 +1441,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         diagnostic = {"symbol": target["symbol"], "domain": domain, "status": status,
                       "method": method, "endpoint": diagnostic_url(endpoint) if endpoint else "",
                       "reason": reason, "elapsed_ms": round((time.monotonic()-started)*1000),
+                      "queue_ms": queue_ms,
                       "articles": len(results), "attempts": attempts[:60]}
         # Emit structured, bounded diagnostics even for scheduled scans.
         (logger.warning if status in {"failed","extraction_failed"} else logger.info)(
@@ -1748,6 +1784,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             async with httpx.AsyncClient(timeout=45.0) as client:
                 # First-party acquisition is independent of the paid search rotation.
                 semaphore = asyncio.Semaphore(8)
+                request_gate = asyncio.Semaphore(12)
                 direct_targets = matched or corporate
                 if failed_only:
                     direct_targets = [r for r in direct_targets if r.get("health_status") in {"failed","extraction_failed"}]
@@ -1756,7 +1793,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 news_scan_event(f"Corporate newsrooms: {len(direct_targets)} enabled targets")
                 async with httpx.AsyncClient(timeout=10.0, trust_env=False) as direct_client:
                     direct_results = await asyncio.gather(
-                        *(fetch_corporate_news(direct_client, target, now_pacific().isoformat(), semaphore)
+                        *(fetch_corporate_news(direct_client, target, now_pacific().isoformat(), semaphore, request_gate)
                           for target in direct_targets))
                 raw_results.extend(item for items in direct_results for item in items)
                 news_scan_event(f"Corporate acquisition finished: {len(raw_results)} candidates")
