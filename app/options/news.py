@@ -1212,6 +1212,8 @@ class CorporatePage(HTMLParser):
         self.dates = []
         self._date_text = None
         self.visible_dates = []
+        self.primary_dates = []
+        self._osk_date_depth = 0
         self._editorial = []
         self._main_depth = 0
         self.platforms = set()
@@ -1234,12 +1236,14 @@ class CorporatePage(HTMLParser):
         # Recognized listing cards: only pair a single dated headline with its
         # own link. Never assign a listing-wide date to multiple articles.
         classes = set((attrs.get("class") or "").lower().split())
-        is_card = tag in {"article", "tr"} or bool(classes & {"news-feed-item", "newsroom-list__link", "news-line-item", "blog-roll-item", "module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "cmp-list__item", "cmp-contentfragment", "wp-block-post", "node--type-news", "node--type-press-release", "nir-news-item"})
+        is_card = tag in {"article", "tr"} or bool(classes & {"pc-basic-card", "headline-card", "news-card", "press-release-wrapper", "news-feed-item", "newsroom-list__link", "news-line-item", "blog-roll-item", "module-item", "module_item", "views-row", "nir-news-item", "news-item", "news-release", "cmp-teaser", "cmp-list__item", "cmp-contentfragment", "wp-block-post", "node--type-news", "node--type-press-release", "nir-news-item"})
         if tag not in {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}:
             self._stack.append(tag)
             self._depth = len(self._stack)
+            if "news-article-body" in classes and not self._osk_date_depth:
+                self._osk_date_depth = self._depth
             if is_card:
-                self._cards.append({"depth": self._depth, "links": [], "dates": [], "anchor": None, "heading": None, "title": ""})
+                self._cards.append({"depth": self._depth, "links": [], "dates": [], "anchor": None, "heading": None, "title": "", "classes": classes})
         if tag in {"main", "article"} and not self._main_depth:
             self._main_depth = len(self._stack)
         if self._cards:
@@ -1267,9 +1271,20 @@ class CorporatePage(HTMLParser):
             self.links.append(attrs["href"])
             if re.search(r"(?:/rss(?:[./?]|$)|/feed(?:[./?]|$)|\.rss(?:[?]|$)|\.atom(?:[?]|$))", attrs["href"], re.I):
                 self.feeds.append(attrs["href"])
-        classes = (attrs.get("class") or "").lower().split()
-        if tag in {"time", "span", "div", "p", "td"} and self._date_text is None and (tag in {"time", "td"} or attrs.get("itemprop") == "datePublished" or any(c in {"date", "publish-date", "news-feed-date", "newsroom-list__date", "publication-date", "release-date", "news-date", "article-date", "published-date", "module-date", "module_date", "cmp-teaser__date", "cmp-news-date", "article-publish-date", "field--name-field-publication-date", "field--name-field-publish-date", "nir-news-date", "wp-block-post-date"} for c in classes)):
-            self._date_text = (tag, [])
+        primary_date = bool(classes & {"article-date", "article-sidebar-v-spacing", "module_date-text"})
+        oshkosh_date = tag == "p" and self._osk_date_depth and self._depth == self._osk_date_depth + 1
+        card_classes = self._cards[-1]["classes"] if self._cards else set()
+        listing_date = ("news-result" in card_classes and tag == "p" and "mt-0" in classes
+                        or "pc-basic-card" in card_classes and tag == "span" and "yfm" in classes)
+        date_classes = {"date", "publish-date", "news-feed-date", "newsroom-list__date", "news-card__date",
+                        "publication-date", "release-date", "press-release-date", "news-date", "published-date", "publishdate",
+                        "module-date", "module_date", "cmp-teaser__date", "cmp-news-date",
+                        "article-publish-date", "field--name-field-publication-date",
+                        "field--name-field-publish-date", "nir-news-date", "wp-block-post-date"}
+        if (tag in {"time", "span", "div", "p", "td"} and self._date_text is None
+                and (tag in {"time", "td"} or attrs.get("itemprop") == "datePublished"
+                     or primary_date or oshkosh_date or listing_date or classes & date_classes)):
+            self._date_text = (tag, [], primary_date or oshkosh_date, self._depth)
         if tag in {"h1", "title"}:
             self._heading = (tag, [])
         if tag == "time" and attrs.get("datetime"):
@@ -1309,14 +1324,20 @@ class CorporatePage(HTMLParser):
             if tag == "a" and card["anchor"]:
                 href, parts = card["anchor"]
                 title = " ".join("".join(parts).split())
-                if title.lower() in {"read more", "learn more", "view press release"}:
+                if title.lower() in {"read more", "learn more", "view press release", "continue reading"}:
                     title = card["title"]
-                if len(title) >= 12:
+                if len(title) >= 12 and not urlparse(href).path.lower().endswith(".pdf"):
                     card["links"].append((href, title))
                 card["anchor"] = None
-            if self._date_text and tag == self._date_text[0]:
+            if self._date_text and tag == self._date_text[0] and self._depth == self._date_text[3]:
                 value = " ".join("".join(self._date_text[1]).split())
                 card["dates"].append(re.split(r"\s+-\s+", value, maxsplit=1)[0])
+        if self._date_text is not None and tag == self._date_text[0] and self._depth == self._date_text[3]:
+            _, parts, primary, _ = self._date_text
+            value = " ".join("".join(parts).split())
+            if value and len(value) <= 60:
+                (self.primary_dates if primary else self.visible_dates).append(value)
+            self._date_text = None
         if tag in self._stack:
             closing_depth = len(self._stack) - self._stack[::-1].index(tag)
             while self._cards and self._cards[-1]["depth"] >= closing_depth:
@@ -1326,15 +1347,12 @@ class CorporatePage(HTMLParser):
                 if len(links) == 1 and len(dates) == 1:
                     href, title = next(iter(links.items()))
                     self.articles.append({"url": href, "title": card["title"] or title, "date": dates.pop(), "snippet": ""})
+            if self._osk_date_depth and closing_depth <= self._osk_date_depth:
+                self._osk_date_depth = 0
             if self._main_depth and closing_depth <= self._main_depth:
                 self._main_depth = 0
             del self._stack[closing_depth-1:]
             self._depth = len(self._stack)
-        if self._date_text is not None and tag == self._date_text[0]:
-            value = " ".join("".join(self._date_text[1]).split())
-            if value and len(value) <= 60:
-                self.visible_dates.append(value)
-            self._date_text = None
         if self._heading is not None and tag == self._heading[0]:
             heading = " ".join("".join(self._heading[1]).split())
             if tag == "h1" or not self.heading:
@@ -1403,9 +1421,22 @@ def corporate_feed_root(content):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+CORPORATE_ALIASES = {"AEE": ("ameren.mediaroom.com",), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
+    "AEE": ("https://ameren.mediaroom.com/news-releases?pagetemplate=rss",),
+    "D": ("https://investors.dominionenergy.com/rss/PressRelease.aspx",),
+    "EQIX": ("https://newsroom.equinix.com/press-releases-united-states?pagetemplate=rss",),
+    "FE": ("https://investors.firstenergycorp.com/rss/PressRelease.aspx",),
+    "OGE": ("https://ogeenergy.gcs-web.com/rss/news-releases.xml",),
+    "BKR": ("https://investors.bakerhughes.com/rss/PressRelease.aspx",),
+    "EVRG": ("https://investors.evergy.com/rss/news-releases.xml",),
+    "KLAC": ("https://ir.kla.com/news-events/press-releases/rss",),
+    "NRG": ("https://investors.nrg.com/rss/news-releases.xml",),
+    "PEG": ("https://investor.pseg.com/rss/PressRelease.aspx",),
+    "SANM": ("https://ir.sanmina.com/rss/PressRelease.aspx",),
+    "NVTS": ("https://ir.navitassemi.com/rss/news-releases.xml",),
+    "XEL": ("https://investors.xcelenergy.com/rss/PressRelease.aspx",),
     "QCOM": ("https://investor.qualcomm.com/rss/pressrelease.aspx",),
     "FIX": ("https://investors.comfortsystemsusa.com/rss/news-releases.xml",),
     "SNOW": ("https://investors.snowflake.com/rss/PressRelease.aspx",),
@@ -1420,6 +1451,12 @@ CORPORATE_OFFICIAL_FEEDS = {
     "MRCY": ("https://ir.mrcy.com/rss.xml",),
 }
 CORPORATE_OFFICIAL_ENDPOINTS = {
+    "NBIS": ("https://nebius.com/newsroom",),
+    "MPWR": ("https://www.monolithicpower.com/en/about-mps/investor-relations/press-releases.html",),
+    "GD": ("https://www.gd.com/news/",),
+    "EIX": ("https://newsroom.edison.com/releases/",),
+    "OSK": ("https://www.oshkoshcorp.com/news",),
+    "TECK": ("https://www.teck.com/news/news-releases/",),
     "AAOI": ("https://newsroom.ao-inc.com/news-releases/", "https://investors.ao-inc.com/news-releases"),
     "ENB": ("https://www.enbridge.com/media-center/news",),
     "HUBB": ("https://hubbell.gcs-web.com/news-releases",),
@@ -1530,13 +1567,15 @@ def corporate_article_path(url):
         return any(key == "content_id" and value.isdigit() for key, value in parse_qsl(parsed.query))
     if publisher_host(url) == "enbridge.com" and path == "/media-center/news/details":
         return any(key == "id" and value.isdigit() for key, value in parse_qsl(parsed.query))
+    if publisher_host(url) == "monolithicpower.com" and path.endswith("/investor-relations/press-releases.html"):
+        return any(key == "pressrelease" and value.isdigit() for key, value in parse_qsl(parsed.query))
     if publisher_host(url) == "investors.ao-inc.com" and re.fullmatch(r"/20\d{2}-\d{2}-\d{2}-[^/]+", path):
         return True
     if corporate_listing_path(url):
         return False
     if re.search(r"\.(?:pdf[f]?|zip|jpg|jpeg|png|ashx|docx?|xlsx?|pptx?|mp[34])$", path) or re.search(r"(?:media[-_]?contacts|media[-_]?resources|fact[-_]?sheet|annual[-_]?report|code-of-conduct|/podcasts?(?:/|$)|/social[-_]?media(?:[/.]|$)|/-/media/|/contact|/subscribe|/archive/?$|/presentations?(?:/|$)|/events(?:/default\.aspx)?$)", path):
         return False
-    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|press-release-details|news-releases-statements|release|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
+    return bool(re.search(r"/(?:news|newsroom|press|press-releases|news-releases|media|news-events|news-and-events|news-detail|news-details|news-release-details|press-release-details|news-releases-statements|releases?|press-release|news_articles)/.+", path)) and not bool(re.search(r"/(?:default\.aspx|index\.html|press-releases|news-releases)$", path) and not re.search(r"/(?:19|20)\d{2}/", path))
 
 
 def corporate_date(value):
@@ -1552,6 +1591,7 @@ def corporate_date(value):
             return datetime.fromtimestamp(number / 1000 if number > 10**11 else number, tz=timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
             return ""
+    value = re.sub(r"(?<=\d)(?:st|nd|rd|th)(?=,?\s)", "", value, flags=re.I)
     for fmt in ("%Y/%m/%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%m/%d/%y", "%d %B %Y", "%m/%d/%Y %I:%M %p", "%B %d %Y", "%b %d %Y", "%d %b %Y", "%d-%b-%Y"):
         try:
             return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc).isoformat()
@@ -1579,7 +1619,8 @@ def corporate_page_articles(page, url):
     stamp = next((meta[k] for k in ("article:published_time", "datepublished", "date", "pubdate", "publishdate", "publication_date", "dc.date.issued", "parsely-pub-date", "date_published", "publish_date", "publicationdate", "dc.date", "dcterms.issued", "sailthru.date", "article:published", "og:published_time") if meta.get(k)), None)
     title = meta.get("og:title") or meta.get("twitter:title") or page.heading
     if not stamp and corporate_article_path(url) and not corporate_listing_path(url):
-        dates = {corporate_date(d) for d in page.dates + page.visible_dates} - {""}
+        primary_dates = {corporate_date(d) for d in page.primary_dates} - {""}
+        dates = primary_dates or ({corporate_date(d) for d in page.dates + page.visible_dates} - {""})
         if len(dates) == 1:
             stamp = dates.pop()
     stamp = corporate_date(stamp)
@@ -1615,7 +1656,7 @@ def corporate_listing_path(url):
     path = urlparse(url).path.lower().rstrip("/")
     if publisher_host(url) == "uraniumenergy.com" and re.fullmatch(r"/news/releases(?:/20\d{2}|/index\.php)?", path):
         return not any(key == "content_id" for key, _ in parse_qsl(urlparse(url).query))
-    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives)(?:/default\.aspx|/index\.html|\.html)?$", path))
+    return bool(re.search(r"/(?:news|newsroom|news-releases|press-releases|financial-news|rss-feeds|news-releases-statements|feed|rss|latest-news|news-archives|releases)(?:/default\.aspx|/index\.html|\.html)?$", path))
 
 
 def corporate_platform_feed_candidates(page, actual):
@@ -1919,7 +1960,12 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                 except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
                     attempts.append({"url": diagnostic_url(candidate), "category": corporate_error_category(exc), "status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
                     return []
-            links.sort(key=lambda u: (not bool(re.search(r"/" + str(datetime.now(timezone.utc).year) + r"/", urlparse(u).path)), not bool(re.search(r"news-details|news-detail|press-release", urlparse(u).path, re.I)), -len(urlparse(u).path)))
+            # Keep publisher order within each category. Navigation links can
+            # have longer slugs than fresh releases.
+            links.sort(key=lambda u: (
+                not bool(re.search(r"/" + str(datetime.now(timezone.utc).year) + r"/", urlparse(u).path)),
+                not bool(re.search(r"news-details|news-detail|press-release", urlparse(u).path, re.I)),
+            ))
             for offset in range(0, min(len(links), 6), 2):
                 if deadline-time.monotonic() < 2:
                     break
