@@ -2017,7 +2017,27 @@ body.news-mode .news-research-title {
 .screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
 .screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
 body.news-mode .checked-call-toolbar { display: none; }
-#trade-sheet-open:disabled { opacity: .5; cursor: default; }
+#trade-sheet-open {
+  padding: 7px 12px;
+  border: 1px solid #b9944a;
+  border-radius: 8px;
+  background: #f4eedf;
+  color: #5f4b27;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+:where(:root[data-theme="dark"]) #trade-sheet-open {
+  border-color: #655638;
+  background: #302a20;
+  color: #dfc77f;
+}
+#trade-sheet-open:disabled {
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: default;
+}
 #preview-pages .trade-sheet-table .trade-sheet-total td { font-weight: 700; border-top: 1px solid #b9944a; }
 @media screen and (max-width: 600px) {
   #preview-pages .trade-sheet-table td:empty { display: none; }
