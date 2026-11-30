@@ -63,6 +63,14 @@ function render(d){
  const priced=sum(d.providers,"estimated_count"), requests=sum(d.providers,"requests");
  card($("costs"),"Estimated API charges",priced?usd(sum(d.providers,"estimated_usd")):"No priced requests",fmt(priced)+" / "+fmt(requests)+" requests estimated · model tokens and priced API calls");
  card($("costs"),"Estimated Railway usage",rs.hosting_metered_samples?usd(rs.hosting_estimated_usd):"Awaiting metered samples",fmt(rs.hosting_metered_samples)+" / "+fmt(rs.samples)+" samples priced · measured components only");
+ const news=d.corporate_news||{};
+ if(news.attempts!=null){
+  const failure=pct(news.failures,news.attempts);
+  card($("performance"),"Corporate news source attempts",fmt(news.attempts),"Selected period · source scans, not unique companies");
+  card($("performance"),"Corporate news failure rate",failure==null?"No observations":fmt(failure,1)+"%",fmt(news.failures)+" failed attempts",tone(failure,10,25));
+  card($("performance"),"Corporate news recoveries",fmt(news.recoveries),"Failed to successful or no recent news");
+  card($("performance"),"Corporate article candidates",fmt(news.article_candidates),"Before final deduplication · mean "+fmt(news.avg_ms,1)+" ms per source");
+ }
  const pheads=["Provider","Requests","Errors","429","Input tokens","Output tokens","Cached*","Reasoning*","Unmetered AI","Reported USD","Estimated USD","Unknown cost","Mean ms"];
  const pfields=r=>[label(r,"requests"),label(r,"errors"),label(r,"rate_limited"),r.token_known?label(r,"input_tokens"):"—",r.token_known?label(r,"output_tokens"):"—",r.token_known?label(r,"cached_tokens"):"—",r.token_known?label(r,"reasoning_tokens"):"—",label(r,"token_unknown"),knownCost(r,"reported_usd","reported_count"),knownCost(r,"estimated_usd","estimated_count"),label(r,"cost_unknown"),fmt(r.avg_ms,1)];
  const providers=[...new Set([...d.provider_names,...d.providers.map(x=>x.provider)])].map(p=>[p,...pfields(d.providers.find(x=>x.provider===p)||{})]);

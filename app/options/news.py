@@ -392,6 +392,13 @@ def connect_db() -> sqlite3.Connection:
         symbol TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL,
         method TEXT NOT NULL, endpoint TEXT NOT NULL, consecutive_failures INTEGER NOT NULL,
         checked_at INTEGER NOT NULL, articles INTEGER NOT NULL)""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_recovery_events (
+        symbol TEXT NOT NULL, stamp INTEGER NOT NULL, status TEXT NOT NULL, prior_status TEXT NOT NULL,
+        method TEXT NOT NULL, articles INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL)""")
+    connection.execute("CREATE INDEX IF NOT EXISTS corporate_recovery_events_stamp ON corporate_recovery_events(stamp)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS corporate_endpoint_backoff (
+        symbol TEXT NOT NULL, endpoint TEXT NOT NULL, retry_after INTEGER NOT NULL,
+        PRIMARY KEY(symbol, endpoint))""")
     connection.execute("""CREATE TABLE IF NOT EXISTS news_source_events (
         domain TEXT NOT NULL, observed_at INTEGER NOT NULL, retrieved INTEGER NOT NULL DEFAULT 0,
         high INTEGER NOT NULL DEFAULT 0, irrelevant INTEGER NOT NULL DEFAULT 0,
@@ -975,7 +982,8 @@ def news_sources():
                 for company in row["company_newsrooms"]:
                     status = (company["retrieval_health"] or {}).get("status", "unattempted")
                     coverage[status] = coverage.get(status, 0) + 1
-        return {"sources":result, "corporate_coverage":coverage, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
+        history = corporate_recovery_summary(connection, now-30*86400)
+        return {"sources":result, "corporate_coverage":coverage, "corporate_recovery_history":history, "note":"Telemetry starts at deployment; duplicates are repeated canonical URLs; irrelevant means relevance score zero. Provider costs are not allocated to publishers."}
 
 
 @router.put("/sources/{domain}")
@@ -987,6 +995,23 @@ def update_news_source(domain: str, data: NewsSourceSettings):
             raise HTTPException(404, "Unknown news source")
         connection.commit()
     return {"status":"saved"}
+
+
+def corporate_recovery_summary(connection, since):
+    row = connection.execute("""SELECT COUNT(*) attempts,
+        COALESCE(SUM(status IN ('failed','extraction_failed')),0) failures,
+        COALESCE(SUM(status='successful'),0) successful,
+        COALESCE(SUM(status='no_recent'),0) no_recent,
+        COALESCE(SUM(prior_status IN ('failed','extraction_failed') AND status IN ('successful','no_recent')),0) recoveries,
+        COALESCE(SUM(articles),0) article_candidates, AVG(elapsed_ms) avg_ms
+        FROM corporate_recovery_events WHERE stamp>=?""", (since,)).fetchone()
+    return dict(row)
+
+
+@router.get("/sources/recovery")
+def corporate_recovery_report():
+    with closing(connect_db()) as connection:
+        return {str(days): corporate_recovery_summary(connection, int(time.time())-days*86400) for days in (1,7,30,365)}
 
 
 def corporate_targets(connection, settings, query=None):
@@ -1014,6 +1039,8 @@ class CorporatePage(HTMLParser):
         self._heading = None
         self.heading = ""
         self.dates = []
+        self._date_text = None
+        self.visible_dates = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -1026,6 +1053,11 @@ class CorporatePage(HTMLParser):
                 self.meta[key.lower()] = attrs["content"]
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
+            if re.search(r"(?:/rss(?:[./?]|$)|/feed(?:[./?]|$)|\.rss(?:[?]|$)|\.atom(?:[?]|$))", attrs["href"], re.I):
+                self.feeds.append(attrs["href"])
+        classes = (attrs.get("class") or "").lower().split()
+        if tag in {"time", "span", "div", "p"} and self._date_text is None and (tag == "time" or attrs.get("itemprop") == "datePublished" or any(c in {"date", "publish-date", "publication-date", "release-date", "news-date", "article-date", "published-date", "module-date", "module_date"} for c in classes)):
+            self._date_text = (tag, [])
         if tag in {"h1", "title"}:
             self._heading = (tag, [])
         if tag == "time" and attrs.get("datetime"):
@@ -1036,10 +1068,17 @@ class CorporatePage(HTMLParser):
     def handle_data(self, data):
         if self._heading is not None:
             self._heading[1].append(data)
+        if self._date_text is not None:
+            self._date_text[1].append(data)
         if self._json is not None:
             self._json.append(data)
 
     def handle_endtag(self, tag):
+        if self._date_text is not None and tag == self._date_text[0]:
+            value = " ".join("".join(self._date_text[1]).split())
+            if value and len(value) <= 60:
+                self.visible_dates.append(value)
+            self._date_text = None
         if self._heading is not None and tag == self._heading[0]:
             heading = " ".join("".join(self._heading[1]).split())
             if tag == "h1" or not self.heading:
@@ -1150,8 +1189,10 @@ def corporate_page_articles(page, url):
     meta = page.meta
     stamp = next((meta[k] for k in ("article:published_time", "datepublished", "date", "pubdate", "publishdate", "publication_date", "dc.date.issued", "parsely-pub-date", "date_published") if meta.get(k)), None)
     title = meta.get("og:title") or meta.get("twitter:title") or page.heading
-    if not stamp and corporate_article_path(url) and len(set(page.dates)) == 1:
-        stamp = page.dates[0]
+    if not stamp and corporate_article_path(url):
+        dates = {corporate_date(d) for d in page.dates + page.visible_dates} - {""}
+        if len(dates) == 1:
+            stamp = dates.pop()
     stamp = corporate_date(stamp)
     if title and stamp and (corporate_article_path(url) or meta.get("og:type") == "article" or meta.get("article:published_time")):
         items.append({"title": title, "date": stamp, "url": urljoin(url, meta.get("og:url") or url),
@@ -1179,6 +1220,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
     discovered = []
     fetched = {}
     failed_urls = set()
+    with closing(connect_db()) as connection:
+        cooldowns = {r["endpoint"] for r in connection.execute("SELECT endpoint FROM corporate_endpoint_backoff WHERE symbol=? AND retry_after>?", (target["symbol"], int(time.time())))}
     reachable = False
     dated_evidence = False
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
@@ -1191,6 +1234,9 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
         if url in failed_urls:
             raise ValueError("Endpoint already failed during this scan")
         original = url
+        if diagnostic_url(url) in cooldowns and url not in {target.get("preferred_endpoint"), target.get("newsroom")}:
+            attempts.append({"url": diagnostic_url(url), "category": "cooldown", "status": None})
+            raise ValueError("Endpoint in bounded cooldown")
         for redirect in range(4):
             if url in fetched:
                 return fetched[url]
@@ -1372,6 +1418,16 @@ async def fetch_corporate_news(client, target, seen_at, semaphore):
             news_scan_event(f'{target["symbol"]} · {domain}: {label}',
                             "success" if results else "error" if status=="failed" else "warning" if status=="extraction_failed" else "info")
         with closing(connect_db()) as connection:
+            prior = connection.execute("SELECT status FROM corporate_retrieval_health WHERE symbol=?", (target["symbol"],)).fetchone()
+            stamp = int(time.time())
+            connection.execute("INSERT INTO corporate_recovery_events VALUES(?,?,?,?,?,?,?)", (target["symbol"], stamp, status, prior["status"] if prior else "", method, len(results), diagnostic["elapsed_ms"]))
+            connection.execute("DELETE FROM corporate_recovery_events WHERE stamp < ?", (stamp-366*86400,))
+            for attempt in attempts:
+                if attempt.get("status") in {404,410} and attempt.get("category") == "not_found":
+                    connection.execute("INSERT OR REPLACE INTO corporate_endpoint_backoff VALUES(?,?,?)", (target["symbol"], attempt["url"], stamp+86400))
+            if endpoint and status in {"successful","no_recent"}:
+                connection.execute("DELETE FROM corporate_endpoint_backoff WHERE symbol=? AND endpoint=?", (target["symbol"], diagnostic_url(endpoint)))
+            connection.execute("DELETE FROM corporate_endpoint_backoff WHERE retry_after<=?", (stamp,))
             save_corporate_health(connection,target,status,reason,method,endpoint,len(results))
             connection.execute("""CREATE TABLE IF NOT EXISTS corporate_news_diagnostics (
                 symbol TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, payload TEXT NOT NULL)""")

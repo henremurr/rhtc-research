@@ -21,6 +21,10 @@ def application_metrics_data(period: str = Query("current")):
         raise HTTPException(400, "Invalid metrics period.")
     try:
         result = aggregate(period)
+        from contextlib import closing
+        from app.options.news import connect_db, corporate_recovery_summary
+        with closing(connect_db()) as connection:
+            result['corporate_news'] = corporate_recovery_summary(connection, result['start'])
     except Exception as exc:
         raise HTTPException(503, "Metrics storage is temporarily unavailable.") from exc
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})

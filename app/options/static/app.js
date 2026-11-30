@@ -2785,7 +2785,11 @@ function infrastructureInventoryMarkup(data){
     const m=item.periods?.['7']||{};
     return '<article class="infra-source"><b>'+safe(item.name)+'</b> · '+(item.enabled?'Enabled':'Disabled')+' · Last successful retrieval: '+safe(item.last_success?new Date(item.last_success*1000).toLocaleString():'Not observed')+' · 7d retrieved '+safe(String(m.retrieved??0))+' · Requests '+safe(String(m.attempts??0))+' · Failures '+safe(String(m.failures??0))+' · Average '+safe(m.avg_ms==null?'N/A':m.avg_ms+' ms')+'</article>';
   }).join('');
-  const newsSection='<section class="infra-fresh-checks"><h3>News Source Health</h3><p>'+safe(newsHealth?.note||'Telemetry unavailable')+'</p>'+newsRows+'</section>';
+  const corporateCoverage=Object.entries(newsHealth?.corporate_coverage||{}).map(([key,value])=>safe(key.replaceAll('_',' '))+': '+safe(String(value))).join(' · ');
+  const recovery=newsHealth?.corporate_recovery_history;
+  const recoveryLine=recovery?'<p>30-day corporate attempts: '+safe(String(recovery.attempts))+' · Failures: '+safe(String(recovery.failures))+' · Recoveries: '+safe(String(recovery.recoveries))+' · Article candidates: '+safe(String(recovery.article_candidates))+'</p>':'';
+  const unresolved=(newsHealth?.sources||[]).filter(x=>x.enabled).flatMap(x=>(x.company_newsrooms||[]).filter(c=>['failed','extraction_failed'].includes(c.retrieval_health?.status)).map(c=>'<article class="infra-source"><b>'+safe(c.symbol)+'</b> · '+safe(c.retrieval_health.status.replaceAll('_',' '))+' · '+safe(c.retrieval_health.reason||'No detail')+'</article>')).join('');
+  const newsSection='<section class="infra-fresh-checks"><h3>News Source Health</h3><p>'+safe(newsHealth?.note||'Telemetry unavailable')+'</p><p>'+corporateCoverage+'</p>'+recoveryLine+'<details><summary>Unresolved corporate sources</summary>'+unresolved+'</details>'+newsRows+'</section>';
   const location=data?.data_dir||data?.railway_volume_mount_path||'Not reported';
   const checks=data?.source_checks||{status:'not_requested',results:[]};
   const freshSources=(checks.results||[]).map(item=>'<article class="infra-source"><a href="'+safe(item.url)+'" target="_blank" rel="noopener noreferrer">'+safe(item.title)+' ↗</a>'+(item.date?'<time>'+safe(item.date)+'</time>':'')+(item.snippet?'<div class="infra-source-snippet">'+renderInfraSnippet(item.snippet)+'</div>':'')+'</article>').join('');

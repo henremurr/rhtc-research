@@ -181,6 +181,29 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertFalse(news.corporate_article_path("https://example.org/media/annual-report.ashx"))
         self.assertTrue(news.corporate_article_path("https://example.org/news/news-details/2026/new-plant/default.aspx"))
 
+    def test_visible_date_and_feed_discovery(self):
+        page = news.CorporatePage()
+        page.feed('<h1>New facility</h1><div class="module_date">November 29, 2026</div><a href="/rss/news.xml">RSS</a>')
+        items = news.corporate_page_articles(page, "https://example.org/news/new-facility")
+        self.assertEqual(items[0]["date"], "2026-11-29T00:00:00+00:00")
+        self.assertEqual(page.feeds, ["/rss/news.xml"])
+        self.assertEqual(news.corporate_page_articles(page, "https://example.org/news"), [])
+        page.feed('<span class="release-date">November 28, 2026</span>')
+        self.assertEqual(news.corporate_page_articles(page, "https://example.org/news/new-facility"), [])
+
+    def test_corporate_recovery_history(self):
+        with closing(news.connect_db()) as conn:
+            conn.executemany("INSERT INTO corporate_recovery_events VALUES(?,?,?,?,?,?,?)", [
+                ("AAA", 100, "extraction_failed", "", "", 0, 100),
+                ("AAA", 200, "successful", "extraction_failed", "RSS", 3, 200),
+                ("BBB", 200, "no_recent", "", "RSS", 0, 300)])
+            summary = news.corporate_recovery_summary(conn, 0)
+            self.assertEqual(summary["attempts"], 3)
+            self.assertEqual(summary["failures"], 1)
+            self.assertEqual(summary["recoveries"], 1)
+            self.assertEqual(summary["article_candidates"], 3)
+            self.assertEqual(news.corporate_recovery_summary(conn, 150)["failures"], 0)
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
