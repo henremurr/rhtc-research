@@ -1,3 +1,4 @@
+import re
 from calendar import monthrange
 from datetime import date, timedelta
 """Printable RHTC trade report."""
@@ -11,6 +12,28 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from app.options.uncertainty_pdf import normalize_pdf_text
+
+
+_RESEARCH_CITATION = re.compile(r"\[([^\[\]\n]+)\]\((https?://(?:[^\s<>()]+|\([^\s<>()]*\))+)\)")
+
+
+def _research_link(url, label):
+    return f'<link href={quoteattr(url)} color="#315980"><u>{label}</u></link>'
+
+
+def _research_pdf_text(text):
+    """Convert stored Markdown citations into compact PDF links."""
+    fragments = []
+    start = 0
+    for match in _RESEARCH_CITATION.finditer(text):
+        label, url = match.groups()
+        fragments.append(escape(normalize_pdf_text(text[start:match.start()])))
+        fragments.append(_research_link(url, escape(normalize_pdf_text(label))))
+        start = match.end()
+    fragments.append(escape(normalize_pdf_text(text[start:])))
+    return "".join(fragments)
 
 
 def draw_report_title(canvas, x, y, width, title):
@@ -559,7 +582,7 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
                                  spaceBefore=12, spaceAfter=6, keepWithNext=True)
         ticker = ParagraphStyle("TradeSheetTicker", parent=total, fontSize=10, leading=13,
                                 spaceBefore=8, spaceAfter=4, keepWithNext=True)
-        detail = ParagraphStyle("TradeSheetDetail", parent=body, spaceAfter=4)
+        detail = ParagraphStyle("TradeSheetDetail", parent=body, spaceAfter=7)
         tone_colors = {"positive": "#21633e", "negative": "#9a292c", "neutral": "#47596c"}
         story.append(Paragraph("Three Peaks trade analysis", section))
         story.append(Paragraph("Uses saved research and displayed quotes. News headlines without a saved impact "
@@ -573,8 +596,9 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
             tone = point["tone"]
             marker = f'<font color="{tone_colors[tone]}"><b>{tone.title()}</b></font>'
             url = point.get("url", "")
-            source = f' <link href={quoteattr(url)} color="#315980">Source</link>' if url else ""
-            story.append(Paragraph(f'{marker} &nbsp; <b>{escape(point["label"])}</b> '
-                                   f'{escape(point["text"])}{source}', detail))
+            source = " " + _research_link(url, "Source") if url else ""
+            label = escape(normalize_pdf_text(point["label"]))
+            story.append(Paragraph(f"{marker} &nbsp; <b>{label}</b><br/>"
+                                   f'{_research_pdf_text(point["text"])}{source}', detail))
     doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return output.getvalue()
