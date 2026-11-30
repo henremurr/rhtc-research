@@ -1243,8 +1243,25 @@ class CorporatePage(HTMLParser):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",)}
+CORPORATE_ALIASES = {"AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+# News-only feeds linked by the issuer's own public investor pages.
+CORPORATE_OFFICIAL_FEEDS = {
+    "INTC": ("https://www.intc.com/news-events/press-releases/rss",),
+    "DELL": ("https://investors.delltechnologies.com/news-events/press-releases/rss",),
+    "AVGO": ("https://investors.broadcom.com/rss/news-releases.xml",),
+    "HPE": ("https://investors.hpe.com/rss/news",),
+    "CEG": ("https://investors.constellationenergy.com/rss.xml",),
+    "PANW": ("https://investors.paloaltonetworks.com/rss/news-releases.xml",),
+    "KTOS": ("https://ir.kratosdefense.com/rss.xml",),
+    "MRCY": ("https://ir.mrcy.com/rss.xml",),
+}
 CORPORATE_OFFICIAL_ENDPOINTS = {
+    "INTC": ("https://www.intc.com/news-events/press-releases",),
+    "DELL": ("https://investors.delltechnologies.com/news-events/press-releases",),
+    "AVGO": ("https://investors.broadcom.com/rss-feeds",),
+    "HPE": ("https://investors.hpe.com/site-services/rss",),
+    "QCOM": ("https://investor.qualcomm.com/news-events/press-releases/default.aspx",),
+    "NEE": ("https://www.investor.nexteraenergy.com/news-and-events/news-releases",),
     "AMZN": ("https://www.aboutamazon.com/news",),
     "ASTS": ("https://investors.ast-science.com/press-releases",),
     "AEM": ("https://www.agnicoeagle.com/English/news-and-media/news-releases/default.aspx",),
@@ -1423,6 +1440,7 @@ def corporate_platform_feed_candidates(page, actual):
     """Only same-origin public feed hints; platform signatures do not authorize new hosts."""
     origin = urlparse(actual)
     candidates = list(page.feeds)
+    candidates = [hint for hint in candidates if not re.search(r"(?:sec[-_/]?filings|/events|/calendar|annual[-_/]?reports|stock[-_/]?quotes)", urlparse(hint).path, re.I)]
     candidates.extend(href for href in page.links if re.search(r"/rss/(?:news-releases|press-releases)\.xml(?:\?|$)", href, re.I))
     if "Adobe Experience Manager" in page.platforms:
         candidates.extend(href for href in page.links if re.search(r"(?:rss|atom)[^/]*\.(?:xml|html)(?:\?|$)", href, re.I))
@@ -1629,10 +1647,10 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
             p = urlparse(candidate)
             if p.scheme == "https" and corporate_domain_allowed(publisher_host(candidate), domain, target["symbol"]) and (corporate_listing_path(candidate) or re.search(r"/investor-relations/?$", p.path, re.I)) and candidate != actual and candidate not in discovered:
                 discovered.append(candidate)
-        found = accept(corporate_page_articles(page, actual))
-        if found:
-            return found, "HTML metadata", actual
-        for api in corporate_wordpress_candidates(page, actual):
+        html_found = accept(corporate_page_articles(page, actual))
+        found = []
+        # Prefer explicitly advertised news feeds, but preserve valid HTML as fallback.
+        for api in corporate_wordpress_candidates(page, actual) if not html_found and not page.feeds else []:
             if deadline-time.monotonic() < 5:
                 break
             try:
@@ -1642,9 +1660,11 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                     return found, "WordPress REST", address
             except (httpx.HTTPError, ValueError, TypeError, AttributeError):
                 pass
-        for feed in corporate_platform_feed_candidates(page, actual):
+        for feed in corporate_platform_feed_candidates(page, actual) if not html_found or page.feeds else []:
             if deadline-time.monotonic() < 5:
                 break
+            if html_found and feed not in [urljoin(actual, hint) for hint in page.feeds]:
+                continue
             try:
                 feed_content, feed_actual = await read(urljoin(actual,feed))
                 root = ET.fromstring(feed_content)
@@ -1658,6 +1678,8 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
                     return found,"RSS/Atom",feed_actual
             except (httpx.HTTPError,ValueError,ET.ParseError) as exc:
                 reasons.append(corporate_failure_reason(exc))
+        if html_found:
+            return html_found, "HTML metadata", actual
         if not found:
             links = []
             for href in page.links:
@@ -1691,7 +1713,7 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
         # Explicit publisher registry; every request still requires public DNS and TLS validation.
         recovery_only = bool(target.get("recovery_candidates"))
         candidates = list(dict.fromkeys(x for x in (
-            *target.get("recovery_candidates", []), *target.get("verified_endpoints", []),
+            *target.get("recovery_candidates", []), *CORPORATE_OFFICIAL_FEEDS.get(target["symbol"], ()), *target.get("verified_endpoints", []),
             target.get("preferred_endpoint"), *CORPORATE_OFFICIAL_ENDPOINTS.get(target["symbol"], ()), target.get("newsroom"),
             target.get("website"),"https://"+domain+"/news","https://"+domain+"/newsroom",
             "https://"+domain+"/investor-relations", *target.get("verified_articles", [])) if x))
