@@ -210,6 +210,21 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(news.corporate_endpoint_budget(3, True), 3)
         self.assertEqual(news.corporate_endpoint_budget(-1), 0)
 
+    def test_recovery_candidates_are_bounded_and_official(self):
+        target = {"symbol": "AAA", "domain": "example.org"}
+        results = [{"url": u} for u in (
+            "https://evil.example.net/news/release",
+            "https://example.org.evil.net/news/release",
+            "http://example.org/news/release",
+            "https://example.org/news/annual-report.pdf",
+            "https://example.org/news/one",
+            "https://example.org/news/one",
+            "https://example.org/news/two",
+            "https://example.org/news/three",
+            "https://example.org/news/four")]
+        self.assertEqual(news.corporate_recovery_candidates(target, results), [
+            "https://example.org/news/one", "https://example.org/news/two", "https://example.org/news/three"])
+
     def test_corporate_failure_reason(self):
         import httpx
         response = httpx.Response(503,request=httpx.Request("GET","https://example.org"))
