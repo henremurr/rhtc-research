@@ -1086,6 +1086,44 @@ def acquisition_efficiency(connection,since,until=None):
     return row
 
 
+def research_efficiency_dashboard(connection, period, end):
+    from app.application_metrics import start_of
+    start = start_of(period,end)
+    if period == "current":
+        # Current means the latest completed recorded news scan, not a 15-minute telemetry window.
+        latest = connection.execute("SELECT run_id,stamp FROM news_acquisition_efficiency WHERE stamp<=? ORDER BY stamp DESC,rowid DESC LIMIT 1",(end,)).fetchone()
+        if latest:
+            start = latest["stamp"]
+            rows = [dict(r) for r in connection.execute("SELECT * FROM news_acquisition_efficiency WHERE run_id=?",(latest["run_id"],))]
+        else:
+            rows = []
+    else:
+        rows = [dict(r) for r in connection.execute("SELECT * FROM news_acquisition_efficiency WHERE stamp>=? AND stamp<=? ORDER BY stamp,rowid",(start,end))]
+    def summarize(records):
+        totals = {k:sum(r[k] for r in records) for k in ("retrieved","novel","novel_high","paid_requests","elapsed_seconds")}
+        n = totals["retrieved"]
+        known = sum(r["estimated_usd"] is not None for r in records)
+        cost = sum(r["estimated_usd"] for r in records if r["estimated_usd"] is not None) if known else None
+        totals.update(scans=len(records),cost_known=known,estimated_usd=cost,
+            score=round(50*(totals["novel"]+totals["novel_high"])/n,1) if n else None,
+            novelty_pct=round(100*totals["novel"]/n,1) if n else None,
+            high_relevance_new_per_paid_request=round(totals["novel_high"]/totals["paid_requests"],2) if totals["paid_requests"] else None,
+            estimated_usd_per_high_relevance_new=round(cost/totals["novel_high"],6) if cost is not None and known==len(records) and totals["novel_high"] else None)
+        return totals
+    # At most 120 chart buckets; aggregate numerator and denominator before scoring.
+    step = max(1,(max(1,end-start)+119)//120)
+    if period == "all" and rows:
+        step = max(1,(max(1,end-rows[0]["stamp"])+119)//120)
+    buckets = {}
+    for row in rows:
+        buckets.setdefault(row["stamp"]//step*step,[]).append(row)
+    history = [{"stamp":max(start,stamp),**summarize(group)} for stamp,group in sorted(buckets.items())]
+    earliest = connection.execute("SELECT MIN(stamp) FROM news_acquisition_efficiency WHERE stamp<=?",(end,)).fetchone()[0]
+    return {"period":period,"start":start,"end":end,"collection_started":earliest,
+        "summary":summarize(rows),"history":history,"recent_scans":[{**r,**summarize([r])} for r in rows[-100:][::-1]],
+        "note":"Current = latest completed recorded scan. Monthly, quarterly and annual are Pacific calendar-to-date. All-Time = retained observations (366 days). Research yield includes free corporate acquisition and paid search; not causal attribution. Estimated search charges exclude infrastructure and downstream analysis."}
+
+
 def corporate_coverage_history(connection, since, until=None):
     return [dict(row) for row in connection.execute(
         "SELECT * FROM corporate_coverage_history WHERE stamp>=? AND stamp<=? ORDER BY stamp",
