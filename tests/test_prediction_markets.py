@@ -66,6 +66,34 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual([row["id"] for row in next_page["markets"]], ["3"])
             self.assertEqual(pm.markets(q="absent", offset=0, limit=10)["markets"], [])
 
+    def test_heat_map_projects_all_matching_tiles_and_groups_only_equivalent_contracts(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+
+        base = {"question": "Will the nuclear reactor receive approval?",
+                "description": "Settled based on the published agency decision.",
+                "endDate": "2027-01-01T00:00:00Z", "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.6", "0.4"], "active": True, "closed": False}
+        rows = [{**base, "id": "low", "volume24hr": 10},
+                {**base, "id": "high", "volume24hr": 40},
+                {**base, "id": "later", "endDate": "2027-02-01T00:00:00Z", "volume24hr": 20}]
+        rows.extend({**base, "id": str(i), "question": f"Will nuclear reactor {i} receive approval?"}
+                    for i in range(501))
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"), \
+             patch("app.options.api.read_watchlist", return_value=[]):
+            pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), rows, None))
+            result = pm.heat_map_markets(provider="polymarket")
+            self.assertEqual(result["duplicates_removed"], 1)
+            self.assertEqual(len(result["tiles"]), 503)
+            tiles = {row[1]: row[2:] for row in result["tiles"]}
+            self.assertEqual(tiles["high"], (0.6, 40.0))
+            self.assertEqual(tiles["later"], (0.6, 20.0))
+            self.assertNotIn("low", tiles)
+            self.assertEqual(pm.heat_map_contract(id="high", provider="polymarket")["id"], "high")
+
     def test_all_pages_and_unclassified(self):
         async def run():
             def handler(request):
