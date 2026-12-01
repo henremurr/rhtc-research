@@ -111,6 +111,14 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual(tiles["later"], (0.6, 20.0))
             self.assertNotIn("low", tiles)
             self.assertEqual(pm.heat_map_contract(id="high", provider="polymarket")["id"], "high")
+            with pm.connect() as db:
+                db.execute("DELETE FROM snapshots WHERE id='high'")
+                db.execute("DELETE FROM market_catalog WHERE id='later'")
+            self.assertEqual(pm.heat_map_contract(id="0", provider="polymarket")["id"], "0")
+            with pm.connect() as db:
+                db.execute("UPDATE scans SET count=count-1")
+            tiles = pm.heat_map_markets(provider="polymarket")["tiles"]
+            self.assertNotIn("high", {row[1] for row in tiles})
 
     def test_heat_map_groups_numeric_thresholds_across_settlements(self):
         import tempfile
