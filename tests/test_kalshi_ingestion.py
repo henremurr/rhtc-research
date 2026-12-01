@@ -34,6 +34,14 @@ class KalshiIngestionTests(unittest.TestCase):
         self.assertEqual(scan["count"], 2)
         self.assertEqual({r["id"] for r in rows}, {"kalshi:A", "kalshi:B"})
 
+    def test_equivalent_market_is_deduplicated_across_pages(self):
+        first = dict(market("A"), title="Will the nuclear reactor be approved?",
+                     rules_primary="Resolves on published agency approval.", close_time="2027-01-01T00:00:00Z")
+        second = dict(first, ticker="B")
+        cp = k.persist(k.begin(), [first], "next")
+        self.assertEqual(k.finish(k.persist(cp, [second], None)), 1)
+        self.assertEqual([row["id"] for row in k.latest()[1]], ["kalshi:A"])
+
     def test_empty_attempt_preserves_prior(self):
         cp = k.persist(k.begin(), [market("A")], None)
         k.finish(cp)
