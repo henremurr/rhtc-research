@@ -979,7 +979,7 @@ async def catalog_scheduler():
 PROBABILITY_SORT_OUTCOMES = {"prob-yes": "yes", "prob-no": "no"}
 
 
-def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymarket",search=None):
+def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymarket",search=None, *, heat_map=False, market_id=None):
     """Select a page using indexed compact metadata before hydrating records.
     Return None while an existing completed scan is still being indexed.
     """
@@ -1079,7 +1079,45 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             clauses.append("watched")
         elif exposure=="Emerging":
             clauses.append("(outside OR (relevance>=5 AND NOT watched))")
+        if market_id is not None:
+            clauses.append("id=?")
+            args.append(market_id)
         where=" WHERE "+" AND ".join(clauses) if clauses else ""
+        if heat_map:
+            tiles = db.execute(
+                base + "SELECT provider,id,prob_yes,volume_sort,relevance,search_text FROM flags"
+                + where + " ORDER BY random()", args
+            ).fetchall()
+            by_title = {}
+            for tile in tiles:
+                by_title.setdefault(" ".join(tile["search_text"].split()), []).append(tile)
+            duplicates = {(row["provider"], row["id"]): row for group in by_title.values()
+                          if len(group) > 1 for row in group}
+            grouped = {}
+            for name, schema, stamp in sources:
+                ids = [mid for venue, mid in duplicates if venue == name]
+                for start in range(0, len(ids), 400):
+                    batch = ids[start:start + 400]
+                    placeholders = ",".join("?" for _ in batch)
+                    payloads = [row[0] for row in db.execute(
+                        f"SELECT payload FROM {schema}.snapshots WHERE stamp=? AND id IN ({placeholders})",
+                        (stamp, *batch),
+                    )]
+                    rows = (kalshi_ingestion.hydrate_many(db, payloads, schema="kalshi")
+                            if name == "kalshi" else hydrate_many(db, payloads))
+                    for row in rows:
+                        row["provider"] = name
+                        grouped.setdefault(event_key(row), []).append(duplicates[name, row["id"]])
+            hidden = set()
+            for group in grouped.values():
+                winner = max(group, key=lambda row: (row["relevance"], row["volume_sort"] or 0,
+                                                     row["provider"], row["id"]))
+                hidden.update((row["provider"], row["id"]) for row in group if row is not winner)
+            return {
+                "tiles": [tuple(row)[:4] for row in tiles if (row["provider"], row["id"]) not in hidden],
+                "duplicates_removed": len(hidden),
+                "classification_pending": rebuilding,
+            }
         count=db.execute(base+"SELECT COUNT(*) FROM flags"+where,args).fetchone()[0]
         reviewed=db.execute(base+"SELECT COUNT(*) FROM candidates WHERE research IS NOT NULL",source_args).fetchone()[0]
         order = "relevance DESC,held DESC,quality DESC,liquidity DESC,provider,id"
@@ -1532,6 +1570,22 @@ def exclude_contract(body: dict):
     except ValueError as exc:
         raise HTTPException(400,str(exc))
     return prediction_exclusions.state(rule_id)
+
+@router.get("/heat-map")
+def heat_map_markets(topic: str = "All", exposure: str = "All",
+                     provider: Literal["all", "polymarket", "kalshi"] = "all"):
+    result = catalog_page(topic, exposure, 0, 0, provider=provider, heat_map=True)
+    return result if result is not None else {"tiles": [], "index_pending": True}
+
+
+@router.get("/heat-map/contract")
+def heat_map_contract(id: str = Query(max_length=256), topic: str = "All", exposure: str = "All",
+                      provider: Literal["polymarket", "kalshi"] = "polymarket"):
+    result = catalog_page(topic, exposure, 0, 1, provider=provider, market_id=id)
+    if not result or not result[3]:
+        raise HTTPException(404, "Contract details are unavailable")
+    return result[3][0]
+
 
 @router.get("/exclude/{rule_id}")
 def exclusion_status(rule_id:int):
