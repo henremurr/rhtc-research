@@ -135,7 +135,7 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual(set(tiles), {"high", "later"})
             self.assertEqual(tiles["high"][4][0][:3],
                              ["Will average gas prices be above $3.4850?", .6, 175.0])
-            deduplicated = pm.markets(offset=0, limit=10, deduplicate=True)
+            deduplicated = pm._markets_uncached(offset=0, limit=10, deduplicate=True)
             self.assertEqual(deduplicated["count"], 2)
 
     def test_heat_map_http_queues_cold_work_and_reads_completed_result(self):
