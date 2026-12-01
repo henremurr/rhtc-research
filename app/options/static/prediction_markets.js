@@ -160,37 +160,51 @@ function toggleHeatTile(index) {
 
 const briefingScenarios = [
   {
-    pattern: /ceasefire|strait of hormuz|shipping disruption/i,
-    peaks: ['EFM/I', 'DS/I'],
-    yes: 'If a ceasefire holds or shipping normalizes, a sustained reduction in disruption could ease fuel, freight and insurance costs. Defense demand still depends on budgets and orders.',
-    no: 'If a ceasefire breaks down or disruption continues, watch for higher energy and shipping costs. Any defense demand impact depends on confirmed procurement or replenishment.',
-    check: 'Check official announcements, commercial vessel traffic, Brent futures and war-risk insurance. For defense holdings, look for funded orders.'
+    pattern: /strait of hormuz.*traffic/i, theme: 'Hormuz transit recovery',
+    yes: 'Normal transit counts would support an easing of physical supply risk. Check whether tanker volumes, freight rates and war-risk premiums move with the count.',
+    no: 'Traffic missed the contract’s recovery threshold by the deadline. Partial recovery could still ease pricing. Compare tanker throughput and crude time spreads before inferring a supply shortage.',
+    check: 'Use the transit measure and averaging window named in the rules. Compare it with tanker flows and war-risk insurance.'
   },
   {
-    pattern: /federal reserve|\bfed\b.*(?:rates?|fomc)|fomc/i,
-    peaks: ['AI/I', 'EFM/I', 'DS/I'],
-    yes: 'If the specified rate move occurs, the portfolio impact depends on how much was already priced in. Higher-than-expected rates can pressure valuations and debt-funded projects. Lower-than-expected rates can ease financing costs.',
-    no: 'If the threshold is missed, compare the actual decision and forward guidance with prior expectations. The financing impact can persist if the expected rate path stays high.',
-    check: 'Check the Fed statement and press conference, then compare Treasury yields and the implied policy path with levels before the decision.'
+    pattern: /(?:end|lift|suspend).*iranian blockade/i, theme: 'U.S. blockade announcement',
+    yes: 'A qualifying statement would settle the policy question. Lower freight and insurance costs depend on carriers and insurers acting on the change.',
+    no: 'No qualifying announcement by the deadline leaves policy risk open. The deadline alone tells us little about actual oil flows or whether shipping conditions have improved.',
+    check: 'Verify the qualifying U.S. statement, then check for changes in vessel transits, tanker bookings and insurance terms.'
   },
   {
-    pattern: /best ai|ai model|ai benchmark/i,
-    peaks: ['AI/I'],
-    yes: 'If the named contender meets the contract’s benchmark, look for independent validation and evidence that the result changes enterprise adoption or infrastructure spending.',
-    no: 'If it misses, check whether the result reflects a temporary ranking change, a measurement issue, or a durable shift in adoption.',
-    check: 'Check the contract’s named leaderboard, independent benchmark results, enterprise uptake and disclosed compute spending.'
+    pattern: /(?:average|retail).*gas(?:oline)? prices/i, theme: 'U.S. retail gasoline',
+    yes: 'A reading above the stated threshold would point to more pressure on household fuel budgets if it persists. Separate crude costs from refinery margins, seasonal supply and regional price differences.',
+    no: 'A reading at or below the threshold limits the evidence for broad retail fuel pressure at this date. Check several weekly readings before changing a spending or inflation assumption.',
+    check: 'Use the benchmark named in the settlement rules. Compare subsequent pump prices with wholesale gasoline and crude to see where the move originated.'
+  },
+  {
+    pattern: /crude oil.*all.time high/i, theme: 'Crude-oil price tail risk',
+    yes: 'A record print would flag a potential input-cost shock. Sustained higher realized prices can help unhedged producers, while fuel-intensive businesses can face margin pressure.',
+    no: 'Crude can remain expensive enough to hurt margins without making a record. Track the price level, how long it persists and whether companies can pass through the cost.',
+    check: 'Check the futures contract specified in the rules, then look at forward prices and company disclosures on hedges and fuel costs.'
+  },
+  {
+    pattern: /federal reserve|\bfed\b.*(?:rates?|fomc)|fomc/i, theme: 'Federal Reserve policy',
+    yes: 'Compare the result with the rate path priced before the decision. A surprise can change financing costs and valuations for capital-intensive projects.',
+    no: 'Check the realized decision and guidance. Missing the contract threshold can still leave the expected rate path and financing costs largely unchanged.',
+    check: 'Read the Fed statement and compare Treasury yields and implied policy rates before and after the decision.'
+  },
+  {
+    pattern: /best ai|ai model|ai benchmark/i, theme: 'AI model performance',
+    yes: 'A benchmark win can support adoption if the result holds at the cost, latency and reliability enterprise buyers need.',
+    no: 'A miss weakens the ranking claim. Check whether buyers change adoption plans or infrastructure spending before changing the AI/I thesis.',
+    check: 'Check the named leaderboard, independent results and company disclosures on deployments or compute commitments.'
   }
 ];
 
 function describeContractImpact(market) {
-  const classifiedPeaks = (market.topics || []).filter(topic => ['AI/I', 'EFM/I', 'DS/I'].includes(topic));
-  const scenario = briefingScenarios.find(item => item.pattern.test(market.title));
-  const peaks = [...new Set([...classifiedPeaks, ...(scenario?.peaks || [])])];
-  const holdings = [...new Set((market.holdings || []).map(holding => holding.symbol).filter(Boolean))];
-  const watchlist = [...new Set((market.watchlist_matches || []).filter(Boolean))];
-  const research = market.research || {};
+  const title = market.title.replace(/\*\*/g, '');
+  const scenario = briefingScenarios.find(item => item.pattern.test(title));
+  const peaks = (market.topics || []).filter(topic => ['AI/I', 'EFM/I', 'DS/I'].includes(topic));
+  const holdings = (market.holdings || []).map(holding => holding.symbol).filter(Boolean);
+  const watchlist = (market.watchlist_matches || []).filter(Boolean);
   const priority = holdings.length ? 3 : watchlist.length ? 2 : peaks.length ? 1 : 0;
-  return {market, peaks, holdings, watchlist, scenario, research, priority};
+  return {market, title, scenario, peaks, holdings, watchlist, priority};
 }
 
 function renderSelectedBriefing(cards, unavailable) {
@@ -201,57 +215,76 @@ function renderSelectedBriefing(cards, unavailable) {
   content.replaceChildren();
   if (!impacts.length) return;
 
-  const summary = document.createElement('article');
-  const holdingCount = new Set(impacts.flatMap(impact => impact.holdings)).size;
-  const watchlistCount = new Set(impacts.flatMap(impact => impact.watchlist)).size;
-  line(summary, 'Scope', impacts.length + ' contracts · ' + holdingCount + ' recorded holding matches · ' +
-    watchlistCount + ' watchlist matches' + (unavailable ? ' · ' + unavailable + ' unavailable' : ''));
-  const checks = new Map();
-  for (const {market, scenario, research, priority, peaks} of impacts) {
-    const check = scenario?.check || research.confirmation ||
-      ((priority || peaks.length) ? 'Verify the outcome against the contract’s resolution source and look for a related company disclosure.' : '');
-    if (!check || typeof check !== 'string') continue;
-    const titles = checks.get(check) || [];
-    titles.push(market.title);
-    checks.set(check, titles);
+  const groups = new Map();
+  for (const impact of impacts) {
+    const key = impact.scenario?.theme || impact.title;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(impact);
   }
-  if (checks.size) {
-    const list = document.createElement('ol');
-    for (const [check, titles] of [...checks].slice(0, 3)) {
-      const item = document.createElement('li');
-      item.textContent = check + ' (' + titles[0] + (titles.length > 1 ? ' and ' + (titles.length - 1) + ' related contract(s)' : '') + ')';
-      list.append(item);
-    }
-    const heading = document.createElement('h3');
-    heading.textContent = 'What to watch first';
-    summary.append(heading, list);
-  } else {
-    line(summary, 'What to watch first', 'The available contract data shows no clear Three Peaks or portfolio link.');
+
+  const summary = document.createElement('article');
+  const holdings = [...new Set(impacts.flatMap(impact => impact.holdings))];
+  const watchlist = [...new Set(impacts.flatMap(impact => impact.watchlist))];
+  line(summary, 'Coverage', impacts.length + ' contracts across ' + groups.size + ' research themes' +
+    (unavailable ? ' · ' + unavailable.toLocaleString() + ' unavailable' : ''));
+  line(summary, 'Portfolio read-through', holdings.length || watchlist.length ?
+    [holdings.length && 'Holdings ' + holdings.join(', '), watchlist.length && 'Watchlist ' + watchlist.join(', ')]
+      .filter(Boolean).join(' · ') :
+    'No direct portfolio exposure was identified in the selected contracts. Use these signals to monitor thesis assumptions.');
+  if (groups.has('U.S. blockade announcement') && groups.has('Hormuz transit recovery')) {
+    line(summary, 'How to read the signals together',
+      'The announcement measures a policy decision. Transit measures whether traffic actually recovers. If the two diverge, give more weight to tanker volumes and insurance costs when judging physical supply risk. Multiple deadlines for the same event are related signals.');
+  }
+  if (groups.has('Crude-oil price tail risk') && groups.has('U.S. retail gasoline')) {
+    line(summary, 'What changes the EFM/I view',
+      'Look for a sustained crude move that carries into wholesale fuel and pump prices. A short-lived futures spike or a refinery-driven rise in gasoline changes the assessment of supply and inflation differently.');
   }
   content.append(summary);
 
-  for (const {market, peaks, holdings, watchlist, research, scenario, priority} of impacts) {
+  for (const [theme, group] of groups) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
-    heading.textContent = market.title;
+    heading.textContent = theme;
     card.append(heading);
-    line(card, 'Three Peaks exposure', peaks.length ? peaks.join(' · ') : 'No identified peak');
-    line(card, 'Holdings to check', holdings.length ? holdings.join(', ') : 'No recorded matches');
-    line(card, 'Watchlist to check', watchlist.length ? watchlist.join(', ') : 'No recorded matches');
-    line(card, 'Scheduled end', market.end_date);
-    line(card, 'Probabilities observed', market.observed_at);
-    line(card, 'Market-implied probabilities', Object.entries(market.probabilities || {})
-      .filter(([, value]) => Number.isFinite(value)).map(([outcome, value]) => outcome + ' ' + pct(value)).join(' · '));
+    const scenario = group[0].scenario;
+    const research = group[0].market.research || {};
+    line(card, 'Three Peaks', [...new Set(group.flatMap(impact => impact.peaks))].join(' · '));
     line(card, 'If Yes', scenario?.yes);
     line(card, 'If No', scenario?.no);
-    line(card, 'Research opportunity hypothesis', research.opportunity);
-    line(card, 'Research risk hypothesis', research.risk);
-    line(card, 'Confirm with', research.confirmation || scenario?.check || market.resolution_source);
-    if (!scenario && !research.opportunity && !research.risk) {
-      line(card, 'Assessment', priority ?
-        'The recorded links warrant a closer look, but the available research gives no direction for either outcome.' :
-        'No actionable impact is evident from the available contract data.');
+    if (!scenario) {
+      line(card, 'Potential upside', research.opportunity);
+      line(card, 'Risk to monitor', research.risk);
+      if (!research.opportunity && !research.risk) {
+        line(card, 'Assessment', 'Stored evidence does not support a directional impact on the thesis or a company.');
+      }
     }
+    line(card, 'What to verify', scenario?.check || research.confirmation || group[0].market.resolution_source);
+    const details = document.createElement('details');
+    const label = document.createElement('summary');
+    label.textContent = group.length === 1 ? 'Contract evidence' : group.length + ' contracts and deadlines';
+    details.append(label);
+    const byDeadline = [...group].sort((a, b) => (a.market.end_date || '').localeCompare(b.market.end_date || ''));
+    if (scenario?.theme === 'U.S. blockade announcement' || scenario?.theme === 'Hormuz transit recovery') {
+      const datedQuotes = byDeadline.filter(({market}) => market.end_date && Number.isFinite(market.probabilities?.Yes));
+      if (datedQuotes.length > 1) {
+        const first = datedQuotes[0].market, last = datedQuotes.at(-1).market;
+        if (first.provider === last.provider && first.end_date !== last.end_date) {
+          const formatDate = value => new Date(value).toLocaleDateString();
+          line(card, 'Market pricing by deadline',
+            pct(first.probabilities.Yes) + ' by ' + formatDate(first.end_date) + ' and ' +
+            pct(last.probabilities.Yes) + ' by ' + formatDate(last.end_date) +
+            '. These are quoted odds for different deadlines, observed at the times shown below.');
+        }
+      }
+    }
+    for (const {market, title} of byDeadline) {
+      const odds = Object.entries(market.probabilities || {}).filter(([, value]) => Number.isFinite(value))
+        .map(([outcome, value]) => outcome + ' ' + pct(value)).join(' · ');
+      line(details, title, [market.end_date && 'Ends ' + new Date(market.end_date).toLocaleString(),
+        odds, market.observed_at && 'Observed ' + new Date(market.observed_at).toLocaleString()].filter(Boolean).join(' · '));
+      line(details, 'Resolution evidence', market.research?.confirmation || market.resolution_source);
+    }
+    card.append(details);
     content.append(card);
   }
 }
