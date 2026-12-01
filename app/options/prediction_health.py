@@ -200,7 +200,7 @@ async def provider_check():
         return check("Live provider → normalization","pass",f"Two distinct pages retrieved; normalized market ID {row['id']}")
 
 def synthetic_check():
-    row=pm.normalize({"id":"audit-fixture","question":"AI chip supply","outcomes":["Yes","No"],"outcomePrices":["0.6","0.4"]})
+    row=pm.normalize({"id":"audit-fixture","question":"Will $TEST expand AI chip supply?","outcomes":["Yes","No"],"outcomePrices":["0.6","0.4"]})
     response=SimpleNamespace(status="completed",output_text=json.dumps({"items":[{"id":"audit-fixture","relevance":8,"topics":["AI/I"],"tickers":["TEST"]}]}))
     records=pm.validated_batch_items(response,[row])
     if len(records)!=1 or "json" not in pm.semantic_input([row]).lower():
@@ -209,7 +209,7 @@ def synthetic_check():
     mapped=pm.map_portfolio([row],[{"symbol":"TEST","peak":"AI/I","account":"Synthetic","quantity":100}])[0]
     if mapped["watchlist_matches"]!=["TEST"] or not mapped["holdings"] or mapped["probabilities"].get("Yes")!=.6:
         raise ValueError("Synthetic portfolio mapping mismatch")
-    return check("Synthetic pipeline → portfolio mapping","pass","Normalization, JSON request/response contract, candidate mapping; no live AI request or production report written")
+    return check("Synthetic pipeline → portfolio mapping","pass","Normalization, JSON request/response contract, explicit portfolio mapping; no live AI request or production report written")
 
 def integration_checks():
     # Inspect actual deployed functions; do not confuse wiring with model execution.

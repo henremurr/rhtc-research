@@ -1016,7 +1016,7 @@ def catalog_backfill_tick():
 
 
 
-def reconcile_scope_batch(connect_db, symbols, batch_size=500):
+def reconcile_scope_batch(connect_db, symbols, batch_size=500, *, provider=None):
     """Correct indexed tags and delete out-of-scope snapshots in resumable batches."""
     with prediction_exclusions.write_gate, closing(connect_db()) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -1025,7 +1025,7 @@ def reconcile_scope_batch(connect_db, symbols, batch_size=500):
             high_rowid INTEGER NOT NULL, removed INTEGER NOT NULL)""")
         db.execute("""INSERT OR IGNORE INTO direct_scope_migration
             SELECT 1, 0, COALESCE(MAX(rowid), 0), 0 FROM snapshots""")
-        last, high, _ = db.execute(
+        last, high, removed = db.execute(
             "SELECT last_rowid,high_rowid,removed FROM direct_scope_migration WHERE version=1").fetchone()
         if last >= high:
             return False
@@ -1052,10 +1052,13 @@ def reconcile_scope_batch(connect_db, symbols, batch_size=500):
             counts[stamp] = counts.get(stamp, 0) + 1
         db.executemany("UPDATE scans SET count=MAX(0,count-?) WHERE stamp=?",
                        [(count, stamp) for stamp, count in counts.items()])
+        end = rows[-1]["rid"] if rows else high
         db.execute("UPDATE direct_scope_migration SET last_rowid=?,removed=removed+? WHERE version=1",
-                   (rows[-1]["rid"] if rows else high, len(doomed)))
-    if doomed:
-        log.info("Prediction scope cleanup removed %d snapshots across %d scans", len(doomed), len(counts))
+                   (end, len(doomed)))
+    if provider and (last == 0 or end == high or last // 25000 != end // 25000):
+        logging.getLogger("uvicorn.error").info(
+            "Prediction scope cleanup %s: provider=%s cursor=%d/%d removed=%d",
+            "complete" if end == high else "in progress", provider, end, high, removed + len(doomed))
     return bool(rows)
 
 
@@ -1063,9 +1066,12 @@ def reconcile_catalog_scope():
     from app.options import kalshi_ingestion
     from app.options.api import read_watchlist
     symbols = portfolio_symbols(read_watchlist())
-    if symbols:
-        reconcile_scope_batch(connect, symbols)
-        reconcile_scope_batch(kalshi_ingestion.connect, symbols)
+    if not symbols:
+        return
+    for provider, connect_db in (("polymarket", connect), ("kalshi", kalshi_ingestion.connect)):
+        for _ in range(6):
+            if not reconcile_scope_batch(connect_db, symbols, batch_size=1000, provider=provider):
+                break
 
 
 async def catalog_scheduler():
