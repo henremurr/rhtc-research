@@ -138,6 +138,7 @@ def persist(cp, page, cursor):
             ).fetchone():
                 raise ValueError("Kalshi cursor stopped advancing")
             db.execute("INSERT INTO cursors VALUES(?,?)", (cp["stamp"], cursor))
+        rows = pm.deduplicate_ingestion(db, cp["stamp"], rows)
         packed=[(row["id"],*compact(row)) for row in rows]
         db.executemany("INSERT OR IGNORE INTO market_metadata VALUES (?,?)",[(key,meta) for _,key,meta,_ in packed])
         db.executemany("INSERT OR REPLACE INTO snapshots VALUES(?,?,?)",
@@ -149,6 +150,7 @@ def persist(cp, page, cursor):
 
 
 def finish(cp):
+    from app.options import prediction_markets as pm
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         assert_owner(db, cp)
@@ -164,6 +166,7 @@ def finish(cp):
             db.execute("INSERT INTO scans VALUES(?,?)", (cp["stamp"], count))
             db.execute("DELETE FROM cursors WHERE stamp=?", (cp["stamp"],))
             db.execute("DELETE FROM checkpoint WHERE id=1")
+        pm.clear_ingestion_keys(db, cp["stamp"])
         db.execute("DELETE FROM scan_settings WHERE stamp=?",(cp["stamp"],))
     if not count:
         raise ValueError("Empty Kalshi scan; prior completed scan retained")

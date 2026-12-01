@@ -257,6 +257,7 @@ def persist_page(cp, page, next_cursor):
             if not page or next_cursor==cp["cursor"] or db.execute("SELECT 1 FROM scan_cursors WHERE stamp=? AND cursor=?",(cp["stamp"],next_cursor)).fetchone():
                 raise ValueError("Market cursor stopped advancing")
             db.execute("INSERT INTO scan_cursors VALUES (?,?)",(cp["stamp"],next_cursor))
+        rows = deduplicate_ingestion(db, cp["stamp"], rows)
         for row in rows:
             row["observed_at"] = observed
         packed=[(m["id"],*compact_snapshot(m)) for m in rows]
@@ -277,6 +278,7 @@ def finish_checkpoint(cp):
             raise ValueError("Empty active scan; previous complete snapshot retained")
         prediction_storage.publish_rolling_scan(db, cp["stamp"])
         db.execute("INSERT INTO scans VALUES (?,?)",(cp["stamp"],count))
+        clear_ingestion_keys(db, cp["stamp"])
         db.execute("DELETE FROM scan_cursors WHERE stamp=?",(cp["stamp"],))
         db.execute("DELETE FROM scan_checkpoint WHERE id=1")
         return count
@@ -679,7 +681,7 @@ def threshold_template(text):
     return THRESHOLD.sub(lambda m: m["relation"] + m["currency"] + "{threshold}", text)
 
 def presentation_key(row):
-    template = threshold_template(row["title"])
+    template = row.get("research_family") or threshold_template(row["title"])
     outcomes = {name.casefold() for name in row["probabilities"]}
     if "{threshold}" in template and (not outcomes or outcomes == {"no", "yes"}):
         # These are related variants for display only. event_key still controls
@@ -687,6 +689,44 @@ def presentation_key(row):
         return ("threshold", template)
     return event_key(row)
 
+
+
+
+def deduplicate_ingestion(db, stamp, rows):
+    """Keep the highest-volume exact duplicate per provider and scan."""
+    db.execute("""CREATE TABLE IF NOT EXISTS ingestion_contract_keys (
+        stamp TEXT NOT NULL, event_key TEXT NOT NULL, market_id TEXT NOT NULL,
+        volume REAL NOT NULL, PRIMARY KEY(stamp,event_key))""")
+    selected = {}
+    for row in rows:
+        mid = row["id"]
+        family = presentation_key(row)
+        if family[0] == "threshold":
+            row["research_family"] = family[1]
+        terms = row
+        if row.get("provider") == "kalshi" and not row["probabilities"]:
+            # This ingest accepts binary Kalshi markets even without a usable quote.
+            terms = {**row, "probabilities": {"Yes": None, "No": None}}
+        identity = json.dumps(event_key(terms), ensure_ascii=False, separators=(",", ":"))
+        key = hashlib.sha256(identity.encode()).hexdigest()
+        volume = row.get("volume24h") or 0
+        existing = db.execute("""SELECT market_id,volume FROM ingestion_contract_keys
+            WHERE stamp=? AND event_key=?""", (stamp, key)).fetchone()
+        if existing and existing["market_id"] != mid:
+            if existing["volume"] >= volume:
+                continue
+            previous = existing["market_id"]
+            selected.pop(previous, None)
+            db.execute("DELETE FROM market_catalog WHERE stamp=? AND id=?", (stamp, previous))
+            db.execute("DELETE FROM snapshots WHERE stamp=? AND id=?", (stamp, previous))
+        db.execute("INSERT OR REPLACE INTO ingestion_contract_keys VALUES (?,?,?,?)", (stamp,key,mid,volume))
+        selected[mid] = row
+    return list(selected.values())
+
+
+def clear_ingestion_keys(db, stamp):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='ingestion_contract_keys'").fetchone():
+        db.execute("DELETE FROM ingestion_contract_keys WHERE stamp=?", (stamp,))
 
 
 def review_candidates(rows, watchlist, held):
