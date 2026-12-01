@@ -2918,10 +2918,16 @@ async function refreshMarketSnapshot(){
   }catch{
     // Leave unavailable values visible while the next refresh retries.
   }
-  const extended = {premarket:'Premarket',postmarket:'After hours'};
-  session.textContent = extended[data.session] ? 'Extended' : data.session === 'closed' ? 'Closed' : '';
-  session.title = extended[data.session] || ({open:'Regular session open',closed:'Market closed'})[data.session] || 'Session status unavailable';
-  session.closest('.market-snapshot').dataset.session = data.session || '';
+  const sessions = new Map([
+    ['premarket', ['extended', 'Premarket']],
+    ['open', ['open', 'Regular session open']],
+    ['postmarket', ['extended', 'After hours']],
+    ['closed', ['closed', 'Market closed']],
+  ]);
+  const [label, description] = sessions.get(data.session) ?? ['unavailable', 'Session status unavailable'];
+  session.textContent = label;
+  session.title = description;
+  session.closest('.market-snapshot').dataset.session = sessions.has(data.session) ? data.session : 'unavailable';
   for(const [symbol,name] of [['COMP','Nasdaq Composite'],['SPX','S&P 500'],['NYA','NYSE Composite']]){
     const value = $('#market-'+symbol.toLowerCase());
     const quote = data.indices?.[symbol];

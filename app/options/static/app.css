@@ -1987,7 +1987,9 @@ body.news-mode .news-research-title {
 }
 .market-snapshot #market-clock,.market-snapshot #market-session {white-space:nowrap}
 .market-snapshot #market-session {color:var(--gold)}
+.market-snapshot[data-session="open"] #market-session {color:var(--green)}
 .market-snapshot[data-session="closed"] #market-session {color:var(--red)}
+.market-snapshot[data-session="unavailable"] #market-session {color:inherit}
 .market-snapshot .market-dot {background:var(--muted)}
 .market-snapshot[data-session="open"] .market-dot {background:var(--green)}
 .market-snapshot[data-session="premarket"] .market-dot,
