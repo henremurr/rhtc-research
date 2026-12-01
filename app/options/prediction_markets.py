@@ -5,6 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+import random
 import logging
 import sqlite3
 import re
@@ -1024,13 +1025,14 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         source_parts=[]
         source_args=[]
         rebuilding=False
+        research_join = "CROSS JOIN" if heat_map else "JOIN"
         for name,schema,stamp in sources:
             rebuilding |= bool(db.execute(f"SELECT 1 FROM {schema}.market_catalog WHERE stamp=? AND research_noise IS NULL LIMIT 1",(stamp,)).fetchone())
             if not search and topic!="Unclassified":
                 source_parts.append(f"SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c WHERE c.stamp=? AND c.research_noise=0 AND c.research_focus=1")
                 source_args.append(stamp)
                 source_parts.append(f"""SELECT '{name}' AS provider,c.* FROM market_research r
-                    JOIN {schema}.market_catalog c ON c.stamp=? AND c.id=r.id AND c.fingerprint=r.fingerprint
+                    {research_join} {schema}.market_catalog c ON c.stamp=? AND c.id=r.id AND c.fingerprint=r.fingerprint
                     WHERE c.research_noise=0 AND c.research_focus=0
                     AND (COALESCE(json_array_length(r.payload,'$.topics'),0)>0 OR CAST(json_extract(r.payload,'$.relevance') AS REAL)>0)""")
                 source_args.append(stamp)
@@ -1086,7 +1088,7 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         if heat_map:
             tiles = db.execute(
                 base + "SELECT provider,id,prob_yes,volume_sort,relevance,search_text FROM flags"
-                + where + " ORDER BY random()", args
+                + where, args
             ).fetchall()
             by_title = {}
             for tile in tiles:
@@ -1113,8 +1115,10 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 winner = max(group, key=lambda row: (row["relevance"], row["volume_sort"] or 0,
                                                      row["provider"], row["id"]))
                 hidden.update((row["provider"], row["id"]) for row in group if row is not winner)
+            compact_tiles = [tuple(row)[:4] for row in tiles if (row["provider"], row["id"]) not in hidden]
+            random.shuffle(compact_tiles)
             return {
-                "tiles": [tuple(row)[:4] for row in tiles if (row["provider"], row["id"]) not in hidden],
+                "tiles": compact_tiles,
                 "duplicates_removed": len(hidden),
                 "classification_pending": rebuilding,
             }
@@ -1482,11 +1486,11 @@ def _page_read(key):
     return None
 
 def _page_write(key,result):
-    if result.get("dedup_pending") or not result.get("scan"):
+    if result.get("dedup_pending") or ("tiles" not in result and not result.get("scan")):
         return
     try:
         payload=zlib.compress(json.dumps(result,default=str).encode(),3)
-        if len(payload)>2_000_000:
+        if len(payload) > (8_000_000 if "tiles" in result else 2_000_000):
             return
         with closing(_page_db()) as db,db:
             db.execute("INSERT OR REPLACE INTO pages VALUES (?,?,?)",(key,time.time(),payload))
@@ -1505,11 +1509,11 @@ def _page_refresh(key,args):
         with _page_lock:
             _page_pending.discard(key)
 
-def _queue_page(key,args):
+def _queue_page(key,args, refresh=_page_refresh):
     with _page_lock:
         if key not in _page_pending and len(_page_pending)<4:
             _page_pending.add(key)
-            _page_executor.submit(_page_refresh,key,args)
+            _page_executor.submit(refresh,key,args)
 
 def _cached_catalog(args, *, background_cold=False):
     key=_page_key(args)
@@ -1571,11 +1575,49 @@ def exclude_contract(body: dict):
         raise HTTPException(400,str(exc))
     return prediction_exclusions.state(rule_id)
 
-@router.get("/heat-map")
-def heat_map_markets(topic: str = "All", exposure: str = "All",
-                     provider: Literal["all", "polymarket", "kalshi"] = "all"):
+def _prepare_heat_map(topic, exposure, provider):
     result = catalog_page(topic, exposure, 0, 0, provider=provider, heat_map=True)
     return result if result is not None else {"tiles": [], "index_pending": True}
+
+
+def _refresh_heat_map(key, args):
+    try:
+        started = time.monotonic()
+        result = _prepare_heat_map(*args)
+        _page_write(key, result)
+        log.info("Prediction heat map prepared: %d tiles in %.2fs", len(result["tiles"]), time.monotonic() - started)
+    except Exception:
+        log.exception("Background prediction heat map preparation failed")
+        _page_write(key, {"tiles": [], "heat_error": True})
+    finally:
+        with _page_lock:
+            _page_pending.discard(key)
+
+
+@router.get("/heat-map")
+def heat_map_markets(topic: str = "All", exposure: str = "All",
+                     provider: Literal["all", "polymarket", "kalshi"] = "all",
+                     request: Request = None):
+    args = (topic, exposure, provider)
+    if request is None:
+        return _prepare_heat_map(*args)
+    key = _page_key(("heat-map-v2", *args))
+    cached = _page_read(key)
+    if cached:
+        observed, result = cached
+        age = time.time() - observed
+        if result.get("heat_error") and age < 10:
+            return result
+        if not any(result.get(flag) for flag in ("heat_error", "index_pending", "classification_pending")):
+            if age > _PAGE_TTL or observed < page_generation():
+                _queue_page(key, args, _refresh_heat_map)
+            return result
+        if not result.get("heat_error"):
+            if age >= 10:
+                _queue_page(key, args, _refresh_heat_map)
+            return result
+    _queue_page(key, args, _refresh_heat_map)
+    return {"tiles": [], "heat_pending": True}
 
 
 @router.get("/heat-map/contract")
