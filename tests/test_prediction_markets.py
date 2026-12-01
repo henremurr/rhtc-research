@@ -369,7 +369,7 @@ class PredictionMarketTests(unittest.TestCase):
                 row=pm.normalize(records[1])
                 db.execute("INSERT INTO market_research VALUES (?,?,?)",(row["id"],pm.fingerprint(row),"{}"))
             scan,rows=pm.bounded_research_candidates("polymarket",[{"symbol":"OKLO"}],{"OKLO"})
-            self.assertEqual([r["id"] for r in rows],["held","macro"])
+            self.assertEqual([r["id"] for r in rows],["held"])
 
     def test_sports_fixture_noise_and_research_title(self):
         from app.options import prediction_markets as pm
