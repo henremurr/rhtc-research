@@ -108,7 +108,7 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertNotIn("low", tiles)
             self.assertEqual(pm.heat_map_contract(id="high", provider="polymarket")["id"], "high")
 
-    def test_heat_map_groups_numeric_thresholds_with_matching_settlement(self):
+    def test_heat_map_groups_numeric_thresholds_across_settlements(self):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
@@ -130,13 +130,14 @@ class PredictionMarketTests(unittest.TestCase):
              patch("app.options.api.read_watchlist", return_value=[]):
             pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), rows, None))
             result = pm.heat_map_markets(provider="polymarket")
-            self.assertEqual(result["duplicates_removed"], 1)
+            self.assertEqual(result["duplicates_removed"], 2)
             tiles = {row[1]: row for row in result["tiles"]}
-            self.assertEqual(set(tiles), {"high", "later"})
+            self.assertEqual(set(tiles), {"high"})
+            self.assertEqual(tiles["high"][4][1][4], "2027-02-01")
             self.assertEqual(tiles["high"][4][0][:3],
                              ["Will average gas prices be above $3.4850?", .6, 175.0])
             deduplicated = pm._markets_uncached(offset=0, limit=10, deduplicate=True)
-            self.assertEqual(deduplicated["count"], 2)
+            self.assertEqual(deduplicated["count"], 1)
 
     def test_heat_map_http_queues_cold_work_and_reads_completed_result(self):
         from unittest.mock import patch
