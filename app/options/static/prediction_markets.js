@@ -19,22 +19,43 @@ async function excludeMarket(m,button){
     if(!response.ok)throw Error('Exclusion request failed ('+response.status+')');
     await response.json();
     confirmedExclusions.push(titleWords(m.title));
-    const cards=[...el('rows').querySelectorAll('article')];
-    for(const card of cards){if(locallyExcluded(card.dataset.marketTitle)){card.remove();}}
+    const heatTileKey = button.closest('article')?.dataset.heatTileKey;
+    if (heatTileKey) {
+      excludedHeatTiles.add(heatTileKey);
+      selectedTiles.delete(heatTileKey);
+    }
+    const cards=document.querySelectorAll('#rows article, #heat-selected-rows article');
+    for (const card of cards) {
+      if (!locallyExcluded(card.dataset.marketTitle)) continue;
+      if (card.dataset.heatTileKey) {
+        excludedHeatTiles.add(card.dataset.heatTileKey);
+        selectedTiles.delete(card.dataset.heatTileKey);
+      }
+      card.remove();
+    }
+    if (heatMode) {
+      updateSelectedListStatus();
+      loadHeatMap();
+      return;
+    }
     if(activeRequest){++serial;activeRequest.abort();activeRequest=null;}
     el('status').textContent='Excluded from results. Database cleanup is queued.';
     // The next regular reload obtains the authoritative count and fills the page.
     // Do not start a separate status-polling loop for every deletion.
-  }catch(e){el('status').textContent=e.message;button.disabled=false;}
+  }catch(e){
+    el(button.closest('#heat-selected') ? 'heat-list-status' : 'status').textContent=e.message;
+    button.disabled=false;
+  }
 }
 const heatCanvas = el('heat-map'), heatProgress = el('heat-progress');
 let heatMode = false, heatTiles = [], heatRects = [], heatFocus = -1, selectedListRequest;
 let heatFilters = '';
-const selectedTiles = new Set();
+const selectedTiles = new Set(), excludedHeatTiles = new Set();
 const generateSelected = el('generate-selected'), selectedSection = el('heat-selected');
 const tileKey = tile => JSON.stringify(tile.slice(0, 2));
 
 function updateSelectionControls() {
+  el('heat-selection-status').textContent = selectedTiles.size.toLocaleString() + ' contracts selected';
   generateSelected.disabled = heatCanvas.hidden || !selectedTiles.size;
   generateSelected.textContent = 'List selected contracts (' + selectedTiles.size.toLocaleString() + ')';
 }
@@ -129,9 +150,17 @@ function toggleHeatTile(index) {
   if (!tile || heatCanvas.hidden) return;
   const key = tileKey(tile);
   if (!selectedTiles.delete(key)) selectedTiles.add(key);
-  el('heat-selection-status').textContent = selectedTiles.size.toLocaleString() + ' contracts selected';
   updateSelectionControls();
   drawHeatMap();
+}
+
+function updateSelectedListStatus() {
+  if (selectedSection.hidden || selectedListRequest) return;
+  const rows = el('heat-selected-rows');
+  const available = rows.querySelectorAll('article').length;
+  const unavailable = rows.childElementCount - available;
+  el('heat-list-status').textContent = available.toLocaleString() + ' listed · 24h volume, highest first' +
+    (unavailable ? ' · ' + unavailable.toLocaleString() + ' unavailable' : '');
 }
 
 generateSelected.onclick = async () => {
@@ -152,7 +181,7 @@ generateSelected.onclick = async () => {
   selectedSection.hidden = false;
   selectedSection.scrollIntoView({block: 'start'});
   status.textContent = 'Loading ' + selected.length.toLocaleString() + ' selected contracts…';
-  let next = 0, failed = 0;
+  let next = 0;
   async function loadEntries() {
     while (!controller.signal.aborted && next < entries.length) {
       const {tile, entry} = entries[next++];
@@ -165,14 +194,21 @@ generateSelected.onclick = async () => {
         if (!response.ok) throw Error('Contract details unavailable');
         const market = await response.json();
         if (controller.signal.aborted) return;
+        const key = tileKey(tile);
+        if (locallyExcluded(market.title)) {
+          excludedHeatTiles.add(key);
+          selectedTiles.delete(key);
+          updateSelectionControls();
+          entry.remove();
+          continue;
+        }
         const card = render(market);
-        card.querySelector('.market-trash').remove();
+        card.dataset.heatTileKey = key;
         line(card, '24h volume',
           Number.isFinite(tile[3]) ? tile[3].toLocaleString() + (market.volume_unit ? ' ' + market.volume_unit : '') : 'Unavailable');
         entry.replaceWith(card);
       } catch {
         if (controller.signal.aborted) return;
-        failed++;
         entry.textContent = tile[0] + ' · ' + tile[1] + ' · Contract details unavailable';
       }
     }
@@ -180,8 +216,7 @@ generateSelected.onclick = async () => {
   await Promise.all(Array.from({length: Math.min(4, entries.length)}, loadEntries));
   if (controller.signal.aborted) return;
   selectedListRequest = null;
-  status.textContent = selected.length.toLocaleString() + ' selected · 24h volume, highest first' +
-    (failed ? ' · ' + failed.toLocaleString() + ' unavailable' : '');
+  updateSelectedListStatus();
 };
 
 heatCanvas.onclick = event => {
@@ -232,7 +267,7 @@ async function loadHeatMap(consecutiveFailures = 0) {
     const filters = params.toString();
     if (filters !== heatFilters) selectedTiles.clear();
     heatFilters = filters;
-    heatTiles = data.tiles;
+    heatTiles = data.tiles.filter(tile => !excludedHeatTiles.has(tileKey(tile)));
     const visibleSelections = new Set(heatTiles.filter(tile => selectedTiles.has(tileKey(tile))).map(tileKey));
     for (const key of selectedTiles) if (!visibleSelections.has(key)) selectedTiles.delete(key);
     heatFocus = -1;
