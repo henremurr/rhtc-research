@@ -121,9 +121,13 @@ def persist(cp, page, cursor):
         row = kalshi_provider.normalize(market)
         row["observed_at"] = now().isoformat()
         rows.append(row)
+    from app.options import prediction_markets as pm
+    from app.options.api import read_watchlist
+    symbols = pm.portfolio_symbols(read_watchlist())
+    pm.classify_kalshi(rows)
     with prediction_exclusions.write_gate, closing(connect()) as db, db:
         excluded=prediction_exclusions.predicate()
-        rows=[row for row in rows if not excluded(row["title"])]
+        rows=[row for row in rows if pm.in_research_scope(row["title"], symbols) and not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         assert_owner(db, cp)
         if cp["exhausted"]:
@@ -138,8 +142,6 @@ def persist(cp, page, cursor):
         db.executemany("INSERT OR IGNORE INTO market_metadata VALUES (?,?)",[(key,meta) for _,key,meta,_ in packed])
         db.executemany("INSERT OR REPLACE INTO snapshots VALUES(?,?,?)",
                        [(cp["stamp"],mid,payload) for mid,_,_,payload in packed])
-        from app.options import prediction_markets as pm
-        pm.classify_kalshi(rows)
         db.executemany("INSERT OR REPLACE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready,research_noise,research_focus) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [pm.catalog_record(cp["stamp"],r) for r in rows])
         db.execute("UPDATE checkpoint SET cursor=?,pages=pages+1,exhausted=? WHERE id=1",
                    (cursor, int(not cursor)))
