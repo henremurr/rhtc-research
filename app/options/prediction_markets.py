@@ -1191,9 +1191,10 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         sources=[]
         for name,scan in scans.items():
             schema="kalshi" if name=="kalshi" else "main"
-            indexed=db.execute(f"SELECT COUNT(*) FROM {schema}.market_catalog WHERE stamp=?",(scan["stamp"],)).fetchone()[0]
-            if indexed!=scan["count"]:
-                return None
+            if market_id is None:
+                indexed=db.execute(f"SELECT COUNT(*) FROM {schema}.market_catalog WHERE stamp=?",(scan["stamp"],)).fetchone()[0]
+                if indexed!=scan["count"]:
+                    return None
             sources.append((name,schema,scan["stamp"]))
         scan=scans.get("polymarket") or scans.get("kalshi")
         db.execute("CREATE TEMP TABLE IF NOT EXISTS catalog_watch(symbol TEXT PRIMARY KEY,held INTEGER)")
@@ -1211,16 +1212,22 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         source_args = []
         rebuilding = False
         for name, schema, stamp in sources:
-            rebuilding |= bool(db.execute(f"SELECT 1 FROM {schema}.market_catalog WHERE stamp=? AND research_noise IS NULL LIMIT 1", (stamp,)).fetchone())
+            if market_id is None:
+                rebuilding |= bool(db.execute(f"SELECT 1 FROM {schema}.market_catalog WHERE stamp=? AND research_noise IS NULL LIMIT 1", (stamp,)).fetchone())
             joins = ""
             where = ""
+            if search or heat_map or market_id is not None:
+                joins = f"JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id"
             if search:
-                joins = f"""JOIN {schema}.snapshots s ON s.stamp=c.stamp AND s.id=c.id
-                    LEFT JOIN {schema}.market_metadata m ON m.key=json_extract(s.payload,'$._metadata')"""
+                joins += f" LEFT JOIN {schema}.market_metadata m ON m.key=json_extract(s.payload,'$._metadata')"
                 where = " AND contract_matches(s.payload,m.payload)"
+            if market_id is not None:
+                where += " AND c.id=?"
             source_parts.append(f"""SELECT '{name}' AS provider,c.* FROM {schema}.market_catalog c
                 {joins} WHERE c.stamp=? AND direct_scope(c.search_text){where}""")
             source_args.append(stamp)
+            if market_id is not None:
+                source_args.append(market_id)
         active_rules=prediction_exclusions.rules()
         if active_rules:
             excluded=prediction_exclusions.predicate(active_rules)
@@ -1254,9 +1261,6 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             clauses.append("watched")
         elif exposure=="Emerging":
             clauses.append("(outside OR (relevance>=5 AND NOT watched))")
-        if market_id is not None:
-            clauses.append("id=?")
-            args.append(market_id)
         where=" WHERE "+" AND ".join(clauses) if clauses else ""
         if heat_map:
             tiles = db.execute(
@@ -1315,8 +1319,10 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                 "duplicates_removed": len(hidden),
                 "classification_pending": rebuilding,
             }
-        count=db.execute(base+"SELECT COUNT(*) FROM flags"+where,args).fetchone()[0]
-        reviewed=db.execute(base+"SELECT COUNT(*) FROM candidates WHERE research IS NOT NULL",source_args).fetchone()[0]
+        count = reviewed = 0
+        if market_id is None:
+            count=db.execute(base+"SELECT COUNT(*) FROM flags"+where,args).fetchone()[0]
+            reviewed=db.execute(base+"SELECT COUNT(*) FROM candidates WHERE research IS NOT NULL",source_args).fetchone()[0]
         order = "relevance DESC,held DESC,quality DESC,liquidity DESC,provider,id"
         if sort in ("volume","liquidity") or sort in PROBABILITY_SORT_OUTCOMES:
             def scalar(schema):
@@ -1806,7 +1812,7 @@ def heat_map_markets(topic: str = "All", exposure: str = "All",
     args = (topic, exposure, provider)
     if request is None:
         return _prepare_heat_map(*args)
-    key = _page_key(("heat-map-v4", *args))
+    key = _page_key(("heat-map-v5", *args))
     cached = _page_read(key)
     if cached:
         observed, result = cached
