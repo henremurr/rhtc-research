@@ -1463,9 +1463,12 @@ def corporate_feed_root(content):
 
 
 # Official publisher pages independently checked on 2026-11-30.
-CORPORATE_ALIASES = {"CVX": ("chevroncorp.gcs-web.com",), "RDW": ("ir.rdw.com",), "AEE": ("ameren.mediaroom.com", "amereninvestors.com"), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
+CORPORATE_ALIASES = {"SMR": ("nuscalepower.com",), "CVX": ("chevroncorp.gcs-web.com",), "RDW": ("ir.rdw.com",), "AEE": ("ameren.mediaroom.com", "amereninvestors.com"), "OGE": ("ogeenergy.gcs-web.com",), "NBIS": ("nebius.com",), "PEG": ("investor.pseg.com",), "XEL": ("investors.xcelenergy.com",), "HUBB": ("hubbell.gcs-web.com",), "AMZN": ("aboutamazon.com",), "BA": ("boeing.mediaroom.com",), "UMAC": ("unusual-machines-inc.suite.accessnewswire.com",), "MRCY": ("ir.mrcy.com",), "INTC": ("intc.com",), "DELL": ("investors.delltechnologies.com",)}
 # News-only feeds linked by the issuer's own public investor pages.
 CORPORATE_OFFICIAL_FEEDS = {
+    "LUNR": ("https://investors.intuitivemachines.com/rss/news-releases.xml",),
+    "MP": ("https://investors.mpmaterials.com/rss/PressRelease.aspx",),
+    "POR": ("https://investors.portlandgeneral.com/rss/news-releases.xml",),
     "ANET": ("https://investors.arista.com/rss/PressRelease.aspx",),
     "CVX": ("https://chevroncorp.gcs-web.com/rss/news-releases.xml",),
     "DRS": ("https://investors.leonardodrs.com/rss/news-releases.xml",),

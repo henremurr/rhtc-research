@@ -494,6 +494,12 @@ class NewsSourceManagerTests(unittest.TestCase):
         ])
         self.assertNotIn("alternate.example.org", news.corporate_search_hosts([{**target, "manual_newsroom": False}]))
 
+    def test_nuscale_feed_allowed_for_legacy_investor_domain(self):
+        url = news.CORPORATE_OFFICIAL_FEEDS["SMR"][0]
+        host = news.publisher_host(url)
+        self.assertTrue(news.corporate_domain_allowed(host, "ir.nuscalepower.com", "SMR"))
+        self.assertFalse(news.corporate_domain_allowed(host, "example.com", "OTHER"))
+
     def test_official_rss_priority_registry(self):
         self.assertEqual(news.CORPORATE_OFFICIAL_FEEDS["INTC"][0], "https://www.intc.com/news-events/press-releases/rss")
         self.assertTrue(news.corporate_domain_allowed("www.intc.com", "intel.com", "INTC"))
