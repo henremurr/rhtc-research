@@ -1448,7 +1448,9 @@ def _markets_uncached(topic: str = "All", exposure: str = "All", q: str = "", of
 # Separate bounded cache; never store or mutate authoritative snapshots.
 _page_lock = threading.Lock()
 _page_pending = set()
+_heat_pending = set()
 _page_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prediction-page")
+_heat_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prediction-heat-map")
 _PAGE_TTL = 60
 _PAGE_MAX_AGE = 900
 
@@ -1511,9 +1513,15 @@ def _page_refresh(key,args):
 
 def _queue_page(key,args, refresh=_page_refresh):
     with _page_lock:
-        if key not in _page_pending and len(_page_pending)<4:
-            _page_pending.add(key)
-            _page_executor.submit(refresh,key,args)
+        if refresh is _refresh_heat_map:
+            pending = _heat_pending
+            executor = _heat_executor
+        else:
+            pending = _page_pending
+            executor = _page_executor
+        if key not in pending and len(pending) < 4:
+            pending.add(key)
+            executor.submit(refresh,key,args)
 
 def _cached_catalog(args, *, background_cold=False):
     key=_page_key(args)
@@ -1591,7 +1599,7 @@ def _refresh_heat_map(key, args):
         _page_write(key, {"tiles": [], "heat_error": True})
     finally:
         with _page_lock:
-            _page_pending.discard(key)
+            _heat_pending.discard(key)
 
 
 @router.get("/heat-map")

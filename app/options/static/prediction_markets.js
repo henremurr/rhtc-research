@@ -27,7 +27,7 @@ async function excludeMarket(m,button){
     // Do not start a separate status-polling loop for every deletion.
   }catch(e){el('status').textContent=e.message;button.disabled=false;}
 }
-const heatCanvas = el('heat-map');
+const heatCanvas = el('heat-map'), heatProgress = el('heat-progress');
 let heatMode = false, heatTiles = [], heatRects = [], heatSelection = -1, detailSerial = 0;
 let heatFilters = '';
 
@@ -143,7 +143,7 @@ heatCanvas.onkeydown = event => {
 heatCanvas.onfocus = heatCanvas.onblur = drawHeatMap;
 window.addEventListener('resize', drawHeatMap);
 
-async function loadHeatMap(waitingSince = Date.now()) {
+async function loadHeatMap(consecutiveFailures = 0) {
   const request = ++serial;
   activeRequest?.abort();
   const controller = new AbortController();
@@ -151,6 +151,7 @@ async function loadHeatMap(waitingSince = Date.now()) {
   const timeout = setTimeout(() => controller.abort(), 25000);
   const params = new URLSearchParams({provider:el('provider').value, topic:el('topic').value, exposure:el('exposure').value});
   heatCanvas.hidden = true;
+  heatProgress.hidden = false;
   el('status').textContent = 'Loading heat map…';
   try {
     const response = await fetch('/options/api/prediction-markets/heat-map?' + params, {cache:'no-store', signal:controller.signal});
@@ -160,13 +161,10 @@ async function loadHeatMap(waitingSince = Date.now()) {
     if (data.heat_error) throw Error('Heat map preparation failed. Tap Reload results to retry.');
     if (data.heat_pending || data.index_pending) {
       el('status').textContent = data.index_pending ? 'Waiting for catalog indexing…' : 'Preparing heat map in the background…';
-      if (Date.now() - waitingSince < 120000) {
-        setTimeout(() => { if (request === serial && heatMode) loadHeatMap(waitingSince); }, 3000);
-      } else {
-        el('status').textContent = 'Heat map preparation is still running. Tap Reload results to check again.';
-      }
+      setTimeout(() => { if (request === serial && heatMode) loadHeatMap(); }, 3000);
       return;
     }
+    heatProgress.hidden = true;
     heatFilters = params.toString();
     heatTiles = data.tiles;
     heatSelection = -1;
@@ -175,7 +173,17 @@ async function loadHeatMap(waitingSince = Date.now()) {
     heatCanvas.hidden = !heatTiles.length;
     drawHeatMap();
   } catch (error) {
-    if (request === serial) el('status').textContent = controller.signal.aborted ? 'Heat map timed out. Tap Reload results to retry.' : error.message;
+    if (request === serial) {
+      if ((controller.signal.aborted || error instanceof TypeError) && consecutiveFailures < 2) {
+        el('status').textContent = 'Heat map connection interrupted. Reconnecting…';
+        setTimeout(() => {
+          if (request === serial && heatMode) loadHeatMap(consecutiveFailures + 1);
+        }, 3000);
+        return;
+      }
+      heatProgress.hidden = true;
+      el('status').textContent = controller.signal.aborted ? 'Heat map timed out. Tap Reload results to retry.' : error.message;
+    }
   } finally {
     clearTimeout(timeout);
     if (activeRequest === controller) activeRequest = null;
@@ -187,6 +195,7 @@ el('heat-map-toggle').onclick = () => {
   el('heat-map-toggle').setAttribute('aria-pressed', String(heatMode));
   el('heat-map-toggle').textContent = heatMode ? 'List view' : 'Heat map';
   el('heat-map-legend').hidden = !heatMode;
+  heatProgress.hidden = !heatMode;
   el('rows').hidden = heatMode;
   heatCanvas.hidden = true;
   el('search').disabled = el('sort').disabled = el('deduplicate').disabled = heatMode;
