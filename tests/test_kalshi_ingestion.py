@@ -10,7 +10,7 @@ from app.options import kalshi_ingestion as k
 
 
 def market(ticker):
-    return {"ticker": ticker, "market_type": "binary", "status": "active"}
+    return {"ticker": ticker, "title": f"Nuclear reactor {ticker} approval", "market_type": "binary", "status": "active"}
 
 
 class KalshiIngestionTests(unittest.TestCase):
@@ -105,7 +105,7 @@ class KalshiIngestionTests(unittest.TestCase):
 
     def test_content_addressed_metadata_and_legacy_compatibility(self):
         import re
-        first=dict(market("A"),title="AI infrastructure",rules_primary="Original settlement rules")
+        first=dict(market("A"),title="AI data center infrastructure",rules_primary="Original settlement rules")
         cp=k.persist(k.begin(),[first],None)
         k.finish(cp)
         scan1,rows1=k.latest()
