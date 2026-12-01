@@ -28,8 +28,23 @@ async function excludeMarket(m,button){
   }catch(e){el('status').textContent=e.message;button.disabled=false;}
 }
 const heatCanvas = el('heat-map'), heatProgress = el('heat-progress');
-let heatMode = false, heatTiles = [], heatRects = [], heatSelection = -1, detailSerial = 0;
+let heatMode = false, heatTiles = [], heatRects = [], heatFocus = -1, selectedListRequest;
 let heatFilters = '';
+const selectedTiles = new Set();
+const generateSelected = el('generate-selected'), selectedSection = el('heat-selected');
+const tileKey = tile => JSON.stringify(tile.slice(0, 2));
+
+function updateSelectionControls() {
+  generateSelected.disabled = heatCanvas.hidden || !selectedTiles.size;
+  generateSelected.textContent = 'List selected contracts (' + selectedTiles.size.toLocaleString() + ')';
+}
+
+function clearSelectedList() {
+  selectedListRequest?.abort();
+  selectedListRequest = null;
+  selectedSection.hidden = true;
+  el('heat-selected-rows').replaceChildren();
+}
 
 function layOutHeatTiles(tiles, width, height) {
   const positive = tiles.map(tile => Number.isFinite(tile[3]) && tile[3] > 0 ? tile[3] : 0);
@@ -80,17 +95,28 @@ function drawHeatMap() {
     context.fillStyle = 'rgb(' + rgb.join(',') + ')';
     const gap = Math.min(w, h, 2) / 4;
     context.fillRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap);
+    const selected = selectedTiles.has(tileKey(heatTiles[index]));
+    if (selected) {
+      context.strokeStyle = '#ffdb73';
+      context.lineWidth = Math.min(2, w / 3, h / 3);
+      context.strokeRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap);
+    }
     if (w >= 14 && h >= 14) {
       const cx = x + w / 2, cy = y + h / 2;
       context.beginPath();
-      context.moveTo(cx - 3, cy - 2);
-      context.lineTo(cx, cy + 2);
-      context.lineTo(cx + 3, cy - 2);
+      if (selected) {
+        context.moveTo(cx - 4, cy);
+        context.lineTo(cx - 1, cy + 3);
+        context.lineTo(cx + 4, cy - 3);
+      } else {
+        context.rect(cx - 4, cy - 4, 8, 8);
+      }
+      context.lineWidth = 1;
       context.strokeStyle = '#eee2bb';
       context.stroke();
     }
   }
-  const focused = heatRects[heatSelection];
+  const focused = heatRects[heatFocus];
   if (focused && document.activeElement === heatCanvas) {
     context.strokeStyle = '#fff';
     context.lineWidth = 2;
@@ -98,45 +124,82 @@ function drawHeatMap() {
   }
 }
 
-async function openHeatContract(tile) {
-  if (!tile) return;
-  const request = ++detailSerial;
-  const dialog = el('heat-contract'), body = el('heat-contract-body');
-  body.textContent = 'Loading contract details…';
-  if (!dialog.open) dialog.showModal();
-  try {
-    const params = new URLSearchParams(heatFilters);
-    params.set('provider', tile[0]);
-    params.set('id', tile[1]);
-    const response = await fetch('/options/api/prediction-markets/heat-map/contract?' + params);
-    if (!response.ok) throw Error('Contract details are unavailable.');
-    const market = await response.json();
-    if (request !== detailSerial) return;
-    const card = render(market);
-    card.querySelector('.market-trash').remove();
-    card.querySelector('.market-detail').hidden = false;
-    card.querySelector('.market-title').setAttribute('aria-expanded', 'true');
-    body.replaceChildren(card);
-  } catch (error) {
-    if (request === detailSerial) body.textContent = error.message;
-  }
+function toggleHeatTile(index) {
+  const tile = heatTiles[index];
+  if (!tile || heatCanvas.hidden) return;
+  const key = tileKey(tile);
+  if (!selectedTiles.delete(key)) selectedTiles.add(key);
+  el('heat-selection-status').textContent = selectedTiles.size.toLocaleString() + ' contracts selected';
+  updateSelectionControls();
+  drawHeatMap();
 }
+
+generateSelected.onclick = async () => {
+  if (generateSelected.disabled) return;
+  clearSelectedList();
+  const controller = new AbortController();
+  selectedListRequest = controller;
+  const selected = heatTiles.filter(tile => selectedTiles.has(tileKey(tile)))
+    .sort((a, b) => (b[3] ?? -Infinity) - (a[3] ?? -Infinity));
+  const rows = el('heat-selected-rows'), status = el('heat-list-status');
+  const filters = heatFilters;
+  const entries = selected.map(tile => {
+    const entry = document.createElement('div');
+    entry.textContent = 'Loading contract…';
+    rows.append(entry);
+    return {tile, entry};
+  });
+  selectedSection.hidden = false;
+  selectedSection.scrollIntoView({block: 'start'});
+  status.textContent = 'Loading ' + selected.length.toLocaleString() + ' selected contracts…';
+  let next = 0, failed = 0;
+  async function loadEntries() {
+    while (!controller.signal.aborted && next < entries.length) {
+      const {tile, entry} = entries[next++];
+      const params = new URLSearchParams(filters);
+      params.set('provider', tile[0]);
+      params.set('id', tile[1]);
+      try {
+        const response = await fetch('/options/api/prediction-markets/heat-map/contract?' + params,
+          {signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)])});
+        if (!response.ok) throw Error('Contract details unavailable');
+        const market = await response.json();
+        if (controller.signal.aborted) return;
+        const card = render(market);
+        card.querySelector('.market-trash').remove();
+        line(card, '24h volume',
+          Number.isFinite(tile[3]) ? tile[3].toLocaleString() + (market.volume_unit ? ' ' + market.volume_unit : '') : 'Unavailable');
+        entry.replaceWith(card);
+      } catch {
+        if (controller.signal.aborted) return;
+        failed++;
+        entry.textContent = tile[0] + ' · ' + tile[1] + ' · Contract details unavailable';
+      }
+    }
+  }
+  await Promise.all(Array.from({length: Math.min(4, entries.length)}, loadEntries));
+  if (controller.signal.aborted) return;
+  selectedListRequest = null;
+  status.textContent = selected.length.toLocaleString() + ' selected · 24h volume, highest first' +
+    (failed ? ' · ' + failed.toLocaleString() + ' unavailable' : '');
+};
 
 heatCanvas.onclick = event => {
   const rect = heatCanvas.getBoundingClientRect();
   const x = event.clientX - rect.left, y = event.clientY - rect.top;
-  heatSelection = heatRects.findIndex(tile => x >= tile.x && x < tile.x + tile.w && y >= tile.y && y < tile.y + tile.h);
-  openHeatContract(heatTiles[heatSelection]);
+  heatFocus = heatRects.findIndex(tile => x >= tile.x && x < tile.x + tile.w && y >= tile.y && y < tile.y + tile.h);
+  toggleHeatTile(heatFocus);
 };
 heatCanvas.onkeydown = event => {
   if (!heatTiles.length) return;
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    openHeatContract(heatTiles[Math.max(0, heatSelection)]);
+    heatFocus = Math.max(0, heatFocus);
+    toggleHeatTile(heatFocus);
   } else if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) {
     event.preventDefault();
     const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
-    heatSelection = heatSelection < 0 ? 0 : (heatSelection + step + heatTiles.length) % heatTiles.length;
+    heatFocus = heatFocus < 0 ? 0 : (heatFocus + step + heatTiles.length) % heatTiles.length;
     drawHeatMap();
   }
 };
@@ -151,6 +214,7 @@ async function loadHeatMap(consecutiveFailures = 0) {
   const timeout = setTimeout(() => controller.abort(), 25000);
   const params = new URLSearchParams({provider:el('provider').value, topic:el('topic').value, exposure:el('exposure').value});
   heatCanvas.hidden = true;
+  updateSelectionControls();
   heatProgress.hidden = false;
   el('status').textContent = 'Loading heat map…';
   try {
@@ -165,12 +229,17 @@ async function loadHeatMap(consecutiveFailures = 0) {
       return;
     }
     heatProgress.hidden = true;
-    heatFilters = params.toString();
+    const filters = params.toString();
+    if (filters !== heatFilters) selectedTiles.clear();
+    heatFilters = filters;
     heatTiles = data.tiles;
-    heatSelection = -1;
+    const visibleSelections = new Set(heatTiles.filter(tile => selectedTiles.has(tileKey(tile))).map(tileKey));
+    for (const key of selectedTiles) if (!visibleSelections.has(key)) selectedTiles.delete(key);
+    heatFocus = -1;
     el('status').textContent = heatTiles.length ? heatTiles.length.toLocaleString() + ' tiles · ' + data.duplicates_removed.toLocaleString() + ' duplicates grouped' +
         (data.classification_pending ? ' · Classification is still rebuilding' : '') : 'No contracts match the current filters.';
     heatCanvas.hidden = !heatTiles.length;
+    updateSelectionControls();
     drawHeatMap();
   } catch (error) {
     if (request === serial) {
@@ -197,6 +266,8 @@ el('heat-map-toggle').onclick = () => {
   el('heat-map-legend').hidden = !heatMode;
   heatProgress.hidden = !heatMode;
   el('rows').hidden = heatMode;
+  generateSelected.hidden = !heatMode;
+  clearSelectedList();
   heatCanvas.hidden = true;
   el('search').disabled = el('sort').disabled = el('deduplicate').disabled = heatMode;
   document.querySelector('.pagination').hidden = heatMode;
@@ -205,7 +276,10 @@ el('heat-map-toggle').onclick = () => {
 
 function render(m){const card=document.createElement('article'),head=document.createElement('div'),toggle=document.createElement('button'),trash=document.createElement('button'),a=document.createElement('div');const key=m.provider+':'+m.id;card.dataset.marketTitle=m.title;head.className='market-heading';toggle.type='button';toggle.className='market-title';toggle.textContent=m.title;trash.type='button';trash.className='market-trash';trash.setAttribute('aria-label','Delete and exclude similar contracts');trash.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg>';trash.onclick=()=>excludeMarket(m,trash);function sync(){const open=expanded.has(key);toggle.setAttribute('aria-expanded',String(open));a.hidden=!open;}toggle.onclick=()=>{if(expanded.has(key))expanded.delete(key);else expanded.add(key);sync();};a.className='market-detail';head.append(toggle,trash);card.append(head,a);sync();line(a,'Provider',m.provider==='kalshi'?'Kalshi':'Polymarket');line(a,'Classification',m.topics.join(' · ')||'Unclassified');line(a,'Market-implied probabilities',Object.entries(m.probabilities).map(([k,v])=>k+' '+pct(v)).join(' · ')||'Unavailable');line(a,'Relevance',m.relevance===null?'Semantic review pending':m.relevance+'/10');line(a,'Market quality',m.quality);line(a,'Liquidity / 24h volume',String(m.liquidity??'Unavailable')+' '+(m.liquidity_unit||'')+' / '+String(m.volume24h??'Unavailable')+' '+(m.volume_unit||''));line(a,'Open interest',m.open_interest==null?null:String(m.open_interest)+' '+(m.open_interest_unit||''));line(a,'Bid-ask spread',pct(m.spread));for(const d of ['1','7','30'])line(a,d+'-day change',Object.entries(m.changes_pp?.[d]||{}).map(([k,v])=>k+' '+(v>0?'+':'')+v+' pp').join(' · ')||'Insufficient history');line(a,'Provider updated',m.provider_updated_at?new Date(m.provider_updated_at).toLocaleString():null);line(a,'Observed at',m.observed_at?new Date(m.observed_at).toLocaleString():null);line(a,'Event end date',m.end_date);line(a,'Watchlist research candidates',m.watchlist_matches);line(a,'Outside-watchlist candidates (unverified)',m.outside_candidates);line(a,'Recorded holdings possibly affected',m.holdings.map(x=>x.symbol+' — '+(x.account||'Unassigned')+' — '+x.quantity+' shares'+(x.call_expiration?' — call expiry '+x.call_expiration:'')+(x.additional_calls?.length?' — '+x.additional_calls.length+' additional call records':'')));line(a,'Broad thematic exposure (not direct links)',m.thematic_exposure);if(m.research){line(a,'Company research candidates',m.research.companies);line(a,'Opportunity hypothesis',m.research.opportunity);line(a,'Risk hypothesis',m.research.risk);line(a,'Independent confirmation required',m.research.confirmation);line(a,'Resolution clarity (AI assessment)',m.research.resolution_clarity)}const d=document.createElement('details'),s=document.createElement('summary');s.textContent='Resolution rules and source';d.append(s);line(d,'Rules',m.description||'Unavailable');line(d,'Resolution source',m.resolution_source||'Unavailable');line(d,'Provider market ID',m.id);if(m.provider!=='kalshi'&&m.slug&&/^[a-zA-Z0-9_-]+$/.test(m.slug)){const link=document.createElement('a');link.href='https://polymarket.com/market/'+m.slug;link.textContent='Original market reference';link.target='_blank';link.rel='noopener noreferrer';d.append(link)}a.append(d);if(m.equivalent_contracts?.length){const group=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Equivalent contracts';group.append(summary);for(const contract of m.equivalent_contracts){const venue=contract.provider==='kalshi'?'Kalshi':'Polymarket';line(group,venue,contract.id+' · '+Object.entries(contract.probabilities||{}).map(([k,v])=>k+' '+pct(v)).join(' · '));if(contract.provider!=='kalshi'&&/^[a-zA-Z0-9_-]+$/.test(contract.slug||'')){const link=document.createElement('a');link.href='https://polymarket.com/market/'+contract.slug;link.textContent='Open Polymarket contract';link.target='_blank';link.rel='noopener noreferrer';group.append(link)}}a.append(group)}return card}
 async function load(){
-if(heatMode)return loadHeatMap();
+if (heatMode) {
+  clearSelectedList();
+  return loadHeatMap();
+}
 const request=++serial;
 activeRequest?.abort();
 const controller=new AbortController();
