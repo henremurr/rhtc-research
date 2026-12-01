@@ -80,7 +80,7 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual([row["id"] for row in next_page["markets"]], ["3"])
             self.assertEqual(pm.markets(q="absent", offset=0, limit=10)["markets"], [])
 
-    def test_heat_map_projects_all_matching_tiles_and_groups_only_equivalent_contracts(self):
+    def test_ingestion_deduplicates_exact_contracts_across_pages_before_heat_map(self):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
@@ -98,9 +98,13 @@ class PredictionMarketTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
              patch("app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"), \
              patch("app.options.api.read_watchlist", return_value=[]):
-            pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), rows, None))
+            checkpoint = pm.persist_page(pm.begin_checkpoint(), rows[:1], "next")
+            pm.finish_checkpoint(pm.persist_page(checkpoint, rows[1:], None))
+            scan, stored = pm.latest()
+            self.assertEqual(scan["count"], 503)
+            self.assertNotIn("low", {row["id"] for row in stored})
             result = pm.heat_map_markets(provider="polymarket")
-            self.assertEqual(result["duplicates_removed"], 1)
+            self.assertEqual(result["duplicates_removed"], 0)
             self.assertEqual(len(result["tiles"]), 503)
             tiles = {row[1]: row[2:] for row in result["tiles"]}
             self.assertEqual(tiles["high"], (0.6, 40.0))
@@ -131,6 +135,9 @@ class PredictionMarketTests(unittest.TestCase):
             pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), rows, None))
             result = pm.heat_map_markets(provider="polymarket")
             self.assertEqual(result["duplicates_removed"], 2)
+            _, stored = pm.latest()
+            self.assertEqual(len(stored), 3)
+            self.assertEqual(len({row["research_family"] for row in stored}), 1)
             tiles = {row[1]: row for row in result["tiles"]}
             self.assertEqual(set(tiles), {"high"})
             self.assertEqual(tiles["high"][4][1][4], "2027-02-01")
