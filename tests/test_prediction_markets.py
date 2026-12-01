@@ -94,6 +94,21 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertNotIn("low", tiles)
             self.assertEqual(pm.heat_map_contract(id="high", provider="polymarket")["id"], "high")
 
+    def test_heat_map_http_queues_cold_work_and_reads_completed_result(self):
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+
+        response = {"tiles": [["polymarket", "one", 0.6, 40]], "duplicates_removed": 0}
+        with patch.object(pm, "_page_key", return_value="heat-test"), \
+             patch.object(pm, "_page_read", return_value=None) as read, \
+             patch.object(pm, "_queue_page") as queue, \
+             patch.object(pm, "_prepare_heat_map") as prepare:
+            self.assertTrue(pm.heat_map_markets(request=object())["heat_pending"])
+            queue.assert_called_once_with("heat-test", ("All", "All", "all"), pm._refresh_heat_map)
+            prepare.assert_not_called()
+            read.return_value = (pm.time.time(), response)
+            self.assertEqual(pm.heat_map_markets(request=object()), response)
+
     def test_all_pages_and_unclassified(self):
         async def run():
             def handler(request):

@@ -143,7 +143,7 @@ heatCanvas.onkeydown = event => {
 heatCanvas.onfocus = heatCanvas.onblur = drawHeatMap;
 window.addEventListener('resize', drawHeatMap);
 
-async function loadHeatMap() {
+async function loadHeatMap(waitingSince = Date.now()) {
   const request = ++serial;
   activeRequest?.abort();
   const controller = new AbortController();
@@ -157,11 +157,20 @@ async function loadHeatMap() {
     if (!response.ok) throw Error('Unable to load the heat map (' + response.status + ').');
     const data = await response.json();
     if (request !== serial) return;
+    if (data.heat_error) throw Error('Heat map preparation failed. Tap Reload results to retry.');
+    if (data.heat_pending || data.index_pending) {
+      el('status').textContent = data.index_pending ? 'Waiting for catalog indexing…' : 'Preparing heat map in the background…';
+      if (Date.now() - waitingSince < 120000) {
+        setTimeout(() => { if (request === serial && heatMode) loadHeatMap(waitingSince); }, 3000);
+      } else {
+        el('status').textContent = 'Heat map preparation is still running. Tap Reload results to check again.';
+      }
+      return;
+    }
     heatFilters = params.toString();
     heatTiles = data.tiles;
     heatSelection = -1;
-    el('status').textContent = data.index_pending ? 'Catalog indexing is in progress. Reload results to retry.' :
-      heatTiles.length ? heatTiles.length.toLocaleString() + ' tiles · ' + data.duplicates_removed.toLocaleString() + ' duplicates grouped' +
+    el('status').textContent = heatTiles.length ? heatTiles.length.toLocaleString() + ' tiles · ' + data.duplicates_removed.toLocaleString() + ' duplicates grouped' +
         (data.classification_pending ? ' · Classification is still rebuilding' : '') : 'No contracts match the current filters.';
     heatCanvas.hidden = !heatTiles.length;
     drawHeatMap();
