@@ -671,7 +671,7 @@ def group_events(rows):
 THRESHOLD = re.compile(
     r"(?P<relation>\b(?:at least|at most|greater than|less than|above|below|over|under|exceed(?:s)?|"
     r"more than|no more than|no less than)\s+)"
-    r"(?P<currency>[$€£]?)\s*(?P<number>\d[\d,]*(?:\.\d+)?)(?![\w.,/-])"
+    r"(?P<currency>[$€£]?)\s*(?P<number>\d[\d,]*(?:\.\d+)?)(?![\w,/-]|\.\d)"
 )
 
 def threshold_template(text):
