@@ -108,6 +108,36 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertNotIn("low", tiles)
             self.assertEqual(pm.heat_map_contract(id="high", provider="polymarket")["id"], "high")
 
+    def test_heat_map_groups_numeric_thresholds_with_matching_settlement(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+
+        rows = []
+        for mid, price, deadline, volume in [
+            ("high", "3.4950", "2027-01-01", 250),
+            ("low", "3.4850", "2027-01-01", 175),
+            ("later", "3.4800", "2027-02-01", 150),
+        ]:
+            rows.append({"id": mid, "question": f"Will average **gas prices** be above ${price}?",
+                         "description": f"Resolves Yes when observed national gas prices are above ${price}.",
+                         "endDate": deadline, "outcomes": ["Yes", "No"],
+                         "outcomePrices": ["0.6", "0.4"], "volume24hr": volume,
+                         "active": True, "closed": False})
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"), \
+             patch("app.options.api.read_watchlist", return_value=[]):
+            pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), rows, None))
+            result = pm.heat_map_markets(provider="polymarket")
+            self.assertEqual(result["duplicates_removed"], 1)
+            tiles = {row[1]: row for row in result["tiles"]}
+            self.assertEqual(set(tiles), {"high", "later"})
+            self.assertEqual(tiles["high"][4][0][:3],
+                             ["Will average gas prices be above $3.4850?", .6, 175.0])
+            deduplicated = pm._markets_uncached(offset=0, limit=10, deduplicate=True)
+            self.assertEqual(deduplicated["count"], 2)
+
     def test_heat_map_http_queues_cold_work_and_reads_completed_result(self):
         from unittest.mock import patch
         from app.options import prediction_markets as pm

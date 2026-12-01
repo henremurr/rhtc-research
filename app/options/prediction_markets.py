@@ -665,6 +665,30 @@ def group_events(rows):
     return groups.values()
 
 
+
+# Only mask the number attached to a comparison, never dates, model numbers,
+# geography or the comparison direction.
+THRESHOLD = re.compile(
+    r"(?P<relation>\b(?:at least|at most|greater than|less than|above|below|over|under|exceed(?:s)?|"
+    r"more than|no more than|no less than)\s+)"
+    r"(?P<currency>[$€£]?)\s*(?P<number>\d[\d,]*(?:\.\d+)?)(?![\w,/-]|\.\d)"
+)
+
+def threshold_template(text):
+    text = " ".join((text or "").casefold().replace("*", "").split())
+    return THRESHOLD.sub(lambda m: m["relation"] + m["currency"] + "{threshold}", text)
+
+def presentation_key(row):
+    exact = event_key(row)
+    if exact[0] != "event":
+        return exact
+    _, title, rules, deadline, outcomes, source = exact
+    template = threshold_template(title)
+    if "{threshold}" not in template or outcomes != ("no", "yes"):
+        return exact
+    return ("threshold", template, threshold_template(rules), deadline, outcomes, source)
+
+
 def review_candidates(rows, watchlist, held):
     pending, cached_aliases = [], []
     duplicates = reused = filtered = 0
@@ -1201,10 +1225,11 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
             ).fetchall()
             by_title = {}
             for tile in tiles:
-                by_title.setdefault(" ".join(tile["search_text"].split()), []).append(tile)
+                by_title.setdefault(threshold_template(tile["search_text"]), []).append(tile)
             duplicates = {(row["provider"], row["id"]): row for group in by_title.values()
                           if len(group) > 1 for row in group}
             grouped = {}
+            titles = {}
             for name, schema, stamp in sources:
                 ids = [mid for venue, mid in duplicates if venue == name]
                 for start in range(0, len(ids), 400):
@@ -1218,13 +1243,31 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                             if name == "kalshi" else hydrate_many(db, payloads))
                     for row in rows:
                         row["provider"] = name
-                        grouped.setdefault(event_key(row), []).append(duplicates[name, row["id"]])
+                        key = (name, row["id"])
+                        titles[key] = row["title"].replace("*", "")
+                        grouped.setdefault(presentation_key(row), []).append(duplicates[key])
             hidden = set()
-            for group in grouped.values():
-                winner = max(group, key=lambda row: (row["relevance"], row["volume_sort"] or 0,
-                                                     row["provider"], row["id"]))
-                hidden.update((row["provider"], row["id"]) for row in group if row is not winner)
-            compact_tiles = [tuple(row)[:4] for row in tiles if (row["provider"], row["id"]) not in hidden]
+            variants = {}
+            for key, group in grouped.items():
+                threshold_group = key[0] == "threshold"
+                if threshold_group:
+                    winner = max(group, key=lambda row: (row["volume_sort"] or 0, row["relevance"],
+                                                         row["provider"], row["id"]))
+                else:
+                    winner = max(group, key=lambda row: (row["relevance"], row["volume_sort"] or 0,
+                                                         row["provider"], row["id"]))
+                others = [row for row in group if row is not winner]
+                hidden.update((row["provider"], row["id"]) for row in others)
+                if threshold_group and others:
+                    variants[winner["provider"], winner["id"]] = [
+                        [titles[row["provider"], row["id"]], row["prob_yes"], row["volume_sort"], row["provider"]]
+                        for row in sorted(others, key=lambda item: item["volume_sort"] or 0, reverse=True)
+                    ]
+            compact_tiles = []
+            for row in tiles:
+                key = (row["provider"], row["id"])
+                if key not in hidden:
+                    compact_tiles.append(tuple(row)[:4] + ((variants[key],) if key in variants else ()))
             random.shuffle(compact_tiles)
             return {
                 "tiles": compact_tiles,
@@ -1425,7 +1468,10 @@ def cached_open_interest(conditions):
 
 def without_duplicate_markets(rows, *, cached_only=False):
     """Choose the highest-relevance contract, then open interest and 24-hour volume."""
-    groups = list(group_events(rows))
+    by_key = {}
+    for row in rows:
+        by_key.setdefault(presentation_key(row), []).append(row)
+    groups = list(by_key.values())
 
     # The input is sorted by relevance first. Lower-relevance contracts cannot win.
     finalists = [
@@ -1448,7 +1494,7 @@ def without_duplicate_markets(rows, *, cached_only=False):
         winner = max(group, key=lambda row: (row["volume24h"] is not None, row["volume24h"] or 0))
         if len(original) > 1:
             winner = {**winner, "equivalent_contracts": [
-                {key: row.get(key) for key in ("id", "provider", "url", "slug", "probabilities")}
+                {key: row.get(key) for key in ("id", "provider", "url", "slug", "probabilities", "title")}
                 for row in original if row is not winner
             ]}
         winners.append(winner)
@@ -1573,7 +1619,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["direct-contract-scope-v1",str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
+    payload=json.dumps(["direct-contract-scope-v2",str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
@@ -1719,7 +1765,7 @@ def heat_map_markets(topic: str = "All", exposure: str = "All",
     args = (topic, exposure, provider)
     if request is None:
         return _prepare_heat_map(*args)
-    key = _page_key(("heat-map-v2", *args))
+    key = _page_key(("heat-map-v3", *args))
     cached = _page_read(key)
     if cached:
         observed, result = cached
