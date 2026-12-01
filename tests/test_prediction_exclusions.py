@@ -21,7 +21,7 @@ class PredictionExclusionTests(unittest.TestCase):
             title="Russia Ukraine ceasefire agreement March 31 2027"
             cp=pm.begin_checkpoint()
             page=[{"id":"bad","question":title,"description":"Terms","active":True,"closed":False},
-                  {"id":"good","question":"Federal Reserve inflation decision","description":"Terms","active":True,"closed":False}]
+                  {"id":"good","question":"Nuclear power licensing decision","description":"Terms","active":True,"closed":False}]
             cp=pm.persist_page(cp,page,None)
             self.assertEqual(pm.finish_checkpoint(cp),2)
             kcp=ki.begin()

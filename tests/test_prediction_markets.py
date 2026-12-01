@@ -26,6 +26,20 @@ class PredictionMarketTests(unittest.TestCase):
         self.assertEqual(counts, {"received": 4, "duplicates": 1, "reused": 0,
                                   "filtered": 1, "eligible": 2})
 
+
+    def test_direct_scope_rejects_incidental_words_and_preserves_portfolio_links(self):
+        from app.options import prediction_markets as pm
+
+        self.assertEqual(pm.direct_peaks("Strait of Hormuz traffic returns to normal?"), ["EFM/I"])
+        self.assertEqual(pm.direct_peaks("Will China invade Taiwan?"), ["DS/I"])
+        self.assertEqual(pm.direct_peaks("Wisconsin manufacturing employment above 462,500?"), [])
+        self.assertEqual(pm.direct_peaks("Time Person of the Year amid turmoil?"), [])
+        self.assertEqual(pm.normalize({"id": "1", "question": "Person of the Year",
+                                       "description": "Mention of oil and nuclear reactors"})["topics"], [])
+        self.assertTrue(pm.in_research_scope("Will SpaceX be the largest company by market cap?", {"SPCX"}))
+        self.assertFalse(pm.in_research_scope("Will SpaceX be the largest company by market cap?", {"MU"}))
+        self.assertTrue(pm.in_research_scope("Will ($MU) close above its target?", {"MU"}))
+
     def test_normalization(self):
         row = normalize({"id": "1", "question": "Nuclear power for AI data centers",
                          "outcomes": '["Yes","No"]', "outcomePrices": '["0.7","0.3"]'})
@@ -43,7 +57,7 @@ class PredictionMarketTests(unittest.TestCase):
 
         rows = [
             {"id": "1", "question": "Warriors vs. Trail Blazers", "description": "Basketball game"},
-            {"id": "2", "question": "Will Oklo file an application?"},
+            {"id": "2", "question": "Will Oklo file a nuclear reactor application?"},
             {"id": "3", "question": "New reactor licensing", "description": "Resolves based on a filing by Oklo Inc."},
             {"id": "4", "question": "Different company", "description": "A company named Roklo"},
         ]
@@ -137,7 +151,7 @@ class PredictionMarketTests(unittest.TestCase):
 
     def test_portfolio_mapping_is_account_specific(self):
         from app.options.prediction_markets import map_portfolio, validate_research
-        row = normalize({"id":"1","question":"New reactor approval"})
+        row = normalize({"id":"1","question":"Oklo nuclear reactor approval"})
         row["research"] = validate_research({"tickers":["OKLO","NEW"],"topics":["EFM/I"],"relevance":9})
         watchlist = [{"symbol":"OKLO","account":"Cash","quantity":100,"peak":"EFM/I"},
                      {"symbol":"OKLO","account":"Margin","quantity":0,"peak":"EFM/I"},
@@ -172,7 +186,7 @@ class PredictionMarketTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pm.persist_page(cp,page,"next")
                 self.assertEqual(pm.checkpoint(),cp)
-                cp=pm.persist_page(cp,[{"id":"3","question":"Nuclear","active":True,"closed":False}],None)
+                cp=pm.persist_page(cp,[{"id":"3","question":"Nuclear reactor approval","active":True,"closed":False}],None)
                 self.assertEqual(pm.finish_checkpoint(cp),2)
                 self.assertIsNone(pm.checkpoint())
                 scan,rows=pm.latest()
@@ -355,7 +369,7 @@ class PredictionMarketTests(unittest.TestCase):
                 row=pm.normalize(records[1])
                 db.execute("INSERT INTO market_research VALUES (?,?,?)",(row["id"],pm.fingerprint(row),"{}"))
             scan,rows=pm.bounded_research_candidates("polymarket",[{"symbol":"OKLO"}],{"OKLO"})
-            self.assertEqual([r["id"] for r in rows],["held","macro"])
+            self.assertEqual([r["id"] for r in rows],["held"])
 
     def test_sports_fixture_noise_and_research_title(self):
         from app.options import prediction_markets as pm
