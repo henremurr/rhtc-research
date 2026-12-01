@@ -50,7 +50,7 @@ async function excludeMarket(m,button){
 const heatCanvas = el('heat-map'), heatProgress = el('heat-progress');
 let heatMode = false, heatTiles = [], heatRects = [], heatFocus = -1, selectedListRequest;
 let heatFilters = '';
-const selectedTiles = new Set(), excludedHeatTiles = new Set();
+const selectedTiles = new Set(), excludedHeatTiles = new Set(), selectedMarkets = new Map();
 const generateSelected = el('generate-selected'), selectedSection = el('heat-selected');
 const tileKey = tile => JSON.stringify(tile.slice(0, 2));
 
@@ -64,6 +64,9 @@ function clearSelectedList() {
   selectedListRequest?.abort();
   selectedListRequest = null;
   selectedSection.hidden = true;
+  selectedMarkets.clear();
+  el('heat-briefing').hidden = true;
+  el('heat-briefing-content').replaceChildren();
   el('heat-selected-rows').replaceChildren();
 }
 
@@ -154,13 +157,114 @@ function toggleHeatTile(index) {
   drawHeatMap();
 }
 
+
+const briefingScenarios = [
+  {
+    pattern: /ceasefire|strait of hormuz|shipping disruption/i,
+    peaks: ['EFM/I', 'DS/I'],
+    yes: 'If a ceasefire holds or shipping normalizes, a sustained reduction in disruption could ease fuel, freight and insurance costs. Defense demand still depends on budgets and orders.',
+    no: 'If a ceasefire breaks down or disruption continues, watch for higher energy and shipping costs. Any defense demand impact depends on confirmed procurement or replenishment.',
+    check: 'Check official announcements, commercial vessel traffic, Brent futures and war-risk insurance. For defense holdings, look for funded orders.'
+  },
+  {
+    pattern: /federal reserve|\bfed\b.*(?:rates?|fomc)|fomc/i,
+    peaks: ['AI/I', 'EFM/I', 'DS/I'],
+    yes: 'If the specified rate move occurs, the portfolio impact depends on how much was already priced in. Higher-than-expected rates can pressure valuations and debt-funded projects. Lower-than-expected rates can ease financing costs.',
+    no: 'If the threshold is missed, compare the actual decision and forward guidance with prior expectations. The financing impact can persist if the expected rate path stays high.',
+    check: 'Check the Fed statement and press conference, then compare Treasury yields and the implied policy path with levels before the decision.'
+  },
+  {
+    pattern: /best ai|ai model|ai benchmark/i,
+    peaks: ['AI/I'],
+    yes: 'If the named contender meets the contract’s benchmark, look for independent validation and evidence that the result changes enterprise adoption or infrastructure spending.',
+    no: 'If it misses, check whether the result reflects a temporary ranking change, a measurement issue, or a durable shift in adoption.',
+    check: 'Check the contract’s named leaderboard, independent benchmark results, enterprise uptake and disclosed compute spending.'
+  }
+];
+
+function describeContractImpact(market) {
+  const classifiedPeaks = (market.topics || []).filter(topic => ['AI/I', 'EFM/I', 'DS/I'].includes(topic));
+  const scenario = briefingScenarios.find(item => item.pattern.test(market.title));
+  const peaks = [...new Set([...classifiedPeaks, ...(scenario?.peaks || [])])];
+  const holdings = [...new Set((market.holdings || []).map(holding => holding.symbol).filter(Boolean))];
+  const watchlist = [...new Set((market.watchlist_matches || []).filter(Boolean))];
+  const research = market.research || {};
+  const priority = holdings.length ? 3 : watchlist.length ? 2 : peaks.length ? 1 : 0;
+  return {market, peaks, holdings, watchlist, scenario, research, priority};
+}
+
+function renderSelectedBriefing(cards, unavailable) {
+  const section = el('heat-briefing'), content = el('heat-briefing-content');
+  const impacts = [...cards].map(card => selectedMarkets.get(card.dataset.heatTileKey))
+    .filter(Boolean).map(describeContractImpact).sort((a, b) => b.priority - a.priority);
+  section.hidden = !impacts.length;
+  content.replaceChildren();
+  if (!impacts.length) return;
+
+  const summary = document.createElement('article');
+  const holdingCount = new Set(impacts.flatMap(impact => impact.holdings)).size;
+  const watchlistCount = new Set(impacts.flatMap(impact => impact.watchlist)).size;
+  line(summary, 'Scope', impacts.length + ' contracts · ' + holdingCount + ' recorded holding matches · ' +
+    watchlistCount + ' watchlist matches' + (unavailable ? ' · ' + unavailable + ' unavailable' : ''));
+  const checks = new Map();
+  for (const {market, scenario, research, priority, peaks} of impacts) {
+    const check = scenario?.check || research.confirmation ||
+      ((priority || peaks.length) ? 'Verify the outcome against the contract’s resolution source and look for a related company disclosure.' : '');
+    if (!check || typeof check !== 'string') continue;
+    const titles = checks.get(check) || [];
+    titles.push(market.title);
+    checks.set(check, titles);
+  }
+  if (checks.size) {
+    const list = document.createElement('ol');
+    for (const [check, titles] of [...checks].slice(0, 3)) {
+      const item = document.createElement('li');
+      item.textContent = check + ' (' + titles[0] + (titles.length > 1 ? ' and ' + (titles.length - 1) + ' related contract(s)' : '') + ')';
+      list.append(item);
+    }
+    const heading = document.createElement('h3');
+    heading.textContent = 'What to watch first';
+    summary.append(heading, list);
+  } else {
+    line(summary, 'What to watch first', 'The available contract data shows no clear Three Peaks or portfolio link.');
+  }
+  content.append(summary);
+
+  for (const {market, peaks, holdings, watchlist, research, scenario, priority} of impacts) {
+    const card = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = market.title;
+    card.append(heading);
+    line(card, 'Three Peaks exposure', peaks.length ? peaks.join(' · ') : 'No identified peak');
+    line(card, 'Holdings to check', holdings.length ? holdings.join(', ') : 'No recorded matches');
+    line(card, 'Watchlist to check', watchlist.length ? watchlist.join(', ') : 'No recorded matches');
+    line(card, 'Scheduled end', market.end_date);
+    line(card, 'Probabilities observed', market.observed_at);
+    line(card, 'Market-implied probabilities', Object.entries(market.probabilities || {})
+      .filter(([, value]) => Number.isFinite(value)).map(([outcome, value]) => outcome + ' ' + pct(value)).join(' · '));
+    line(card, 'If Yes', scenario?.yes);
+    line(card, 'If No', scenario?.no);
+    line(card, 'Research opportunity hypothesis', research.opportunity);
+    line(card, 'Research risk hypothesis', research.risk);
+    line(card, 'Confirm with', research.confirmation || scenario?.check || market.resolution_source);
+    if (!scenario && !research.opportunity && !research.risk) {
+      line(card, 'Assessment', priority ?
+        'The recorded links warrant a closer look, but the available research gives no direction for either outcome.' :
+        'No actionable impact is evident from the available contract data.');
+    }
+    content.append(card);
+  }
+}
+
 function updateSelectedListStatus() {
   if (selectedSection.hidden || selectedListRequest) return;
   const rows = el('heat-selected-rows');
-  const available = rows.querySelectorAll('article').length;
+  const cards = rows.querySelectorAll('article');
+  const available = cards.length;
   const unavailable = rows.childElementCount - available;
   el('heat-list-status').textContent = available.toLocaleString() + ' listed · 24h volume, highest first' +
     (unavailable ? ' · ' + unavailable.toLocaleString() + ' unavailable' : '');
+  renderSelectedBriefing(cards, unavailable);
 }
 
 generateSelected.onclick = async () => {
@@ -204,6 +308,7 @@ generateSelected.onclick = async () => {
         }
         const card = render(market);
         card.dataset.heatTileKey = key;
+        selectedMarkets.set(key, market);
         line(card, '24h volume',
           Number.isFinite(tile[3]) ? tile[3].toLocaleString() + (market.volume_unit ? ' ' + market.volume_unit : '') : 'Unavailable');
         entry.replaceWith(card);
