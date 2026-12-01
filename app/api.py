@@ -46,6 +46,24 @@ app.add_middleware(RequestMetricsMiddleware)
 app.include_router(legal_router)
 
 
+@app.middleware("http")
+async def redirect_railway_dashboard(request: Request, call_next):
+    path = request.url.path
+    dashboard_page = path in {"/options", "/options/"} or (
+        path.startswith("/options/")
+        and path.split("/")[2] not in {"api", "auth", "static"}
+    )
+    browser_root = path == "/" and "text/html" in request.headers.get("accept", "")
+    if (
+        request.url.hostname == "rhtc-research-production-3320.up.railway.app"
+        and request.method in {"GET", "HEAD"}
+        and (browser_root or dashboard_page)
+    ):
+        destination = request.url.replace(scheme="https", netloc="dashboard.rhtc2025.com")
+        return RedirectResponse(str(destination), status_code=302)
+    return await call_next(request)
+
+
 @app.on_event("startup")
 async def start_news_scheduler() -> None:
     app.state.metrics_collector = asyncio.create_task(collector())
