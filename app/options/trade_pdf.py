@@ -199,7 +199,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
     body = ParagraphStyle("TaxLot", fontName="Helvetica", fontSize=7, leading=8)
     logo = Path(__file__).parent / "static" / "apple-touch-icon.png"
 
-    print_date = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%m/%d/%Y") if weekly_income else None
+    print_timestamp = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%m/%d/%Y %I:%M:%S %p %Z") if weekly_income else None
 
     def decorate(canvas, document):
         canvas.saveState()
@@ -212,8 +212,8 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
         canvas.setStrokeColor(gold)
         canvas.line(34, height-64, width-34, height-64)
         canvas.setFont("Helvetica", 8)
-        if print_date:
-            canvas.drawString(34, 20, f"Print date: {print_date}")
+        if print_timestamp:
+            canvas.drawString(34, 20, print_timestamp)
         canvas.drawRightString(width-34, 20, f"Rocking Horse Trading Co.   |   {document.page}")
         canvas.restoreState()
 
