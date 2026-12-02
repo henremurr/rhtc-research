@@ -414,11 +414,14 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  #trade-preview-open,#trade-close{padding:0 .55rem;font-size:.85rem}
  .trade-toolbar #trade-close{justify-self:start}
 }
-:is(#trade-transaction-filter,#trade-ticker-picker){grid-column:1/-1;flex:1 0 100%;min-width:0}
+:is(#trade-transaction-filter,#trade-ticker-controls){grid-column:1/-1;flex:1 0 100%;min-width:0}
 :is(#trade-transaction-filter,#trade-ticker-picker) summary{width:fit-content;padding:.5rem .7rem;cursor:pointer;border:1px solid #847450;border-radius:.4rem}
 :is(#trade-transaction-types,#trade-listing-tickers){display:flex;flex-wrap:wrap;gap:.25rem .9rem;padding-top:.35rem}
 :is(#trade-transaction-types,#trade-listing-tickers) label{display:flex;flex:0 0 auto;align-items:center;min-height:32px;gap:.3rem}
 #trade-report-dialog[open]:has(:is(#trade-transaction-filter,#trade-ticker-picker)[open]){overflow-y:auto}
+#trade-ticker-controls{position:relative}
+#trade-ticker-controls summary{max-width:calc(100% - 8rem);box-sizing:border-box}
+#trade-clear-listing-filters{position:absolute;top:0;right:0}
 #trade-listing-tickers{max-height:min(12rem,30vh);overflow:auto}
 #trade-status{margin:.45rem 0;font-size:.82rem}
 #trade-status:empty{margin:0}
@@ -534,7 +537,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <dialog id="trade-report-dialog" aria-labelledby="trade-title" style="width:min(60rem,94vw);max-height:88vh;box-sizing:border-box;background:#171c21;color:#eef2f5;border:1px solid #847450;border-radius:12px;padding:1rem">
 <div class="trade-toolbar">
 <h2 id="trade-title">Trade Report</h2>
-<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><details id="trade-ticker-picker" hidden><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details></form>
+<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
 <script>
@@ -546,6 +549,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  const isCash=()=>reportMode==='cash';
  const transactionFilter=get('trade-transaction-filter'),transactionTypes=get('trade-transaction-types');
  const listingTickerPicker=get('trade-ticker-picker'),listingTickers=get('trade-listing-tickers'),listingTickerStatus=get('trade-ticker-status');
+ const clearListingFilters=get('trade-clear-listing-filters');
  const selectedListingTickers=()=>[...listingTickers.querySelectorAll('input:checked')].map(input=>input.value);
  let tickerRequest=0,loadingListingTickers=false;
  function updateListingTickerLabel(){
@@ -554,10 +558,18 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  }
  listingTickers.addEventListener('change',()=>{clear();updatePreviewButton();updateListingTickerLabel();});
  const selectedTransactionTypes=()=>[...transactionTypes.querySelectorAll('input:checked')].map(input=>input.value);
- transactionTypes.addEventListener('change',()=>{
-   clear();updatePreviewButton();
+ function updateTransactionTypeLabel(){
    const count=selectedTransactionTypes().length;
    transactionFilter.querySelector('summary').textContent='Transactions · '+(count?count+' selected':'All');
+ }
+ transactionTypes.addEventListener('change',()=>{clear();updatePreviewButton();updateTransactionTypeLabel();});
+ clearListingFilters.addEventListener('click',()=>{
+   for(const check of transactionTypes.querySelectorAll('input:checked'))check.checked=false;
+   for(const check of listingTickers.querySelectorAll('input:checked'))check.checked=false;
+   updateTransactionTypeLabel();
+   updateListingTickerLabel();
+   account.value=allIncomeAccounts;
+   years('0');
  });
  const isWeekly=()=>reportMode==='weekly-income'||reportMode==='weekly-detail';
  const allIncomeAccounts='__all_income_accounts__';
@@ -572,6 +584,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    status.textContent='';
  }
  function updatePreviewButton(){
+   clearListingFilters.disabled=reportMode!=='trade'||!account.value;
    previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!account.value||(isCash()?!broker.value:!year.value)||(tickerInput.required&&!tickerInput.value);
  }
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
@@ -655,7 +668,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    tickerInput.replaceChildren(new Option('Select ticker',''),...(data.tickers||[]).map(ticker=>new Option(ticker,ticker)));
   }catch(error){if(dialog.open&&placeholder===tickerInput.firstElementChild)status.textContent=error.message;}
  }
- function years(){clear();year.replaceChildren(...(isWeekly()&&periods.length?[new Option("All","0")]:[]),...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(!isWeekly()?[new Option("All","0")]:[]));if(reportMode==='trade')loadListingTickers();else loadTickers();}
+ function years(selectedYear){clear();year.replaceChildren(...(isWeekly()&&periods.length?[new Option("All","0")]:[]),...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(!isWeekly()?[new Option("All","0")]:[]));if(selectedYear!==undefined)year.value=selectedYear;if(reportMode==='trade')loadListingTickers();else loadTickers();}
  function cashAccounts(){
    clear();
    account.replaceChildren(...periods.filter(([type])=>type===broker.value).map(([,id])=>new Option(id,id)));
@@ -671,7 +684,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   transactionFilter.querySelector('summary').textContent='Transactions · All';
   transactionTypes.replaceChildren();
   tickerRequest++;loadingListingTickers=false;
-  listingTickerPicker.hidden=mode!=='trade';listingTickerPicker.open=false;
+  get('trade-ticker-controls').hidden=mode!=='trade';listingTickerPicker.open=false;
   listingTickers.replaceChildren();listingTickerStatus.hidden=true;updateListingTickerLabel();
   get('trade-broker-filter').hidden=!isCash();broker.required=isCash();broker.replaceChildren();
   get('trade-year-filter').hidden=isCash();year.required=!isCash();
