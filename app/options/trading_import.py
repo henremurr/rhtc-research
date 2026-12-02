@@ -480,6 +480,8 @@ def tax_lot_summary(lots):
 
 def register(app, database_path):
     def report_status(db, account):
+        if account == "__all_income_accounts__":
+            return {"tax_status": "Mixed accounts", "funding_status": "Mixed funding"}
         if account_name(account) in ACCOUNT_TYPES:
             return account_status(account)
         if not account:
@@ -579,7 +581,7 @@ def register(app, database_path):
                                  "Cache-Control": "private, no-store"})
 
     @app.get("/api/tax-lot-report")
-    def tax_lot_report(account: str = "", year: int = 0, ticker: str = "", weekly_income: bool = False, weekly_detail: bool = False, metadata_only: bool = False, grouping: str = "weekly"):
+    def tax_lot_report(account: str = "", year: int = 0, ticker: str = "", weekly_income: bool = False, weekly_detail: bool = False, metadata_only: bool = False, grouping: str = "weekly", raw_lots: bool = False):
         with closing(sqlite3.connect(database_path())) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone():
                 return {"periods": [], "lots": [], "tickers": [], "summary": tax_lot_summary([])}
@@ -588,13 +590,19 @@ def register(app, database_path):
             tickers = sorted({value for (symbol,) in symbols if (value := tax_lot_ticker(symbol)) and re.fullmatch(r"[A-Z0-9./-]{1,16}", value)})
             if metadata_only:
                 return {"periods": periods, "tickers": tickers}
-            lots = tax_lot_rows(db, account, year) if account and 0 <= year <= 9998 else []
+            if account == "__all_income_accounts__":
+                if not weekly_income:
+                    raise HTTPException(422, "All accounts is available only for income reports.")
+                lots = [lot for account_id in sorted({p[0] for p in periods if p[0]})
+                        for lot in tax_lot_rows(db, account_id, year)] if 1 <= year <= 9998 else []
+            else:
+                lots = tax_lot_rows(db, account, year) if account and 0 <= year <= 9998 else []
             ticker = ticker.strip().upper()
             if ticker:
                 if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", ticker):
                     raise HTTPException(422, "Enter a valid ticker symbol.")
                 lots = [lot for lot in lots if lot.get("ticker", "").upper() == ticker]
-            if weekly_income and account:
+            if weekly_income and account and not raw_lots:
                 if not 1 <= year <= 9998:
                     raise HTTPException(422, "Select a tax year for the weekly report.")
                 if grouping not in INCOME_PERIOD_HEADINGS:
@@ -612,7 +620,7 @@ def register(app, database_path):
             raise HTTPException(422, "Select a tax year for the weekly report.")
         if weekly_income and grouping not in INCOME_PERIOD_HEADINGS:
             raise HTTPException(422, "Choose weekly, monthly, or quarterly.")
-        report = tax_lot_report(account, year, ticker)
+        report = tax_lot_report(account, year, ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, grouping=grouping, raw_lots=True)
         if not report["lots"]:
             raise HTTPException(404, "No completed tax lots for this account, ticker, and tax year.")
         disposition = "attachment" if download else "inline"
