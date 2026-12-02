@@ -9,8 +9,7 @@ def account_name(account):
 
 
 def account_display(account):
-    name = account_name(account)
-    return f"{name} ({account})" if name != account else account
+    return account_name(account)
 
 
 ANALYSIS_POLICY = "Account policy: Fidelity Brokerage is taxable and margin-enabled; retirement accounts are non-taxable for current in-account trading and cash-only. Retirement distributions may be taxable. Never infer actual margin borrowing from margin eligibility. Apply margin costs and maintenance risk only to Fidelity Brokerage; cash accounts require available cash. Consider realized gains/losses, holding periods, option taxation and cross-account wash-sale risk, including IRA purchases. Do not treat retirement assets as freely transferable collateral. Distinguish gross trading performance from taxable income; do not estimate taxes without sufficient data. Unassigned holdings have unknown account status."
