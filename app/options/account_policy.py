@@ -1,7 +1,7 @@
 """RHTC account policy; classifications are not verified balances or tax advice."""
 
 ACCOUNT_TYPES = ("Fidelity Brokerage", "Fidelity IRA", "Schwab PRCA", "Vanguard 401k", "Vanguard IRA-M")
-ACCOUNT_ALIASES = {"26744876": "Fidelity IRA", "X44202401": "Fidelity Brokerage"}
+ACCOUNT_ALIASES = {"26744876": "Fidelity IRA", "267448769": "Fidelity IRA", "X44202401": "Fidelity Brokerage", "PCRA-TRUST": "Schwab PRCA"}
 
 
 def account_name(account):
@@ -9,6 +9,10 @@ def account_name(account):
 
 
 def account_display(account):
+    if account == "__all_income_accounts__":
+        return "All accounts"
+    if account == "PCRA-TRUST":
+        return "Schwab PCRA Trust"
     return account_name(account)
 
 
