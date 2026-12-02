@@ -297,7 +297,9 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
         data = [headings]
         for lot in selected:
             data.append([
-                Paragraph(escape(lot["description"]), body), display_date(lot["acquired"]), display_date(lot["sold"]),
+                Paragraph(escape(lot["description"] + (
+                    {"expired": " (e)", "assigned": " (a)"}.get(lot.get("contract_outcome"), "")
+                    if lot.get("is_option") else "")), body), display_date(lot["acquired"]), display_date(lot["sold"]),
                 money(lot["proceeds"]), money(lot["basis"]), lot["code"] or "",
                 money(lot["adjustment"]) if lot["adjustment"] not in (None, "") else "", money(lot["gain"]),
             ])

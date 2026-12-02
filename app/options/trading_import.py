@@ -348,6 +348,7 @@ def tax_lot_rows(db, account, year, open_only=False):
                     basis = Decimal(0)
                 if not open_only and not assigned_call and (not year or day[:4] == str(year)):
                     completed.append({"description": f"{matched.normalize():f} {'contract' if lot['option'] else 'share'}{'s' if matched != 1 else ''} {security}",
+                                      "contract_outcome": "expired" if lot["option"] else "",
                                       "ticker": tax_lot_ticker(security), "is_option": lot["option"] or security.startswith("-"), "acquired": lot["date"], "sold": day,
                                       "proceeds": str(proceeds.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if proceeds is not None else None,
                                       "basis": str(basis.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if basis is not None else None,
@@ -374,6 +375,7 @@ def tax_lot_rows(db, account, year, open_only=False):
             if not open_only and (not year or day[:4] == str(year)):
                 completed.append({
                     "description": f"{matched.normalize():f} {'contract' if lot['option'] else 'share'}{'s' if matched != 1 else ''} {security}",
+                    "contract_outcome": "assigned" if lot["option"] and re.search(r"\b(assigned|assignment)\b", action or "", re.I) else "",
                     "ticker": tax_lot_ticker(security), "is_option": lot["option"] or security.startswith("-"), "acquired": lot["date"], "sold": day,
                     "proceeds": str(proceeds.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if proceeds is not None else None,
                     "basis": str(basis.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if basis is not None else None,
