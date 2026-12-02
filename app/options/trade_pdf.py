@@ -110,6 +110,16 @@ INCOME_PERIOD_HEADINGS = {"weekly": "Week", "monthly": "Month", "quarterly": "Qu
 
 def weekly_income_rows(lots, year, include_details=False, grouping="weekly", *, drill_down=False, bounds=None):
     """Summarize closing dates in the selected tax year's income periods."""
+    if year in (0, "All years"):
+        by_year = {}
+        for lot in lots:
+            by_year.setdefault(date.fromisoformat(lot["sold"]).year, []).append(lot)
+        rows = []
+        for calendar_year, entries in sorted(by_year.items()):
+            for row in weekly_income_rows(entries, calendar_year, include_details, grouping, drill_down=drill_down):
+                row["dates"] = f"{calendar_year} | {row['dates']}"
+                rows.append(row)
+        return rows
     start = date(year, 1, 1)
     year_end = date(year, 12, 31)
     def period_index(day):
@@ -207,7 +217,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
         canvas.setFillColor(ink)
         draw_report_title(canvas, 78, height-37, width-112, title)
         canvas.setFont("Helvetica", 10)
-        scope = f"Account {account}   |   Tax year {year}" + (f"   |   Ticker {ticker}" if ticker else "")
+        scope = f"Account {account}   |   " + ("All tax years" if year == "All years" else f"Tax year {year}") + (f"   |   Ticker {ticker}" if ticker else "")
         canvas.drawString(78, height-52, scope + "   |   " + account_classification)
         canvas.setStrokeColor(gold)
         canvas.line(34, height-64, width-34, height-64)
@@ -227,7 +237,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
     story = []
     if weekly_income:
         data = [[INCOME_PERIOD_HEADINGS[grouping], "Date range", "Closed lots", "Proceeds", "Cost basis", "Net gain/loss"]]
-        weeks = weekly_income_rows(lots, int(year), include_details=weekly_detail, grouping=grouping)
+        weeks = weekly_income_rows(lots, 0 if year == "All years" else int(year), include_details=weekly_detail, grouping=grouping)
         for row in weeks:
             data.append([row.get("week", row.get("label")), row["dates"], row["count"],
                          *(money(row[key]) for key in ("proceeds", "basis", "gain"))])

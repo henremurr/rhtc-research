@@ -594,7 +594,7 @@ def register(app, database_path):
                 if not weekly_income:
                     raise HTTPException(422, "All accounts is available only for income reports.")
                 lots = [lot for account_id in sorted({p[0] for p in periods if p[0]})
-                        for lot in tax_lot_rows(db, account_id, year)] if 1 <= year <= 9998 else []
+                        for lot in tax_lot_rows(db, account_id, year)] if 0 <= year <= 9998 else []
             else:
                 lots = tax_lot_rows(db, account, year) if account and 0 <= year <= 9998 else []
             ticker = ticker.strip().upper()
@@ -603,8 +603,8 @@ def register(app, database_path):
                     raise HTTPException(422, "Enter a valid ticker symbol.")
                 lots = [lot for lot in lots if lot.get("ticker", "").upper() == ticker]
             if weekly_income and account and not raw_lots:
-                if not 1 <= year <= 9998:
-                    raise HTTPException(422, "Select a tax year for the weekly report.")
+                if not 0 <= year <= 9998:
+                    raise HTTPException(422, "Select a valid tax year or All.")
                 if grouping not in INCOME_PERIOD_HEADINGS:
                     raise HTTPException(422, "Choose weekly, monthly, or quarterly.")
                 rows = weekly_income_rows(
@@ -616,8 +616,8 @@ def register(app, database_path):
 
     @app.get("/api/tax-lot-report/pdf")
     def tax_lot_pdf(account: str, year: int, ticker: str = "", weekly_income: bool = False, download: bool = False, weekly_detail: bool = False, title: str = "", grouping: str = "weekly"):
-        if weekly_income and not 1 <= year <= 9998:
-            raise HTTPException(422, "Select a tax year for the weekly report.")
+        if weekly_income and not 0 <= year <= 9998:
+            raise HTTPException(422, "Select a valid tax year or All.")
         if weekly_income and grouping not in INCOME_PERIOD_HEADINGS:
             raise HTTPException(422, "Choose weekly, monthly, or quarterly.")
         report = tax_lot_report(account, year, ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, grouping=grouping, raw_lots=True)
