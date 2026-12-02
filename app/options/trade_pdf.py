@@ -290,7 +290,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
     totals = {term: {key: Decimal(0) for key in ("proceeds", "basis", "gain")} for term, _ in sections}
     for term, section_title in sections:
         selected = sorted((lot for lot in lots if lot["term"] == term),
-                          key=lambda lot: (lot["acquired"], lot["sold"], lot["is_option"]))
+                          key=lambda lot: (lot["acquired"], lot["ticker"], lot["is_option"], lot["sold"]))
         if not selected:
             continue
         story.append(Paragraph(escape(section_title), ParagraphStyle("TaxLotSection", parent=body, fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=ink)))
