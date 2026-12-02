@@ -526,7 +526,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 .transaction-remove-tools .transaction-purge{background:#a32c32;color:white}
 @media print{.active-lot-delete-tools,.active-lot-select,.transaction-remove-tools,.transaction-select{display:none!important}}
 </style><dialog id="trade-preview" aria-modal="true" aria-labelledby="preview-title">
-<nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Income Detail view" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><select id="preview-trade-ticker" class="trade-action" aria-label="Transaction ticker" hidden><option value="">All tickers</option></select><span id="preview-print-status" role="status"></span></nav>
+<nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-open-print-pdf" class="trade-action" target="_blank" rel="noopener" hidden>Open PDF to print</a><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Income Detail view" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><select id="preview-trade-ticker" class="trade-action" aria-label="Transaction ticker" hidden><option value="">All tickers</option></select><span id="preview-print-status" role="status"></span></nav>
 <div id="preview-pages" hidden></div></dialog>
 <dialog id="user-guide-report-dialog" aria-labelledby="user-guide-report-title">
 <h2 id="user-guide-report-title">Application User Guide</h2>
@@ -609,11 +609,14 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    const note=document.createElement('p');note.textContent=params.transaction_types?message+' Types: '+params.transaction_types.split(',').join(', ')+'.':message;
    pages.replaceChildren(logo,title,caption,note,results);
    pages.hidden=false;
+   setInlinePrintPdf();
    previewDownload.hidden=!hasRows;
    printButton.hidden=combinedPdfAction&&hasRows;
    if(hasRows){
-     previewDownload.href='/options/api/'+reportRoute()+'/pdf?'+new URLSearchParams({...params,title:title.textContent,download:'true'});
+     const pdfUrl='/options/api/'+reportRoute()+'/pdf?'+new URLSearchParams({...params,title:title.textContent});
+     previewDownload.href=pdfUrl+'&download=true';
      previewDownload.download=pdfFilename();
+     if(appleMobile)setInlinePrintPdf(pdfUrl);
      if(canShareFiles&&(appleMobile||!window.showSaveFilePicker))preparePrintFile(previewDownload.href,previewDownload.download);
    }else{
      previewDownload.removeAttribute('href');
@@ -713,6 +716,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  get('open-cash-activity-report').addEventListener('click',event=>openReport('cash',event.currentTarget.textContent.trim()));
  const preview=get('trade-preview'),expand=get('preview-expand'),pages=get('preview-pages');
  const printButton=get('preview-print'),printStatus=get('preview-print-status');
+ const inlinePrintPdf=get('preview-open-print-pdf');
  const previewDownload=get('preview-download'),incomeGrouping=get('preview-income-grouping');
  const tradeTicker=get('preview-trade-ticker');
  const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter'};
@@ -745,6 +749,12 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  if(combinedPdfAction){
    printButton.hidden=true;
    previewDownload.textContent='Print or save PDF';
+ }
+ function setInlinePrintPdf(url){
+   inlinePrintPdf.hidden=!url;
+   if(url)inlinePrintPdf.href=url;
+   else inlinePrintPdf.removeAttribute('href');
+   previewDownload.textContent=url?'Save PDF':combinedPdfAction?'Print or save PDF':'Download PDF';
  }
  let printRequest,printFile,preparedPdfUrl;
  const holdingsTrigger=get('holdings-preview-open'),tradeSheetTrigger=get('trade-sheet-open');
@@ -1022,6 +1032,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  preview.addEventListener('cancel',event=>{event.preventDefault();closePreview();});
  get('preview-return').onclick=()=>{if(reportMode==='trade-sheet'){closePreview();return;}preview.close();clear();if(reportMode==='holdings')window.hideSymbols();get('guide-menu-toggle').focus();};
  preview.addEventListener('close',()=>{
+   setInlinePrintPdf();
    if(preparedPdfUrl){
      URL.revokeObjectURL(preparedPdfUrl);
      preparedPdfUrl=undefined;
