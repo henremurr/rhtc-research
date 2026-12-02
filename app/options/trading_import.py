@@ -265,7 +265,7 @@ def matches_net_total(entries, net_amount):
     if not amounts:
         return False
     total = sum(amounts)
-    return total >= 0 if net_amount == "nonnegative" else total < 0
+    return total > 0 if net_amount == "winners" else total <= 0
 
 
 def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), tickers=(), net_amount=""):
@@ -546,7 +546,7 @@ def register(app, database_path):
 
     @app.get("/api/trade-report")
     def trade_report(account: str = "", year: int = 0, selection: bool = False, transaction_types: str = "", tickers: str = "", metadata_only: bool = False, net_amount: str = ""):
-        if net_amount not in ("", "nonnegative", "negative"):
+        if net_amount not in ("", "losers", "winners"):
             raise HTTPException(422, "Select a valid net amount filter.")
         types = set(transaction_types.split(",")) if transaction_types else set()
         if types - TRANSACTION_TYPES.keys():
