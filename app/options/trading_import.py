@@ -257,13 +257,15 @@ def trade_ticker_choices(db, account, year):
     return sorted({transaction_ticker(symbol) for symbol, action in rows if listed_transaction_type(action, symbol)} - {""}, key=str.casefold)
 
 
-def matches_net_amount(amount, net_amount):
+def matches_net_total(entries, net_amount):
     if not net_amount:
         return True
-    if amount in (None, ""):
+    amounts = [Decimal(str(row[5])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+               for _, row, _ in entries if row[5] not in (None, "")]
+    if not amounts:
         return False
-    value = Decimal(str(amount))
-    return value >= 0 if net_amount == "nonnegative" else value < 0
+    total = sum(amounts)
+    return total >= 0 if net_amount == "nonnegative" else total < 0
 
 
 def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), tickers=(), net_amount=""):
@@ -291,9 +293,8 @@ def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), ticker
     for ticker, days in sorted(groups.items()):
         entries = [entry for day_entries in days.values() for entry in order_same_day(day_entries)]
         visible = [(kind, row, key) for kind, row, key in entries if (not year or row[0][:4] == str(year))
-                   and (not types or transaction_type(row[1]) in types)
-                   and matches_net_amount(row[5], net_amount)]
-        if visible:
+                   and (not types or transaction_type(row[1]) in types)]
+        if visible and matches_net_total(visible, net_amount):
             result[ticker] = [row for _, row, _ in visible]
             if row_ids is not None:
                 row_ids[ticker] = [key for _, _, key in visible]
