@@ -257,7 +257,18 @@ def trade_ticker_choices(db, account, year):
     return sorted({transaction_ticker(symbol) for symbol, action in rows if listed_transaction_type(action, symbol)} - {""}, key=str.casefold)
 
 
-def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), tickers=()):
+def matches_net_total(entries, net_amount):
+    if not net_amount:
+        return True
+    amounts = [Decimal(str(row[5])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+               for _, row, _ in entries if row[5] not in (None, "")]
+    if not amounts:
+        return False
+    total = sum(amounts)
+    return total > 0 if net_amount == "winners" else total <= 0
+
+
+def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), tickers=(), net_amount=""):
     identity = ", fingerprint, occurrence" if row_ids is not None else ""
     rows = db.execute(f"""
         SELECT trade_date, action, symbol, description, quantity, price, amount{identity}
@@ -283,7 +294,7 @@ def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), ticker
         entries = [entry for day_entries in days.values() for entry in order_same_day(day_entries)]
         visible = [(kind, row, key) for kind, row, key in entries if (not year or row[0][:4] == str(year))
                    and (not types or transaction_type(row[1]) in types)]
-        if visible:
+        if visible and matches_net_total(visible, net_amount):
             result[ticker] = [row for _, row, _ in visible]
             if row_ids is not None:
                 row_ids[ticker] = [key for _, _, key in visible]
@@ -534,7 +545,9 @@ def register(app, database_path):
         return import_status(None)
 
     @app.get("/api/trade-report")
-    def trade_report(account: str = "", year: int = 0, selection: bool = False, transaction_types: str = "", tickers: str = "", metadata_only: bool = False):
+    def trade_report(account: str = "", year: int = 0, selection: bool = False, transaction_types: str = "", tickers: str = "", metadata_only: bool = False, net_amount: str = ""):
+        if net_amount not in ("", "losers", "winners"):
+            raise HTTPException(422, "Select a valid net amount filter.")
         types = set(transaction_types.split(",")) if transaction_types else set()
         if types - TRANSACTION_TYPES.keys():
             raise HTTPException(422, "Select valid transaction types.")
@@ -555,13 +568,13 @@ def register(app, database_path):
                     for account_id in accounts:
                         account_key = hashlib.sha256(account_id.encode()).hexdigest()
                         account_summaries = {}
-                        for ticker, rows in trade_rows(db, account_id, year, account_summaries, types=types, tickers=selected_tickers).items():
+                        for ticker, rows in trade_rows(db, account_id, year, account_summaries, types=types, tickers=selected_tickers, net_amount=net_amount).items():
                             key = f"{account_key}:{ticker}"
                             groups[key] = rows
                             summaries[key] = account_summaries[ticker]
                             group_labels[key] = f"{account_display(account_id)} · {ticker}"
                 else:
-                    groups = trade_rows(db, account, year, summaries, row_ids, types, selected_tickers)
+                    groups = trade_rows(db, account, year, summaries, row_ids, types, selected_tickers, net_amount)
             return {"periods": periods, "groups": groups, "summaries": summaries, "group_labels": group_labels,
                     "transaction_types": list(TRANSACTION_TYPES), "account_status": report_status(db, account),
                     **({"row_ids": row_ids} if row_ids is not None else {})}
@@ -625,8 +638,8 @@ def register(app, database_path):
             return {"deleted": len(keys)}
 
     @app.get("/api/trade-report/pdf")
-    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = "", transaction_types: str = "", tickers: str = ""):
-        report = trade_report(account, year, transaction_types=transaction_types, tickers=tickers)
+    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = "", transaction_types: str = "", tickers: str = "", net_amount: str = ""):
+        report = trade_report(account, year, transaction_types=transaction_types, tickers=tickers, net_amount=net_amount)
         groups = report["groups"]
         if ticker:
             groups = {ticker: groups[ticker]} if ticker in groups else {}
