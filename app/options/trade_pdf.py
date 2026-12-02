@@ -199,7 +199,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
     body = ParagraphStyle("TaxLot", fontName="Helvetica", fontSize=7, leading=8)
     logo = Path(__file__).parent / "static" / "apple-touch-icon.png"
 
-    print_date = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%m/%d/%Y") if weekly_income and weekly_detail else None
+    print_date = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%m/%d/%Y") if weekly_income else None
 
     def decorate(canvas, document):
         canvas.saveState()
