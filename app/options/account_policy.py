@@ -1,10 +1,23 @@
 """RHTC account policy; classifications are not verified balances or tax advice."""
 
 ACCOUNT_TYPES = ("Fidelity Brokerage", "Fidelity IRA", "Schwab PRCA", "Vanguard 401k", "Vanguard IRA-M")
+ACCOUNT_ALIASES = {"26744876": "Fidelity IRA", "X44202401": "Fidelity Brokerage"}
+
+
+def account_name(account):
+    return ACCOUNT_ALIASES.get(account, account)
+
+
+def account_display(account):
+    name = account_name(account)
+    return f"{name} ({account})" if name != account else account
+
+
 ANALYSIS_POLICY = "Account policy: Fidelity Brokerage is taxable and margin-enabled; retirement accounts are non-taxable for current in-account trading and cash-only. Retirement distributions may be taxable. Never infer actual margin borrowing from margin eligibility. Apply margin costs and maintenance risk only to Fidelity Brokerage; cash accounts require available cash. Consider realized gains/losses, holding periods, option taxation and cross-account wash-sale risk, including IRA purchases. Do not treat retirement assets as freely transferable collateral. Distinguish gross trading performance from taxable income; do not estimate taxes without sufficient data. Unassigned holdings have unknown account status."
 
 
 def account_status(account):
+    account = account_name(account)
     if account == "Fidelity Brokerage":
         return {"tax_status": "Taxable", "funding_status": "Margin"}
     if account in ACCOUNT_TYPES:
@@ -12,7 +25,9 @@ def account_status(account):
     return {"tax_status": "Unknown", "funding_status": "Unknown"}
 
 
-def import_status(broker):
+def import_status(broker, account=None):
+    if account_name(account) in ACCOUNT_TYPES:
+        return account_status(account)
     return account_status({"Fidelity": "Fidelity Brokerage", "Fidelity IRA": "Fidelity IRA", "Schwab": "Schwab PRCA", "Vanguard": "Vanguard 401k"}.get(broker))
 
 

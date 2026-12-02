@@ -14,7 +14,7 @@ from html import escape
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from .trade_pdf import build_cash_activity_report, build_report
-from .account_policy import import_status, status_label
+from .account_policy import account_name, account_display, ACCOUNT_TYPES, account_status, import_status, status_label
 from .open_lot_safeguards import deletion_id, guarded_open_lots, delete_guarded_lots
 from .trade_pdf import INCOME_PERIOD_HEADINGS, build_tax_lot_report, build_open_tax_lot_report, weekly_income_rows, weekly_income_totals
 from starlette.concurrency import run_in_threadpool
@@ -480,6 +480,8 @@ def tax_lot_summary(lots):
 
 def register(app, database_path):
     def report_status(db, account):
+        if account_name(account) in ACCOUNT_TYPES:
+            return account_status(account)
         if not account:
             return import_status(None)
         columns = {col[1] for col in db.execute("PRAGMA table_info(trading_transactions)")}
@@ -572,7 +574,7 @@ def register(app, database_path):
             raise HTTPException(404, "No trades match the selected filters.")
         disposition = "attachment" if download else "inline"
         filename = f"RHTC_Trade_Report_{year or 'All'}_{account}.pdf"
-        return Response(build_report(account, year or "All years", groups, report["summaries"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
+        return Response(build_report(account_display(account), year or "All years", groups, report["summaries"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
 
@@ -620,7 +622,7 @@ def register(app, database_path):
         else:
             ticker_suffix = f"_{ticker}" if ticker else ""
             filename = f"RHTC_Form_8949_{year or 'All'}{ticker_suffix}_{account}.pdf"
-        return Response(build_tax_lot_report(account, year or "All years", report["lots"], ticker=ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, title=title, account_classification=status_label(report["account_status"]), grouping=grouping), media_type="application/pdf",
+        return Response(build_tax_lot_report(account_display(account), year or "All years", report["lots"], ticker=ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, title=title, account_classification=status_label(report["account_status"]), grouping=grouping), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
 
@@ -653,7 +655,7 @@ def register(app, database_path):
             raise HTTPException(404, "No open tax lots for this account as of the selected year end.")
         disposition = "attachment" if download else "inline"
         filename = f"RHTC_Open_Tax_Lots_{year or 'Latest'}_{account}.pdf"
-        return Response(build_open_tax_lot_report(account, year or "Latest available", report["lots"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
+        return Response(build_open_tax_lot_report(account_display(account), year or "Latest available", report["lots"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
 
@@ -677,7 +679,7 @@ def register(app, database_path):
                     (broker, account),
                 )
                 groups = cash_activity_groups(rows)
-            return {"accounts": accounts, "groups": groups, "account_status": import_status(broker)}
+            return {"accounts": accounts, "groups": groups, "account_status": import_status(broker, account)}
 
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str, account: str, download: bool = False, title: str = ""):
@@ -685,7 +687,7 @@ def register(app, database_path):
         if not groups:
             raise HTTPException(404, "No cash activity for this account.")
         disposition = "attachment" if download else "inline"
-        return Response(build_cash_activity_report(broker, account, groups, title=title, account_classification=status_label(import_status(broker))), media_type="application/pdf",
+        return Response(build_cash_activity_report(broker, account_display(account), groups, title=title, account_classification=status_label(import_status(broker, account))), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 
