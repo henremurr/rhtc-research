@@ -46,7 +46,7 @@ def draw_report_title(canvas, x, y, width, title):
     canvas.drawString(x, y, title)
 
 
-def build_report(account, year, groups, summaries, title="", account_classification="Unknown / Unknown"):
+def build_report(account, year, groups, summaries, title="", account_classification="Unknown / Unknown", *, group_labels=None):
     title = title.strip()[:300] or "Transaction report"
     output = BytesIO()
     width, height = landscape(letter)
@@ -76,7 +76,8 @@ def build_report(account, year, groups, summaries, title="", account_classificat
 
     story = []
     for ticker, trades in groups.items():
-        heading = "     ".join([ticker, *(line for line in summaries[ticker] if line.endswith(" | OPEN"))])
+        label = (group_labels or {}).get(ticker, ticker)
+        heading = "     ".join([label, *(line for line in summaries[ticker] if line.endswith(" | OPEN"))])
         rows = [[heading, "", "", "", "", ""],
                 ["Date", "Action", "Security", "Quantity", "Price ($)", "Amount ($)"]]
         amounts = []
@@ -86,7 +87,7 @@ def build_report(account, year, groups, summaries, title="", account_classificat
             money = [f"{cents(v):,.2f}" if v not in (None, "") else "—" for v in (price, amount)]
             rows.append([day, Paragraph(escape(action), body), Paragraph(escape(symbol or "—"), body),
                          quantity if quantity not in (None, "") else "—", *money])
-        rows.append([f"{ticker} net amount total ($)", "", "", "", "",
+        rows.append([f"{label} net amount total ($)", "", "", "", "",
                      f"{sum(amounts):,.2f}" if amounts else "—"])
         table = LongTable(rows, colWidths=[69, 295, 108, 55, 83, 106], repeatRows=2,
                           hAlign="LEFT", splitInRow=1)
