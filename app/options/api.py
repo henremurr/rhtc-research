@@ -3372,6 +3372,31 @@ def _calendar_market_session(day: dict[str, Any] | None, eastern_now: datetime) 
     return "closed" if complete else None
 
 
+# Published NYSE Arca equities calendar: https://www.nyse.com/trade/hours-calendars
+_NYSE_HOLIDAYS = {
+    2026: frozenset("01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25".split()),
+    2027: frozenset("01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24".split()),
+    2028: frozenset("01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25".split()),
+}
+_NYSE_EARLY_CLOSES = frozenset("2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24".split())
+
+
+def _fallback_market_session(eastern_now: datetime) -> str | None:
+    holidays = _NYSE_HOLIDAYS.get(eastern_now.year)
+    if holidays is None:
+        return None
+    if eastern_now.weekday() >= 5 or eastern_now.strftime("%m-%d") in holidays:
+        return "closed"
+    early_close = eastern_now.date().isoformat() in _NYSE_EARLY_CLOSES
+    regular_close, extended_close = ("13:00", "17:00") if early_close else ("16:00", "20:00")
+    return _calendar_market_session({
+        "status": "open",
+        "premarket": {"start": "04:00", "end": "09:30"},
+        "open": {"start": "09:30", "end": regular_close},
+        "postmarket": {"start": regular_close, "end": extended_close},
+    }, eastern_now)
+
+
 async def _public_market_index(client: httpx.AsyncClient, symbol: str) -> dict[str, Any] | None:
     try:
         response = await client.get(
@@ -3422,6 +3447,8 @@ async def market_snapshot() -> dict[str, Any]:
                 snapshot["session"] = session
         if isinstance(calendar_day, dict):
             snapshot["session"] = _calendar_market_session(calendar_day, eastern_now) or snapshot["session"]
+        if snapshot["session"] is None:
+            snapshot["session"] = _fallback_market_session(eastern_now)
         if isinstance(quote_data, dict):
             quotes = (quote_data.get("quotes") or {}).get("quote") or []
             for quote in quotes if isinstance(quotes, list) else [quotes]:
