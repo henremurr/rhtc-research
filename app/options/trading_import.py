@@ -236,7 +236,28 @@ def transaction_type(action):
                  if re.search(rf"\b(?:{pattern})\b", action or "", re.I)), None)
 
 
-def trade_rows(db, account, year, summaries=None, row_ids=None, types=()):
+def listed_transaction_type(action, symbol):
+    if not symbol and re.search(r"\b(card|debit|merchant|payment)\b", action or "", re.I):
+        return None
+    return transaction_type(action)
+
+
+def trade_ticker_choices(db, account, year):
+    if not account or not 0 <= year <= 9998:
+        return []
+    filters, params = [], []
+    if account != "__all_income_accounts__":
+        filters.append("account=?")
+        params.append(account)
+    if year:
+        filters.append("trade_date >= ? AND trade_date < ?")
+        params.extend((f"{year:04d}-01-01", f"{year + 1:04d}-01-01"))
+    where = " WHERE " + " AND ".join(filters) if filters else ""
+    rows = db.execute("SELECT DISTINCT symbol, action FROM trading_transactions" + where, params)
+    return sorted({transaction_ticker(symbol) for symbol, action in rows if listed_transaction_type(action, symbol)} - {""}, key=str.casefold)
+
+
+def trade_rows(db, account, year, summaries=None, row_ids=None, types=(), tickers=()):
     identity = ", fingerprint, occurrence" if row_ids is not None else ""
     rows = db.execute(f"""
         SELECT trade_date, action, symbol, description, quantity, price, amount{identity}
@@ -246,15 +267,15 @@ def trade_rows(db, account, year, summaries=None, row_ids=None, types=()):
     """, (account,))
     groups = {}
     for day, action, symbol, description, quantity, price, amount, *key in rows:
-        if not symbol and re.search(r"\b(card|debit|merchant|payment)\b", action, re.I):
+        if not listed_transaction_type(action, symbol):
             continue
-        if not transaction_type(action):
+        ticker = transaction_ticker(symbol) or "Unspecified ticker"
+        if tickers and ticker not in tickers:
             continue
-        ticker = transaction_ticker(symbol)
         kind = trade_kind(action, symbol, description)
         if (re.search(r"\d{6}C\d", symbol or "", re.I) or re.search(r"\bCALL\b", description or "", re.I)) and re.search(r"\b(expired|expiration|assigned|assignment|exercise|exercised)\b", action, re.I):
             kind = "call_end"
-        days = groups.setdefault(ticker or "Unspecified ticker", {})
+        days = groups.setdefault(ticker, {})
         days.setdefault(day, []).append((kind,
                                         [day, action, symbol, quantity, price, amount], key))
     result = {}
@@ -513,12 +534,16 @@ def register(app, database_path):
         return import_status(None)
 
     @app.get("/api/trade-report")
-    def trade_report(account: str = "", year: int = 0, selection: bool = False, transaction_types: str = ""):
+    def trade_report(account: str = "", year: int = 0, selection: bool = False, transaction_types: str = "", tickers: str = "", metadata_only: bool = False):
         types = set(transaction_types.split(",")) if transaction_types else set()
         if types - TRANSACTION_TYPES.keys():
             raise HTTPException(422, "Select valid transaction types.")
+        selected_tickers = set(tickers.split(",")) if tickers else set()
         with closing(sqlite3.connect(database_path())) as db:
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone():
+            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone()
+            if metadata_only:
+                return {"tickers": trade_ticker_choices(db, account, year) if exists else []}
+            if not exists:
                 return {"periods": [], "groups": {}, "transaction_types": list(TRANSACTION_TYPES)}
             periods = db.execute("SELECT DISTINCT account, substr(trade_date,1,4) FROM trading_transactions ORDER BY account, 2 DESC").fetchall()
             groups, summaries, group_labels = {}, {}, {}
@@ -530,13 +555,13 @@ def register(app, database_path):
                     for account_id in accounts:
                         account_key = hashlib.sha256(account_id.encode()).hexdigest()
                         account_summaries = {}
-                        for ticker, rows in trade_rows(db, account_id, year, account_summaries, types=types).items():
+                        for ticker, rows in trade_rows(db, account_id, year, account_summaries, types=types, tickers=selected_tickers).items():
                             key = f"{account_key}:{ticker}"
                             groups[key] = rows
                             summaries[key] = account_summaries[ticker]
                             group_labels[key] = f"{account_display(account_id)} · {ticker}"
                 else:
-                    groups = trade_rows(db, account, year, summaries, row_ids, types)
+                    groups = trade_rows(db, account, year, summaries, row_ids, types, selected_tickers)
             return {"periods": periods, "groups": groups, "summaries": summaries, "group_labels": group_labels,
                     "transaction_types": list(TRANSACTION_TYPES), "account_status": report_status(db, account),
                     **({"row_ids": row_ids} if row_ids is not None else {})}
@@ -600,8 +625,8 @@ def register(app, database_path):
             return {"deleted": len(keys)}
 
     @app.get("/api/trade-report/pdf")
-    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = "", transaction_types: str = ""):
-        report = trade_report(account, year, transaction_types=transaction_types)
+    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = "", transaction_types: str = "", tickers: str = ""):
+        report = trade_report(account, year, transaction_types=transaction_types, tickers=tickers)
         groups = report["groups"]
         if ticker:
             groups = {ticker: groups[ticker]} if ticker in groups else {}
