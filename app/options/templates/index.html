@@ -414,6 +414,11 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  #trade-preview-open,#trade-close{padding:0 .55rem;font-size:.85rem}
  .trade-toolbar #trade-close{justify-self:start}
 }
+#trade-transaction-filter{grid-column:1/-1;flex:1 0 100%;min-width:0}
+#trade-transaction-filter summary{width:fit-content;padding:.5rem .7rem;cursor:pointer;border:1px solid #847450;border-radius:.4rem}
+#trade-transaction-types{display:flex;flex-wrap:wrap;gap:.25rem .9rem;padding-top:.35rem}
+#trade-transaction-types label{display:flex;flex:0 0 auto;align-items:center;min-height:32px;gap:.3rem}
+#trade-report-dialog[open]:has(#trade-transaction-filter[open]){overflow-y:auto}
 #trade-status{margin:.45rem 0;font-size:.82rem}
 #trade-status:empty{margin:0}
 #trade-report-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
@@ -528,7 +533,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <dialog id="trade-report-dialog" aria-labelledby="trade-title" style="width:min(60rem,94vw);max-height:88vh;box-sizing:border-box;background:#171c21;color:#eef2f5;border:1px solid #847450;border-radius:12px;padding:1rem">
 <div class="trade-toolbar">
 <h2 id="trade-title">Trade Report</h2>
-<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button></form>
+<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
 <script>
@@ -538,6 +543,13 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  let periods=[],sequence=0,reportMode='trade';
  const tickerInput=get('trade-ticker'),broker=get('trade-broker');
  const isCash=()=>reportMode==='cash';
+ const transactionFilter=get('trade-transaction-filter'),transactionTypes=get('trade-transaction-types');
+ const selectedTransactionTypes=()=>[...transactionTypes.querySelectorAll('input:checked')].map(input=>input.value);
+ transactionTypes.addEventListener('change',()=>{
+   clear();updatePreviewButton();
+   const count=selectedTransactionTypes().length;
+   transactionFilter.querySelector('summary').textContent='Transactions · '+(count?count+' selected':'All');
+ });
  const isWeekly=()=>reportMode==='weekly-income'||reportMode==='weekly-detail';
  const allIncomeAccounts='__all_income_accounts__';
  const reportAccountLabel=id=>({'__all_income_accounts__':'All','26744876':'Fidelity IRA','267448769':'Fidelity IRA','X44202401':'Fidelity Brokerage','PCRA-TRUST':'Schwab PCRA Trust'}[id]||id);
@@ -571,8 +583,8 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      title.textContent=/^Weekly\s/i.test(title.textContent)
        ?title.textContent.replace(/^Weekly/i,view):title.textContent+' ('+view+')';
    }
-   const caption=document.createElement('p');caption.textContent=isCash()?params.broker+' · Account '+reportAccountLabel(params.account)+' · All dates':'Account '+reportAccountLabel(params.account)+' · '+(params.year==='0'?(reportMode==='open-tax'?'Latest available':'All years'):params.year)+(isWeekly()?' · All tickers':params.ticker?' · Ticker '+params.ticker:'');
-   const note=document.createElement('p');note.textContent=message;
+   const caption=document.createElement('p');caption.textContent=isCash()?params.broker+' · Account '+reportAccountLabel(params.account)+' · All dates':'Account '+reportAccountLabel(params.account)+' · '+(params.year==='0'?(reportMode==='open-tax'?'Latest available':'All years'):params.year)+(isWeekly()?' · All tickers':params.ticker?' · '+(params.account===allIncomeAccounts&&reportMode==='trade'?tradeTicker.selectedOptions[0]?.text:'Ticker '+params.ticker):'');
+   const note=document.createElement('p');note.textContent=params.transaction_types?message+' Types: '+params.transaction_types.split(',').join(', ')+'.':message;
    pages.replaceChildren(logo,title,caption,note,results);
    pages.hidden=false;
    previewDownload.hidden=!hasRows;
@@ -614,15 +626,25 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  async function request(query){const response=await fetch('/options/api/'+reportRoute()+query,{cache:'no-store'});if(!response.ok)throw Error(response.status===401?'Sign in again to view trades.':'Unable to load transaction history.');return response.json();}
  async function openReport(mode,title){
   reportMode=mode;get('trade-title').textContent=title;
+  transactionFilter.hidden=mode!=='trade';transactionFilter.open=false;
+  transactionFilter.querySelector('summary').textContent='Transactions · All';
+  transactionTypes.replaceChildren();
   get('trade-broker-filter').hidden=!isCash();broker.required=isCash();broker.replaceChildren();
   get('trade-year-filter').hidden=isCash();year.required=!isCash();
   get('trade-ticker-filter').hidden=reportMode!=='ticker-tax';tickerInput.required=reportMode==='ticker-tax';tickerInput.value='';
   get('guide-menu').hidden=true;get('guide-menu-toggle').setAttribute('aria-expanded','false');
   dialog.showModal();clear();account.replaceChildren();year.replaceChildren();periods=[];updatePreviewButton();const next=sequence;status.textContent='Loading accounts…';
   try{const data=await request('');if(next!==sequence)return;periods=isCash()?data.accounts:data.periods;
+   if(mode==='trade'){
+    for(const type of (data.transaction_types||[]).sort()){
+      const label=document.createElement('label'),check=document.createElement('input');
+      check.type='checkbox';check.value=type;
+      label.append(check,type);transactionTypes.append(label);
+    }
+   }
    const choices=[...new Set(periods.map(p=>p[0]))].map(value=>new Option(value,value));
    if(isCash()){broker.replaceChildren(...choices);cashAccounts();}
-   else{account.replaceChildren(...(isWeekly()&&choices.length?[new Option('All',allIncomeAccounts)]:[]),...choices.map(choice=>new Option(reportAccountLabel(choice.value),choice.value)).sort((a,b)=>a.text.localeCompare(b.text)));years();}
+   else{account.replaceChildren(...(isWeekly()&&choices.length?[new Option('All',allIncomeAccounts)]:[]),...choices.map(choice=>new Option(reportAccountLabel(choice.value),choice.value)).sort((a,b)=>a.text.localeCompare(b.text)),...(mode==='trade'&&choices.length?[new Option('All',allIncomeAccounts)]:[]));years();}
    status.textContent=periods.length?'Select your filters, then choose Preview report.':'Import trading history to view a report.';}catch(e){if(next===sequence)status.textContent=e.message;}
  }
  get('open-trade-report').addEventListener('click',event=>openReport('trade',event.currentTarget.textContent.trim()));
@@ -858,7 +880,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  }
  holdingsTrigger.addEventListener('click',()=>openTablePreview(holdingsReportSnapshot(),'holdings'));
  tradeSheetTrigger.addEventListener('click',()=>openTablePreview(tradeSheetSnapshot(),'trade-sheet'));
- function pdfFilename(){if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?'Latest':year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
+ function pdfFilename(){if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?(reportMode==='trade'?'All':'Latest'):year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
  async function fetchPdf(url,signal){
    const response=await fetch(url,{signal,cache:'no-store'});
    if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
@@ -1085,8 +1107,10 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    return result;
  }
  function showTransactionPreview(params,data,ticker=''){
-   const tickers=Object.keys(data.groups).sort((a,b)=>a.localeCompare(b));
-   tradeTicker.replaceChildren(new Option('All tickers',''),...tickers.map(value=>new Option(value,value)));
+   const groupLabel=key=>data.group_labels?.[key]||key;
+   const tickers=Object.keys(data.groups).sort((a,b)=>groupLabel(a).localeCompare(groupLabel(b)));
+   tradeTicker.setAttribute('aria-label',params.account===allIncomeAccounts?'Account and ticker':'Transaction ticker');
+   tradeTicker.replaceChildren(new Option(params.account===allIncomeAccounts?'All account groups':'All tickers',''),...tickers.map(key=>new Option(groupLabel(key),key)));
    tradeTicker.value=tickers.includes(ticker)?ticker:'';
    tradeTicker.onchange=()=>showTransactions({...params,ticker:tradeTicker.value},data);
    tradeTicker.onchange();
@@ -1127,7 +1151,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
        }
        ({deleted}=await transactionRemovalRequest('remove',null,payload));
        if(!isCurrent())return;
-       const reportParams={account,year};
+       const reportParams={account,year,...(params.transaction_types?{transaction_types:params.transaction_types}:{})};
        const refreshed=await request('?'+new URLSearchParams({...reportParams,selection:'true'}));
        if(isCurrent()){
          showTransactionPreview(reportParams,refreshed,ticker);
@@ -1166,7 +1190,8 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    let count=0;
    for(const [ticker,rows] of Object.entries(data.groups)){
     if(params.ticker&&ticker!==params.ticker)continue;
-    const title=document.createElement('h3');title.textContent=ticker+' ('+rows.length+')';
+    const groupLabel=data.group_labels?.[ticker]||ticker;
+    const title=document.createElement('h3');title.textContent=groupLabel+' ('+rows.length+')';
     const heading=document.createElement('div');heading.className='transaction-heading';heading.append(title);
     const keys=data.row_ids?.[ticker];
     const removal=params.ticker&&ticker!=='Unspecified ticker'&&keys?.length===rows.length
@@ -1203,14 +1228,14 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
     const label = document.createElement('th');
     label.colSpan = 5;
     label.scope = 'row';
-    label.textContent = ticker + ' net amount total ($)';
+    label.textContent = groupLabel + ' net amount total ($)';
     subtotal.append(label);
     const total = subtotal.insertCell();
     total.style.textAlign = 'right';
     total.style.fontWeight = 'bold';
     total.textContent = amountCount ? dollars.format(totalCents / 100) : '—';
    }
-   showReport(results,params,count?count+' trades, oldest first within each ticker.':'No trades for this account and year.',Boolean(count));
+   showReport(results,params,count?count+' trades, oldest first within each ticker.':'No trades match the selected filters.',Boolean(count));
  }
  get('trade-filters').onsubmit=async e=>{
   e.preventDefault();
@@ -1221,6 +1246,10 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   previewButton.disabled=true;
   status.textContent='Loading report…';
   try{const params=isCash()?{account:account.value,broker:broker.value}:{account:account.value,year:year.value};
+   if(reportMode==='trade'){
+     const types=selectedTransactionTypes();
+     if(types.length)params.transaction_types=types.join(',');
+   }
    if(isWeekly())params.weekly_income='true';
    if(reportMode==='weekly-detail')params.weekly_detail='true';
    if(reportMode==='ticker-tax')params.ticker=tickerInput.value.trim().toUpperCase();
