@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape, quoteattr
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.options.uncertainty_pdf import normalize_pdf_text
 
@@ -256,6 +256,8 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
         ]))
         story = [table]
         if weekly_detail:
+            if any(week["lots"] for week in weeks):
+                story.append(PageBreak())
             for week in weeks:
                 if not week["lots"]:
                     continue
