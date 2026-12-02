@@ -221,7 +221,22 @@ def transaction_ticker(symbol):
     return contract[1] if contract else (symbol or "").split(" ")[0]
 
 
-def trade_rows(db, account, year, summaries=None, row_ids=None):
+TRANSACTION_TYPES = {
+    "Reinvestments": r"reinvest\w*",
+    "Assignments": r"assigned|assignment",
+    "Expirations": r"expired|expiration",
+    "Exercises": r"exercise|exercised",
+    "Buys": r"buy|bought|purchase|purchased",
+    "Sells": r"sell|sold|sale",
+}
+
+
+def transaction_type(action):
+    return next((name for name, pattern in TRANSACTION_TYPES.items()
+                 if re.search(rf"\b(?:{pattern})\b", action or "", re.I)), None)
+
+
+def trade_rows(db, account, year, summaries=None, row_ids=None, types=()):
     identity = ", fingerprint, occurrence" if row_ids is not None else ""
     rows = db.execute(f"""
         SELECT trade_date, action, symbol, description, quantity, price, amount{identity}
@@ -233,7 +248,7 @@ def trade_rows(db, account, year, summaries=None, row_ids=None):
     for day, action, symbol, description, quantity, price, amount, *key in rows:
         if not symbol and re.search(r"\b(card|debit|merchant|payment)\b", action, re.I):
             continue
-        if not re.search(r"\b(buy|bought|sell|sold|sale|purchase|purchased|assigned|assignment|expired|expiration|exercise|exercised|reinvest\w*)\b", action, re.I):
+        if not transaction_type(action):
             continue
         ticker = transaction_ticker(symbol)
         kind = trade_kind(action, symbol, description)
@@ -245,7 +260,8 @@ def trade_rows(db, account, year, summaries=None, row_ids=None):
     result = {}
     for ticker, days in sorted(groups.items()):
         entries = [entry for day_entries in days.values() for entry in order_same_day(day_entries)]
-        visible = [(kind, row, key) for kind, row, key in entries if not year or row[0][:4] == str(year)]
+        visible = [(kind, row, key) for kind, row, key in entries if (not year or row[0][:4] == str(year))
+                   and (not types or transaction_type(row[1]) in types)]
         if visible:
             result[ticker] = [row for _, row, _ in visible]
             if row_ids is not None:
@@ -497,16 +513,33 @@ def register(app, database_path):
         return import_status(None)
 
     @app.get("/api/trade-report")
-    def trade_report(account: str = "", year: int = 0, selection: bool = False):
+    def trade_report(account: str = "", year: int = 0, selection: bool = False, transaction_types: str = ""):
+        types = set(transaction_types.split(",")) if transaction_types else set()
+        if types - TRANSACTION_TYPES.keys():
+            raise HTTPException(422, "Select valid transaction types.")
         with closing(sqlite3.connect(database_path())) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone():
-                return {"periods": [], "groups": {}}
+                return {"periods": [], "groups": {}, "transaction_types": list(TRANSACTION_TYPES)}
             periods = db.execute("SELECT DISTINCT account, substr(trade_date,1,4) FROM trading_transactions ORDER BY account, 2 DESC").fetchall()
-            summaries = {}
-            row_ids = {} if selection else None
-            groups = trade_rows(db, account, year, summaries, row_ids) if account and 0 <= year <= 9998 else {}
-            return {"periods": periods, "groups": groups, "summaries": summaries, "account_status": report_status(db, account),
-                    **({"row_ids": row_ids} if selection else {})}
+            groups, summaries, group_labels = {}, {}, {}
+            all_accounts = account == "__all_income_accounts__"
+            row_ids = {} if selection and not all_accounts else None
+            if account and 0 <= year <= 9998:
+                if all_accounts:
+                    accounts = sorted({item[0] for item in periods}, key=lambda item: (account_display(item).casefold(), item))
+                    for account_id in accounts:
+                        account_key = hashlib.sha256(account_id.encode()).hexdigest()
+                        account_summaries = {}
+                        for ticker, rows in trade_rows(db, account_id, year, account_summaries, types=types).items():
+                            key = f"{account_key}:{ticker}"
+                            groups[key] = rows
+                            summaries[key] = account_summaries[ticker]
+                            group_labels[key] = f"{account_display(account_id)} · {ticker}"
+                else:
+                    groups = trade_rows(db, account, year, summaries, row_ids, types)
+            return {"periods": periods, "groups": groups, "summaries": summaries, "group_labels": group_labels,
+                    "transaction_types": list(TRANSACTION_TYPES), "account_status": report_status(db, account),
+                    **({"row_ids": row_ids} if row_ids is not None else {})}
 
     def transaction_scope(db, account, ticker):
         if not account or not ticker or ticker == "Unspecified ticker":
@@ -567,8 +600,8 @@ def register(app, database_path):
             return {"deleted": len(keys)}
 
     @app.get("/api/trade-report/pdf")
-    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = ""):
-        report = trade_report(account, year)
+    def trade_pdf(account: str, year: int, download: bool = False, title: str = "", ticker: str = "", transaction_types: str = ""):
+        report = trade_report(account, year, transaction_types=transaction_types)
         groups = report["groups"]
         if ticker:
             groups = {ticker: groups[ticker]} if ticker in groups else {}
@@ -576,7 +609,7 @@ def register(app, database_path):
             raise HTTPException(404, "No trades match the selected filters.")
         disposition = "attachment" if download else "inline"
         filename = f"RHTC_Trade_Report_{year or 'All'}_{account}.pdf"
-        return Response(build_report(account_display(account), year or "All years", groups, report["summaries"], title=title, account_classification=status_label(report["account_status"])), media_type="application/pdf",
+        return Response(build_report(account_display(account), year or "All years", groups, report["summaries"], title=title, account_classification=status_label(report["account_status"]), group_labels=report["group_labels"]), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
 
