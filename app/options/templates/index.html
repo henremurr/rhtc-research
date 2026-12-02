@@ -419,6 +419,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 :is(#trade-transaction-types,#trade-listing-tickers){display:flex;flex-wrap:wrap;gap:.25rem .9rem;padding-top:.35rem}
 :is(#trade-transaction-types,#trade-listing-tickers) label{display:flex;flex:0 0 auto;align-items:center;min-height:32px;gap:.3rem}
 #trade-report-dialog[open]:has(:is(#trade-transaction-filter,#trade-ticker-picker)[open]){overflow-y:auto}
+#trade-net-amount-filter{grid-column:1/-1;width:fit-content}
 #trade-listing-tickers{max-height:min(12rem,30vh);overflow:auto}
 #trade-status{margin:.45rem 0;font-size:.82rem}
 #trade-status:empty{margin:0}
@@ -534,7 +535,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <dialog id="trade-report-dialog" aria-labelledby="trade-title" style="width:min(60rem,94vw);max-height:88vh;box-sizing:border-box;background:#171c21;color:#eef2f5;border:1px solid #847450;border-radius:12px;padding:1rem">
 <div class="trade-toolbar">
 <h2 id="trade-title">Trade Report</h2>
-<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><details id="trade-ticker-picker" hidden><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details></form>
+<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><details id="trade-ticker-picker" hidden><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><label id="trade-net-amount-filter" hidden>Net transaction amount <select id="trade-net-amount"><option value="">All</option><option value="nonnegative">Positive or zero (≥ $0)</option><option value="negative">Negative (&lt; $0)</option></select></label></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
 <script>
@@ -545,6 +546,8 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  const tickerInput=get('trade-ticker'),broker=get('trade-broker');
  const isCash=()=>reportMode==='cash';
  const transactionFilter=get('trade-transaction-filter'),transactionTypes=get('trade-transaction-types');
+ const netAmount=get('trade-net-amount');
+ netAmount.addEventListener('change',()=>{clear();updatePreviewButton();});
  const listingTickerPicker=get('trade-ticker-picker'),listingTickers=get('trade-listing-tickers'),listingTickerStatus=get('trade-ticker-status');
  const selectedListingTickers=()=>[...listingTickers.querySelectorAll('input:checked')].map(input=>input.value);
  let tickerRequest=0,loadingListingTickers=false;
@@ -594,6 +597,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    }
    const caption=document.createElement('p');caption.textContent=isCash()?params.broker+' · Account '+reportAccountLabel(params.account)+' · All dates':'Account '+reportAccountLabel(params.account)+' · '+(params.year==='0'?(reportMode==='open-tax'?'Latest available':'All years'):params.year)+(isWeekly()?' · All tickers':params.ticker?' · '+(params.account===allIncomeAccounts&&reportMode==='trade'?tradeTicker.selectedOptions[0]?.text:'Ticker '+params.ticker):'');
    const note=document.createElement('p');note.textContent=params.transaction_types?message+' Types: '+params.transaction_types.split(',').join(', ')+'.':message;
+   if(params.net_amount)note.textContent+=' Net transaction amount: '+netAmount.selectedOptions[0].text+'.';
    pages.replaceChildren(logo,title,caption,note,results);
    pages.hidden=false;
    previewDownload.hidden=!hasRows;
@@ -667,6 +671,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  async function request(query){const response=await fetch('/options/api/'+reportRoute()+query,{cache:'no-store'});if(!response.ok)throw Error(response.status===401?'Sign in again to view trades.':'Unable to load transaction history.');return response.json();}
  async function openReport(mode,title){
   reportMode=mode;get('trade-title').textContent=title;
+  get('trade-net-amount-filter').hidden=mode!=='trade';netAmount.value='';
   transactionFilter.hidden=mode!=='trade';transactionFilter.open=false;
   transactionFilter.querySelector('summary').textContent='Transactions · All';
   transactionTypes.replaceChildren();
@@ -1294,6 +1299,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      const types=selectedTransactionTypes(),tickers=selectedListingTickers();
      if(types.length)params.transaction_types=types.join(',');
      if(tickers.length)params.tickers=tickers.join(',');
+     if(netAmount.value)params.net_amount=netAmount.value;
    }
    if(isWeekly())params.weekly_income='true';
    if(reportMode==='weekly-detail')params.weekly_detail='true';
