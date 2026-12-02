@@ -603,7 +603,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    tickerInput.replaceChildren(new Option('Select ticker',''),...(data.tickers||[]).map(ticker=>new Option(ticker,ticker)));
   }catch(error){if(dialog.open&&placeholder===tickerInput.firstElementChild)status.textContent=error.message;}
  }
- function years(){clear();year.replaceChildren(...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(isWeekly()?[]:[new Option("All","0")]));loadTickers();}
+ function years(){clear();year.replaceChildren(...(isWeekly()&&periods.length?[new Option("All","0")]:[]),...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(!isWeekly()?[new Option("All","0")]:[]));loadTickers();}
  function cashAccounts(){
    clear();
    account.replaceChildren(...periods.filter(([type])=>type===broker.value).map(([,id])=>new Option(id,id)));
