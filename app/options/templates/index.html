@@ -1049,14 +1049,19 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   const table=document.createElement('table');
   table.style.cssText='width:100%;min-width:540px;text-align:left';
   const header=table.createTHead().insertRow();
-  const labels=[periodHeading,'Date range','Closed lots','Proceeds','Cost basis','Net gain/loss'];
+  const showYear=params.year==='0'&&
+   new Set(periods.map(period=>period.dates.split(' | ')[0])).size>1;
+  const periodColumn=showYear?1:0;
+  const numericStart=periodColumn+2;
+  const labels=[...(showYear?['Year']:[]),periodHeading,'Date range','Closed lots','Proceeds','Cost basis','Net gain/loss'];
   labels.forEach((label,index)=>{
    const cell=document.createElement('th');
    cell.textContent=label;
-   if(index>=2)cell.style.textAlign='right';
+   if(index>=numericStart)cell.style.textAlign='right';
    header.append(cell);
   });
   const body=table.createTBody();
+  let previousYear;
   function addPeriod(period,level=0){
    const row=body.insertRow();
    const periodType=level===0?periodHeading:period.week?'Week':'Month';
@@ -1064,11 +1069,19 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
    if(level)row.classList.add('income-period-child');
    if(level===2)row.classList.add('income-period-grandchild');
    const amounts=['proceeds','basis','gain'].map(key=>period[key]==null?'—':dollars.format(Number(period[key])));
-   [periodName,period.dates,period.count,...amounts].forEach((value,index)=>{
+   let dates=period.dates;
+   const yearCells=showYear?['']:[];
+   if(showYear&&!level){
+    const [calendarYear,range]=dates.split(' | ');
+    yearCells[0]=calendarYear===previousYear?'':calendarYear;
+    previousYear=calendarYear;
+    dates=range;
+   }
+   [...yearCells,periodName,dates,period.count,...amounts].forEach((value,index)=>{
     const cell=row.insertCell();
-    cell.dataset.label=index===0?periodType:labels[index];
+    cell.dataset.label=index===periodColumn?periodType:labels[index];
     cell.textContent=value;
-    if(index>=2)cell.style.textAlign='right';
+    if(index>=numericStart)cell.style.textAlign='right';
    });
 
    const children=(period.children||[]).map(child=>addPeriod(child,level+1));
@@ -1084,7 +1097,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
      toggle.setAttribute('aria-expanded',String(expanded));
      children.forEach(setVisible=>setVisible(expanded));
     };
-    row.cells[0].replaceChildren(toggle);
+    row.cells[periodColumn].replaceChildren(toggle);
    }
    row.hidden=level!==0;
    return visible=>{
@@ -1096,14 +1109,14 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   const footer=table.createTFoot().insertRow();
   const totalLabel=document.createElement('th');
   totalLabel.scope='row';
-  totalLabel.colSpan=2;
+  totalLabel.colSpan=numericStart;
   totalLabel.textContent='Total';
   footer.append(totalLabel);
   const totals=data.totals;
   const amounts=['proceeds','basis','gain'].map(key=>totals[key]==null?'—':dollars.format(Number(totals[key])));
   [totals.count,...amounts].forEach((value,index)=>{
    const cell=footer.insertCell();
-   cell.dataset.label=labels[index+2];
+   cell.dataset.label=labels[index+numericStart];
    cell.textContent=value;
    cell.style.textAlign='right';
   });

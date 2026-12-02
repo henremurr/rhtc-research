@@ -237,19 +237,30 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
 
     story = []
     if weekly_income:
-        data = [[INCOME_PERIOD_HEADINGS[grouping], "Date range", "Closed lots", "Proceeds", "Cost basis", "Net gain/loss"]]
         weeks = weekly_income_rows(lots, 0 if year == "All years" else int(year), include_details=weekly_detail, grouping=grouping)
+        show_year = (year == "All years"
+                     and len({row["dates"].partition(" | ")[0] for row in weeks}) > 1)
+        data = [[*(["Year"] if show_year else []), INCOME_PERIOD_HEADINGS[grouping],
+                 "Date range", "Closed lots", "Proceeds", "Cost basis", "Net gain/loss"]]
+        previous_year = None
         for row in weeks:
-            data.append([row.get("week", row.get("label")), row["dates"], row["count"],
+            dates = row["dates"]
+            year_cells = []
+            if show_year:
+                calendar_year, _, dates = dates.partition(" | ")
+                year_cells = [calendar_year if calendar_year != previous_year else ""]
+                previous_year = calendar_year
+            data.append([*year_cells, row.get("week", row.get("label")), dates, row["count"],
                          *(money(row[key]) for key in ("proceeds", "basis", "gain"))])
         totals = weekly_income_totals(weeks)
-        data.append(["Total", "", totals["count"],
+        data.append(["Total", *([""] if show_year else []), "", totals["count"],
                      *(money(totals[key]) for key in ("proceeds", "basis", "gain"))])
-        table = LongTable(data, repeatRows=1, colWidths=[60, 120, 90, 128, 128, 134])
+        widths = [46, 64, 70, 90, 128, 128, 134] if show_year else [60, 120, 90, 128, 128, 134]
+        table = LongTable(data, repeatRows=1, colWidths=widths)
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ink),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (3 if show_year else 2, 0), (-1, -1), "RIGHT"),
             ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
             ("LINEABOVE", (0, -1), (-1, -1), 1, gold),
             ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
