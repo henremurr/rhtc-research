@@ -1,6 +1,7 @@
 import re
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 """Printable RHTC trade report."""
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
@@ -198,6 +199,8 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
     body = ParagraphStyle("TaxLot", fontName="Helvetica", fontSize=7, leading=8)
     logo = Path(__file__).parent / "static" / "apple-touch-icon.png"
 
+    print_date = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%m/%d/%Y") if weekly_income and weekly_detail else None
+
     def decorate(canvas, document):
         canvas.saveState()
         canvas.drawImage(str(logo), 34, height-55, width=34, height=34, mask="auto")
@@ -209,6 +212,8 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
         canvas.setStrokeColor(gold)
         canvas.line(34, height-64, width-34, height-64)
         canvas.setFont("Helvetica", 8)
+        if print_date:
+            canvas.drawString(34, 20, f"Print date: {print_date}")
         canvas.drawRightString(width-34, 20, f"Rocking Horse Trading Co.   |   {document.page}")
         canvas.restoreState()
 
