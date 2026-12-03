@@ -74,7 +74,11 @@ async function run(purpose) {
       field.value = '';
       status.textContent = 'Passkey created. Choose Sign in with passkey to verify it.';
       signin.focus();
-    } else location.replace(base + '/');
+    } else {
+      const connectPath = base + '/api/youtube/connect';
+      const next = new URLSearchParams(location.search).get('next');
+      location.replace(next === connectPath ? connectPath : base + '/');
+    }
   } catch (error) {
     status.textContent = error.name === 'NotAllowedError' ? 'Passkey prompt was cancelled or timed out. Try again.' : error.message;
   } finally {

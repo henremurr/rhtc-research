@@ -175,6 +175,12 @@ async def require_dashboard_signin(request: Request, call_next):
     if await asyncio.to_thread(dashboard_authenticated, request):
         return await call_next(request)
 
+    if (path == "/api/youtube/connect" and request.method in {"GET", "HEAD", "POST"}
+            and "text/html" in request.headers.get("accept", "")):
+        target = quote(f"{base_path}/api/youtube/connect", safe="")
+        return RedirectResponse(f"{base_path}/login?next={target}", status_code=303,
+                                headers={"Cache-Control": "no-store"})
+
     if is_api or request.method not in {"GET", "HEAD"}:
         return JSONResponse({"detail": "Sign in to use the RHTC options dashboard."}, status_code=401)
 
