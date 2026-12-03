@@ -1,0 +1,875 @@
+(()=>{
+ const get=id=>document.getElementById(id);
+ const dialog=get('trade-report-dialog'),account=get('trade-account'),year=get('trade-year'),status=get('trade-status'),previewButton=get('trade-preview-open');
+ let periods=[],sequence=0,reportMode='trade';
+ const tickerInput=get('trade-ticker'),broker=get('trade-broker');
+ const isCash=()=>reportMode==='cash';
+ const transactionFilter=get('trade-transaction-filter'),transactionTypes=get('trade-transaction-types');
+ const listingTickerPicker=get('trade-ticker-picker'),listingTickers=get('trade-listing-tickers'),listingTickerStatus=get('trade-ticker-status');
+ const clearListingFilters=get('trade-clear-listing-filters');
+ const selectedListingTickers=()=>[...listingTickers.querySelectorAll('input:checked')].map(input=>input.value);
+ let tickerRequest=0,loadingListingTickers=false;
+ function updateListingTickerLabel(){
+   const count=selectedListingTickers().length;
+   listingTickerPicker.querySelector('summary').textContent='Tickers · '+(count?count+' selected':'All');
+ }
+ listingTickers.addEventListener('change',()=>{clear();updatePreviewButton();updateListingTickerLabel();});
+ const selectedTransactionTypes=()=>[...transactionTypes.querySelectorAll('input:checked')].map(input=>input.value);
+ function updateTransactionTypeLabel(){
+   const count=selectedTransactionTypes().length;
+   transactionFilter.querySelector('summary').textContent='Transactions · '+(count?count+' selected':'All');
+ }
+ transactionTypes.addEventListener('change',()=>{clear();updatePreviewButton();updateTransactionTypeLabel();});
+ clearListingFilters.addEventListener('click',()=>{
+   for(const check of transactionTypes.querySelectorAll('input:checked'))check.checked=false;
+   for(const check of listingTickers.querySelectorAll('input:checked'))check.checked=false;
+   updateTransactionTypeLabel();
+   updateListingTickerLabel();
+   account.value=allIncomeAccounts;
+   years('0');
+ });
+ const isWeekly=()=>reportMode==='weekly-income'||reportMode==='weekly-detail';
+ const allIncomeAccounts='__all_income_accounts__';
+ let reportAccountLabels={};
+ const reportAccountLabel=id=>id===allIncomeAccounts?'All':(Object.hasOwn(reportAccountLabels,id)?reportAccountLabels[id]:id);
+ const reportTitle=()=>get('trade-title').textContent;
+ function clear(){
+   printRequest?.abort();
+   printRequest=undefined;
+   printFile=undefined;
+   printButton.disabled=false;
+   sequence++;
+   status.textContent='';
+ }
+ function updatePreviewButton(){
+   clearListingFilters.disabled=reportMode!=='trade'||!account.value;
+   previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!account.value||(isCash()?!broker.value:!year.value)||(tickerInput.required&&!tickerInput.value);
+ }
+ function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
+ function showReport(results, params, message, hasRows){
+   printRequest?.abort();
+   printRequest=undefined;
+   printFile=undefined;
+   printStatus.textContent='';
+   incomeParams=reportMode==='weekly-detail'?params:undefined;
+   incomeGrouping.hidden=!incomeParams;
+   tradeTicker.hidden=reportMode!=='trade'||!hasRows;
+   incomeGrouping.disabled=false;
+   incomeGrouping.value=params.grouping||'weekly';
+   const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
+   const title=document.createElement('h2');title.id='preview-title';title.textContent=reportTitle();
+   if(incomeParams&&incomeGrouping.value!=='weekly'){
+     const view=incomeGrouping.selectedOptions[0].text;
+     title.textContent=/^Weekly\s/i.test(title.textContent)
+       ?title.textContent.replace(/^Weekly/i,view):title.textContent+' ('+view+')';
+   }
+   const caption=document.createElement('p');caption.textContent=isCash()?params.broker+' · Account '+reportAccountLabel(params.account)+' · All dates':'Account '+reportAccountLabel(params.account)+' · '+(params.year==='0'?(reportMode==='open-tax'?'Latest available':'All years'):params.year)+(isWeekly()?' · All tickers':params.ticker?' · '+(params.account===allIncomeAccounts&&reportMode==='trade'?tradeTicker.selectedOptions[0]?.text:'Ticker '+params.ticker):'');
+   const note=document.createElement('p');note.textContent=params.transaction_types?message+' Types: '+params.transaction_types.split(',').join(', ')+'.':message;
+   pages.replaceChildren(logo,title,caption,note,results);
+   pages.hidden=false;
+   setInlinePrintPdf();
+   previewDownload.hidden=!hasRows;
+   printButton.hidden=combinedPdfAction&&hasRows;
+   if(hasRows){
+     const pdfUrl='/options/api/'+reportRoute()+'/pdf?'+new URLSearchParams({...params,title:title.textContent});
+     previewDownload.href=pdfUrl+'&download=true';
+     previewDownload.download=pdfFilename();
+     if(appleMobile)setInlinePrintPdf(pdfUrl);
+     if(canShareFiles&&(appleMobile||!window.showSaveFilePicker))preparePrintFile(previewDownload.href,previewDownload.download);
+   }else{
+     previewDownload.removeAttribute('href');
+   }
+   status.textContent='';
+   if(!preview.open){
+     dialog.close();
+     preview.showModal();
+     get('preview-close').focus();
+   }
+   pages.scrollTop=0;
+ }
+ async function loadListingTickers(){
+   const revision=++tickerRequest,selected=new Set(selectedListingTickers());
+   loadingListingTickers=Boolean(account.value&&year.value);
+   updatePreviewButton();
+   if(!loadingListingTickers)return;
+   for(const check of listingTickers.querySelectorAll('input'))check.disabled=true;
+   listingTickerStatus.hidden=false;
+   listingTickerStatus.textContent='Loading tickers…';
+   const isCurrent=()=>dialog.open&&reportMode==='trade'&&revision===tickerRequest;
+   try{
+     const data=await request('?'+new URLSearchParams({account:account.value,year:year.value,metadata_only:'true'}));
+     if(!isCurrent())return;
+     listingTickers.replaceChildren();
+     for(const ticker of (data.tickers||[]).sort((a,b)=>a.localeCompare(b))){
+       const label=document.createElement('label'),check=document.createElement('input');
+       check.type='checkbox';check.value=ticker;check.checked=selected.has(ticker);
+       label.append(check,ticker);listingTickers.append(label);
+     }
+     listingTickerStatus.hidden=Boolean(listingTickers.children.length);
+     listingTickerStatus.textContent='No tickers match this account and year.';
+     updateListingTickerLabel();
+   }catch(error){
+     if(isCurrent()){
+       listingTickerStatus.textContent='Unable to load tickers. You can preview all tickers or change the account or year to retry.';
+       listingTickers.replaceChildren();
+       updateListingTickerLabel();
+     }
+   }finally{
+     if(isCurrent()){loadingListingTickers=false;updatePreviewButton();}
+   }
+ }
+ async function loadTickers(){
+  tickerInput.replaceChildren(new Option('Select ticker',''));
+  updatePreviewButton();
+  if(reportMode!=='ticker-tax'||!account.value)return;
+  const selectedAccount=account.value,placeholder=tickerInput.firstElementChild;
+  try{
+   const data=await request('?'+new URLSearchParams({account:selectedAccount,year:'0',metadata_only:'true'}));
+   if(!dialog.open||placeholder!==tickerInput.firstElementChild||reportMode!=='ticker-tax')return;
+   tickerInput.replaceChildren(new Option('Select ticker',''),...(data.tickers||[]).map(ticker=>new Option(ticker,ticker)));
+  }catch(error){if(dialog.open&&placeholder===tickerInput.firstElementChild)status.textContent=error.message;}
+ }
+ function years(selectedYear){clear();year.replaceChildren(...(isWeekly()&&periods.length?[new Option("All","0")]:[]),...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(!isWeekly()?[new Option("All","0")]:[]));if(selectedYear!==undefined)year.value=selectedYear;if(reportMode==='trade')loadListingTickers();else loadTickers();}
+ function cashAccounts(){
+   clear();
+   account.replaceChildren(...periods.filter(([type])=>type===broker.value).map(([,id])=>new Option(reportAccountLabel(id),id)).sort((a,b)=>a.text.localeCompare(b.text)));
+   updatePreviewButton();
+ }
+ broker.addEventListener('change',cashAccounts);
+ account.addEventListener('change',()=>{if(isCash()){clear();updatePreviewButton();}else years();});year.addEventListener('change',()=>{clear();if(reportMode==='trade')loadListingTickers();else updatePreviewButton();});
+ tickerInput.addEventListener('change',()=>{clear();updatePreviewButton();});
+ async function request(query){const response=await fetch('/options/api/'+reportRoute()+query,{cache:'no-store'});if(!response.ok)throw Error(response.status===401?'Sign in again to view trades.':'Unable to load transaction history.');return response.json();}
+ async function openReport(mode,title){
+  reportMode=mode;get('trade-title').textContent=title;
+  transactionFilter.hidden=mode!=='trade';transactionFilter.open=false;
+  transactionFilter.querySelector('summary').textContent='Transactions · All';
+  transactionTypes.replaceChildren();
+  tickerRequest++;loadingListingTickers=false;
+  get('trade-ticker-controls').hidden=mode!=='trade';listingTickerPicker.open=false;
+  listingTickers.replaceChildren();listingTickerStatus.hidden=true;updateListingTickerLabel();
+  get('trade-broker-filter').hidden=!isCash();broker.required=isCash();broker.replaceChildren();
+  get('trade-year-filter').hidden=isCash();year.required=!isCash();
+  get('trade-ticker-filter').hidden=reportMode!=='ticker-tax';tickerInput.required=reportMode==='ticker-tax';tickerInput.value='';
+  get('guide-menu').hidden=true;get('guide-menu-toggle').setAttribute('aria-expanded','false');
+  dialog.showModal();clear();account.replaceChildren();year.replaceChildren();periods=[];updatePreviewButton();const next=sequence;status.textContent='Loading accounts…';
+  try{const data=await request('');if(next!==sequence)return;periods=isCash()?data.accounts:data.periods;reportAccountLabels=data.account_labels||{};
+   if(mode==='trade'){
+    for(const type of (data.transaction_types||[]).sort()){
+      const label=document.createElement('label'),check=document.createElement('input');
+      check.type='checkbox';check.value=type;
+      label.append(check,type);transactionTypes.append(label);
+    }
+   }
+   const choices=[...new Set(periods.map(p=>p[0]))].map(value=>new Option(value,value));
+   if(isCash()){broker.replaceChildren(...choices);cashAccounts();}
+   else{account.replaceChildren(...((isWeekly()||mode==='trade')&&choices.length?[new Option('All',allIncomeAccounts)]:[]),...choices.map(choice=>new Option(reportAccountLabel(choice.value),choice.value)).sort((a,b)=>a.text.localeCompare(b.text)));if(mode==='trade'&&choices.length)account.selectedIndex=1;years();}
+   status.textContent=periods.length?'Select your filters, then choose Preview report.':'Import trading history to view a report.';}catch(e){if(next===sequence)status.textContent=e.message;}
+ }
+ get('open-trade-report').addEventListener('click',event=>openReport('trade',event.currentTarget.textContent.trim()));
+ get('open-tax-lot-report').addEventListener('click',event=>openReport('tax',event.currentTarget.textContent.trim()));
+ get('open-weekly-income-detail').addEventListener('click',event=>openReport('weekly-detail',event.currentTarget.textContent.trim()));
+ get('open-weekly-income-report').addEventListener('click',event=>openReport('weekly-income',event.currentTarget.textContent.trim()));
+ get('open-ticker-tax-lot-report').addEventListener('click',event=>openReport('ticker-tax',event.currentTarget.textContent.trim()));
+ get('open-open-tax-lot-report').addEventListener('click',event=>openReport('open-tax',event.currentTarget.textContent.trim()));
+ get('open-cash-activity-report').addEventListener('click',event=>openReport('cash',event.currentTarget.textContent.trim()));
+ const preview=get('trade-preview'),expand=get('preview-expand'),pages=get('preview-pages');
+ const printButton=get('preview-print'),printStatus=get('preview-print-status');
+ const inlinePrintPdf=get('preview-open-print-pdf');
+ const previewDownload=get('preview-download'),incomeGrouping=get('preview-income-grouping');
+ const tradeTicker=get('preview-trade-ticker');
+ const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter'};
+ let incomeParams;
+ incomeGrouping.addEventListener('change',async ()=>{
+   const previous=incomeParams;
+   const params={...previous,grouping:incomeGrouping.value};
+   incomeGrouping.disabled=true;
+   printStatus.textContent='Loading '+incomeGrouping.selectedOptions[0].text.toLowerCase()+' view…';
+   const isCurrent=()=>preview.open&&incomeParams===previous;
+   try{
+     const data=await request('?'+new URLSearchParams(params));
+     if(isCurrent()){
+       showIncomeReport(document.createElement('div'),params,data);
+       incomeGrouping.focus();
+     }
+   }catch(error){
+     if(isCurrent()){
+       incomeGrouping.value=previous.grouping||'weekly';
+       incomeGrouping.disabled=false;
+       printStatus.textContent=error.message;
+       incomeGrouping.focus();
+     }
+   }
+ });
+ const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||
+   (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ const canShareFiles=Boolean(navigator.share&&navigator.canShare);
+ const combinedPdfAction=appleMobile||(canShareFiles&&!window.showSaveFilePicker);
+ if(combinedPdfAction){
+   printButton.hidden=true;
+   previewDownload.textContent='Print or save PDF';
+ }
+ function setInlinePrintPdf(url){
+   inlinePrintPdf.hidden=!url;
+   if(url)inlinePrintPdf.href=url;
+   else inlinePrintPdf.removeAttribute('href');
+   previewDownload.textContent=url?'Save PDF':combinedPdfAction?'Print or save PDF':'Download PDF';
+ }
+ let printRequest,printFile,preparedPdfUrl;
+ const holdingsTrigger=get('holdings-preview-open'),tradeSheetTrigger=get('trade-sheet-open');
+ const guideDialog=get('user-guide-report-dialog'),guidePreview=get('user-guide-preview-open'),guideStatus=get('user-guide-report-status');
+ let guideRequest;
+ get('open-application-user-guide').addEventListener('click',()=>{
+   get('guide-menu').hidden=true;
+   get('guide-menu-toggle').setAttribute('aria-expanded','false');
+   guideStatus.textContent='';
+   guideDialog.showModal();
+ });
+ get('user-guide-return').onclick=()=>guideDialog.close();
+ guideDialog.addEventListener('close',()=>{
+   guideRequest?.abort();
+   guideRequest=undefined;
+   guidePreview.disabled=false;
+   if(!preview.open)get('guide-menu-toggle').focus();
+ });
+ guidePreview.onclick=async()=>{
+   const request=new AbortController();
+   guideRequest=request;
+   guidePreview.disabled=true;
+   guideStatus.textContent='Building Application User Guide PDF…';
+   try{
+     const [response,pdf]=await Promise.all([
+       fetch('/options/api/user-guide/preview',{signal:request.signal,cache:'no-store'}),
+       fetchPdf('/options/api/user-guide/pdf',request.signal)
+     ]);
+     if(!response.ok||!response.headers.get('Content-Type')?.includes('text/html'))throw Error('Guide preview unavailable.');
+     const markup=await response.text();
+     if(request.signal.aborted||!guideDialog.open)return;
+     clear();
+     reportMode='user-guide';
+     incomeGrouping.hidden=true;
+     tradeTicker.hidden=true;
+     const title=document.createElement('h2');title.id='preview-title';title.textContent='Application User Guide';
+     const content=document.createElement('article');content.className='user-guide-content';content.innerHTML=markup;
+     pages.replaceChildren(title,content);
+     pages.hidden=false;
+     printFile=new File([pdf],pdfFilename(),{type:'application/pdf'});
+     preparedPdfUrl=URL.createObjectURL(pdf);
+     previewDownload.href=preparedPdfUrl;
+     previewDownload.download=pdfFilename();
+     previewDownload.hidden=false;
+     printButton.hidden=combinedPdfAction;
+     printStatus.textContent='';
+     guideStatus.textContent='';
+     guideRequest=undefined;
+     guideDialog.close();
+     preview.showModal();
+     pages.scrollTop=0;
+     get('preview-close').focus();
+   }catch(error){
+     if(!request.signal.aborted)guideStatus.textContent='Could not prepare the user guide. Try Preview report again.';
+     request.abort();
+   }finally{
+     if(guideRequest===request){
+       guideRequest=undefined;
+       guidePreview.disabled=false;
+     }
+   }
+ };
+ function openTablePreview(snapshot, mode){
+   clear();
+   reportMode=mode;
+   printStatus.textContent='';
+   const isTradeSheet=mode==='trade-sheet';
+   incomeGrouping.hidden=true;
+   tradeTicker.hidden=true;
+   const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
+   const title=document.createElement('h2');title.id='preview-title';title.textContent=(isTradeSheet?'Trade Sheet for ':'Holdings Report for ')+snapshot.account;
+   const caption=document.createElement('p');caption.textContent='As of '+snapshot.timestamp;
+   const summary=document.createElement('p');summary.textContent=snapshot.rows.length?snapshot.summary:'No holdings for this account.';
+   const results=document.createElement('div');
+   if(snapshot.note){
+     const note=document.createElement('p');note.textContent='Totals exclude missing values ('+snapshot.note+').';results.append(note);
+   }
+   if(snapshot.rows.length){
+     const table=document.createElement('table');table.className=isTradeSheet?'trade-sheet-table':'holdings-report-table';
+     const header=table.createTHead().insertRow();
+     for(const label of snapshot.headings){
+       const cell=document.createElement('th');cell.scope='col';cell.textContent=label;header.append(cell);
+     }
+     const body=table.createTBody();
+     for(const [rowIndex,values] of snapshot.rows.entries()){
+       const row=body.insertRow();
+       if(snapshot.total_rows?.includes(rowIndex))row.classList.add('trade-sheet-total');
+       values.forEach((value,index)=>{
+         const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;
+       });
+     }
+     results.append(table);
+   }
+   pages.replaceChildren(logo,title,caption,summary,results);
+   pages.hidden=false;
+   previewDownload.hidden=!snapshot.rows.length;
+   previewDownload.removeAttribute('href');
+   previewDownload.download=pdfFilename();
+   printButton.hidden=combinedPdfAction&&Boolean(snapshot.rows.length);
+   preview.showModal();
+   pages.scrollTop=0;
+   get('preview-close').focus();
+   if(snapshot.rows.length)void prepareTablePdf(snapshot,mode);
+ }
+ function renderTradeSheetResearch(points){
+   const section=document.createElement('section');
+   section.className='trade-sheet-research';
+   const title=document.createElement('h3');
+   title.textContent='Three Peaks trade analysis';
+   const note=document.createElement('p');
+   note.textContent='Uses saved research and displayed quotes. News headlines without a saved impact assessment are shown as Neutral.';
+   section.append(title,note);
+   const groups=new Map();
+   for(const point of points){
+     if(!groups.has(point.symbol))groups.set(point.symbol,[]);
+     groups.get(point.symbol).push(point);
+   }
+   for(const [symbol,items] of groups){
+     const heading=document.createElement('h4');
+     heading.textContent=symbol||'Three Peaks news context';
+     const list=document.createElement('ul');
+     for(const point of items){
+       const item=document.createElement('li');
+       const marker=document.createElement('strong');
+       marker.className='trade-sheet-tone '+point.tone;
+       marker.textContent=point.tone[0].toUpperCase()+point.tone.slice(1);
+       const label=document.createElement('b');
+       label.textContent=point.label+' ';
+       item.append(marker, label, document.createTextNode(point.text));
+       if(/^https?:\/\//.test(point.url||'')){
+         const source=document.createElement('a');
+         source.href=point.url;source.target='_blank';source.rel='noopener noreferrer';
+         source.textContent='Source';
+         item.append(document.createTextNode(' '),source);
+       }
+       list.append(item);
+     }
+     section.append(heading,list);
+   }
+   pages.append(section);
+ }
+ async function loadTradeSheetResearch(snapshot,signal){
+   let evidence=[];
+   try{
+     const response=await fetch('/options/api/trade-sheet/research',{
+       method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({symbols:snapshot.researchSymbols})
+     });
+     if(!response.ok)throw Error('Research unavailable');
+     evidence=(await response.json()).points;
+   }catch(error){
+     if(signal.aborted)throw error;
+     evidence=[{symbol:'',tone:'neutral',label:'Saved research unavailable',text:'The report includes the selected trade calculations. Reopen the Trade Sheet to retry saved research.'}];
+   }
+   const tickerOrder=[...Object.keys(snapshot.researchSymbols),''];
+   const toneOrder=['positive','negative','neutral'];
+   return [...snapshot.analysis,...evidence].sort((a,b)=>
+     tickerOrder.indexOf(a.symbol)-tickerOrder.indexOf(b.symbol)||toneOrder.indexOf(a.tone)-toneOrder.indexOf(b.tone));
+ }
+ async function prepareTablePdf(snapshot,mode){
+   const request=new AbortController();printRequest=request;
+   try{
+     if(mode==='trade-sheet'){
+       printButton.disabled=true;
+       printStatus.textContent='Reviewing saved Three Peaks research…';
+       snapshot.analysis=await loadTradeSheetResearch(snapshot,request.signal);
+       if(request.signal.aborted)return;
+       renderTradeSheetResearch(snapshot.analysis);
+       printButton.disabled=false;
+     }
+     printStatus.textContent='Preparing PDF…';
+     const response=await fetch(mode==='trade-sheet'?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf',{
+       method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)
+     });
+     if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
+     const blob=await response.blob();
+     if(request.signal.aborted)return;
+     printFile=new File([blob],pdfFilename(),{type:'application/pdf'});
+     preparedPdfUrl=URL.createObjectURL(blob);
+     previewDownload.href=preparedPdfUrl;
+     printStatus.textContent='';
+   }catch{
+     if(!request.signal.aborted){
+       printButton.hidden=false;
+       previewDownload.hidden=true;
+       printStatus.textContent='PDF unavailable. Use Print report to print or save.';
+     }
+   }finally{
+     if(!request.signal.aborted){printButton.disabled=false;printRequest=undefined;}
+   }
+ }
+ holdingsTrigger.addEventListener('click',()=>openTablePreview(holdingsReportSnapshot(),'holdings'));
+ tradeSheetTrigger.addEventListener('click',()=>openTablePreview(tradeSheetSnapshot(),'trade-sheet'));
+ function pdfFilename(){if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?(reportMode==='trade'?'All':'Latest'):year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
+ async function fetchPdf(url,signal){
+   const response=await fetch(url,{signal,cache:'no-store'});
+   if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
+   return response.blob();
+ }
+ async function preparePrintFile(url,filename){
+   const request=new AbortController();
+   printRequest=request;
+   try{
+     const blob=await fetchPdf(url,request.signal);
+     if(!request.signal.aborted)printFile=new File([blob],filename,{type:'application/pdf'});
+   }catch{
+     // The download link remains available if preparing the shareable file fails.
+   }finally{
+     if(!request.signal.aborted){
+       printRequest=undefined;
+     }
+   }
+ }
+ async function savePdf(event){
+   if((reportMode==='holdings'||reportMode==='trade-sheet')&&!preparedPdfUrl){
+     event.preventDefault();
+     return;
+   }
+   const url=event.currentTarget.href;
+   const file=printFile;
+   const feedback=printStatus;
+   if(!combinedPdfAction&&window.showSaveFilePicker){
+     event.preventDefault();
+     try{
+       const handle=await window.showSaveFilePicker({
+         suggestedName:event.currentTarget.download,
+         types:[{description:'PDF document',accept:{'application/pdf':['.pdf']}}]
+       });
+       const blob=file||await fetchPdf(url);
+       const writer=await handle.createWritable();
+       await writer.write(blob);
+       await writer.close();
+       feedback.textContent='PDF saved.';
+     }catch(error){
+       if(error.name!=='AbortError')feedback.textContent='Could not save the PDF. Please try again.';
+     }
+     return;
+   }
+   if(printFile&&navigator.canShare?.({files:[printFile]})){
+     event.preventDefault();
+     feedback.textContent='Choose Print or Save to Files.';
+     try{await navigator.share({files:[printFile]});}
+     catch(error){
+       if(error.name!=='AbortError')feedback.textContent='Could not open PDF options. Please try again.';
+     }
+   }else if(printRequest&&!printRequest.signal.aborted){
+     event.preventDefault();
+     feedback.textContent='Preparing the PDF. Try again in a moment.';
+   }
+ }
+ previewDownload.onclick=savePdf;
+ function expanded(active){
+   preview.classList.toggle('expanded',active);
+   expand.textContent=active?'Exit full screen':'Full screen';
+   expand.setAttribute('aria-pressed',String(active));
+ }
+ expand.onclick=()=>expanded(!preview.classList.contains('expanded'));
+ printButton.onclick=()=>window.print();
+ function closePreview(){
+   preview.close();
+   if(reportMode==='user-guide'){
+     guideDialog.showModal();
+     guidePreview.focus();
+     return;
+   }
+   if(reportMode==='holdings'||reportMode==='trade-sheet'){
+     const trigger=reportMode==='trade-sheet'?tradeSheetTrigger:holdingsTrigger;
+     clear();
+     trigger.focus();
+     return;
+   }
+   dialog.showModal();
+   get('trade-preview-open').focus();
+ }
+ get('preview-close').onclick=closePreview;
+ preview.addEventListener('cancel',event=>{event.preventDefault();closePreview();});
+ get('preview-return').onclick=()=>{if(reportMode==='trade-sheet'){closePreview();return;}preview.close();clear();if(reportMode==='holdings')window.hideSymbols();get('guide-menu-toggle').focus();};
+ preview.addEventListener('close',()=>{
+   setInlinePrintPdf();
+   if(preparedPdfUrl){
+     URL.revokeObjectURL(preparedPdfUrl);
+     preparedPdfUrl=undefined;
+   }
+   incomeParams=undefined;
+   tradeTicker.hidden=true;
+   tradeTicker.onchange=null;
+   tradeTicker.disabled=false;
+   incomeGrouping.hidden=true;
+   printRequest?.abort();
+   printRequest=undefined;
+   printFile=undefined;
+   printStatus.textContent='';
+   expanded(false);pages.replaceChildren();pages.hidden=true;
+ });
+ get('trade-close').onclick=()=>{dialog.close();get('guide-menu-toggle').focus();};dialog.addEventListener('close',()=>{if(!preview.open&&!dialog.open)clear();});
+ function showIncomeReport(results,params,data){
+  const periods=data.income_periods||data.weeks||[];
+  const grouping=params.grouping||'weekly';
+  const periodHeading=incomePeriodHeadings[grouping];
+  if(!periods.length){showReport(results,params,'No completed tax lots for this account and tax year.',false);return;}
+  const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+  const wrap=document.createElement('div');
+  wrap.style.overflowX='auto';
+  const table=document.createElement('table');
+  table.style.cssText='width:100%;min-width:540px;text-align:left';
+  const header=table.createTHead().insertRow();
+  const showYear=params.year==='0'&&
+   new Set(periods.map(period=>period.dates.split(' | ')[0])).size>1;
+  const periodColumn=showYear?1:0;
+  const numericStart=periodColumn+2;
+  const labels=[...(showYear?['Year']:[]),periodHeading,'Date range','Closed lots','Proceeds','Cost basis','Net gain/loss'];
+  labels.forEach((label,index)=>{
+   const cell=document.createElement('th');
+   cell.textContent=label;
+   if(index>=numericStart)cell.style.textAlign='right';
+   header.append(cell);
+  });
+  const body=table.createTBody();
+  let previousYear;
+  function addPeriod(period,level=0){
+   const row=body.insertRow();
+   const periodType=level===0?periodHeading:period.week?'Week':'Month';
+   const periodName=period.label??(level?'Week '+period.week:period.week);
+   if(level)row.classList.add('income-period-child');
+   if(level===2)row.classList.add('income-period-grandchild');
+   const amounts=['proceeds','basis','gain'].map(key=>period[key]==null?'—':dollars.format(Number(period[key])));
+   let dates=period.dates;
+   const yearCells=showYear?['']:[];
+   if(showYear&&!level){
+    const [calendarYear,range]=dates.split(' | ');
+    yearCells[0]=calendarYear===previousYear?'':calendarYear;
+    previousYear=calendarYear;
+    dates=range;
+   }
+   [...yearCells,periodName,dates,period.count,...amounts].forEach((value,index)=>{
+    const cell=row.insertCell();
+    cell.dataset.label=index===periodColumn?periodType:labels[index];
+    cell.textContent=value;
+    if(index>=numericStart)cell.style.textAlign='right';
+   });
+
+   const children=(period.children||[]).map(child=>addPeriod(child,level+1));
+   let expanded=false;
+   if(children.length){
+    const toggle=document.createElement('button');
+    toggle.type='button';
+    toggle.className='trade-action income-period-toggle';
+    toggle.textContent=periodName;
+    toggle.setAttribute('aria-expanded','false');
+    toggle.onclick=()=>{
+     expanded=!expanded;
+     toggle.setAttribute('aria-expanded',String(expanded));
+     children.forEach(setVisible=>setVisible(expanded));
+    };
+    row.cells[periodColumn].replaceChildren(toggle);
+   }
+   row.hidden=level!==0;
+   return visible=>{
+    row.hidden=!visible;
+    children.forEach(setVisible=>setVisible(visible&&expanded));
+   };
+  }
+  periods.forEach(period=>addPeriod(period));
+  const footer=table.createTFoot().insertRow();
+  const totalLabel=document.createElement('th');
+  totalLabel.scope='row';
+  totalLabel.colSpan=numericStart;
+  totalLabel.textContent='Total';
+  footer.append(totalLabel);
+  const totals=data.totals;
+  const amounts=['proceeds','basis','gain'].map(key=>totals[key]==null?'—':dollars.format(Number(totals[key])));
+  [totals.count,...amounts].forEach((value,index)=>{
+   const cell=footer.insertCell();
+   cell.dataset.label=labels[index+numericStart];
+   cell.textContent=value;
+   cell.style.textAlign='right';
+  });
+  for(const cell of footer.cells){
+   cell.style.fontWeight='700';
+   cell.style.borderTop='2px solid #c6a45c';
+  }
+  wrap.append(table);
+  results.append(wrap);
+  if(reportMode==='weekly-detail'){
+   const columns=['Description','Acquired','Sold','Proceeds','Cost basis','Code','Adjustment','Net gain/loss'];
+   for(const period of periods){
+    if(!period.lots?.length)continue;
+    const heading=document.createElement('h3');
+    const periodLabel=period.label??('Week '+period.week);
+    heading.textContent=periodLabel+' · '+period.dates+' · Net gain/loss '+(period.gain==null?'—':dollars.format(Number(period.gain)));
+    const container=document.createElement('div');
+    container.style.overflowX='auto';
+    const detail=document.createElement('table');
+    detail.style.cssText='width:100%;min-width:760px';
+    const header=detail.createTHead().insertRow();
+    columns.forEach((label,index)=>{
+     const cell=document.createElement('th');
+     cell.textContent=label;
+     if(index>=3 && index!==5)cell.style.textAlign='right';
+     header.append(cell);
+    });
+    const lotBody=detail.createTBody();
+    const addLotRow=(lot,subtotal=false)=>{
+     const row=lotBody.insertRow();
+     if(subtotal)row.className='weekly-ticker-subtotal';
+     ['description','acquired','sold','proceeds','basis','code','adjustment','gain'].forEach((key,index)=>{
+      const cell=row.insertCell();
+      const numeric=index>=3 && index!==5;
+      cell.dataset.label=columns[index];
+      cell.textContent=lot[key]==null||lot[key]===''?'—':numeric?dollars.format(Number(lot[key])):lot[key];
+      if(numeric)cell.style.textAlign='right';
+     });
+    }
+    for(const group of period.ticker_groups){
+     group.lots.forEach(lot=>addLotRow(lot));
+     addLotRow({...group,description:(group.ticker||'Unknown ticker')+' subtotal'},true);
+    }
+    container.append(detail);
+    results.append(heading,container);
+   }
+  }
+  showReport(results,params,(grouping==='weekly'?'Weeks 1–'+periods.length+' by closing date':'Grouped by closing '+periodHeading.toLowerCase())+' · All tickers',true);
+ }
+ async function transactionRemovalRequest(path,params,payload){
+   const response=await fetch('/options/api/trade-report/'+path+(params?'?'+new URLSearchParams(params):''),{
+     cache:'no-store',
+     ...(payload?{method:'POST',headers:{'Content-Type':'application/json','X-RHTC-Confirm':'remove-transactions'},body:JSON.stringify(payload)}:{})
+   });
+   if(response.status===401)throw Error('Sign in again to manage transactions.');
+   const result=await response.json();
+   if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Unable to remove transactions.');
+   return result;
+ }
+ function showTransactionPreview(params,data,ticker=''){
+   const groupLabel=key=>data.group_labels?.[key]||key;
+   const tickers=Object.keys(data.groups).sort((a,b)=>groupLabel(a).localeCompare(groupLabel(b)));
+   tradeTicker.setAttribute('aria-label',params.account===allIncomeAccounts?'Account and ticker':'Transaction ticker');
+   tradeTicker.replaceChildren(new Option(params.account===allIncomeAccounts?'All account groups':'All tickers',''),...tickers.map(key=>new Option(groupLabel(key),key)));
+   tradeTicker.value=tickers.includes(ticker)?ticker:'';
+   tradeTicker.onchange=()=>showTransactions({...params,ticker:tradeTicker.value},data);
+   tradeTicker.onchange();
+ }
+ function transactionRemovalTools(params,heading){
+   const tools=document.createElement('div');tools.className='transaction-remove-tools';
+   const deleteButton=document.createElement('button'),purgeButton=document.createElement('button');
+   for(const button of [deleteButton,purgeButton]){
+     button.type='button';button.className='trade-action';tools.append(button);
+   }
+   purgeButton.classList.add('transaction-purge');purgeButton.textContent='Purge ticker';
+   const selected=new Map(),checks=[];
+   let busy=false;
+   const isCurrent=()=>preview.open&&heading.isConnected;
+   function update(){
+     deleteButton.disabled=busy||!selected.size;
+     deleteButton.textContent='Delete selected'+(selected.size?' ('+selected.size+')':'');
+     purgeButton.disabled=busy;
+     for(const check of checks)check.disabled=busy;
+   }
+   async function remove(operation){
+     if(busy||(operation==='delete'&&!selected.size))return;
+     const {account,ticker,year}=params;
+     const scope={account,ticker};
+     busy=true;tradeTicker.disabled=true;update();
+     let deleted=0;
+     try{
+       let payload={...scope,operation};
+       if(operation==='purge'){
+         const {count,snapshot}=await transactionRemovalRequest('purge-preview',scope);
+         if(!isCurrent())return;
+         if(!count)throw Error('No transactions remain for this account and ticker. Reopen the report.');
+         if(!confirm('Permanently purge all '+count+' transactions for '+ticker+' in account '+account+' across all years? This includes stock, options, and other activity recorded with this ticker.'))return;
+         payload.snapshot=snapshot;
+       }else{
+         if(!confirm('Permanently delete '+selected.size+' selected transactions for '+ticker+' in account '+account+'?'))return;
+         payload={...payload,year:Number(year),ids:[...selected.values()]};
+       }
+       ({deleted}=await transactionRemovalRequest('remove',null,payload));
+       if(!isCurrent())return;
+       const {ticker:activeTicker,...reportParams}=params;
+       const refreshed=await request('?'+new URLSearchParams({...reportParams,selection:'true'}));
+       if(isCurrent()){
+         showTransactionPreview(reportParams,refreshed,activeTicker);
+         tradeTicker.disabled=false;
+         printStatus.textContent=deleted+' transactions removed from '+account+' · '+ticker+'.';
+       }
+     }catch(error){
+       if(isCurrent()){
+         if(deleted){
+           closePreview();
+           status.textContent=deleted+' transactions removed. Choose Preview report to reload the listing.';
+         }else printStatus.textContent=error.message;
+       }
+     }finally{
+       if(isCurrent())tradeTicker.disabled=false;
+       busy=false;update();
+     }
+   }
+   deleteButton.onclick=()=>remove('delete');
+   purgeButton.onclick=()=>remove('purge');
+   update();
+   return {tools,checkbox(key,values){
+     const label=document.createElement('label');label.className='transaction-select';
+     const check=document.createElement('input');check.type='checkbox';
+     check.setAttribute('aria-label','Select '+values[1]+' '+values[2]+' on '+values[0]);
+     check.addEventListener('change',()=>{
+       if(check.checked)selected.set(check,key);
+       else selected.delete(check);
+       update();
+     });
+     checks.push(check);label.append(check);return label;
+   }};
+ }
+ function showTransactions(params,data){
+   const results=document.createElement('div');
+   let count=0;
+   for(const [ticker,rows] of Object.entries(data.groups)){
+    if(params.ticker&&ticker!==params.ticker)continue;
+    const groupLabel=data.group_labels?.[ticker]||ticker;
+    const title=document.createElement('h3');title.textContent=groupLabel+' ('+rows.length+')';
+    const heading=document.createElement('div');heading.className='transaction-heading';heading.append(title);
+    const keys=data.row_ids?.[ticker];
+    const removal=params.ticker&&ticker!=='Unspecified ticker'&&keys?.length===rows.length
+      ?transactionRemovalTools(params,heading):null;
+    if(removal)heading.append(removal.tools);
+    results.append(heading);
+    for(const line of data.summaries[ticker].filter(line=>line.endsWith(' | OPEN'))){const summary=document.createElement('p');summary.textContent=line;results.append(summary);}
+    const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.className='transaction-columns';table.style.cssText='width:100%;min-width:620px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);
+    const header=table.createTHead().insertRow();for(const label of ['Date','Action','Security','Quantity','Price ($)','Amount ($)']){const th=document.createElement('th');th.textContent=label;header.append(th);}
+    const body = table.createTBody();
+    const dollars = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+    let totalCents = 0;
+    let amountCount = 0;
+    for (const [rowIndex,values] of rows.entries()) {
+      count++;
+      const row = body.insertRow();
+      const labels = ['Date','Action','Security','Quantity','Price ($)','Amount ($)'];
+      values.forEach((value, index) => {
+        const cell = row.insertCell();
+        cell.dataset.label = labels[index];
+        const missing = value == null || value === '';
+        const monetary = index === 4 || index === 5;
+        cell.textContent = missing ? '—' : monetary ? dollars.format(value) : value;
+        if(index===0&&removal)cell.prepend(removal.checkbox(keys[rowIndex],values));
+        if (monetary) cell.style.textAlign = 'right';
+        if (index === 5 && !missing) {
+          const amount = Number(value);
+          totalCents += Math.sign(amount) * Math.round((Math.abs(amount) + Number.EPSILON) * 100);
+          amountCount++;
+        }
+      });
+    }
+    const subtotal = table.createTFoot().insertRow();
+    const label = document.createElement('th');
+    label.colSpan = 5;
+    label.scope = 'row';
+    label.textContent = groupLabel + ' net amount total ($)';
+    subtotal.append(label);
+    const total = subtotal.insertCell();
+    total.style.textAlign = 'right';
+    total.style.fontWeight = 'bold';
+    total.textContent = amountCount ? dollars.format(totalCents / 100) : '—';
+   }
+   showReport(results,params,count?count+' trades, oldest first within each ticker.':'No trades match the selected filters.',Boolean(count));
+ }
+ get('trade-filters').onsubmit=async e=>{
+  e.preventDefault();
+  if(previewButton.disabled)return;
+  clear();
+  const next=sequence;
+  const results=document.createElement('div');
+  previewButton.disabled=true;
+  status.textContent='Loading report…';
+  try{const params=isCash()?{account:account.value,broker:broker.value}:{account:account.value,year:year.value};
+   if(reportMode==='trade'){
+     const types=selectedTransactionTypes(),tickers=selectedListingTickers();
+     if(types.length)params.transaction_types=types.join(',');
+     if(tickers.length)params.tickers=tickers.join(',');
+   }
+   if(isWeekly())params.weekly_income='true';
+   if(reportMode==='weekly-detail')params.weekly_detail='true';
+   if(reportMode==='ticker-tax')params.ticker=tickerInput.value.trim().toUpperCase();
+   const data=await request('?'+new URLSearchParams(reportMode==='trade'?{...params,selection:'true'}:params));if(next!==sequence||!dialog.open)return;
+   if(isCash()){
+    const labels=['Date','Transaction','Ticker','Description','Amount'];
+    const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+    for(const group of data.groups){
+     const heading=document.createElement('h3');heading.textContent=group.type;
+     const wrap=document.createElement('div');wrap.style.overflowX='auto';
+     const table=document.createElement('table');table.className='cash-activity-columns';
+     const head=table.createTHead().insertRow();
+     for(const label of labels){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
+     const body=table.createTBody();
+     for(const entry of group.rows){
+      const row=body.insertRow();
+      [entry.date,entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
+       const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
+      });
+     }
+     const footer=table.createTFoot().insertRow();
+     const label=document.createElement('th');label.colSpan=4;label.scope='row';label.textContent='Subtotal';
+     footer.append(label);footer.insertCell().textContent=dollars.format(Number(group.subtotal));
+     wrap.append(table);results.append(heading,wrap);
+    }
+    showReport(results,params,data.groups.length?'Activity grouped by type, oldest date first.':'No cash activity for this account.',Boolean(data.groups.length));
+    return;
+   }
+   if(reportMode==='open-tax'){
+    const rows=data.lots||[],labels=['Ticker / security','Side','Date acquired','Holding period','Open quantity','Cost/Premium','Per unit'];
+    const selected=new Map();
+    const deleteButton=document.createElement('button');deleteButton.type='button';deleteButton.className='trade-action';deleteButton.textContent='Delete selected';deleteButton.disabled=true;deleteButton.style.cssText='background:#e2c778;color:#171717;min-height:44px;margin:8px 0';
+    const deleteTools=document.createElement('div');deleteTools.className='active-lot-delete-tools';deleteTools.append(deleteButton);
+    const deletionNote=document.createElement('span');deletionNote.textContent=' Select fully open, unprotected trades to delete. Historical and partially closed lots are protected.';deleteTools.append(deletionNote);results.append(deleteTools);
+    const updateSelection=()=>{deleteButton.disabled=!selected.size;deleteButton.textContent='Delete selected'+(selected.size?' ('+selected.size+')':'');};
+    deleteButton.onclick=async()=>{if(!selected.size)return;const ids=[...selected.keys()];if(!confirm('Permanently delete the imported transactions for these active lots from account '+params.account+'?\n\n'+[...selected.values()].join('\n')+'\n\nOnly fully open original transactions can be deleted. Completed trades are protected. This cannot be undone.'))return;deleteButton.disabled=true;const checks=results.querySelectorAll('.active-lot-select');checks.forEach(c=>c.disabled=true);try{const response=await fetch('/options/api/open-tax-lot-report/delete',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:params.account,year:Number(params.year),ids})});const result=await response.json();if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Unable to delete selected trades.');closePreview();get('trade-filters').requestSubmit();}catch(error){alert(error.message);checks.forEach(c=>c.disabled=c.dataset.protected==='true');updateSelection();}};
+    const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+    if(rows.length){
+     const wrap=document.createElement('div');wrap.style.overflowX='auto';
+     const table=document.createElement('table');table.className='open-lot-columns';table.style.cssText='width:100%;min-width:760px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);
+     const head=table.createTHead().insertRow();for(const label of labels){const th=document.createElement('th');th.textContent=label;head.append(th);}
+     const body=table.createTBody(),footer=table.createTFoot(),quantityFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:6});
+     const contractSecurity=lot=>lot.description.split(/\s+/).slice(2).join(' ');
+     const groupKey=lot=>lot.amount_type==='Cost'||lot.amount_type==='Proceeds'?'stock:'+lot.ticker:lot.amount_type==='Premium'?'contract:'+lot.ticker+':'+contractSecurity(lot):null;
+     const sumQuantity=group=>group.reduce((sum,lot)=>sum+(Number(lot.quantity)||0),0),sumAmount=group=>group.reduce((sum,lot)=>sum+(Number(lot.amount)||0),0);
+     const addSubtotal=(group)=>{
+      const longLots=group.filter(lot=>lot.amount_type==='Cost'),shortLots=group.filter(lot=>lot.amount_type==='Premium'&&lot.side==='short');
+      const addTotal=(title,quantity,amount,unit)=>{const row=footer.insertRow(),label=row.insertCell();row.style.backgroundColor='#f7f3e8';label.colSpan=4;label.textContent=title;label.style.fontWeight='700';const qtyCell=row.insertCell();qtyCell.textContent=quantityFormat.format(quantity);qtyCell.style.textAlign='right';qtyCell.style.fontWeight='700';const amountCell=row.insertCell();amountCell.textContent=dollars.format(amount);amountCell.style.textAlign='right';amountCell.style.fontWeight='700';const unitCell=row.insertCell();unitCell.textContent=dollars.format(unit);unitCell.style.textAlign='right';unitCell.style.fontWeight='700';};
+      if(longLots.length){const quantity=sumQuantity(longLots),amount=sumAmount(longLots);addTotal('Total Long · '+group[0].ticker,quantity,amount,quantity?amount/quantity:0);}
+      if(shortLots.length){const quantity=sumQuantity(shortLots),amount=sumAmount(shortLots),security=contractSecurity(shortLots[0]);addTotal('Total Short · '+group[0].ticker+' · '+security,quantity,amount,quantity?amount/(quantity*100):0);}
+     };
+     let activeKey=null,activeLots=[];
+     for(const lot of rows){
+      const key=groupKey(lot);if(key!==activeKey){if(activeLots.length)addSubtotal(activeLots);activeKey=key;activeLots=[];}
+      const row=body.insertRow(),values=[lot.ticker+' · '+lot.description,lot.side,lot.acquired,lot.term,lot.quantity,lot.amount,lot.unit_amount];values.forEach((value,index)=>{const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value==null||value===''?'—':index===5||index===6?dollars.format(Number(value)):value;if(index===0){const check=document.createElement('button');check.type='button';check.className='active-lot-select';check.value=lot.delete_id||'';check.dataset.protected=String(lot.deletable!==true||!check.value);check.disabled=check.dataset.protected==='true';check.setAttribute('aria-pressed','false');check.setAttribute('aria-label','Select '+lot.description+' acquired '+lot.acquired);check.textContent='☐';check.style.cssText='display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;vertical-align:middle;margin:0 8px 0 0;border:2px solid #987c38;border-radius:8px;background:#f7f3e8;color:#302719;font-size:26px;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer';cell.style.userSelect='none';cell.style.webkitUserSelect='none';check.onclick=event=>{event.preventDefault();event.stopPropagation();if(check.disabled||lot.deletable!==true||!check.value)return;const active=!selected.has(check.value);if(active)selected.set(check.value,lot.description+' · '+lot.acquired);else selected.delete(check.value);check.setAttribute('aria-pressed',String(active));check.textContent=active?'✓':'☐';check.style.background=active?'#e2c778':'#f7f3e8';updateSelection();};if(check.disabled){check.style.opacity='.5';check.style.cursor='not-allowed';check.textContent='🔒';check.title=lot.delete_reason||'Refresh report to obtain deletion eligibility';check.setAttribute('aria-label',check.title);const note=document.createElement('span');note.textContent=' · Protected: '+check.title;cell.append(note);}cell.prepend(check);}if(index>=4)cell.style.textAlign='right';});
+      if(key)activeLots.push(lot);
+     }
+     if(activeLots.length)addSubtotal(activeLots);
+    }
+    showReport(results,params,rows.length?rows.length+' open lots as of '+(params.year==='0'?'the latest available transaction':params.year+' year-end')+'.':'No open tax lots for this account as of the selected year-end.',Boolean(rows.length));
+    return;
+   }
+   if(isWeekly()){
+    showIncomeReport(results,params,data);
+    return;
+   }
+   if(reportMode!=='trade'){
+    const rows=data.lots||[],labels=['(a) Description','(b) Date acquired','(c) Date sold','(d) Proceeds','(e) Cost or other basis','(f) Code','(g) Adjustment','(h) Gain or loss'];
+    const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+    const sections=[['short','Part I - Short-term transactions (held 1 year or less)'],['long','Part II - Long-term transactions (held more than 1 year)']];
+    for(const [term,titleText] of sections){const termRows=rows.filter(lot=>lot.term===term);if(!termRows.length)continue;const title=document.createElement('h3');title.textContent=titleText;results.append(title);const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.className='tax-lot-columns';table.style.cssText='width:100%;min-width:850px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);const head=table.createTHead().insertRow();for(const label of labels){const th=document.createElement('th');th.textContent=label;head.append(th);}const body=table.createTBody();for(const [index,lot] of termRows.entries()){const tr=body.insertRow();const nextLot=termRows[index+1];if(nextLot&&lot.sold!==nextLot.sold)tr.classList.add('tax-date-divider');const values=[lot.description,lot.acquired,lot.sold,lot.proceeds,lot.basis,lot.code,lot.adjustment,lot.gain];values.forEach((value,i)=>{const td=tr.insertCell();td.dataset.label=labels[i];const blankField=(i===5||i===6)&&!value;const dateValue=(i===1||i===2)&&value?value.split('-').slice(1).concat(value.split('-')[0]).join('/'):value;td.textContent=blankField?'':value==null||value===''?'—':i===3||i===4||i===6||i===7?dollars.format(Number(value)):dateValue;if(i>=3&&i!==5)td.style.textAlign='right';});}}
+    if(rows.length){const heading=document.createElement('h3');heading.textContent='Capital gain/(loss) totals';results.append(heading);const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.className='tax-total-columns';table.style.cssText='width:100%;min-width:560px;text-align:left;border-spacing:8px';wrap.append(table);results.append(wrap);const header=table.createTHead().insertRow();for(const label of ['Holding period','Proceeds','Cost or basis','Net gain/(loss)']){const th=document.createElement('th');th.textContent=label;header.append(th);}const body=table.createTBody();for(const [term,label] of [['short','Short-term'],['long','Long-term']]){const values=data.summary?.[term]||{};const tr=body.insertRow();const termCell=tr.insertCell();termCell.textContent=label;termCell.dataset.label='Holding period';for(const [key,column] of [['proceeds','Proceeds'],['basis','Cost or basis'],['gain','Net gain/(loss)']]){const td=tr.insertCell();td.dataset.label=column;td.style.textAlign='right';td.textContent=values[key]==null?'—':dollars.format(Number(values[key]));}}}
+    showReport(results,params,rows.length?rows.length+' completed tax lots. Matched FIFO using the full account history; open lots are omitted.':'No completed tax lots match the selected filters.',Boolean(rows.length));
+    return;
+   }
+   showTransactionPreview(params,data);
+  }catch(error){
+   if(next===sequence&&dialog.open)status.textContent=error.message;
+  }finally{
+   if(next===sequence)updatePreviewButton();
+  }
+ };
+})();

@@ -1,0 +1,5 @@
+const form = document.getElementById('login-form');
+const base = form.dataset.base;
+document.getElementById('show-password').addEventListener('change',event=>{document.getElementById('password').type=event.target.checked?'text':'password'});
+form.addEventListener('submit',async event=>{event.preventDefault();const button=document.getElementById('submit');const message=document.getElementById('message');button.disabled=true;message.textContent='';
+try{const response=await fetch(base+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('password').value})});const data=await response.json();if(!response.ok)throw Error(data.detail||'Sign-in failed.');const target=new URLSearchParams(location.search).get('next');const safeTarget=target&&target.startsWith(base+'/')&&!target.startsWith('//')?target:base+'/';location.replace(safeTarget)}catch(error){message.textContent=error.message;button.disabled=false;document.getElementById('password').select()}});
