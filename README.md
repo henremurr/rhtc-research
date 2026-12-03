@@ -67,17 +67,19 @@ recognized account names, such as `{"example-id":"Fidelity IRA"}`. Use persisten
 `RHTC_DATA_DIR` storage for sign-in limits, session revocations, and the batch quota.
 
 
-### Dashboard authenticator setup
+### Dashboard passkey rollout
 
-Enroll the dashboard in an authenticator app using a unique, randomly generated
-Base32 secret of at least 20 bytes before applying the production settings.
-Use a time-based code with six digits, a 30-second period, and SHA-1. Store the
-secret privately in Railway as `RHTC_DASHBOARD_TOTP_SECRET` and set
-`RHTC_DASHBOARD_REQUIRE_MFA=1` in the same deployment. Keep the existing dashboard
-password. A missing or invalid secret blocks sign-in when MFA is required.
-Existing sessions expire on activation or secret rotation. For recovery, an
-authorized Railway operator can enroll a new secret and replace the variable
-while leaving MFA required. The same authenticator applies to both hostnames.
+Passkeys are scoped to `https://dashboard.rhtc2025.com`. Set
+`RHTC_PASSKEY_MODE=enroll` and set a private random
+`RHTC_PASSKEY_ENROLLMENT_KEY` of at least 32 characters. Open the custom domain's
+sign-in page in Safari, enter the enrollment key, and save the passkey in
+Apple Passwords. Verify **Sign in with passkey** on each intended device.
+After a successful sign-in, set `RHTC_PASSKEY_MODE=required` and remove the
+enrollment key. Required mode rejects password sign-ins and password-based
+sessions. Keep the Railway volume attached, since it holds the registered
+public keys and session signing key. For recovery, an authorized Railway
+operator can temporarily reopen enrollment with a new private key and register
+a replacement passkey before requiring passkeys again.
 
 ## Direct YouTube publishing
 The RHTC news-analysis popup can turn its reviewed MP3 and selected series artwork into an MP4, then upload it through the YouTube Data API. The user must choose a visibility and confirm that the audio, title, description, and artwork have been reviewed. The default visibility is private.
