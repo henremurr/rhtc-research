@@ -1,4 +1,5 @@
 """WebAuthn enrollment and sign-in for the production dashboard origin."""
+import asyncio
 import hashlib
 import hmac
 import json
@@ -9,6 +10,7 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from webauthn import (
     generate_authentication_options,
@@ -29,7 +31,43 @@ from app.options.security_state import charge_limit, security_store
 
 ORIGIN = "https://dashboard.rhtc2025.com"
 RP_ID = "dashboard.rhtc2025.com"
-router = APIRouter()
+PASSKEY_BODY_LIMIT = 32_768
+
+
+class PasskeyRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        operation = self.path.rsplit("/", 1)[-1]
+
+        async def limited(request: Request):
+            check_origin(request)
+            client = request.client.host if request.client else "unknown"
+            per_client = await asyncio.to_thread(charge_limit, f"passkey:{operation}:{client}", 1, 25, 300)
+            if not per_client or not await asyncio.to_thread(
+                charge_limit, f"passkey:{operation}:global", 1, 500, 300
+            ):
+                raise HTTPException(429, "Too many attempts. Wait five minutes and try again.",
+                                    headers={"Retry-After": "300"})
+            length = request.headers.get("content-length", "")
+            if length.isdecimal() and (len(length) > 10 or int(length) > PASSKEY_BODY_LIMIT):
+                raise HTTPException(413, "Passkey request is too large.")
+
+            received = 0
+
+            async def bounded_receive():
+                nonlocal received
+                message = await request.receive()
+                received += len(message.get("body", b""))
+                if received > PASSKEY_BODY_LIMIT:
+                    raise HTTPException(413, "Passkey request is too large.")
+                return message
+
+            return await handler(Request(request.scope, receive=bounded_receive))
+
+        return limited
+
+
+router = APIRouter(route_class=PasskeyRoute)
 
 
 def passkey_mode() -> str:
@@ -82,13 +120,9 @@ def check_enrollment(key: str) -> None:
 
 
 @router.post("/auth/passkey/{purpose}/begin")
-def begin_passkey(purpose: str, data: BeginPasskey, request: Request):
-    check_origin(request)
+def begin_passkey(purpose: str, data: BeginPasskey):
     if passkey_mode() not in {"enroll", "required"} or purpose not in {"register", "authenticate"}:
         raise HTTPException(404)
-    client = request.client.host if request.client else "unknown"
-    if not charge_limit(f"passkey:{client}", 1, 25, 300):
-        raise HTTPException(429, "Too many attempts. Wait five minutes and try again.")
     if purpose == "register":
         check_enrollment(data.enrollment_key)
     with security_store() as db:
@@ -119,10 +153,9 @@ def begin_passkey(purpose: str, data: BeginPasskey, request: Request):
 
 
 @router.post("/auth/passkey/{purpose}/finish")
-def finish_passkey(purpose: str, data: FinishPasskey, request: Request):
+def finish_passkey(purpose: str, data: FinishPasskey):
     from app.options.api import dashboard_session_response
 
-    check_origin(request)
     if passkey_mode() not in {"enroll", "required"} or purpose not in {"register", "authenticate"}:
         raise HTTPException(404)
     if purpose == "register":
