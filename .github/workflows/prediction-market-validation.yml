@@ -27,13 +27,23 @@ jobs:
       - name: Application import and authenticated route registration
         run: |
           python - <<'PY'
+          from unittest.mock import patch
+          from fastapi.testclient import TestClient
           from main import app
-          from app.options.api import app as options
-          paths = {route.path for route in options.routes}
-          assert '/api/prediction-markets' in paths
-          assert '/api/prediction-markets/refresh' in paths
-          assert '/prediction-markets' in paths
-          print('Prediction market routes registered')
+
+          client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+          with patch.dict("os.environ", {"RHTC_PASSKEY_MODE": "required"}):
+              assert client.get("/options/api/prediction-markets").status_code == 401
+              with patch("app.options.api.dashboard_authenticated", return_value=True):
+                  for path, method in (
+                      ("/options/api/prediction-markets", "GET"),
+                      ("/options/api/prediction-markets/refresh", "POST"),
+                      ("/options/prediction-markets", "GET"),
+                  ):
+                      response = client.options(path)
+                      assert response.status_code == 405, (path, response.status_code)
+                      assert method in response.headers["Allow"].split(", "), path
+          print("Prediction market routes registered and protected")
           PY
       - name: Live read-only provider contract smoke test
         run: |
