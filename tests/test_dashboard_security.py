@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from pathlib import Path
 import socket
 import tempfile
@@ -49,6 +50,34 @@ class DashboardSecurityTests(unittest.TestCase):
         self.assertEqual(client.post("/options/auth/logout").status_code, 200)
         client.cookies.set(DASHBOARD_SESSION_COOKIE, copied)
         self.assertEqual(client.get("/holdings").status_code, 401)
+
+    def test_authenticator_required_on_both_hosts_and_rejects_replay(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        other_host = TestClient(app, base_url="https://rhtc-research-production-3320.up.railway.app")
+        login = "/options/auth/login"
+        self.assertEqual(client.post(login, json={"password": self.password}).status_code, 200)
+        # Public RFC 6238 test secret and timestamp, reduced to six digits.
+        secret = base64.b32encode(b"12345678901234567890").decode()
+        with patch.dict("os.environ", {"RHTC_DASHBOARD_TOTP_SECRET": secret,
+                                       "RHTC_DASHBOARD_REQUIRE_MFA": "1"}), patch(
+            "app.options.dashboard_mfa.time.time", return_value=59
+        ):
+            self.assertIn('id="mfa-code"', client.get("/options/login").text)
+            self.assertEqual(client.get("/holdings").status_code, 401)
+            for code in ("", "000000"):
+                self.assertEqual(client.post(login, json={"password": self.password, "code": code}).status_code, 401)
+            payload = {"password": self.password, "code": "287082"}
+            self.assertEqual(client.post(login, json=payload).status_code, 200)
+            self.assertEqual(client.get("/holdings").status_code, 200)
+            self.assertEqual(other_host.post(login, json=payload).status_code, 401)
+            self.assertEqual(other_host.get("/holdings").status_code, 401)
+
+    def test_required_authenticator_without_configuration_fails_closed(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        with patch.dict("os.environ", {"RHTC_DASHBOARD_REQUIRE_MFA": "1", "RHTC_DASHBOARD_TOTP_SECRET": ""}):
+            self.assertEqual(client.get("/options/login").status_code, 503)
+            self.assertEqual(client.post("/options/auth/login", json={"password": self.password}).status_code, 503)
+            self.assertEqual(client.get("/holdings").status_code, 401)
 
     def test_paid_quota_is_atomic_across_connections(self):
         self.assertTrue(charge_limit("batch-analysis", 80, 100, 3600))

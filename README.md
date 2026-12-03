@@ -67,6 +67,18 @@ recognized account names, such as `{"example-id":"Fidelity IRA"}`. Use persisten
 `RHTC_DATA_DIR` storage for sign-in limits, session revocations, and the batch quota.
 
 
+### Dashboard authenticator setup
+
+Enroll the dashboard in an authenticator app using a unique, randomly generated
+Base32 secret of at least 20 bytes before applying the production settings.
+Use a time-based code with six digits, a 30-second period, and SHA-1. Store the
+secret privately in Railway as `RHTC_DASHBOARD_TOTP_SECRET` and set
+`RHTC_DASHBOARD_REQUIRE_MFA=1` in the same deployment. Keep the existing dashboard
+password. A missing or invalid secret blocks sign-in when MFA is required.
+Existing sessions expire on activation or secret rotation. For recovery, an
+authorized Railway operator can enroll a new secret and replace the variable
+while leaving MFA required. The same authenticator applies to both hostnames.
+
 ## Direct YouTube publishing
 The RHTC news-analysis popup can turn its reviewed MP3 and selected series artwork into an MP4, then upload it through the YouTube Data API. The user must choose a visibility and confirm that the audio, title, description, and artwork have been reviewed. The default visibility is private.
 
