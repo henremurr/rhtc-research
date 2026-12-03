@@ -31,6 +31,7 @@ from json_repair import repair_json
 from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from app.options.dashboard_mfa import configured_mfa_secret, verify_mfa_code
 from app.options.public_http import pinned_public_request
 from app.options.security_state import charge_limit, revoke_session, session_revoked
 from app.options.news import router as news_router
@@ -63,10 +64,16 @@ def configured_dashboard_password() -> str | None:
     return password if len(password) >= DASHBOARD_PASSWORD_MIN_LENGTH else None
 
 
+def dashboard_signing_key(password: str) -> bytes:
+    secret = configured_mfa_secret()
+    key = password.encode("utf-8")
+    return hmac.digest(key, b"rhtc-dashboard-mfa:" + secret, "sha256") if secret else key
+
+
 def dashboard_session_token(password: str, issued_at: int | None = None) -> str:
     timestamp = int(time.time()) if issued_at is None else int(issued_at)
     payload = f"{timestamp}.{secrets.token_urlsafe(18)}"
-    signature = hmac.new(password.encode("utf-8"), payload.encode("utf-8"), "sha256").hexdigest()
+    signature = hmac.new(dashboard_signing_key(password), payload.encode("utf-8"), "sha256").hexdigest()
     return f"{payload}.{signature}"
 
 
@@ -82,7 +89,11 @@ def valid_dashboard_session(token: str | None, password: str | None, now: int | 
     if issued_at > current_time or current_time - issued_at > DASHBOARD_SESSION_TTL:
         return False
     payload = f"{issued_text}.{nonce}"
-    expected = hmac.new(password.encode("utf-8"), payload.encode("utf-8"), "sha256").hexdigest()
+    try:
+        key = dashboard_signing_key(password)
+    except ValueError:
+        return False
+    expected = hmac.new(key, payload.encode("utf-8"), "sha256").hexdigest()
     return hmac.compare_digest(signature.encode("utf-8"), expected.encode("ascii")) and not session_revoked(token)
 
 
@@ -104,12 +115,18 @@ def dashboard_local_path(request: Request) -> str:
     return path
 
 
-def render_dashboard_login_page(base_path: str, configured: bool) -> str:
+def render_dashboard_login_page(base_path: str, configured: bool, mfa_enabled: bool = False) -> str:
     disabled = "" if configured else " disabled"
     setup_note = (
         ""
         if configured
         else f"Set {DASHBOARD_PASSWORD_ENV} in the app's server environment to enable sign-in. Use at least {DASHBOARD_PASSWORD_MIN_LENGTH} characters."
+    )
+    mfa_field = (
+        '<label for="mfa-code">Authenticator code</label>'
+        '<input id="mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code" '
+        'pattern="[0-9]{6}" maxlength="6" required>'
+        if mfa_enabled and configured else ""
     )
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -126,14 +143,14 @@ button{{width:100%;height:46px;margin-top:14px;border:0;border-radius:8px;backgr
 </style></head><body><main class="card"><div class="brand">ROCKING HORSE · TRADING CO.</div><h1>Sign in</h1><p>Sign in to open the covered-call screening dashboard.</p>
 <form id="login-form"><label for="password">Dashboard password</label><input id="password" name="password" type="password" autocomplete="current-password" required{disabled}>
 <label class="password-toggle" for="show-password"><input id="show-password" type="checkbox" aria-controls="password"{disabled}>Show password</label>
-<button id="submit" type="submit"{disabled}>Sign in</button><div id="message" role="status" aria-live="polite"></div></form>
+{mfa_field}<button id="submit" type="submit"{disabled}>Sign in</button><div id="message" role="status" aria-live="polite"></div></form>
 <div class="setup" id="setup-note">{setup_note}</div>
 </main><script>
 const base={base_path!r};const setupNote={json.dumps(bool(setup_note))};const form=document.getElementById('login-form');
 if(!setupNote)document.getElementById('setup-note').hidden=true;
 document.getElementById('show-password').addEventListener('change',event=>{{document.getElementById('password').type=event.target.checked?'text':'password'}});
 form.addEventListener('submit',async event=>{{event.preventDefault();const button=document.getElementById('submit');const message=document.getElementById('message');button.disabled=true;message.textContent='';
-try{{const response=await fetch(base+'/auth/login',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{password:document.getElementById('password').value}})}});const data=await response.json();if(!response.ok)throw Error(data.detail||'Sign-in failed.');const target=new URLSearchParams(location.search).get('next');const safeTarget=target&&target.startsWith(base+'/')&&!target.startsWith('//')?target:base+'/';location.replace(safeTarget)}}catch(error){{message.textContent=error.message;button.disabled=false;document.getElementById('password').select()}}}});
+try{{const response=await fetch(base+'/auth/login',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{password:document.getElementById('password').value,code:document.getElementById('mfa-code')?.value||''}})}});const data=await response.json();if(!response.ok)throw Error(data.detail||'Sign-in failed.');const target=new URLSearchParams(location.search).get('next');const safeTarget=target&&target.startsWith(base+'/')&&!target.startsWith('//')?target:base+'/';location.replace(safeTarget)}}catch(error){{message.textContent=error.message;button.disabled=false;document.getElementById('password').select()}}}});
 </script></body></html>'''
 
 
@@ -1452,11 +1469,19 @@ def application_use_calendar_pdf():
 
 class DashboardLoginInput(BaseModel):
     password: str = Field(min_length=1, max_length=512)
+    code: str = Field(default="", max_length=32)
 
 
 @app.get("/login")
 async def dashboard_login_page(request: Request):
-    response = HTMLResponse(render_dashboard_login_page(dashboard_base_path(request), configured_dashboard_password() is not None))
+    try:
+        mfa_enabled = configured_mfa_secret() is not None
+    except ValueError:
+        return HTMLResponse("Dashboard sign-in configuration is unavailable.", status_code=503,
+                            headers={"Cache-Control": "no-store"})
+    response = HTMLResponse(render_dashboard_login_page(
+        dashboard_base_path(request), configured_dashboard_password() is not None, mfa_enabled,
+    ))
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -1468,8 +1493,19 @@ async def dashboard_login(data: DashboardLoginInput, request: Request):
     expected = configured_dashboard_password()
     if not expected:
         raise HTTPException(503, f"Set {DASHBOARD_PASSWORD_ENV} to a unique password with at least {DASHBOARD_PASSWORD_MIN_LENGTH} characters.")
+    try:
+        mfa_secret = configured_mfa_secret()
+    except ValueError as exc:
+        raise HTTPException(503, "Dashboard sign-in configuration is unavailable.") from exc
     client_ip = request.client.host if request.client else "unknown"
-    if not hmac.compare_digest(data.password.encode("utf-8"), expected.encode("utf-8")):
+    password_matches = hmac.compare_digest(data.password.encode("utf-8"), expected.encode("utf-8"))
+    if mfa_secret and password_matches:
+        if (not await asyncio.to_thread(charge_limit, f"mfa:{client_ip}", 1, 5, 300)
+                or not await asyncio.to_thread(charge_limit, "mfa:global", 1, 20, 300)):
+            raise HTTPException(429, "Too many authenticator attempts. Wait five minutes and try again.")
+        if not await asyncio.to_thread(verify_mfa_code, mfa_secret, data.code):
+            raise HTTPException(401, "Enter a fresh code from your authenticator app.")
+    if not password_matches:
         if (not await asyncio.to_thread(charge_limit, f"login:{client_ip}", 1, 5, 900)
                 or not await asyncio.to_thread(charge_limit, "login:global", 1, 120, 900)):
             raise HTTPException(429, "Too many sign-in attempts. Wait 15 minutes and try again.")
