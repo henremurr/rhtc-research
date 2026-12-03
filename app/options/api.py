@@ -5436,6 +5436,7 @@ async def create_analysis_podcast_transcript(data: AnalysisPodcastTranscriptInpu
         "episode_title": data.title.strip(),
         "transcript": transcript,
         "character_count": len(transcript),
+        "speech_segments": split_speech_chunks(transcript, max_chars=2500),
         "validated_links": [url for url in candidate_links if url in working_links],
     }
 

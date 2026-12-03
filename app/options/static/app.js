@@ -1878,7 +1878,31 @@ let activeNewsStory=null,activeAnalysisCitations=[],youtubeReady=false,newsTopic
 function resetAnalysisPodcast(){analysisPodcastValidatedLinks=[];if(analysisPodcastAudioUrl)URL.revokeObjectURL(analysisPodcastAudioUrl);if(analysisPodcastTextUrl)URL.revokeObjectURL(analysisPodcastTextUrl);analysisPodcastAudioUrl=null;analysisPodcastTextUrl=null;analysisPodcastAudioBlob=null;$('#analysis-podcast-result').hidden=true;$('#analysis-podcast-transcript').value='';$('#analysis-podcast-audio').removeAttribute('src');$('#analysis-podcast-audio').load();$('#analysis-download-mp3').hidden=true;$('#analysis-download-transcript').removeAttribute('href');$('#analysis-download-mp3').removeAttribute('href');$('#youtube-publish-section').hidden=true;$('#youtube-review-confirm').checked=false;$('#youtube-publish-btn').disabled=true;$('#youtube-publish-status').textContent='';$('#analysis-podcast-status').textContent='Uses OpenAI API credits to make a YouTube-ready transcript and narrated MP3.'}
 function podcastFileSlug(value){return String(value||'analysis').normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,72)||'analysis'}
 async function readApiError(response,fallback){try{const data=await response.json();return data.detail||fallback}catch(error){return fallback}}
-async function createAnalysisPodcast(){const button=$('#analysis-mp3-btn'),status=$('#analysis-podcast-status'),title=$('#symbol-analysis-title').textContent.trim(),subtitle=$('#symbol-analysis-subtitle').textContent.trim(),analysis=$('#symbol-analysis-body').innerText.trim();if(!analysis){status.textContent='Wait for the analysis to finish, then try again.';return}resetAnalysisPodcast();button.disabled=true;button.textContent='Creating YouTube transcript + MP3…';status.textContent='Checking source links, then writing the spoken transcript…';try{const links=[...(activeNewsStory?.url?[activeNewsStory.url]:[]),...activeAnalysisCitations.map(item=>item.url).filter(Boolean)];const scriptResponse=await fetch('/options/api/analysis-podcast/transcript',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,subtitle,analysis,links})});if(!scriptResponse.ok)throw Error(await readApiError(scriptResponse,'Transcript generation failed.'));const scriptData=await scriptResponse.json();analysisPodcastValidatedLinks=Array.isArray(scriptData.validated_links)?scriptData.validated_links:[];const transcript=String(scriptData.transcript||'').trim();if(!transcript)throw Error('OpenAI returned an empty transcript.');$('#analysis-podcast-transcript').value=transcript;analysisPodcastTextUrl=URL.createObjectURL(new Blob([transcript],{type:'text/plain;charset=utf-8'}));const slug=podcastFileSlug(title),transcriptLink=$('#analysis-download-transcript');transcriptLink.href=analysisPodcastTextUrl;transcriptLink.download='RHTC_'+slug+'_YouTube_Transcript.txt';$('#analysis-podcast-result').hidden=false;status.textContent='Transcript ready ('+transcript.length.toLocaleString()+' characters). Creating the MP3…';const audioResponse=await fetch('/options/api/analysis-podcast/audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,transcript})});if(!audioResponse.ok)throw Error(await readApiError(audioResponse,'MP3 generation failed.'));const mp3=await audioResponse.blob();if(!mp3.size)throw Error('The MP3 file was empty. Try again.');analysisPodcastAudioBlob=mp3;analysisPodcastAudioUrl=URL.createObjectURL(mp3);$('#analysis-podcast-audio').src=analysisPodcastAudioUrl;const mp3Link=$('#analysis-download-mp3');mp3Link.href=analysisPodcastAudioUrl;mp3Link.download='RHTC_'+slug+'_YouTube.mp3';mp3Link.hidden=false;setupYouTubePublish(title,subtitle,transcript);status.textContent='Ready to review or publish. Download the transcript and MP3 below.'}catch(error){status.textContent=error.message||'Could not create the YouTube assets. Try again.'}finally{button.disabled=false;button.textContent='🎙 Create YouTube Transcript + MP3'}}
+async function fetchPodcastAsset(path,payload){
+  let response;
+  try{
+    response=await fetch('/options/api/analysis-podcast/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  }catch(error){
+    const step=path==='audio'?'MP3 generation':'Transcript generation';
+    throw Error(step+' lost its connection. Try again.');
+  }
+  if(response.status===401)throw Error('Your dashboard session expired. Sign in again to continue.');
+  return response;
+}
+async function createPodcastMp3(title,transcript,segments,status){
+  const parts=Array.isArray(segments)&&segments.length?segments:[transcript];
+  const audio=[];
+  for(const [index,part] of parts.entries()){
+    status.textContent='Creating MP3 · part '+(index+1)+' of '+parts.length+'…';
+    const response=await fetchPodcastAsset('audio',{title,transcript:part});
+    if(!response.ok)throw Error(await readApiError(response,'MP3 generation failed.'));
+    const blob=await response.blob();
+    if(!blob.size)throw Error('MP3 part '+(index+1)+' was empty. Try again.');
+    audio.push(blob);
+  }
+  return new Blob(audio,{type:'audio/mpeg'});
+}
+async function createAnalysisPodcast(){const button=$('#analysis-mp3-btn'),status=$('#analysis-podcast-status'),title=$('#symbol-analysis-title').textContent.trim(),subtitle=$('#symbol-analysis-subtitle').textContent.trim(),analysis=$('#symbol-analysis-body').innerText.trim();if(!analysis){status.textContent='Wait for the analysis to finish, then try again.';return}resetAnalysisPodcast();button.disabled=true;button.textContent='Creating YouTube transcript + MP3…';status.textContent='Checking source links, then writing the spoken transcript…';try{const links=[...(activeNewsStory?.url?[activeNewsStory.url]:[]),...activeAnalysisCitations.map(item=>item.url).filter(Boolean)];const scriptResponse=await fetchPodcastAsset('transcript',{title,subtitle,analysis,links});if(!scriptResponse.ok)throw Error(await readApiError(scriptResponse,'Transcript generation failed.'));const scriptData=await scriptResponse.json();analysisPodcastValidatedLinks=Array.isArray(scriptData.validated_links)?scriptData.validated_links:[];const transcript=String(scriptData.transcript||'').trim();if(!transcript)throw Error('OpenAI returned an empty transcript.');$('#analysis-podcast-transcript').value=transcript;analysisPodcastTextUrl=URL.createObjectURL(new Blob([transcript],{type:'text/plain;charset=utf-8'}));const slug=podcastFileSlug(title),transcriptLink=$('#analysis-download-transcript');transcriptLink.href=analysisPodcastTextUrl;transcriptLink.download='RHTC_'+slug+'_YouTube_Transcript.txt';$('#analysis-podcast-result').hidden=false;status.textContent='Transcript ready ('+transcript.length.toLocaleString()+' characters). Creating the MP3…';const mp3=await createPodcastMp3(title,transcript,scriptData.speech_segments,status);analysisPodcastAudioBlob=mp3;analysisPodcastAudioUrl=URL.createObjectURL(mp3);$('#analysis-podcast-audio').src=analysisPodcastAudioUrl;const mp3Link=$('#analysis-download-mp3');mp3Link.href=analysisPodcastAudioUrl;mp3Link.download='RHTC_'+slug+'_YouTube.mp3';mp3Link.hidden=false;setupYouTubePublish(title,subtitle,transcript);status.textContent='Ready to review or publish. Download the transcript and MP3 below.'}catch(error){status.textContent=error.message||'Could not create the YouTube assets. Try again.'}finally{button.disabled=false;button.textContent='🎙 Create YouTube Transcript + MP3'}}
 async function copyAnalysisPodcastTranscript(){const text=$('#analysis-podcast-transcript').value;if(!text)return;try{await navigator.clipboard.writeText(text);toast('YouTube transcript copied.')}catch(error){const field=$('#analysis-podcast-transcript');field.focus();field.select();toast('Select and copy the transcript.')}}
 const NEWS_ARTWORK_THEMES=[['ai_infrastructure','AI/I — AI & Infrastructure'],['energy_fuels_infrastructure','EFM/I — Energy, Fuels & Infrastructure'],['defense_space_infrastructure','DS/I — Defense, Space & Infrastructure'],['policy_power_news','Cross-Peak — Policy & Power'],['think_tank_watch','Think-Tank Watch'],['three_peaks_audio_brief','Three Peaks Audio Brief'],['pentagon_contract_watch','Pentagon Contract Watch']];
 function preferredYouTubeSeries(story){const combined=(story.title+' '+story.snippet+' '+story.url).toLowerCase();if(/think[ -]?tank|hudson|fdd|heritage|csis|afpi/.test(combined))return'think_tank_watch';if(/pentagon|contract|award|procurement/.test(combined))return'pentagon_contract_watch';return({'AI/I':'ai_infrastructure','EFM/I':'energy_fuels_infrastructure','DS/I':'defense_space_infrastructure','Cross-Peak':'policy_power_news','Other':'policy_power_news'})[story.peak]||'policy_power_news'}
@@ -2320,7 +2344,7 @@ async function publishNewsStory(card,button){
     stage='Transcript creation';
     status.textContent='Checking story and citation links, then creating the spoken transcript…';
     const citationLinks=(analysisData.citations||[]).map(item=>item.url).filter(Boolean);
-    const scriptResponse=await fetch('/options/api/analysis-podcast/transcript',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:videoTitle,subtitle,analysis,links:[story.url,...citationLinks]})});
+    const scriptResponse=await fetchPodcastAsset('transcript',{title:videoTitle,subtitle,analysis,links:[story.url,...citationLinks]});
     if(!scriptResponse.ok)throw Error(await readApiError(scriptResponse,'Transcript generation failed.'));
     const scriptData=await scriptResponse.json();
     const transcript=String(scriptData.transcript||'').trim();
@@ -2328,10 +2352,7 @@ async function publishNewsStory(card,button){
 
     stage='MP3 creation';
     status.textContent='Transcript ready. Creating the narrated MP3…';
-    const audioResponse=await fetch('/options/api/analysis-podcast/audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:videoTitle,transcript})});
-    if(!audioResponse.ok)throw Error(await readApiError(audioResponse,'MP3 generation failed.'));
-    const mp3=await audioResponse.blob();
-    if(!mp3.size)throw Error('The MP3 file was empty.');
+    const mp3=await createPodcastMp3(videoTitle,transcript,scriptData.speech_segments,status);
 
     stage='MP4 creation and YouTube upload';
     status.textContent='MP3 ready. Creating the themed MP4 and uploading to YouTube as Public…';
