@@ -2,20 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sign in · Three Peaks Research</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101213;color:#eee}
-body{box-sizing:border-box;min-height:100vh;min-height:100svh;margin:0;padding:1rem;display:grid;place-items:center}
+body{box-sizing:border-box;min-height:100vh;min-height:100svh;margin:0;padding:max(.75rem,env(safe-area-inset-top)) max(.75rem,env(safe-area-inset-right)) max(.75rem,env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left));display:grid;place-items:center}
 main{box-sizing:border-box;width:min(100%,25rem);padding:clamp(.875rem,3vw,1.25rem);background:#000;border:3px solid #d4b66b;border-radius:1rem}
 h1{margin:0 auto .625rem}
 /* The outer ring in the square source image measures about 606 × 633. */
-.brand-logo{display:block;width:min(100%,22rem,56vh);width:min(100%,22rem,56svh);height:auto;aspect-ratio:633 / 606;object-fit:fill;margin-inline:auto;transform:translateX(1.65%)}
+.brand-logo{display:block;width:min(100%,22rem,max(6rem,100vh - 8.5rem));width:min(100%,22rem,max(6rem,100svh - 8.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));height:auto;aspect-ratio:633 / 606;object-fit:fill;margin-inline:auto;transform:translateX(1.65%)}
 .signin-content{text-align:center}
 #enroll{max-width:20rem;margin-inline:auto;text-align:left}
 button,input{font:inherit;min-height:44px;margin:.5rem 0;padding:.5rem .75rem;box-sizing:border-box}
 button{background:#d4b66b;color:#111;border:0;border-radius:.4rem;font-weight:650}
-label,input{display:block;width:100%} [hidden]{display:none} #signin{margin:0} #status{margin:.75rem 0 0} #status:empty{margin:0}
+label,input{display:block;width:100%} [hidden]{display:none} #signin{margin:0;max-width:100%} #status{margin:.75rem 0 0} #status:empty{margin:0}
 </style>
 </head>
 <body>
