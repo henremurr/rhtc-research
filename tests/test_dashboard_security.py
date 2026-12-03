@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import socket
 import tempfile
+import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,24 @@ class DashboardSecurityTests(unittest.TestCase):
                 self.assertEqual(client.post("/batch-analyze", json={}).status_code, 401)
                 self.assertEqual(client.get("/reports/RHTC_Research_Report_2026-01-01.pdf").status_code, 401)
                 self.assertEqual(client.get("/health").json(), {"status": "running"})
+
+    def test_html_security_policy_and_passkey_nonce(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        with patch.dict("os.environ", {"RHTC_PASSKEY_MODE": "required"}):
+            first = client.get("/options/login")
+            second = client.get("/options/login")
+        policy = first.headers["content-security-policy"]
+        nonce = re.search(r"script-src 'nonce-([^']+)'", policy).group(1)
+        self.assertEqual(first.text.count(f'nonce="{nonce}"'), 2)
+        self.assertIn(f"style-src 'nonce-{nonce}'", policy)
+        self.assertIn("frame-ancestors 'none'", policy)
+        self.assertNotIn("unsafe-inline", policy)
+        self.assertNotIn(nonce, second.headers["content-security-policy"])
+        with patch("app.options.api.dashboard_authenticated", return_value=True):
+            dashboard = client.get("/options/")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn("object-src 'none'", dashboard.headers["content-security-policy"])
+        self.assertEqual(dashboard.headers["content-security-policy-report-only"], "script-src 'self'")
 
     def test_public_logo_supports_normal_byte_ranges(self):
         client = TestClient(app, base_url="https://dashboard.rhtc2025.com")

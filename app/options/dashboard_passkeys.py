@@ -201,6 +201,16 @@ def finish_passkey(purpose: str, data: FinishPasskey):
 
 def render_passkey_login(base_path: str, enrollment: bool):
     template = Path(__file__).parent / "templates" / "passkey_login.html"
-    return HTMLResponse(template.read_text().replace("__BASE__", base_path).replace(
-        "__ENROLLMENT__", "" if enrollment else "hidden"
-    ), headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+    nonce = secrets.token_urlsafe(24)
+    html = (template.read_text()
+            .replace("__BASE__", base_path)
+            .replace("__ENROLLMENT__", "" if enrollment else "hidden")
+            .replace("__CSP_NONCE__", nonce))
+    policy = (
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
+        f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self'; connect-src 'self'"
+    )
+    return HTMLResponse(html, headers={
+        "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": policy,
+    })

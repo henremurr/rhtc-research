@@ -52,6 +52,13 @@ PUBLIC_PATHS = {"/", "/health", "/favicon.ico", "/apple-touch-icon.png",
                 "/apple-touch-icon-precomposed.png", "/about", "/privacy", "/terms"}
 
 
+DASHBOARD_CSP = (
+    "base-uri 'none'; object-src 'none'; frame-ancestors 'self'; "
+    "form-action 'self'; script-src 'self' 'unsafe-inline'"
+)
+DASHBOARD_CSP_REPORT_ONLY = "script-src 'self'"
+
+
 @app.middleware("http")
 async def protect_research_api_and_redirect_dashboard(request: Request, call_next):
     path = request.url.path
@@ -75,6 +82,16 @@ async def protect_research_api_and_redirect_dashboard(request: Request, call_nex
         destination = request.url.replace(scheme="https", netloc="dashboard.rhtc2025.com")
         return RedirectResponse(str(destination), status_code=302)
     return await call_next(request)
+
+
+@app.middleware("http")
+async def apply_html_content_security_policy(request: Request, call_next):
+    response = await call_next(request)
+    if response.headers.get("content-type", "").split(";", 1)[0] == "text/html":
+        if "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = DASHBOARD_CSP
+            response.headers["Content-Security-Policy-Report-Only"] = DASHBOARD_CSP_REPORT_ONLY
+    return response
 
 
 @app.on_event("startup")
