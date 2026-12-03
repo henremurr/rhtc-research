@@ -29,7 +29,7 @@ class OptionsRoutesTest(unittest.TestCase):
             env = {"RHTC_DATA_DIR": self.data_dir.name, "RAILWAY_VOLUME_MOUNT_PATH": self.data_dir.name,
                    "RHTC_DASHBOARD_PASSWORD": "test-dashboard-password-long-enough"}
             with patch.dict(os.environ, env, clear=False):
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
                     if authenticated:
                         login = await client.post("/options/auth/login", json={"password": env["RHTC_DASHBOARD_PASSWORD"]})
                         if login.status_code != 200:
@@ -124,8 +124,8 @@ class OptionsRoutesTest(unittest.TestCase):
     def test_dashboard_sign_in_and_sign_out(self):
         async def run():
             password = "test-dashboard-password-long-enough"
-            with patch.dict(os.environ, {"RHTC_DASHBOARD_PASSWORD": password}, clear=False):
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with patch.dict(os.environ, {"RHTC_DASHBOARD_PASSWORD": password, "RHTC_DATA_DIR": self.data_dir.name}, clear=False):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
                     bad = await client.post("/options/auth/login", json={"password": "wrong"})
                     self.assertEqual(bad.status_code, 401)
                     good = await client.post("/options/auth/login", json={"password": password})
@@ -140,7 +140,7 @@ class OptionsRoutesTest(unittest.TestCase):
     def test_dashboard_fails_closed_without_password(self):
         async def run():
             with patch.dict(os.environ, {"RHTC_DASHBOARD_PASSWORD": ""}, clear=False):
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
                     self.assertEqual((await client.get("/options/")).status_code, 303)
                     self.assertEqual((await client.get("/options/login")).status_code, 200)
                     self.assertEqual((await client.get("/options/api/watchlist")).status_code, 503)

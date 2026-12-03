@@ -562,7 +562,7 @@ def register(app, database_path):
                             group_labels[key] = f"{account_display(account_id)} · {ticker}"
                 else:
                     groups = trade_rows(db, account, year, summaries, row_ids, types, selected_tickers)
-            return {"periods": periods, "groups": groups, "summaries": summaries, "group_labels": group_labels,
+            return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "groups": groups, "summaries": summaries, "group_labels": group_labels,
                     "transaction_types": list(TRANSACTION_TYPES), "account_status": report_status(db, account),
                     **({"row_ids": row_ids} if row_ids is not None else {})}
 
@@ -647,7 +647,7 @@ def register(app, database_path):
             symbols = db.execute("SELECT DISTINCT symbol FROM trading_transactions WHERE account=? AND COALESCE(TRIM(symbol),'')<>''", (account,)).fetchall() if account else []
             tickers = sorted({value for (symbol,) in symbols if (value := tax_lot_ticker(symbol)) and re.fullmatch(r"[A-Z0-9./-]{1,16}", value)})
             if metadata_only:
-                return {"periods": periods, "tickers": tickers}
+                return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "tickers": tickers}
             if account == "__all_income_accounts__":
                 if not weekly_income:
                     raise HTTPException(422, "All accounts is available only for income reports.")
@@ -669,8 +669,8 @@ def register(app, database_path):
                     lots, year, include_details=weekly_detail, grouping=grouping, drill_down=weekly_detail,
                 )
                 row_key = "weeks" if grouping == "weekly" else "income_periods"
-                return {"periods": periods, row_key: rows, "totals": weekly_income_totals(rows), "account_status": report_status(db, account)}
-            return {"periods": periods, "lots": lots, "tickers": tickers, "summary": tax_lot_summary(lots), "account_status": report_status(db, account)}
+                return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, row_key: rows, "totals": weekly_income_totals(rows), "account_status": report_status(db, account)}
+            return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "lots": lots, "tickers": tickers, "summary": tax_lot_summary(lots), "account_status": report_status(db, account)}
 
     @app.get("/api/tax-lot-report/pdf")
     def tax_lot_pdf(account: str, year: int, ticker: str = "", weekly_income: bool = False, download: bool = False, weekly_detail: bool = False, title: str = "", grouping: str = "weekly"):
@@ -701,7 +701,7 @@ def register(app, database_path):
             periods = [(account_id, str(period_year)) for account_id, first, last in bounds
                        for period_year in range(int(last), int(first) - 1, -1)]
             lots = guarded_open_lots(db, account, year, tax_lot_rows) if account and 0 <= year <= 9998 else []
-            return {"periods": periods, "lots": [{k: v for k, v in lot.items() if k != "_sources"} for lot in lots], "account_status": report_status(db, account)}
+            return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "lots": [{k: v for k, v in lot.items() if k != "_sources"} for lot in lots], "account_status": report_status(db, account)}
 
     @app.post("/api/open-tax-lot-report/delete")
     def delete_open_tax_lots(payload: dict):
@@ -745,7 +745,7 @@ def register(app, database_path):
                     (broker, account),
                 )
                 groups = cash_activity_groups(rows)
-            return {"accounts": accounts, "groups": groups, "account_status": import_status(broker, account)}
+            return {"accounts": accounts, "account_labels": {account_id: account_display(account_id) for _, account_id in accounts}, "groups": groups, "account_status": import_status(broker, account)}
 
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str, account: str, download: bool = False, title: str = ""):

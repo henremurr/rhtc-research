@@ -1,11 +1,22 @@
 """RHTC account policy; classifications are not verified balances or tax advice."""
 
+from functools import lru_cache
+import json
+import os
+
 ACCOUNT_TYPES = ("Fidelity Brokerage", "Fidelity IRA", "Schwab PRCA", "Vanguard 401k", "Vanguard IRA-M")
-ACCOUNT_ALIASES = {"26744876": "Fidelity IRA", "267448769": "Fidelity IRA", "X44202401": "Fidelity Brokerage", "PCRA-TRUST": "Schwab PRCA"}
+@lru_cache(maxsize=1)
+def configured_account_aliases(value: str) -> dict[str, str]:
+    aliases = json.loads(value or "{}")
+    if not isinstance(aliases, dict) or any(alias not in ACCOUNT_TYPES for alias in aliases.values()):
+        raise ValueError("RHTC_ACCOUNT_ALIASES must map account IDs to recognized account names.")
+    return aliases
 
 
 def account_name(account):
-    return ACCOUNT_ALIASES.get(account, account)
+    if account == "PCRA-TRUST":
+        return "Schwab PRCA"
+    return configured_account_aliases(os.getenv("RHTC_ACCOUNT_ALIASES", "")).get(account, account)
 
 
 def account_display(account):

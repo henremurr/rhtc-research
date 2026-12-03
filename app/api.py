@@ -8,12 +8,13 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from app.application_metrics import RequestMetricsMiddleware, collector, workflow as metric_workflow
 from app.options.metrics_routes import router as metrics_router
 from app.models import BatchRequest
-from app.options.api import app as options_app
+from app.options.api import app as options_app, dashboard_authenticated
+from app.options.security_state import charge_limit
 from app.legal import router as legal_router
 from app.options.news import start_daily_news_scheduler
 from app.options.kalshi_ingestion import scheduler as kalshi_scheduler
@@ -24,7 +25,7 @@ from app.options.prediction_markets import maintenance_scheduler as prediction_m
 from app.options.prediction_markets import router as prediction_router, page_router as prediction_page_router, scheduler as prediction_scheduler, research_scheduler as prediction_research_scheduler
 
 from app.perplexity_client import analyze_one
-from app.reporting import create_pdf
+from app.reporting import create_pdf, is_batch_report_filename
 from app.three_peaks import (
     classify_pillar,
     extract_symbols,
@@ -37,6 +38,7 @@ app = FastAPI(
     title="RHTC Research API",
     version="1.0.0",
     description="Three Peaks batch research, classification, and PDF reporting.",
+    docs_url=None, redoc_url=None, openapi_url=None,
 )
 options_app.include_router(prediction_router)
 options_app.include_router(prediction_page_router)
@@ -46,9 +48,20 @@ app.add_middleware(RequestMetricsMiddleware)
 app.include_router(legal_router)
 
 
+PUBLIC_PATHS = {"/", "/health", "/favicon.ico", "/apple-touch-icon.png",
+                "/apple-touch-icon-precomposed.png", "/about", "/privacy", "/terms"}
+
+
 @app.middleware("http")
-async def redirect_railway_dashboard(request: Request, call_next):
+async def protect_research_api_and_redirect_dashboard(request: Request, call_next):
     path = request.url.path
+    is_dashboard = path == "/options" or path.startswith("/options/")
+    if not is_dashboard and (path not in PUBLIC_PATHS or request.method not in {"GET", "HEAD"}):
+        if not await asyncio.to_thread(dashboard_authenticated, request):
+            return JSONResponse({"detail": "Sign in to use the RHTC Research API."}, status_code=401)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     dashboard_page = path in {"/options", "/options/"} or (
         path.startswith("/options/")
         and path.split("/")[2] not in {"api", "auth", "static"}
@@ -136,12 +149,7 @@ async def apple_touch_icon_precomposed():
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    return {
-        "status": "running",
-        "perplexity_api_key": (
-            "configured" if os.getenv("PERPLEXITY_API_KEY") else "missing"
-        ),
-    }
+    return {"status": "running"}
 
 
 @app.get("/holdings")
@@ -157,6 +165,9 @@ async def batch_analyze(request: BatchRequest) -> dict[str, Any]:
             status_code=500,
             detail="PERPLEXITY_API_KEY is not configured in Railway",
         )
+
+    if not await asyncio.to_thread(charge_limit, "batch-analysis", len(request.items), 100, 3600):
+        raise HTTPException(429, "The hourly batch research quota has been reached.")
 
     semaphore = asyncio.Semaphore(request.concurrency)
     async with httpx.AsyncClient(timeout=240.0) as client:
@@ -175,7 +186,7 @@ async def batch_analyze(request: BatchRequest) -> dict[str, Any]:
     for item, result in zip(request.items, results):
         if isinstance(result, Exception):
             errors.append(
-                {"id": item.id, "url": str(item.url), "error": str(result)}
+                {"id": item.id, "url": str(item.url), "error": "The research provider could not complete this item."}
             )
             continue
 
@@ -205,7 +216,7 @@ async def batch_analyze(request: BatchRequest) -> dict[str, Any]:
 
     pdf_url = None
     if request.create_pdf and completed:
-        report_path = create_pdf(request.report_title, completed, REPORT_DIR)
+        report_path = await asyncio.to_thread(create_pdf, request.report_title, completed, REPORT_DIR)
         pdf_url = f"/reports/{report_path.name}"
 
     return {
@@ -220,8 +231,9 @@ async def batch_analyze(request: BatchRequest) -> dict[str, Any]:
 
 @app.get("/reports/{filename}")
 async def download_report(filename: str):
-    safe_name = Path(filename).name
-    path = REPORT_DIR / safe_name
-    if not path.exists():
+    if not is_batch_report_filename(filename):
         raise HTTPException(status_code=404, detail="Report not found")
-    return FileResponse(path, media_type="application/pdf", filename=safe_name)
+    path = REPORT_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Report not found")
+    return FileResponse(path, media_type="application/pdf", filename=filename)

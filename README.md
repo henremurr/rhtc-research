@@ -33,12 +33,12 @@ Bid yield is option bid divided by the underlying share price. The scan chooses 
 1. Upload all files to the root of your `rhtc-research` GitHub repository.
 2. Keep `PERPLEXITY_API_KEY` in Railway Variables.
 3. Railway will redeploy automatically.
-4. Open `/health` to confirm the key is configured.
-5. Open `/docs` to test the API.
+4. Open `/health` to confirm the service is running.
+5. Sign in to the dashboard over HTTPS on the host serving the API.
 
 ## Test request
 
-Use `POST /batch-analyze`:
+Use `POST /batch-analyze` with an active dashboard session from the same host. The shared hourly quota is 100 items:
 
 ```json
 {
@@ -61,7 +61,10 @@ on your Railway domain to download the report.
 
 ## Security
 
-Never place API keys in GitHub. Keep them only in Railway Variables.
+Keep API keys and account identifiers in private service configuration. Set
+`RHTC_ACCOUNT_ALIASES` to a JSON object mapping imported account IDs to their
+recognized account names, such as `{"example-id":"Fidelity IRA"}`. Use persistent
+`RHTC_DATA_DIR` storage for sign-in limits, session revocations, and the batch quota.
 
 
 ## Direct YouTube publishing

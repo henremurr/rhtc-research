@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+import re
+from uuid import uuid4
+from xml.sax.saxutils import escape
 from typing import Any
 
 from reportlab.lib import colors
@@ -18,13 +21,17 @@ from reportlab.platypus import (
 )
 
 
+def is_batch_report_filename(name: str) -> bool:
+    return re.fullmatch(r"RHTC_Research_Report_\d{4}-\d{2}-\d{2}(?:_[a-f0-9]{32})?\.pdf", name) is not None
+
+
 def create_pdf(
     title: str,
     analyses: list[dict[str, Any]],
     output_dir: Path,
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"RHTC_Research_Report_{date.today().isoformat()}.pdf"
+    filename = f"RHTC_Research_Report_{date.today().isoformat()}_{uuid4().hex}.pdf"
     output_path = output_dir / filename
 
     styles = getSampleStyleSheet()
@@ -75,7 +82,7 @@ def create_pdf(
         story.append(Image(str(logo), width=2.25 * inch, height=2.25 * inch))
         story.append(Spacer(1, 0.15 * inch))
 
-    story.append(Paragraph(title, title_style))
+    story.append(Paragraph(escape(str(title)), title_style))
     story.append(Paragraph(date.today().strftime("%B %d, %Y"), subtitle_style))
     story.append(Paragraph(
         "AI Infrastructure • Energy, Fuels & Minerals / Infrastructure • "
@@ -92,13 +99,13 @@ def create_pdf(
         story.append(Paragraph(pillar, heading))
         for item in items:
             headline = item.get("headline") or item.get("id", "Article")
-            story.append(Paragraph(headline, styles["Heading2"]))
+            story.append(Paragraph(escape(str(headline)), styles["Heading2"]))
             story.append(Paragraph(
-                f"<b>Assessment:</b> {item.get('assessment', 'neutral').title()} "
-                f"• <b>Materiality:</b> Tier {item.get('materiality_tier', 3)}",
+                f"<b>Assessment:</b> {escape(str(item.get('assessment', 'neutral')).title())} "
+                f"• <b>Materiality:</b> Tier {escape(str(item.get('materiality_tier', 3)))}",
                 body,
             ))
-            story.append(Paragraph(item.get("summary", ""), body))
+            story.append(Paragraph(escape(str(item.get("summary", ""))), body))
 
             for label, key in [
                 ("Key facts", "key_facts"),
@@ -109,7 +116,7 @@ def create_pdf(
                 if values:
                     story.append(Paragraph(f"<b>{label}</b>", body))
                     for value in values:
-                        story.append(Paragraph(f"• {value}", body))
+                        story.append(Paragraph(f"• {escape(str(value))}", body))
             story.append(Spacer(1, 8))
 
     def draw_page(canvas, document):
