@@ -53,8 +53,8 @@ def test_callback_saves_encrypted_token_and_prevents_replay(monkeypatch, tmp_pat
     result = httpx.Response(200, json={'refresh_token': 'new-token', 'scope': oauth.SCOPE})
     with patch.object(oauth.httpx.AsyncClient, 'post', new_callable=AsyncMock, return_value=result):
         response = client.get('/options/api/youtube/callback', params={'state': state, 'code': 'code'}, follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers['location'] == '/options/?youtube=connected'
+    assert response.status_code == 200
+    assert 'Return to your original dashboard tab' in response.text
     assert oauth.saved_refresh_token() == 'new-token'
     with oauth.database() as db:
         encrypted = db.execute('SELECT token FROM youtube_connection').fetchone()[0]
@@ -126,8 +126,8 @@ def test_real_dashboard_middleware_accepts_google_callback_without_dashboard_coo
     result = httpx.Response(200, json={'refresh_token': 'callback-token', 'scope': oauth.SCOPE})
     with patch.object(oauth.httpx.AsyncClient, 'post', new_callable=AsyncMock, return_value=result):
         response = client.get('/options/api/youtube/callback', params={'state': state, 'code': 'code'}, follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers['location'] == '/options/?youtube=connected'
+    assert response.status_code == 200
+    assert 'Return to your original dashboard tab' in response.text
     assert oauth.saved_refresh_token() == 'callback-token'
     assert client.get('/options/api/youtube/status').status_code == 401
     assert client.get('/options/api/youtube/callback?state=forged&code=code').status_code == 400
