@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Three Peaks Research</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101213;color:#eee}
+main{max-width:27rem;margin:12vh auto;padding:2rem;border:1px solid #8d7850;border-radius:1rem}
+button,input{font:inherit;min-height:44px;margin:.5rem 0;padding:.5rem .75rem;box-sizing:border-box}
+button{background:#d4b66b;color:#111;border:0;border-radius:.4rem;font-weight:650}
+label,input{display:block;width:100%} [hidden]{display:none} #status{min-height:1.5em}
+</style>
+</head>
+<body>
+<main id="login" data-base="__BASE__">
+<h1>Three Peaks Research</h1>
+<button type="button" id="signin">Sign in with passkey</button>
+<form id="enroll" __ENROLLMENT__>
+<label for="setup">Private enrollment key</label>
+<input id="setup" type="password" autocomplete="off" required maxlength="256">
+<button type="submit">Create passkey</button>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+const base = document.querySelector('#login').dataset.base;
+const status = document.querySelector('#status');
+const signin = document.querySelector('#signin');
+const form = document.querySelector('#enroll');
+const decode = value => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+const encode = value => btoa(String.fromCharCode(...new Uint8Array(value))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+async function post(path, payload) {
+  const res = await fetch(base + '/auth/passkey/' + path, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw Error(typeof data.detail === 'string' ? data.detail : 'Passkey request failed.');
+  return data;
+}
+async function run(purpose) {
+  const register = purpose === 'register';
+  const field = document.querySelector('#setup');
+  const enrollment_key = register ? field.value : '';
+  const button = form.querySelector('button');
+  signin.disabled = button.disabled = true;
+  status.textContent = '';
+  try {
+    if (!window.PublicKeyCredential) throw Error('Open this page in Safari on a device with passkey support.');
+    const {id, options} = await post(purpose + '/begin', {enrollment_key});
+    options.challenge = decode(options.challenge);
+    for (const entry of options.excludeCredentials || options.allowCredentials || []) entry.id = decode(entry.id);
+    if (register) options.user.id = decode(options.user.id);
+    const credential = register ? await navigator.credentials.create({publicKey: options})
+      : await navigator.credentials.get({publicKey: options});
+    const response = {clientDataJSON: encode(credential.response.clientDataJSON)};
+    if (register) response.attestationObject = encode(credential.response.attestationObject);
+    else {
+      response.authenticatorData = encode(credential.response.authenticatorData);
+      response.signature = encode(credential.response.signature);
+      if (credential.response.userHandle) response.userHandle = encode(credential.response.userHandle);
+    }
+    await post(purpose + '/finish', {challenge_id: id, enrollment_key,
+      credential: {id: credential.id, rawId: encode(credential.rawId), type: credential.type, response}});
+    if (register) {
+      field.value = '';
+      status.textContent = 'Passkey created. Choose Sign in with passkey to verify it.';
+      signin.focus();
+    } else location.replace(base + '/');
+  } catch (error) {
+    status.textContent = error.name === 'NotAllowedError' ? 'Passkey prompt was cancelled or timed out. Try again.' : error.message;
+  } finally {
+    signin.disabled = button.disabled = false;
+  }
+}
+signin.addEventListener('click', () => run('authenticate'));
+form.addEventListener('submit', event => {event.preventDefault(); run('register');});
+</script>
+</body>
+</html>

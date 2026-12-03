@@ -1,8 +1,8 @@
 import asyncio
-import base64
 from pathlib import Path
 import socket
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -51,32 +51,39 @@ class DashboardSecurityTests(unittest.TestCase):
         client.cookies.set(DASHBOARD_SESSION_COOKIE, copied)
         self.assertEqual(client.get("/holdings").status_code, 401)
 
-    def test_authenticator_required_on_both_hosts_and_rejects_replay(self):
-        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
-        other_host = TestClient(app, base_url="https://rhtc-research-production-3320.up.railway.app")
-        login = "/options/auth/login"
-        self.assertEqual(client.post(login, json={"password": self.password}).status_code, 200)
-        # Public RFC 6238 test secret and timestamp, reduced to six digits.
-        secret = base64.b32encode(b"12345678901234567890").decode()
-        with patch.dict("os.environ", {"RHTC_DASHBOARD_TOTP_SECRET": secret,
-                                       "RHTC_DASHBOARD_REQUIRE_MFA": "1"}), patch(
-            "app.options.dashboard_mfa.time.time", return_value=59
-        ):
-            self.assertIn('id="mfa-code"', client.get("/options/login").text)
-            self.assertEqual(client.get("/holdings").status_code, 401)
-            for code in ("", "000000"):
-                self.assertEqual(client.post(login, json={"password": self.password, "code": code}).status_code, 401)
-            payload = {"password": self.password, "code": "287082"}
-            self.assertEqual(client.post(login, json=payload).status_code, 200)
-            self.assertEqual(client.get("/holdings").status_code, 200)
-            self.assertEqual(other_host.post(login, json=payload).status_code, 401)
-            self.assertEqual(other_host.get("/holdings").status_code, 401)
+    def test_passkey_enrollment_and_required_mode(self):
+        domain = "https://dashboard.rhtc2025.com"
+        client = TestClient(app, base_url=domain)
+        public_api = "/options/auth/passkey/"
+        auth = {"Origin": domain}
+        enrollment_key = "example-enrollment-key-for-tests-only"
+        env = {"RHTC_PASSKEY_MODE": "enroll", "RHTC_PASSKEY_ENROLLMENT_KEY": enrollment_key}
+        with patch.dict("os.environ", env):
+            self.assertIn("Sign in with passkey", client.get("/options/login").text)
+            self.assertEqual(client.post(public_api + "register/begin", json={"enrollment_key": enrollment_key}).status_code, 403)
+            init = client.post(public_api + "register/begin", json={"enrollment_key": enrollment_key}, headers=auth)
+            self.assertEqual(init.status_code, 200, init.text)
+            self.assertEqual(init.json()["options"]["authenticatorSelection"]["userVerification"], "required")
+            reg = {"challenge_id": init.json()["id"], "credential": {}, "enrollment_key": enrollment_key}
+            result = SimpleNamespace(credential_id=b"example", credential_public_key=b"example-public", sign_count=0)
+            with patch("app.options.dashboard_passkeys.verify_registration_response", return_value=result) as verify:
+                self.assertEqual(client.post(public_api + "register/finish", json=reg, headers=auth).status_code, 200)
+                self.assertEqual(client.post(public_api + "register/finish", json=reg, headers=auth).status_code, 400)
+                self.assertTrue(verify.call_args.kwargs["require_user_verification"])
 
-    def test_required_authenticator_without_configuration_fails_closed(self):
-        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
-        with patch.dict("os.environ", {"RHTC_DASHBOARD_REQUIRE_MFA": "1", "RHTC_DASHBOARD_TOTP_SECRET": ""}):
-            self.assertEqual(client.get("/options/login").status_code, 503)
-            self.assertEqual(client.post("/options/auth/login", json={"password": self.password}).status_code, 503)
+        with patch.dict("os.environ", {"RHTC_PASSKEY_MODE": "required"}):
+            self.assertEqual(client.post("/options/auth/login", json={"password": self.password}).status_code, 403)
+            self.assertEqual(client.post(public_api + "register/begin", json={"enrollment_key": enrollment_key}, headers=auth).status_code, 403)
+            begin = client.post(public_api + "authenticate/begin", json={}, headers=auth)
+            self.assertEqual(begin.status_code, 200, begin.text)
+            assertion = {"challenge_id": begin.json()["id"], "credential": {"id": "ZXhhbXBsZQ"}}
+            with patch("app.options.dashboard_passkeys.verify_authentication_response",
+                       return_value=SimpleNamespace(new_sign_count=0)) as verify:
+                self.assertEqual(client.post(public_api + "authenticate/finish", json=assertion, headers=auth).status_code, 200)
+                self.assertTrue(verify.call_args.kwargs["require_user_verification"])
+                self.assertEqual(client.post(public_api + "authenticate/finish", json=assertion, headers=auth).status_code, 400)
+            self.assertEqual(client.get("/holdings").status_code, 200)
+            self.assertEqual(client.post("/options/auth/logout").status_code, 200)
             self.assertEqual(client.get("/holdings").status_code, 401)
 
     def test_paid_quota_is_atomic_across_connections(self):
