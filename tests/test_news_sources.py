@@ -135,12 +135,13 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_scan_activity_dialog_markup(self):
         root = Path(__file__).resolve().parents[1]/"app/options"
         template = (root/"templates/index.html").read_text()
+        manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
         script = (root/"static/app.js").read_text()
         for name in ("news-scan-activity","news-scan-log","news-scan-results","news-scan-activity-reopen"):
             self.assertEqual(template.count('id="'+name+'"'), 1)
         self.assertIn("pollNewsScanActivity", script)
         self.assertIn("log.scrollTop=log.scrollHeight", script)
-        self.assertIn("window.rhtcScanNews", template)
+        self.assertIn("window.rhtcScanNews", manager_script)
 
     def test_corporate_health_persistence_and_priority(self):
         with closing(news.connect_db()) as conn:
@@ -519,9 +520,11 @@ class NewsSourceManagerTests(unittest.TestCase):
 
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
+        self.assertIn('src="/options/static/news-source-manager.js?v=csp-1"', template)
         self.assertEqual(template.count("</html>"), 1)
         self.assertEqual(template.count('id="news-source-dialog"'), 1)
-        self.assertIn("/options/api/news/sources", template)
+        self.assertIn("/options/api/news/sources", manager_script)
         self.assertIn('id="menu-news-sources"', template)
 
         self.assertIn('id="source-add-form"', template)
@@ -531,19 +534,21 @@ class NewsSourceManagerTests(unittest.TestCase):
 
     def test_source_view_filter_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
         for field in ('search', 'type', 'peak', 'status', 'clear', 'count'):
             self.assertEqual(template.count('id="source-filter-' + field + '"'), 1)
-        self.assertIn('card.hidden=!matches', template)
-        self.assertIn('sourceCards=[]', template)
+        self.assertIn('card.hidden=!matches', manager_script)
+        self.assertIn('sourceCards=[]', manager_script)
         self.assertIn('#source-list section[hidden]{display:none!important}', template)
 
     def test_source_fullscreen_and_sort_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
         for field in ('source-expand', 'source-sort'):
             self.assertEqual(template.count('id="' + field + '"'), 1)
         self.assertIn('source-expanded[open]', template)
-        self.assertIn('sortSourceCards();applySourceFilters()', template)
-        self.assertIn('list.append(card)', template)
+        self.assertIn('sortSourceCards();applySourceFilters()', manager_script)
+        self.assertIn('list.append(card)', manager_script)
 
     def test_schedule_persistence_and_validation(self):
         from fastapi import HTTPException
@@ -568,8 +573,9 @@ class NewsSourceManagerTests(unittest.TestCase):
 
     def test_scheduler_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
         self.assertEqual(template.count('id="source-scheduler"'), 1)
-        self.assertIn('/options/api/news/schedule', template)
+        self.assertIn('/options/api/news/schedule', manager_script)
         self.assertIn('id="source-schedule-now"', template)
 
     def test_dashboard_defaults_to_all_account_holdings(self):
@@ -602,12 +608,12 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_scan_status_ui_refresh_and_origin(self):
         root = Path(__file__).resolve().parents[1]/"app/options"
         script = (root/"static/app.js").read_text()
-        template = (root/"templates/index.html").read_text()
+        manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
         self.assertIn("/options/api/news/scan/status", script)
         self.assertIn("Manual (Scheduler)", script)
         self.assertIn("Manual (News Feed)", script)
         self.assertIn("setInterval(refreshNewsScanStatus,15000)", script)
-        self.assertIn("/options/api/news/scan?origin=scheduler", template)
+        self.assertIn("/options/api/news/scan?origin=scheduler", manager_script)
 
     def test_summary_peak_groups_preserve_minority_evidence(self):
         sources = [{"ref": f"S{i:04d}", "peak": "AI/I"} for i in range(80)]
