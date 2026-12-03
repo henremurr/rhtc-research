@@ -158,7 +158,7 @@ async def require_dashboard_signin(request: Request, call_next):
     path = dashboard_local_path(request)
     public_paths = {
         "/login", "/auth/login", "/auth/logout",
-        "/static/rhtc-signin-background.jpeg", "/static/rhtc-emblem-mountains.webp",
+        "/static/rhtc-signin-background.jpeg", "/static/rhtc-passkey-logo.jpeg",
     }
     # Google returns without the Strict dashboard cookie. The callback validates
     # its own one-time state, browser cookie and PKCE before saving anything.
