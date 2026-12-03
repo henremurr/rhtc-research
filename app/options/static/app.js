@@ -1036,21 +1036,29 @@ function renderImpactAnalysis(text,{includeSummary=false}={}){
   return html.join('');
 }
 async function searchTickerNews(){
-  const symbol=window.stockQuoteContext?.symbol;
+  const context=window.stockQuoteContext,symbol=context?.symbol;
   const button=$('#ticker-news-btn'),results=$('#ticker-news-results'),content=$('#ticker-news-content'),sources=$('#ticker-news-sources');
-  if(!symbol)return;
-  button.disabled=true;results.hidden=true;
+  const progress=$('#ticker-news-progress'),status=$('#ticker-news-status');
+  if(!symbol||button.disabled)return;
+  button.disabled=true;results.hidden=true;progress.hidden=false;
+  status.textContent='Researching '+symbol+' news…';
   try{
     const response=await fetch('/options/api/ticker-news',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
     const data=await response.json();
+    if(window.stockQuoteContext!==context)return;
     if(!response.ok)throw Error(data.detail||'Ticker news search failed.');
     content.innerHTML=renderImpactAnalysis(data.summary||'No current news summary was returned.',{includeSummary:true});
     sources.innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safeCitationHref(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;results.scrollIntoView({block:'start'});
   }catch(error){
+    if(window.stockQuoteContext!==context)return;
     content.textContent=error.message.includes('OPENAI_API_KEY')?'News search is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
     sources.innerHTML='';results.hidden=false;
-  }finally{button.disabled=false}
+  }finally{
+    if(window.stockQuoteContext===context){
+      progress.hidden=true;status.textContent='';button.disabled=false;
+    }
+  }
 }
 async function analyzeCallQuote(){
   const context=window.stockQuoteContext||{},call=context.call||{},symbol=context.symbol;
@@ -1333,7 +1341,7 @@ async function viewChain(symbol){
   $('#detail-ceo-risk-btn').disabled=true;
   $('#stock-analyze-btn').disabled=true;$('#stock-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
     $('#stock-analysis-results').hidden=true;$('#stock-analysis-summary').innerHTML='';$('#stock-analysis-details').innerHTML='';$('#stock-analysis-sources').innerHTML='';
-  $('#ticker-news-btn').disabled=true;$('#ticker-news-results').hidden=true;$('#ticker-news-content').innerHTML='';$('#ticker-news-sources').innerHTML='';
+  $('#ticker-news-btn').disabled=true;$('#ticker-news-progress').hidden=true;$('#ticker-news-status').textContent='';$('#ticker-news-results').hidden=true;$('#ticker-news-content').innerHTML='';$('#ticker-news-sources').innerHTML='';
   $('#call-analyze-btn').disabled=true;$('#call-analyze-btn').textContent='✦ Analyze call';$('#call-analysis-status').textContent='Uses current-source research and OpenAI API credits.';$('#call-analysis-results').hidden=true;$('#call-analysis-details').innerHTML='';$('#call-analysis-sources').innerHTML='';
   quoteBox.innerHTML='<div class="loading">Retrieving stock quote…</div>';
   detail.innerHTML='<div class="loading">Retrieving covered-call data…</div>';
