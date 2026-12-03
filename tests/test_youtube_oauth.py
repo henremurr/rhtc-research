@@ -25,9 +25,12 @@ def client_for(monkeypatch, tmp_path):
 def start(client, origin='https://testserver'):
     import re
     page = client.get('/options/api/youtube/connect')
+    assert "form-action 'self' https://accounts.google.com" in page.headers["content-security-policy"]
+    assert "default-src 'none'" in page.headers["content-security-policy"]
     csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
     response = client.post('/options/api/youtube/connect', headers={'origin': origin}, data={'csrf': csrf}, follow_redirects=False)
     assert response.status_code == 303
+    assert urlsplit(response.headers["location"]).hostname == "accounts.google.com"
     return parse_qs(urlsplit(response.headers['location']).query)['state'][0]
 
 
