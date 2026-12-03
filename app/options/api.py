@@ -93,7 +93,7 @@ def valid_dashboard_session(token: str | None, password: str | None, now: int | 
     mode = passkey_mode()
     if credential_is_passkey and mode not in {"enroll", "required"}:
         return False
-    if not credential_is_passkey and (mode == "required" or not password):
+    if not credential_is_passkey and (mode != "legacy" or not password):
         return False
     key = passkey_session_key() if credential_is_passkey else password.encode("utf-8")
     expected = hmac.new(key, payload.encode("utf-8"), "sha256").hexdigest()
@@ -1494,7 +1494,7 @@ async def dashboard_login_page(request: Request):
 
 @app.post("/auth/login")
 async def dashboard_login(data: DashboardLoginInput, request: Request):
-    if passkey_mode() == "required":
+    if passkey_mode() != "legacy":
         raise HTTPException(403, "Sign in with your passkey.")
     expected = configured_dashboard_password()
     if not expected:

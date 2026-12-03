@@ -33,7 +33,12 @@ router = APIRouter()
 
 
 def passkey_mode() -> str:
-    return os.getenv("RHTC_PASSKEY_MODE", "legacy")
+    mode = os.getenv("RHTC_PASSKEY_MODE", "legacy")
+    if mode == "enroll":
+        return mode
+    if mode == "legacy" and not os.getenv("RAILWAY_ENVIRONMENT_ID"):
+        return mode
+    return "required"
 
 
 def passkey_session_key() -> bytes:

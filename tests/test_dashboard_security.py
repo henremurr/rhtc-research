@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 import socket
 import tempfile
@@ -85,6 +86,22 @@ class DashboardSecurityTests(unittest.TestCase):
             self.assertEqual(client.get("/holdings").status_code, 200)
             self.assertEqual(client.post("/options/auth/logout").status_code, 200)
             self.assertEqual(client.get("/holdings").status_code, 401)
+
+    def test_railway_fails_closed_on_missing_or_invalid_passkey_mode(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        endpoint = "/options/auth/login"
+        from app.options.api import DASHBOARD_SESSION_COOKIE, dashboard_session_token
+
+        client.cookies.set(DASHBOARD_SESSION_COOKIE, dashboard_session_token(self.password))
+        with patch.dict("os.environ", {"RAILWAY_ENVIRONMENT_ID": "testing-production"}):
+            for setting in (None, "legacy", "misspelled", "enroll"):
+                with self.subTest(setting=setting), patch.dict("os.environ", {}):
+                    if setting is None:
+                        os.environ.pop("RHTC_PASSKEY_MODE", None)
+                    else:
+                        os.environ["RHTC_PASSKEY_MODE"] = setting
+                    self.assertEqual(client.post(endpoint, json={"password": self.password}).status_code, 403)
+                    self.assertEqual(client.get("/holdings").status_code, 401)
 
     def test_paid_quota_is_atomic_across_connections(self):
         self.assertTrue(charge_limit("batch-analysis", 80, 100, 3600))
