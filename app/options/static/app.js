@@ -14,6 +14,17 @@ function quantityForPrice(price){const spend=parseMaxSpend($('#max-spend').value
 function incomeForRow(row, quantity = screenerQuantity(row)){const bid=Number(row.bid),ask=Number(row.ask);if(row.error||!Number.isFinite(bid)||!Number.isFinite(ask))return null;return ((bid+ask)/2)*100*quantity}
 function contractLabel(r){const expiry=String(r.expiry||'').replaceAll('-','');const strike=Number(r.strike);if(/^\d{8}$/.test(expiry)&&Number.isFinite(strike)){let value=String(strike);if(value.includes('e'))value=strike.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');if(!value.includes('.'))value+='.0';return `${expiry}-${value}`}return r.contract||`${r.symbol} ${r.expiry} $${r.strike} C`}
 function safe(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function safeCitationHref(value) {
+  try {
+    const url = new URL(String(value ?? ''));
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) {
+      return safe(url.href);
+    }
+  } catch {
+    // A citation must be an absolute web URL.
+  }
+  return '#';
+}
 function cleanAnalysisText(text){return String(text??'').replace(/\[([^\]]+)\]\(https?:\/\/[^)\s]+\)/g,'$1').replace(/https?:\/\/[^\s<>]+/gi,url=>{let raw=url,suffix='';while(/[.,;:!?)]$/.test(raw)){suffix=raw.slice(-1)+suffix;raw=raw.slice(0,-1)}try{return new URL(raw).host+suffix}catch{return 'source'+suffix}}).replace(/\bwww\.[^\s<>]+/gi,url=>{let raw=url,suffix='';while(/[.,;:!?)]$/.test(raw)){suffix=raw.slice(-1)+suffix;raw=raw.slice(0,-1)}try{return new URL('https://'+raw).host+suffix}catch{return 'source'+suffix}}).replace(/[\u00a0\u2007\u202f]/g,' ').replace(/[\u2010-\u2014\u2212]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/\u2026/g,'...').replace(/\u2248/g,'~').replace(/\u2264/g,'<=').replace(/\u2265/g,'>=').replace(/\u00d7/g,'x')}
 function analysisInline(text){return safe(cleanAnalysisText(text)).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>')}
 function analysisTotalScore(lines){const source=lines.join(' ');const patterns=[/\bIncome\s*:\s*([1-5])\s*\/\s*5\b/i,/\bUpside cushion\s*:\s*([1-5])\s*\/\s*5\b/i,/\bEvent risk\s*:\s*([1-5])\s*\/\s*5\b/i,/\bLiquidity\s*:\s*([1-5])\s*\/\s*5\b/i];const scores=patterns.map(pattern=>{const match=source.match(pattern);return match?Number(match[1]):null});if(scores.some(score=>score===null))return null;return Math.max(1,Math.min(5,Math.round(scores.reduce((sum,score)=>sum+score,0)/scores.length)))}
@@ -981,7 +992,7 @@ async function analyzeStockQuote(){
     const detailedHeading=/^\s*#{1,3}\s*Detailed analysis\b[^\n]*\n/im.exec(detailText);
     const details=detailedHeading?detailText.slice(detailedHeading.index+detailedHeading[0].length).trim():detailText;
     $('#stock-analysis-details').innerHTML=renderImpactAnalysis(details||'Detailed analysis was not returned.');
-    $('#stock-analysis-sources').innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
+    $('#stock-analysis-sources').innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safeCitationHref(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;results.scrollIntoView({block:'start'});status.textContent=data.citations?.length?'Current-source analysis · '+data.citations.length+' cited sources':'Current-source analysis';
   }catch(error){
     status.textContent=error.message.includes('OPENAI_API_KEY')?'Analysis is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
@@ -1034,7 +1045,7 @@ async function searchTickerNews(){
     const data=await response.json();
     if(!response.ok)throw Error(data.detail||'Ticker news search failed.');
     content.innerHTML=renderImpactAnalysis(data.summary||'No current news summary was returned.',{includeSummary:true});
-    sources.innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
+    sources.innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safeCitationHref(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;results.scrollIntoView({block:'start'});
   }catch(error){
     content.textContent=error.message.includes('OPENAI_API_KEY')?'News search is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
@@ -1059,7 +1070,7 @@ async function analyzeCallQuote(){
       renderRows();
     }
     $('#call-analysis-details').innerHTML=renderAnalysis(data.analysis||'No call analysis was returned.');
-    $('#call-analysis-sources').innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
+    $('#call-analysis-sources').innerHTML=(data.citations||[]).map(citation=>'<li><a href="'+safeCitationHref(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     results.hidden=false;
     status.textContent=data.mode==='screen_fallback'?'Quote-based verdict · Current-source research did not finish':(data.citations?.length?'Current-source analysis · '+data.citations.length+' cited sources':'Current-source analysis');
   }catch(error){
@@ -1427,7 +1438,7 @@ async function analyzeSymbol(symbol){activeNewsStory=null;activeAnalysisCitation
       renderRows();
     }
     body.innerHTML=renderAnalysis(data.analysis||'No analysis was returned.');
-    sources.innerHTML=(data.citations||[]).map((citation,index)=>`<li><a href="${safe(citation.url)}" target="_blank" rel="noopener noreferrer">${safe(citation.title||citation.url)}</a></li>`).join('');
+    sources.innerHTML=(data.citations||[]).map((citation,index)=>`<li><a href="${safeCitationHref(citation.url)}" target="_blank" rel="noopener noreferrer">${safe(citation.title||citation.url)}</a></li>`).join('');
     status.textContent=data.mode==='screen_fallback'?'Quote-based verdict · Current-source research did not finish':`Generated by ChatGPT${data.citations?.length?` · ${data.citations.length} cited sources`:''}`;
     updateAnalysisSpeechControls();
     $('#analysis-mp3-btn').disabled=false;
@@ -1483,7 +1494,7 @@ async function viewBuffettReports(symbol,offset=0){
 
     const criterionGrades=['DEFICIENT','WEAK','MIXED','STRONG','FULL STANDARD'];
     $('#buffett-report-criteria').innerHTML=(report.criteria||[]).slice().sort((a,b)=>Number(a.id)-Number(b.id)).map(item=>{const rawScore=Number(item.score),criterionScore=Number.isFinite(rawScore)?Math.max(0,Math.min(4,Math.round(rawScore))):(item.pass?4:0);return '<li class="buffett-criterion '+(criterionScore>=3?'pass':'fail')+' score-'+criterionScore+'"><div><b>'+safe(String(item.id)+'. '+(item.name||''))+'</b><span>'+criterionGrades[criterionScore]+' · '+criterionScore+'/4</span></div><p>'+safe(item.evidence||'No supporting detail was saved.')+'</p></li>'}).join('');
-    $('#buffett-report-citations').innerHTML=(report.citations||[]).map(cite=>'<li><a href="'+safe(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a><small> · '+safe(cite.origin||'Source')+(cite.review_status?' · '+safe(cite.review_status):'')+'</small></li>').join('');
+    $('#buffett-report-citations').innerHTML=(report.citations||[]).map(cite=>'<li><a href="'+safeCitationHref(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a><small> · '+safe(cite.origin||'Source')+(cite.review_status?' · '+safe(cite.review_status):'')+'</small></li>').join('');
     $('#buffett-report-previous').disabled=activeBuffettReportOffset>=activeBuffettReportCount-1;
     $('#buffett-report-next').disabled=activeBuffettReportOffset<=0;status.textContent='';
   }catch(error){status.textContent=error.message;$('#buffett-report-previous').disabled=true;$('#buffett-report-next').disabled=true;$('#buffett-report-delete').disabled=true;$('#buffett-report-delete-all').disabled=true}
@@ -1616,7 +1627,7 @@ async function viewStockReports(symbol,offset=0){
     $('#stock-report-meta').textContent='Report '+(activeStockReportOffset+1)+' of '+activeStockReportCount+' · '+newsTimestamp(report.created_at);
     $('#stock-report-summary').innerHTML=renderAnalysis(report.summary||'Summary was not saved.');
     $('#stock-report-details').innerHTML=renderImpactAnalysis(report.details||'Detailed analysis was not saved.');
-    $('#stock-report-citations').innerHTML=(report.citations||[]).map(citation=>'<li><a href="'+safe(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
+    $('#stock-report-citations').innerHTML=(report.citations||[]).map(citation=>'<li><a href="'+safeCitationHref(citation.url)+'" target="_blank" rel="noopener noreferrer">'+safe(citation.title||citation.url)+'</a></li>').join('');
     const quote={...(report.quote||{}),symbol};
     $('#stock-report-earnings').innerHTML=renderEarningsEvents(quote);
     const price=Number(quote.price);
@@ -1796,7 +1807,7 @@ async function viewCeoRiskReports(symbol,offset=0){
     $('#ceo-risk-report-profile').innerHTML='<div class="buffett-metric"><span>Company</span><b>'+safe(report.company_name||symbol)+'</b></div><div class="buffett-metric"><span>CEO</span><b>'+safe(report.ceo_name||'Not identified')+'</b></div><div class="buffett-metric"><span>Assessment date</span><b>'+safe(report.as_of||'Not specified')+'</b></div><p class="ceo-risk-summary">'+safe(report.summary||'')+'</p>';
     const grades=['LOW','LIMITED','MODERATE','HIGH','SEVERE'];$('#ceo-risk-report-factors').innerHTML=(report.factors||[]).map(item=>{const score=Math.max(0,Math.min(4,Number(item.risk_score)||0));return '<li class="buffett-criterion '+(score>=3?'fail':'pass')+'"><div><b>'+safe(item.name||'Risk factor')+'</b><span>'+grades[score]+' · '+score+'/4</span></div><p>'+safe(item.evidence||'No supporting evidence was saved.')+'</p></li>'}).join('');
     $('#ceo-risk-report-scenarios').innerHTML=(report.scenarios||[]).map(item=>'<li class="ceo-risk-scenario"><b>'+safe(item.event||'Scenario')+'</b><p><strong>Likely effect:</strong> '+safe(item.likely_effect||'')+'</p><p><strong>Recovery path:</strong> '+safe(item.recovery_path||'')+'</p></li>').join('');
-    $('#ceo-risk-report-signals').innerHTML=(report.monitor_signals||[]).map(item=>'<li>'+safe(item)+'</li>').join('');$('#ceo-risk-report-citations').innerHTML=(report.citations||[]).map(cite=>'<li><a href="'+safe(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a></li>').join('');
+    $('#ceo-risk-report-signals').innerHTML=(report.monitor_signals||[]).map(item=>'<li>'+safe(item)+'</li>').join('');$('#ceo-risk-report-citations').innerHTML=(report.citations||[]).map(cite=>'<li><a href="'+safeCitationHref(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a></li>').join('');
     $('#ceo-risk-report-previous').disabled=activeCeoRiskOffset>=activeCeoRiskCount-1;$('#ceo-risk-report-next').disabled=activeCeoRiskOffset<=0;status.textContent='';
   }catch(error){status.textContent=error.message;$('#ceo-risk-report-previous').disabled=true;$('#ceo-risk-report-next').disabled=true;$('#ceo-risk-report-delete').disabled=true;$('#ceo-risk-report-purge').disabled=true}
 }
@@ -1940,7 +1951,7 @@ async function analyzeNewsStory(card,button){
     const response=await fetch('/options/api/news/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,url:card.dataset.newsUrl||'',snippet:card.dataset.newsSnippet||'',published_at:card.dataset.newsPublishedAt||''})});
     const data=await response.json();if(!response.ok)throw Error(data.detail||'News analysis request failed.');
     body.innerHTML=renderAnalysis(data.analysis||'No analysis was returned.');
-    activeAnalysisCitations=data.citations||[];sources.innerHTML=activeAnalysisCitations.map(citation=>`<li><a href="${safe(citation.url)}" target="_blank" rel="noopener noreferrer">${safe(citation.title||citation.url)}</a></li>`).join('');
+    activeAnalysisCitations=data.citations||[];sources.innerHTML=activeAnalysisCitations.map(citation=>`<li><a href="${safeCitationHref(citation.url)}" target="_blank" rel="noopener noreferrer">${safe(citation.title||citation.url)}</a></li>`).join('');
     status.textContent=`Generated by ChatGPT${data.citations?.length?` · ${data.citations.length} cited sources`:''}`;
     updateAnalysisSpeechControls();
     $('#analysis-mp3-btn').disabled=false;
