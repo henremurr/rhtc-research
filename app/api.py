@@ -54,9 +54,8 @@ PUBLIC_PATHS = {"/", "/health", "/favicon.ico", "/apple-touch-icon.png",
 
 DASHBOARD_CSP = (
     "base-uri 'none'; object-src 'none'; frame-ancestors 'self'; "
-    "form-action 'self'; script-src 'self' 'unsafe-inline'"
+    "form-action 'self'; script-src 'self'; script-src-attr 'none'"
 )
-DASHBOARD_CSP_REPORT_ONLY = "script-src 'self'"
 
 
 @app.middleware("http")
@@ -90,7 +89,6 @@ async def apply_html_content_security_policy(request: Request, call_next):
     if response.headers.get("content-type", "").split(";", 1)[0] == "text/html":
         if "Content-Security-Policy" not in response.headers:
             response.headers["Content-Security-Policy"] = DASHBOARD_CSP
-            response.headers["Content-Security-Policy-Report-Only"] = DASHBOARD_CSP_REPORT_ONLY
     return response
 
 

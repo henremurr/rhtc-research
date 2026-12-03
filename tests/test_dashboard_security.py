@@ -55,7 +55,11 @@ class DashboardSecurityTests(unittest.TestCase):
             dashboard = client.get("/options/")
         self.assertEqual(dashboard.status_code, 200)
         self.assertIn("object-src 'none'", dashboard.headers["content-security-policy"])
-        self.assertEqual(dashboard.headers["content-security-policy-report-only"], "script-src 'self'")
+        self.assertIn("script-src 'self'; script-src-attr 'none'", dashboard.headers["content-security-policy"])
+        self.assertNotIn("unsafe-inline", dashboard.headers["content-security-policy"])
+        self.assertNotIn("content-security-policy-report-only", dashboard.headers)
+        self.assertNotRegex(dashboard.text, r"<script\s*>|\son(?:click|cancel)=['\"]")
+        self.assertIn('src="/options/static/dashboard-actions.js?v=csp-1"', dashboard.text)
 
     def test_public_logo_supports_normal_byte_ranges(self):
         client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
