@@ -8,7 +8,6 @@ pypdf>=5.0,<7.0
 json-repair>=0.44,<1.0
 openai==1.109.1
 langdetect==1.0.9
-imageio-ffmpeg>=0.6,<0.7
 python-multipart>=0.0.20,<0.1
 cryptography==50.0.0
 markdown-it-py>=3,<5

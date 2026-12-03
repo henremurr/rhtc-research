@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -66,11 +67,7 @@ def google_error_message(response: httpx.Response) -> str:
 @router.get("/status")
 async def youtube_status(verify: bool = Query(False)) -> dict[str, Any]:
     missing = missing_youtube_settings()
-    try:
-        import imageio_ffmpeg  # noqa: F401
-        ffmpeg_ready = True
-    except Exception:
-        ffmpeg_ready = False
+    ffmpeg_ready = shutil.which("ffmpeg") is not None
     result: dict[str, Any] = {
         "configured": not missing and ffmpeg_ready,
         "missing": missing,
@@ -132,15 +129,13 @@ async def refresh_access_token(client: httpx.AsyncClient) -> str:
 
 
 def render_video(audio_path: Path, artwork_path: Path, output_path: Path) -> None:
-    try:
-        import imageio_ffmpeg
-        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception as exc:
-        raise HTTPException(503, "MP4 conversion is unavailable. Check the imageio-ffmpeg Railway dependency.") from exc
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise HTTPException(503, "MP4 conversion is unavailable. Install the system FFmpeg package.")
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-        "-loop", "1", "-framerate", "1", "-i", str(artwork_path),
-        "-i", str(audio_path),
+        "-protocol_whitelist", "file", "-f", "image2", "-loop", "1", "-framerate", "1", "-i", str(artwork_path),
+        "-protocol_whitelist", "file", "-f", "mp3", "-i", str(audio_path),
         "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-crf", "29",
         "-r", "30", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart",

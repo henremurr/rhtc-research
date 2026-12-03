@@ -1591,7 +1591,6 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
         "ReportLab": "reportlab",
         "OpenAI Python SDK": "openai",
         "langdetect": "langdetect",
-        "imageio-ffmpeg": "imageio-ffmpeg",
         "python-multipart": "python-multipart",
     }
     packages: dict[str, str] = {}
