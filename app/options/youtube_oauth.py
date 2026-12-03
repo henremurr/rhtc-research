@@ -153,7 +153,7 @@ async def youtube_callback(request: Request):
                 db.execute("INSERT OR REPLACE INTO youtube_connection VALUES (1, ?)", (encrypted,))
         except (httpx.HTTPError, ValueError):
             return page(request, "Could not complete the connection with Google. Please try again.")
-        response = RedirectResponse(base(request) + "/?youtube=connected", status_code=303)
+        response = page(request, "YouTube is connected. Return to your original dashboard tab to continue.")
     else:
         response = page(request, message)
     response.delete_cookie(COOKIE, path=base(request) + "/api/youtube")
