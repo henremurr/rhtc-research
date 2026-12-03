@@ -2313,7 +2313,7 @@ def pasted_story_record(data: NewsContentInput, seen_at: str) -> dict[str, str]:
 
 
 async def fetch_news_url_metadata(value: str) -> dict[str, str]:
-    from app.options.api import _validate_public_source_url
+    from app.options.public_http import pinned_public_request
 
     current = value.strip()
     timeout = httpx.Timeout(15.0, connect=5.0)
@@ -2321,17 +2321,15 @@ async def fetch_news_url_metadata(value: str) -> dict[str, str]:
         "User-Agent": "RHTC-Research/1.0",
         "Accept": "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.7",
     }
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers,
+                                 limits=httpx.Limits(max_keepalive_connections=0)) as client:
         for redirect_count in range(5):
             try:
-                await asyncio.wait_for(
-                    asyncio.to_thread(_validate_public_source_url, current),
-                    timeout=5.0,
-                )
+                pinned, host, tls = await pinned_public_request(current, timeout=5.0)
             except (ValueError, asyncio.TimeoutError) as exc:
                 raise HTTPException(400, str(exc) or "The story URL could not be validated.") from exc
             try:
-                async with client.stream("GET", current) as response:
+                async with client.stream("GET", pinned, headers=host, extensions=tls) as response:
                     if response.status_code in {301, 302, 303, 307, 308}:
                         location = response.headers.get("location")
                         if not location or redirect_count == 4:

@@ -573,7 +573,8 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  });
  const isWeekly=()=>reportMode==='weekly-income'||reportMode==='weekly-detail';
  const allIncomeAccounts='__all_income_accounts__';
- const reportAccountLabel=id=>({'__all_income_accounts__':'All','26744876':'Fidelity IRA','267448769':'Fidelity IRA','X44202401':'Fidelity Brokerage','PCRA-TRUST':'Schwab PCRA Trust'}[id]||id);
+ let reportAccountLabels={};
+ const reportAccountLabel=id=>id===allIncomeAccounts?'All':(Object.hasOwn(reportAccountLabels,id)?reportAccountLabels[id]:id);
  const reportTitle=()=>get('trade-title').textContent;
  function clear(){
    printRequest?.abort();
@@ -674,7 +675,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  function years(selectedYear){clear();year.replaceChildren(...(isWeekly()&&periods.length?[new Option("All","0")]:[]),...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(!isWeekly()?[new Option("All","0")]:[]));if(selectedYear!==undefined)year.value=selectedYear;if(reportMode==='trade')loadListingTickers();else loadTickers();}
  function cashAccounts(){
    clear();
-   account.replaceChildren(...periods.filter(([type])=>type===broker.value).map(([,id])=>new Option(id,id)));
+   account.replaceChildren(...periods.filter(([type])=>type===broker.value).map(([,id])=>new Option(reportAccountLabel(id),id)).sort((a,b)=>a.text.localeCompare(b.text)));
    updatePreviewButton();
  }
  broker.addEventListener('change',cashAccounts);
@@ -694,7 +695,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
   get('trade-ticker-filter').hidden=reportMode!=='ticker-tax';tickerInput.required=reportMode==='ticker-tax';tickerInput.value='';
   get('guide-menu').hidden=true;get('guide-menu-toggle').setAttribute('aria-expanded','false');
   dialog.showModal();clear();account.replaceChildren();year.replaceChildren();periods=[];updatePreviewButton();const next=sequence;status.textContent='Loading accounts…';
-  try{const data=await request('');if(next!==sequence)return;periods=isCash()?data.accounts:data.periods;
+  try{const data=await request('');if(next!==sequence)return;periods=isCash()?data.accounts:data.periods;reportAccountLabels=data.account_labels||{};
    if(mode==='trade'){
     for(const type of (data.transaction_types||[]).sort()){
       const label=document.createElement('label'),check=document.createElement('input');

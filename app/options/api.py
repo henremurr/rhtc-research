@@ -7,8 +7,6 @@ from io import BytesIO
 import importlib.metadata as package_metadata
 import platform
 import json
-import ipaddress
-import socket
 import os
 import random
 import math
@@ -33,6 +31,8 @@ from json_repair import repair_json
 from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from app.options.public_http import pinned_public_request
+from app.options.security_state import charge_limit, revoke_session, session_revoked
 from app.options.news import router as news_router
 from app.options.youtube import router as youtube_router
 from app.options.x_publish import router as x_router
@@ -42,7 +42,8 @@ BASE = Path(__file__).parent
 OPTIONS_RELEASE_VERSION = "v2026.11.22"
 OPTIONS_RELEASE_DATE = "2026-11-22"
 
-app = FastAPI(title="RHTC Options Dashboard", version=OPTIONS_RELEASE_VERSION)
+app = FastAPI(title="RHTC Options Dashboard", version=OPTIONS_RELEASE_VERSION,
+              docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 app.include_router(news_router)
 app.include_router(youtube_router)
@@ -52,10 +53,9 @@ app.include_router(x_router)
 app.include_router(user_guide_router)
 
 DASHBOARD_PASSWORD_ENV = "RHTC_DASHBOARD_PASSWORD"
-DASHBOARD_SESSION_COOKIE = "rhtc_dashboard_session"
-DASHBOARD_SESSION_TTL = 7 * 24 * 60 * 60
+DASHBOARD_SESSION_COOKIE = "__Host-rhtc_dashboard_session"
+DASHBOARD_SESSION_TTL = 8 * 60 * 60
 DASHBOARD_PASSWORD_MIN_LENGTH = 20
-_LOGIN_FAILURES: dict[str, tuple[int, float]] = {}
 
 
 def configured_dashboard_password() -> str | None:
@@ -83,7 +83,11 @@ def valid_dashboard_session(token: str | None, password: str | None, now: int | 
         return False
     payload = f"{issued_text}.{nonce}"
     expected = hmac.new(password.encode("utf-8"), payload.encode("utf-8"), "sha256").hexdigest()
-    return hmac.compare_digest(signature, expected)
+    return hmac.compare_digest(signature.encode("utf-8"), expected.encode("ascii")) and not session_revoked(token)
+
+
+def dashboard_authenticated(request: Request) -> bool:
+    return valid_dashboard_session(request.cookies.get(DASHBOARD_SESSION_COOKIE), configured_dashboard_password())
 
 
 def dashboard_base_path(request: Request) -> str:
@@ -152,8 +156,7 @@ async def require_dashboard_signin(request: Request, call_next):
             return JSONResponse({"detail": f"Dashboard sign-in is not configured. Set {DASHBOARD_PASSWORD_ENV} to a unique password with at least {DASHBOARD_PASSWORD_MIN_LENGTH} characters."}, status_code=503)
         return RedirectResponse(f"{base_path}/login", status_code=303)
 
-    token = request.cookies.get(DASHBOARD_SESSION_COOKIE)
-    if valid_dashboard_session(token, password):
+    if await asyncio.to_thread(dashboard_authenticated, request):
         return await call_next(request)
 
     if is_api or request.method not in {"GET", "HEAD"}:
@@ -1466,26 +1469,19 @@ async def dashboard_login(data: DashboardLoginInput, request: Request):
     if not expected:
         raise HTTPException(503, f"Set {DASHBOARD_PASSWORD_ENV} to a unique password with at least {DASHBOARD_PASSWORD_MIN_LENGTH} characters.")
     client_ip = request.client.host if request.client else "unknown"
-    failures, locked_until = _LOGIN_FAILURES.get(client_ip, (0, 0.0))
-    if locked_until > time.monotonic():
-        raise HTTPException(429, "Too many incorrect attempts. Wait 15 minutes and try again.")
     if not hmac.compare_digest(data.password.encode("utf-8"), expected.encode("utf-8")):
-        failures += 1
-        if client_ip not in _LOGIN_FAILURES and len(_LOGIN_FAILURES) >= 4096:
-            _LOGIN_FAILURES.pop(next(iter(_LOGIN_FAILURES)))
-        _LOGIN_FAILURES[client_ip] = (0, time.monotonic() + 15 * 60) if failures >= 5 else (failures, 0.0)
+        if (not await asyncio.to_thread(charge_limit, f"login:{client_ip}", 1, 5, 900)
+                or not await asyncio.to_thread(charge_limit, "login:global", 1, 120, 900)):
+            raise HTTPException(429, "Too many sign-in attempts. Wait 15 minutes and try again.")
         raise HTTPException(401, "That password did not match. Try again.")
-    _LOGIN_FAILURES.pop(client_ip, None)
 
     response = JSONResponse({"ok": True})
-    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
-    secure = request.url.scheme == "https" or forwarded_proto == "https"
     response.set_cookie(
         DASHBOARD_SESSION_COOKIE,
         dashboard_session_token(expected),
         max_age=DASHBOARD_SESSION_TTL,
-        path=dashboard_base_path(request),
-        secure=secure,
+        path="/",
+        secure=True,
         httponly=True,
         samesite="strict",
     )
@@ -1497,9 +1493,11 @@ async def dashboard_login(data: DashboardLoginInput, request: Request):
 @app.post("/auth/logout")
 async def dashboard_logout(request: Request):
     response = JSONResponse({"ok": True})
-    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
-    secure = request.url.scheme == "https" or forwarded_proto == "https"
-    response.delete_cookie(DASHBOARD_SESSION_COOKIE, path=dashboard_base_path(request), secure=secure, httponly=True, samesite="strict")
+    token = request.cookies.get(DASHBOARD_SESSION_COOKIE)
+    if token and await asyncio.to_thread(dashboard_authenticated, request):
+        expires = int(token.split(".", 1)[0]) + DASHBOARD_SESSION_TTL
+        await asyncio.to_thread(revoke_session, token, expires)
+    response.delete_cookie(DASHBOARD_SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -2039,30 +2037,6 @@ class _SourceTextParser(HTMLParser):
         self.parts.append(data)
 
 
-def _validate_public_source_url(url: str) -> tuple[str, str]:
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Only public HTTP(S) source URLs are allowed.")
-    if parsed.port not in {None, 80, 443}:
-        raise ValueError("Nonstandard source URL port is not allowed.")
-    host = parsed.hostname.rstrip(".").lower()
-    if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
-        raise ValueError("Local and internal source hosts are not allowed.")
-    try:
-        address = ipaddress.ip_address(host)
-        if not address.is_global:
-            raise ValueError("Non-public source IP is not allowed.")
-    except ValueError as exc:
-        if "Non-public source IP" in str(exc):
-            raise
-        try:
-            records = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-            addresses = {record[4][0] for record in records}
-            if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
-                raise ValueError("Source host did not resolve exclusively to public IP addresses.")
-        except OSError as dns_error:
-            raise ValueError("Source host could not be resolved.") from dns_error
-    return url, host
 
 
 class _CompanyWebsiteDescriptionParser(HTMLParser):
@@ -2305,10 +2279,11 @@ async def fetch_company_website_description(website: str | None) -> str | None:
         "Accept": "text/html,application/xhtml+xml;q=0.9",
     }
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers,
+                                 limits=httpx.Limits(max_keepalive_connections=0)) as client:
             for redirect_count in range(4):
-                await asyncio.wait_for(asyncio.to_thread(_validate_public_source_url, current), timeout=4.5)
-                async with client.stream("GET", current) as response:
+                pinned, host, tls = await pinned_public_request(current)
+                async with client.stream("GET", pinned, headers=host, extensions=tls) as response:
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location or redirect_count == 3:
@@ -2416,7 +2391,8 @@ async def fetch_saved_stock_sources(source_links: list[dict[str, str]]) -> tuple
     semaphore = asyncio.Semaphore(5)
     timeout = httpx.Timeout(8.0, connect=4.0)
     headers = {"User-Agent": "RHTC-Research/1.0", "Accept": "text/html,application/xhtml+xml,text/plain,application/json,application/xml,text/xml,application/pdf;q=0.8"}
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers,
+                                 limits=httpx.Limits(max_keepalive_connections=0)) as client:
         async def fetch_one(link: dict[str, str]) -> tuple[dict[str, str] | None, dict[str, Any]]:
             original = link["url"]
             current = original
@@ -2424,8 +2400,8 @@ async def fetch_saved_stock_sources(source_links: list[dict[str, str]]) -> tuple
                 try:
                     html_fallback_used = False
                     for redirect_count in range(4):
-                        await asyncio.wait_for(asyncio.to_thread(_validate_public_source_url, current), timeout=4.5)
-                        async with client.stream("GET", current) as response:
+                        pinned, host, tls = await pinned_public_request(current)
+                        async with client.stream("GET", pinned, headers=host, extensions=tls) as response:
                             if response.status_code in {301, 302, 303, 307, 308}:
                                 location = response.headers.get("location")
                                 if not location or redirect_count == 3:
@@ -5343,11 +5319,12 @@ async def podcast_link_is_reachable(value: str) -> bool:
         "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
         "Range": "bytes=0-0",
     }
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers,
+                                 limits=httpx.Limits(max_keepalive_connections=0)) as client:
         for _ in range(6):
             try:
-                await asyncio.to_thread(_validate_public_source_url, current)
-                async with client.stream("GET", current) as response:
+                pinned, host, tls = await pinned_public_request(current)
+                async with client.stream("GET", pinned, headers=host, extensions=tls) as response:
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location:

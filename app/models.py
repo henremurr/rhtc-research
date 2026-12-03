@@ -31,7 +31,7 @@ class BatchRequest(BaseModel):
     model: str = "sonar-pro"
     concurrency: int = Field(default=4, ge=1, le=5)
     create_pdf: bool = False
-    report_title: str = "RHTC Three Peaks Research Report"
+    report_title: str = Field(default="RHTC Three Peaks Research Report", max_length=300)
 
 
 class ArticleAnalysis(BaseModel):
