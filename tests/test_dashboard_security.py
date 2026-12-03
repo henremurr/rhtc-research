@@ -38,6 +38,17 @@ class DashboardSecurityTests(unittest.TestCase):
                 self.assertEqual(client.get("/reports/RHTC_Research_Report_2026-01-01.pdf").status_code, 401)
                 self.assertEqual(client.get("/health").json(), {"status": "running"})
 
+    def test_public_logo_supports_normal_byte_ranges(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        path = "/options/static/rhtc-passkey-logo.jpeg"
+        whole = client.get(path)
+        self.assertEqual(whole.status_code, 200)
+        self.assertEqual(whole.headers["content-type"], "image/jpeg")
+        partial = client.get(path, headers={"Range": "bytes=0-15"})
+        self.assertEqual(partial.status_code, 206)
+        self.assertEqual(partial.content, whole.content[:16])
+        self.assertEqual(partial.headers["content-range"], f"bytes 0-15/{len(whole.content)}")
+
     def test_login_allows_report_download_and_logout_revokes_copied_cookie(self):
         client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
         report = create_pdf("Example", [], self.directory)
