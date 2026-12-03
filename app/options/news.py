@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from app.application_metrics import workflow as metric_workflow
+from app.options.public_http import pinned_public_request
 from langdetect import DetectorFactory, LangDetectException, detect_langs
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
@@ -2174,19 +2175,45 @@ async def fetch_corporate_news(client, target, seen_at, semaphore, request_gate=
     return results
 
 
+CURATED_FEED_MAX_BYTES = 2_000_000
+CURATED_FEED_REDIRECTS = 4
+
+
+async def read_curated_feed(client: httpx.AsyncClient, url: str) -> bytes:
+    headers = {"User-Agent": "RHTC-News-Scanner/1.0", "Accept-Encoding": "identity"}
+    for redirect in range(CURATED_FEED_REDIRECTS + 1):
+        pinned, host, tls = await pinned_public_request(url)
+        async with client.stream(
+            "GET", pinned, headers={**headers, **host}, extensions=tls, follow_redirects=False,
+        ) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location or redirect == CURATED_FEED_REDIRECTS:
+                    raise ValueError("Curated feed redirect could not be followed.")
+                url = urljoin(url, location)
+                continue
+            response.raise_for_status()
+            encoding = response.headers.get("content-encoding", "identity").strip().lower()
+            if encoding != "identity":
+                raise ValueError("Curated feed did not honor the uncompressed transfer request.")
+            body = bytearray()
+            async for chunk in response.aiter_raw(chunk_size=16_384):
+                if len(body) + len(chunk) > CURATED_FEED_MAX_BYTES:
+                    raise ValueError("Curated feed exceeded its download size limit.")
+                body.extend(chunk)
+            return bytes(body)
+    raise ValueError("Curated feed redirect could not be followed.")
+
+
 async def fetch_curated_feed(client: httpx.AsyncClient, feed_url: str, seen_at: str) -> list[dict[str, str]]:
     started = time.monotonic()
     success = False
     try:
-        response = await client.get(feed_url, headers={"User-Agent": "RHTC-News-Scanner/1.0"})
-        response.raise_for_status()
-        if len(response.content) > 2_000_000:
-            logger.warning("RHTC curated feed exceeded size limit: %s", urlparse(feed_url).hostname)
-            return []
-        ET.fromstring(response.content)
+        content = await asyncio.wait_for(read_curated_feed(client, feed_url), timeout=20)
+        ET.fromstring(content)
         success = True
-        return parse_curated_feed(response.content, feed_url, seen_at)
-    except (httpx.HTTPError, ValueError, ET.ParseError) as exc:
+        return parse_curated_feed(content, feed_url, seen_at)
+    except (httpx.HTTPError, asyncio.TimeoutError, ValueError, ET.ParseError) as exc:
         logger.info("RHTC curated feed unavailable (%s): %s", urlparse(feed_url).hostname, exc)
         return []
     finally:
@@ -2205,11 +2232,10 @@ DRUDGE_NEWS_FEEDS = (
 
 async def fetch_drudge_feed(client: httpx.AsyncClient, seen_at: str) -> list[dict[str, str]]:
     """Use Drudge as a discovery source; retain original article URLs."""
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as feed_client:
-        for feed_url in DRUDGE_NEWS_FEEDS:
-            items = await fetch_curated_feed(feed_client, feed_url, seen_at)
-            if items:
-                return items
+    for feed_url in DRUDGE_NEWS_FEEDS:
+        items = await fetch_curated_feed(client, feed_url, seen_at)
+        if items:
+            return items
     return []
 
 
@@ -2313,8 +2339,6 @@ def pasted_story_record(data: NewsContentInput, seen_at: str) -> dict[str, str]:
 
 
 async def fetch_news_url_metadata(value: str) -> dict[str, str]:
-    from app.options.public_http import pinned_public_request
-
     current = value.strip()
     timeout = httpx.Timeout(15.0, connect=5.0)
     headers = {
@@ -2665,11 +2689,19 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                                 connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES(?,?)", ("source_rotation", str(group + 1)))
                             connection.commit()
                 news_scan_event("Retrieving enabled curated feeds" if not failed_only else "Failed-source rescan: skipping general feeds")
-                feed_batches = [] if failed_only else await asyncio.gather(
-                    *(fetch_curated_feed(client, feed_url, now_pacific().isoformat()) for feed_url in CURATED_NEWS_FEEDS
-                      if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
-                    *([fetch_drudge_feed(client, now_pacific().isoformat())] if settings.get("drudgereport.com", True) else []),
-                )
+                feed_batches = []
+                if not failed_only:
+                    async with httpx.AsyncClient(
+                        timeout=httpx.Timeout(10, connect=5), trust_env=False,
+                        limits=httpx.Limits(max_keepalive_connections=0, max_connections=12),
+                    ) as feed_client:
+                        feed_batches = await asyncio.gather(
+                            *(fetch_curated_feed(feed_client, feed_url, now_pacific().isoformat())
+                              for feed_url in CURATED_NEWS_FEEDS
+                              if settings.get(source_domain(urlparse(feed_url).hostname or "", settings), True)),
+                            *([fetch_drudge_feed(feed_client, now_pacific().isoformat())]
+                              if settings.get("drudgereport.com", True) else []),
+                        )
                 raw_results.extend(item for feed_items in feed_batches for item in feed_items)
                 news_scan_event(f"Acquisition finished: {len(raw_results)} raw candidates")
         except httpx.TimeoutException as exc:

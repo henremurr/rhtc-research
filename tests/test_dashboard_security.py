@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 from app.api import app
@@ -102,6 +103,53 @@ class DashboardSecurityTests(unittest.TestCase):
                         os.environ["RHTC_PASSKEY_MODE"] = setting
                     self.assertEqual(client.post(endpoint, json={"password": self.password}).status_code, 403)
                     self.assertEqual(client.get("/holdings").status_code, 401)
+
+    def test_passkey_limits_apply_before_request_parsing(self):
+        domain = "https://dashboard.rhtc2025.com"
+        client = TestClient(app, base_url=domain)
+        headers = {"Origin": domain, "Content-Type": "application/json"}
+        with patch.dict("os.environ", {"RHTC_PASSKEY_MODE": "required"}):
+            for phase in ("begin", "finish"):
+                endpoint = f"/options/auth/passkey/authenticate/{phase}"
+                self.assertEqual(client.post(endpoint, headers=headers, content=b" " * 32769).status_code, 413)
+                self.assertEqual(client.post(endpoint, headers=headers, content=iter([b" " * 20000] * 2)).status_code, 413)
+                with patch("app.options.dashboard_passkeys.charge_limit", return_value=False):
+                    response = client.post(endpoint, headers=headers, content=b"invalid JSON")
+                    self.assertEqual(response.status_code, 429)
+                    self.assertEqual(response.headers["retry-after"], "300")
+
+    def test_curated_feed_validates_redirects_and_caps_stream_before_buffering(self):
+        from app.options.news import read_curated_feed
+
+        class FeedStream(httpx.AsyncByteStream):
+            delivered = 0
+
+            async def __aiter__(self):
+                for _ in range(5):
+                    self.delivered += 1
+                    yield b"a" * 16384
+
+        stream = FeedStream()
+
+        async def verify():
+            def dispatch(request):
+                if request.url.path == "/first":
+                    return httpx.Response(302, headers={"Location": "https://publisher.example/feed"})
+                return httpx.Response(200, stream=stream)
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(dispatch)) as client:
+                with patch("app.options.news.pinned_public_request", side_effect=[
+                    ("https://93.184.216.34/first", {"Host": "origin.example"}, {}),
+                    ("https://93.184.216.34/feed", {"Host": "publisher.example"}, {}),
+                ]) as validate, patch("app.options.news.CURATED_FEED_MAX_BYTES", 20_000):
+                    with self.assertRaisesRegex(ValueError, "size limit"):
+                        await read_curated_feed(client, "https://origin.example/first")
+                self.assertEqual([c.args[0] for c in validate.call_args_list], [
+                    "https://origin.example/first", "https://publisher.example/feed",
+                ])
+                self.assertEqual(stream.delivered, 2)
+
+        asyncio.run(verify())
 
     def test_paid_quota_is_atomic_across_connections(self):
         self.assertTrue(charge_limit("batch-analysis", 80, 100, 3600))
