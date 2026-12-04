@@ -10,16 +10,53 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.routing import APIRoute
 
 from app.options.news import NewsPublishedInput, mark_news_published
 from app.options.youtube_oauth import saved_refresh_token
 
-router = APIRouter(prefix="/api/youtube", tags=["youtube"])
 BASE = Path(__file__).parent
 ARTWORK_DIR = BASE / "static" / "youtube-artwork"
 MAX_AUDIO_BYTES = 100 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+MAX_PUBLISH_BODY_BYTES = MAX_AUDIO_BYTES + 64 * 1024
+publish_slot = asyncio.Lock()
+
+
+class YouTubeRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if self.path != "/api/youtube/publish":
+            return handler
+
+        async def bounded_publish(request: Request):
+            length = request.headers.get("content-length", "")
+            if length.isdecimal() and (
+                len(length) > 10 or int(length) > MAX_PUBLISH_BODY_BYTES
+            ):
+                raise HTTPException(413, "The YouTube upload is too large.")
+            if publish_slot.locked():
+                raise HTTPException(429, "A YouTube upload is already in progress.",
+                                    headers={"Retry-After": "30"})
+
+            received = 0
+
+            async def bounded_receive():
+                nonlocal received
+                message = await request.receive()
+                received += len(message.get("body", b""))
+                if received > MAX_PUBLISH_BODY_BYTES:
+                    raise HTTPException(413, "The YouTube upload is too large.")
+                return message
+
+            async with publish_slot:
+                return await handler(Request(request.scope, receive=bounded_receive))
+
+        return bounded_publish
+
+
+router = APIRouter(prefix="/api/youtube", tags=["youtube"], route_class=YouTubeRoute)
 
 SERIES_ARTWORKS: dict[str, tuple[str, str]] = {
     "ai_infrastructure": ("AI & Infrastructure", "RHTC_AI_and_Infrastructure_16x9.jpg"),
