@@ -1907,10 +1907,10 @@ async function copyAnalysisPodcastTranscript(){const text=$('#analysis-podcast-t
 const NEWS_ARTWORK_THEMES=[['ai_infrastructure','AI/I — AI & Infrastructure'],['energy_fuels_infrastructure','EFM/I — Energy, Fuels & Infrastructure'],['defense_space_infrastructure','DS/I — Defense, Space & Infrastructure'],['policy_power_news','Cross-Peak — Policy & Power'],['think_tank_watch','Think-Tank Watch'],['three_peaks_audio_brief','Three Peaks Audio Brief'],['pentagon_contract_watch','Pentagon Contract Watch']];
 function preferredYouTubeSeries(story){const combined=(story.title+' '+story.snippet+' '+story.url).toLowerCase();if(/think[ -]?tank|hudson|fdd|heritage|csis|afpi/.test(combined))return'think_tank_watch';if(/pentagon|contract|award|procurement/.test(combined))return'pentagon_contract_watch';return({'AI/I':'ai_infrastructure','EFM/I':'energy_fuels_infrastructure','DS/I':'defense_space_infrastructure','Cross-Peak':'policy_power_news','Other':'policy_power_news'})[story.peak]||'policy_power_news'}
 function youtubeDescription(transcript,story,citationList=activeAnalysisCitations,validatedLinks=analysisPodcastValidatedLinks){const valid=new Set(validatedLinks||[]);const citations=citationList.map(item=>item.url).filter(url=>url&&valid.has(url)).slice(0,10);const storyUrl=story.url&&valid.has(story.url)?story.url:'';const parts=[transcript.slice(0,2600).trim(),storyUrl?'Story: '+storyUrl:'',citations.length?'Additional sources:\n'+citations.join('\n'):'','RHTC Three Peaks analysis. Educational and informational content only; not investment advice.'];return parts.filter(Boolean).join('\n\n').slice(0,5000)}
-function showYouTubeConnection(connected){
+function showYouTubeConnection(connected,unknown=false){
   document.querySelectorAll('[data-youtube-connection]').forEach(link=>{
     link.dataset.connected=String(connected);
-    link.textContent=connected===true?'Connected to YouTube':connected===false?'Connect to YouTube':'Checking YouTube connection…';
+    link.textContent=connected===true?'Connected to YouTube':connected===false?'Connect to YouTube':unknown?'YouTube status unavailable':'Checking YouTube connection…';
     link.setAttribute('aria-disabled',String(connected!==false));
     if(connected===false)link.setAttribute('href',link.dataset.youtubeConnection);
     else link.removeAttribute('href');
@@ -1921,7 +1921,38 @@ document.addEventListener('visibilitychange',()=>{
     void refreshYouTubeStatus();
   }
 });
-async function refreshYouTubeStatus(){const status=$('#youtube-publish-status');status.textContent='Checking YouTube connection…';try{const response=await fetch('/options/api/youtube/status',{cache:'no-store'});const data=await response.json();if(response.ok&&Array.isArray(data.missing))showYouTubeConnection(data.missing.length===0);youtubeReady=Boolean(response.ok&&data.configured);if(youtubeReady){status.textContent='YouTube connected. News publishing requests Public visibility; YouTube may keep API uploads Private until this project passes its audit.'}else{const missing=(data.missing||[]).join(', ');status.textContent=missing?'Add '+missing+' in Railway Variables to enable uploads.':'MP4 conversion is unavailable in this deployment.'}}catch(error){youtubeReady=false;status.textContent='Could not check YouTube upload readiness.'}updateYouTubePublishButton()}
+let youtubeStatusRequest;
+function refreshYouTubeStatus(){
+  if(youtubeStatusRequest)return youtubeStatusRequest;
+  const status=$('#youtube-publish-status');
+  showYouTubeConnection(null);
+  youtubeReady=false;
+  updateYouTubePublishButton();
+  status.textContent='Checking YouTube connection…';
+  youtubeStatusRequest=(async()=>{
+    try{
+      const response=await fetch('/options/api/youtube/status?verify_token=true',{cache:'no-store'});
+      if(!response.ok)throw Error('YouTube status unavailable.');
+      const data=await response.json();
+      const connected=data.authorization==='valid';
+      const reconnect=data.authorization==='invalid'||Boolean(data.missing?.length);
+      showYouTubeConnection(connected?true:reconnect?false:null,!connected&&!reconnect);
+      youtubeReady=connected&&Boolean(data.configured);
+      status.textContent=youtubeReady
+        ?'YouTube connected. API uploads may be kept private until the project passes its audit.'
+        :connected?'MP4 conversion is unavailable in this deployment.'
+        :reconnect?'Connect or reconnect your YouTube channel to publish.'
+        :'Could not verify the YouTube connection. Try again when Google is reachable.';
+    }catch(error){
+      showYouTubeConnection(null,true);
+      status.textContent='Could not verify the YouTube connection.';
+    }finally{
+      youtubeStatusRequest=null;
+      updateYouTubePublishButton();
+    }
+  })();
+  return youtubeStatusRequest;
+}
 function updateYouTubePublishButton(){const button=$('#youtube-publish-btn');if(button)button.disabled=analysisPublishBusy||!youtubeReady||!analysisPodcastAudioBlob||!$('#youtube-review-confirm').checked}
 function youtubeTitleForTheme(title,series){const theme=NEWS_ARTWORK_THEMES.find(([value])=>value===series);const label=(theme?.[1]||'Policy & Power').split(' — ')[0];return ('RHTC '+label+' | '+title).slice(0,100)}
 function setupYouTubePublish(title,subtitle,transcript){const section=$('#youtube-publish-section');if(!activeNewsStory){section.hidden=true;return}section.hidden=false;const story=activeNewsStory,artworkCard=[...document.querySelectorAll('.news-item')].find(item=>item.dataset.newsUrl===story.url);$('#youtube-series').value=artworkCard?.dataset.newsArtworkTheme||preferredYouTubeSeries(story);$('#youtube-video-title').value=youtubeTitleForTheme(story.title,$('#youtube-series').value);$('#youtube-video-description').value=youtubeDescription(transcript,story);$('#youtube-review-confirm').checked=false;$('#youtube-publish-status').textContent='Review the complete MP3, title, description, and artwork before uploading.';refreshYouTubeStatus()}
@@ -3574,3 +3605,7 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
 })();
 
 if(new URLSearchParams(location.search).get("youtube")==="connected"){const notice=document.createElement("div");notice.setAttribute("role","status");notice.style.cssText="padding:16px;background:#174b35;color:white;text-align:center";notice.textContent="YouTube connected. You can now publish a reviewed video from the dashboard.";document.body.prepend(notice);const u=new URL(location.href);u.searchParams.delete("youtube");history.replaceState(null,"",u.pathname+u.search+u.hash);}
+
+// The dashboard document is loaded anew after sign-in.
+void refreshYouTubeStatus();
+window.addEventListener('pageshow',event=>{if(event.persisted)void refreshYouTubeStatus()});
