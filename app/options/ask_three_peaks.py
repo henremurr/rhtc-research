@@ -13,6 +13,7 @@ from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from pydantic import BaseModel, Field, ValidationError
 
 from app.application_metrics import workflow
@@ -412,24 +413,32 @@ async def summarize_discussion(data: Discussion):
         return brief
     except (ValidationError, ValueError):
         raise HTTPException(502, "The discussion summary could not be verified. Try generating it again.") from None
+    except APITimeoutError as error:
+        log.warning("Ask Three Peaks discussion summary timed out (%s)", type(error).__name__)
+        raise HTTPException(504, "The summary took too long. Your discussion is still here. Select Print discussion summary to try again.") from None
+    except (APIConnectionError, APIStatusError) as error:
+        log.warning("Ask Three Peaks discussion summary provider error (type=%s, status=%s, request_id=%s)",
+                    type(error).__name__, getattr(error, "status_code", None), getattr(error, "request_id", None))
+        raise HTTPException(503, "The summary service is temporarily unavailable. Your discussion is still here. Select Print discussion summary to try again.") from None
     except Exception as error:
         log.warning("Ask Three Peaks discussion summary failed (%s)", type(error).__name__)
-        raise HTTPException(503, "The analysis connection is temporarily unavailable.") from None
+        raise HTTPException(503, "The discussion summary could not be prepared. Your discussion is still here.") from None
 
 
 async def generate(key, instructions, output_type, name, payload):
-    from openai import AsyncOpenAI
-
     schema = output_type.model_json_schema()
     for node in [schema, *schema.get("$defs", {}).values()]:
         node["additionalProperties"] = False
-    async with AsyncOpenAI(api_key=key, timeout=75, max_retries=0) as client:
+    model = os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini"))
+    is_brief = output_type is Brief
+    options = {"reasoning": {"effort": "low"}} if is_brief and model.startswith("gpt-5") else {}
+    async with AsyncOpenAI(api_key=key, timeout=60 if is_brief else 75, max_retries=int(is_brief)) as client:
         result = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+            model=model,
             instructions=instructions,
             input=json.dumps(payload, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
-            store=False, max_output_tokens=6500,
+            store=False, max_output_tokens=6500, **options,
         )
     if result.status != "completed":
         raise ValueError("Incomplete analysis")

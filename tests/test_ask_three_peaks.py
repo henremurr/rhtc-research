@@ -6,7 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi.testclient import TestClient
+from openai import AsyncOpenAI
 
 from app.options import api
 from app.options.ask_three_peaks import Answer, Brief, Point, collect_evidence, response_payload
@@ -99,6 +101,33 @@ class AskThreePeaksTests(unittest.TestCase):
             brief.sections[0].paragraphs[0].sources = ["R99"]
             self.assertEqual(self.client.post("/options/api/ask-three-peaks/discussion-summary",
                                               json={"turns": turns}).status_code, 502)
+
+    def test_print_summary_retries_a_transient_provider_response(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if len(requests) == 1:
+                return httpx.Response(503, headers={"retry-after": "0.01"})
+            return httpx.Response(200, json={
+                "status": "completed",
+                "output": [{"type": "message", "content": [{
+                    "type": "output_text",
+                    "text": '{"title":"Demand","sections":[{"heading":"","paragraphs":[{"text":"Demand grew.","sources":["R1"]}]}]}',
+                }]}],
+            })
+
+        def model_client(**kwargs):
+            return AsyncOpenAI(**kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+
+        turns = [{"question": "What changed?", "findings": "Demand grew [R1]", "source_ids": ["R1"]}]
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.AsyncOpenAI", side_effect=model_client
+        ):
+            response = self.client.post("/options/api/ask-three-peaks/discussion-summary", json={"turns": turns})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["title"], "Demand")
+        self.assertEqual(len(requests), 2)
 
     def test_ask_route_forwards_followup_and_saved_citations(self):
         record = {"id": "S1", "kind": "News", "title": "Saved article", "date": "2026-06-17",
