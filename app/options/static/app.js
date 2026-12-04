@@ -2651,9 +2651,27 @@ async function deduplicateNews(){
   let label=button.textContent;
   button.textContent='Checking duplicates…';
   try{
-    const response=await fetch('/options/api/news/deduplicate',{method:'POST',credentials:'same-origin'});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.detail||'Could not remove duplicate stories.');
+    const response=await fetch('/options/api/news/deduplicate?progress=true',{method:'POST',credentials:'same-origin'});
+    if(!response.ok)throw Error(await readApiError(response,'Could not remove duplicate stories.'));
+    const reader=response.body.getReader();
+    const decoder=new TextDecoder();
+    let buffer='',data;
+    while(true){
+      const {value,done}=await reader.read();
+      if(done)break;
+      buffer+=decoder.decode(value,{stream:true});
+      const lines=buffer.split('\n');
+      buffer=lines.pop();
+      for(const line of lines){
+        if(!line)continue;
+        const event=JSON.parse(line);
+        if(event.status==='checking'&&event.total)button.textContent='Checking '+event.count.toLocaleString()+' / '+event.total.toLocaleString()+'…';
+        else if(event.status==='removing')button.textContent='Removing… '+event.count.toLocaleString();
+        else if(event.status==='error')throw Error(event.detail);
+        else if(event.status==='complete')data=event;
+      }
+    }
+    if(!data)throw Error('Duplicate cleanup ended before returning a final count.');
     label='Removed '+data.removed.toLocaleString()+' '+(data.removed===1?'duplicate':'duplicates');
     button.textContent=label;
     await loadNews({quiet:true});

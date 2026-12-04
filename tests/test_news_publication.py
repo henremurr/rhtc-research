@@ -3,6 +3,8 @@ import sqlite3
 import tempfile
 import unittest
 import asyncio
+import json
+from threading import Event
 from datetime import datetime
 from unittest.mock import patch
 
@@ -278,3 +280,28 @@ class NewsPublicationRegressionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_deduplication_stream_reports_work_before_final_count():
+    observed = Event()
+
+    def cleanup(report):
+        report("removing", 2, 0)
+        assert observed.wait(timeout=5)
+        return {"status": "complete", "removed": 2}
+
+    async def read_progress():
+        response = await news.deduplicate_news(progress=True)
+        events = []
+        async for line in response.body_iterator:
+            event = json.loads(line)
+            events.append(event)
+            if event["status"] == "removing":
+                assert event["count"] == 2
+                observed.set()
+        return events
+
+    with patch.object(news, "remove_duplicate_news", side_effect=cleanup):
+        events = asyncio.run(read_progress())
+    assert events[-1] == {"status": "complete", "removed": 2}
