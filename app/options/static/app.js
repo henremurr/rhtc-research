@@ -2694,7 +2694,6 @@ let topicMapStories=[];
 let topicMapOrder=[];
 let topicMapMode='map';
 const selectedNewsTopics=new Set();
-const hiddenNewsTopics=new Set();
 const listedNewsTopics=new Set();
 const newsTopicName=story=>story.topic||'Other topics';
 
@@ -2708,18 +2707,6 @@ function renderTopicMapBranch(topics,width,height){
 
     const controls=document.createElement('div');
     controls.className='news-topic-tile-controls';
-    const hide=document.createElement('button');
-    hide.type='button';
-    hide.textContent='−';
-    hide.title='Hide '+name+' from the heat map';
-    hide.setAttribute('aria-label',hide.title);
-    hide.addEventListener('click',()=>{
-      hiddenNewsTopics.add(name);
-      selectedNewsTopics.delete(name);
-      listedNewsTopics.delete(name);
-      renderNewsTopicMap(topicMapStories);
-    });
-
     const select=document.createElement('button');
     select.type='button';
     select.title='Select '+name+' for the story list';
@@ -2736,7 +2723,7 @@ function renderTopicMapBranch(topics,width,height){
       syncSelection();
       updateTopicMapSelection();
     });
-    controls.append(hide,select);
+    controls.append(select);
     tile.append(controls);
     for(const value of [name,count.toLocaleString()]){
       const label=document.createElement('span');
@@ -2765,7 +2752,6 @@ function renderTopicMapBranch(topics,width,height){
 function updateTopicMapSelection(){
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
-  $('#restore-hidden-news-topics').hidden=!hiddenNewsTopics.size;
   $('#news-topic-selection').textContent=count?count+' '+(count===1?'topic':'topics')+' selected':'';
 }
 
@@ -2806,10 +2792,9 @@ function renderNewsTopicMap(items){
   for(const name of selectedNewsTopics)if(!counts.has(name))selectedNewsTopics.delete(name);
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
   panel.hidden=!counts.size;
-  const visibleTopics=topicMapOrder.filter(name=>!hiddenNewsTopics.has(name));
-  if(visibleTopics.length){
+  if(topicMapOrder.length){
     const largest=Math.max(...counts.values());
-    const topics=visibleTopics.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
+    const topics=topicMapOrder.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
     map.replaceChildren(renderTopicMapBranch(topics,map.clientWidth||600,map.clientHeight||350));
   }else map.replaceChildren();
   updateTopicMapSelection();
@@ -2822,10 +2807,6 @@ $('#list-selected-news').addEventListener('click',()=>{
   topicMapMode='selected';
   showNewsTopicList();
   $('#news-items').scrollIntoView({block:'start'});
-});
-$('#restore-hidden-news-topics').addEventListener('click',()=>{
-  hiddenNewsTopics.clear();
-  renderNewsTopicMap(topicMapStories);
 });
 $('#list-all-news').addEventListener('click',()=>{
   topicMapMode='all';
