@@ -2812,6 +2812,7 @@ async def get_news(
     relevance: str | None = Query(default=None, max_length=64),
     story_range: str = Query(default="all", max_length=20),
     summary_preview: bool = False,
+    sources: list[str] | None = Query(default=None),
 ):
     query = """SELECT url,title,source,published_at,snippet,peak,topic,relevance_score,youtube_series,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at FROM news_items"""
     count_query = """SELECT
@@ -2881,6 +2882,13 @@ async def get_news(
         ))""")
         term = f"%{q.strip()}%"
         params.extend([term, term, term, q.strip(), q.strip()])
+    source_where = " WHERE " + " AND ".join([*filters, relevance_filter]) if relevance_filter else (
+        " WHERE " + " AND ".join(filters) if filters else ""
+    )
+    source_params = params.copy()
+    if sources:
+        filters.append("source IN (" + ",".join("?" for _ in sources) + ")")
+        params.extend(sources)
     where_clause = " WHERE " + " AND ".join(filters) if filters else ""
     if summary_preview:
         query = "SELECT url FROM news_items"
@@ -2912,6 +2920,12 @@ async def get_news(
         rows = [dict(row) for row in connection.execute(query, params)]
         meta = {row["key"]: row["value"] for row in connection.execute("SELECT key,value FROM news_meta")}
         scan_status = latest_news_scan_status(connection)
+        source_counts = [dict(row) for row in connection.execute(
+            "SELECT source, COUNT(*) AS count FROM news_items"
+            + source_where
+            + " GROUP BY source ORDER BY source COLLATE NOCASE",
+            source_params,
+        )]
         available_topics = [dict(row) for row in connection.execute(
             "SELECT topic, COUNT(*) AS count FROM news_items WHERE "
             + " AND ".join(topic_filters)
@@ -2933,6 +2947,7 @@ async def get_news(
         **scan_status,
         "topics": topics,
         "available_topics": available_topics,
+        "source_counts": source_counts,
         "relevance_counts": relevance_counts,
         "relevance_scan_at": meta.get("relevance_scan_at"),
     }
