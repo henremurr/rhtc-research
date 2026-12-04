@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -10,9 +11,11 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.options.dashboard_passkeys import consume_publish_approval
+from app.options.publish_jobs import claim_publish_job, finish_publish_job, publish_digest, release_publish_job
 from app.options.news import NewsXPublishedInput, mark_news_x_published
 from app.options.youtube import ARTWORK_DIR, SERIES_ARTWORKS
 
@@ -23,6 +26,7 @@ X_SETTINGS = ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SEC
 
 
 class XPublishInput(BaseModel):
+    approval: str = Field(default="", max_length=80)
     title: str = Field(min_length=1, max_length=500)
     url: str = Field(min_length=8, max_length=2000)
     peak: str = Field(default="Other", max_length=30)
@@ -102,7 +106,7 @@ async def x_status() -> dict[str, Any]:
 
 
 @router.post("/publish")
-async def publish_to_x(data: XPublishInput) -> dict[str, str]:
+async def publish_to_x(data: XPublishInput, request: Request) -> dict[str, str]:
     missing = missing_x_settings()
     if missing:
         raise HTTPException(503, "X publishing is not configured. Add " + ", ".join(missing) + " to Railway Variables.")
@@ -118,20 +122,31 @@ async def publish_to_x(data: XPublishInput) -> dict[str, str]:
     if not artwork_path.is_file():
         raise HTTPException(503, f"The {artwork[0]} artwork is missing from this deployment.")
 
+    digest = publish_digest("x", data.title, data.url, data.peak, data.story_url, data.artwork_theme)
+    await asyncio.to_thread(consume_publish_approval, request, digest, data.approval)
+    cached = await asyncio.to_thread(claim_publish_job, digest)
+    if cached is not None:
+        return cached
     text = compose_x_post(data.title, data.url, data.peak)
     async with httpx.AsyncClient(timeout=30) as client:
-        media_response = await client.post(
-            MEDIA_UPLOAD_URL,
-            files={"media": (artwork_path.name, artwork_path.read_bytes(), "image/jpeg")},
-            data={"media_category": "tweet_image"},
-            headers={"Authorization": oauth1_header("POST", MEDIA_UPLOAD_URL)},
-        )
-        if media_response.status_code not in (200, 201):
-            raise HTTPException(502, "X could not upload the selected artwork: " + x_error_message(media_response, "check the app's media upload permissions and API access."))
         try:
-            media_id = str(media_response.json()["data"]["id"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise HTTPException(502, "X accepted the artwork but returned no media ID.") from exc
+            media_response = await client.post(
+                MEDIA_UPLOAD_URL,
+                files={"media": (artwork_path.name, artwork_path.read_bytes(), "image/jpeg")},
+                data={"media_category": "tweet_image"},
+                headers={"Authorization": oauth1_header("POST", MEDIA_UPLOAD_URL)},
+            )
+            if media_response.status_code not in (200, 201):
+                raise HTTPException(424, "X could not upload the selected artwork: " + x_error_message(media_response, "check the app's media upload permissions and API access."))
+            try:
+                media_id = str(media_response.json()["data"]["id"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HTTPException(424, "X accepted the artwork but returned no media ID.") from exc
+        except (HTTPException, httpx.HTTPError) as exc:
+            await asyncio.to_thread(release_publish_job, digest)
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(424, "X artwork upload failed. Retry posting to X.") from exc
         response = await client.post(
             CREATE_POST_URL,
             json={"text": text, "media": {"media_ids": [media_id]}},
@@ -144,6 +159,8 @@ async def publish_to_x(data: XPublishInput) -> dict[str, str]:
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(502, "X accepted the request but returned no Post ID.") from exc
     post_url = f"https://x.com/i/web/status/{post_id}"
+    result = {"post_id": post_id, "url": post_url, "text": text}
+    await asyncio.to_thread(finish_publish_job, digest, result)
     if data.story_url.strip():
         # Save the confirmed Post ID on the server before replying, so a lost
         # browser response can be recovered without posting to X again.
@@ -152,4 +169,4 @@ async def publish_to_x(data: XPublishInput) -> dict[str, str]:
             post_id=post_id,
             post_url=post_url,
         ))
-    return {"post_id": post_id, "url": post_url, "text": text}
+    return result

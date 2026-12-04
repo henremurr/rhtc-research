@@ -102,10 +102,12 @@ def prepare_store(db):
 
 
 class BeginPasskey(BaseModel):
+    publish_digest: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
     enrollment_key: str = Field(default="", max_length=256)
 
 
 class FinishPasskey(BaseModel):
+    publish_digest: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
     challenge_id: str = Field(min_length=20, max_length=80)
     credential: dict
     enrollment_key: str = Field(default="", max_length=256)
@@ -119,12 +121,35 @@ def check_enrollment(key: str) -> None:
         raise HTTPException(403, "The enrollment key did not match.")
 
 
+def publish_binding(request: Request, digest: str) -> str:
+    from app.options.api import DASHBOARD_SESSION_COOKIE
+
+    session = request.cookies.get(DASHBOARD_SESSION_COOKIE)
+    if not session or not digest:
+        raise HTTPException(403, "Sign in and review the publishing details.")
+    return hashlib.sha256(f"{session}:{digest}".encode()).hexdigest()
+
+
+def consume_publish_approval(request: Request, digest: str, approval: str) -> None:
+    check_origin(request)
+    binding = publish_binding(request, digest)
+    with security_store() as db:
+        prepare_store(db)
+        approved = db.execute(
+            "DELETE FROM passkey_challenge WHERE id=? AND purpose=? AND expires>? RETURNING id",
+            (approval, f"approved:{binding}", int(time.time())),
+        ).fetchone()
+    if not approved:
+        raise HTTPException(403, "Approve these publishing details with your passkey.")
+
+
 @router.post("/auth/passkey/{purpose}/begin")
-def begin_passkey(purpose: str, data: BeginPasskey):
-    if passkey_mode() not in {"enroll", "required"} or purpose not in {"register", "authenticate"}:
+def begin_passkey(purpose: str, data: BeginPasskey, request: Request):
+    if passkey_mode() not in {"enroll", "required"} or purpose not in {"register", "authenticate", "publish"}:
         raise HTTPException(404)
     if purpose == "register":
         check_enrollment(data.enrollment_key)
+    stored_purpose = f"publish:{publish_binding(request, data.publish_digest)}" if purpose == "publish" else purpose
     with security_store() as db:
         prepare_store(db)
         credentials = [PublicKeyCredentialDescriptor(id=row[0]) for row in db.execute("SELECT id FROM dashboard_passkey")]
@@ -148,23 +173,25 @@ def begin_passkey(purpose: str, data: BeginPasskey):
         now = int(time.time())
         db.execute("DELETE FROM passkey_challenge WHERE expires <= ?", (now,))
         db.execute("INSERT INTO passkey_challenge VALUES (?, ?, ?, ?)",
-                   (challenge_id, purpose, options.challenge, now + 120))
+                   (challenge_id, stored_purpose, options.challenge, now + 120))
     return {"id": challenge_id, "options": json.loads(options_to_json(options))}
 
 
 @router.post("/auth/passkey/{purpose}/finish")
-def finish_passkey(purpose: str, data: FinishPasskey):
+def finish_passkey(purpose: str, data: FinishPasskey, request: Request):
     from app.options.api import dashboard_session_response
 
-    if passkey_mode() not in {"enroll", "required"} or purpose not in {"register", "authenticate"}:
+    if passkey_mode() not in {"enroll", "required"} or purpose not in {"register", "authenticate", "publish"}:
         raise HTTPException(404)
     if purpose == "register":
         check_enrollment(data.enrollment_key)
+    binding = publish_binding(request, data.publish_digest) if purpose == "publish" else ""
+    stored_purpose = f"publish:{binding}" if binding else purpose
     with security_store() as db:
         prepare_store(db)
         row = db.execute(
             "DELETE FROM passkey_challenge WHERE id = ? AND purpose = ? AND expires > ? RETURNING challenge",
-            (data.challenge_id, purpose, int(time.time())),
+            (data.challenge_id, stored_purpose, int(time.time())),
         ).fetchone()
     if not row:
         raise HTTPException(400, "This request expired. Start again.")
@@ -196,6 +223,12 @@ def finish_passkey(purpose: str, data: FinishPasskey):
                        (verified.new_sign_count, credential_id))
     except (WebAuthnException, ValueError, TypeError, KeyError) as exc:
         raise HTTPException(401, "Passkey verification failed. Start again.") from exc
+    if binding:
+        approval = secrets.token_urlsafe(32)
+        with security_store() as db:
+            db.execute("INSERT INTO passkey_challenge VALUES (?, ?, ?, ?)",
+                       (approval, f"approved:{binding}", b"", int(time.time()) + 120))
+        return {"approval": approval}
     return dashboard_session_response(passkey=True)
 
 

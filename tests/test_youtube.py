@@ -102,15 +102,19 @@ def test_confirmed_news_upload_is_saved_server_side_before_response(tmp_path):
         "YOUTUBE_CLIENT_ID": "client-id",
         "YOUTUBE_CLIENT_SECRET": "client-secret",
         "YOUTUBE_REFRESH_TOKEN": "refresh-token",
+        "RHTC_DATA_DIR": str(tmp_path),
     }):
         with patch.object(youtube, "artwork_for_series", return_value=artwork), \
              patch.object(youtube, "render_video", side_effect=fake_render), \
+             patch.object(youtube, "consume_publish_approval"), \
              patch.object(youtube, "refresh_access_token", new=AsyncMock(return_value="access-token")), \
              patch.object(youtube, "start_youtube_upload", new=AsyncMock(side_effect=fake_upload)), \
              patch.object(youtube, "set_custom_thumbnail", new=AsyncMock(return_value=True)), \
              patch.object(youtube, "mark_news_published", new=saved), \
              patch.object(youtube.httpx, "AsyncClient", FakeClient):
             result = asyncio.run(youtube.publish_video(
+                request=None,
+                approval="test-approval",
                 audio=form_file,
                 title="RHTC Policy & Power | Test story",
                 description="Test description",
