@@ -20,7 +20,8 @@ import socket
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, Literal
+from threading import Lock
+from typing import Any, Callable, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
@@ -29,7 +30,7 @@ from app.application_metrics import workflow as metric_workflow
 from app.options.public_http import pinned_public_request
 from langdetect import DetectorFactory, LangDetectException, detect_langs
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -3269,8 +3270,7 @@ async def mark_news_x_published(data: NewsXPublishedInput) -> dict[str, Any]:
     }
 
 
-@router.post("/deduplicate")
-async def deduplicate_news() -> dict[str, Any]:
+def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, Any]:
     """Remove reports about the same event using weighted article-content similarity."""
     stop_words = {
         "about", "after", "also", "amid", "and", "are", "been", "before", "being", "between",
@@ -3344,7 +3344,7 @@ async def deduplicate_news() -> dict[str, Any]:
             for word, frequency in document_frequency.items()
         }
         groups: list[list[dict[str, Any]]] = []
-        for row in rows:
+        for checked, row in enumerate(rows, 1):
             for group in groups:
                 # Complete-link matching prevents a chain of related but distinct
                 # stories from being collapsed into one duplicate group.
@@ -3353,6 +3353,7 @@ async def deduplicate_news() -> dict[str, Any]:
                     break
             else:
                 groups.append([row])
+            report("checking", checked, len(rows))
 
         removed = 0
         duplicate_groups = 0
@@ -3417,8 +3418,9 @@ async def deduplicate_news() -> dict[str, Any]:
                 )
             for item in group:
                 if item["url"] != keep["url"]:
-                    connection.execute("DELETE FROM news_items WHERE url=?", (item["url"],))
-                    removed += 1
+                    deleted = connection.execute("DELETE FROM news_items WHERE url=?", (item["url"],))
+                    removed += deleted.rowcount
+                    report("removing", removed, 0)
 
         connection.commit()
         remaining = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
@@ -3429,6 +3431,54 @@ async def deduplicate_news() -> dict[str, Any]:
         "remaining": remaining,
         "matching": "weighted article-content similarity within 14 days, with rare shared event details; matching headline and date",
     }
+
+
+NEWS_DEDUPLICATION_LOCK = Lock()
+
+
+def run_news_deduplication(report: Callable[[str, int, int], None]) -> dict[str, Any]:
+    if not NEWS_DEDUPLICATION_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Duplicate cleanup is already running.")
+    try:
+        return remove_duplicate_news(report)
+    finally:
+        NEWS_DEDUPLICATION_LOCK.release()
+
+
+@router.post("/deduplicate")
+async def deduplicate_news(progress: bool = False):
+    if not progress:
+        return await asyncio.to_thread(run_news_deduplication, lambda *_: None)
+
+    async def stream():
+        current = ("checking", 0, 0)
+
+        def report(phase, count, total):
+            nonlocal current
+            current = (phase, count, total)
+
+        task = asyncio.create_task(asyncio.to_thread(run_news_deduplication, report))
+        try:
+            while not task.done():
+                phase, count, total = current
+                yield json.dumps({"status": phase, "count": count, "total": total}) + "\n"
+                await asyncio.sleep(0.2)
+            yield json.dumps(task.result()) + "\n"
+        except HTTPException as error:
+            yield json.dumps({"status": "error", "detail": error.detail}) + "\n"
+        except Exception:
+            logger.exception("News duplicate cleanup failed")
+            yield json.dumps({"status": "error", "detail": "Could not remove duplicate stories."}) + "\n"
+        finally:
+            # A disconnected client should not interrupt an in-flight transaction.
+            if not task.done():
+                def log_background_failure(completed):
+                    if not completed.cancelled() and completed.exception():
+                        logger.error("Detached duplicate cleanup failed: %s", completed.exception())
+                task.add_done_callback(log_background_failure)
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @router.post("/scan")
