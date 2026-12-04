@@ -11,6 +11,16 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=ticker-news-progress-1">
   <style>
+#news-topic-map-panel{padding:12px}
+.news-topic-map-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+#news-topic-map{height:clamp(280px,55vh,560px);display:flex;overflow:hidden}
+#news-topic-map:empty{display:none}
+.news-topic-map-split{display:flex;min-width:0;min-height:0;width:100%;height:100%}
+.news-topic-map-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;padding:3px;border:1px solid #594b2f;border-radius:3px;background:hsl(42 45% var(--topic-light));color:#fff7df;cursor:pointer}
+.news-topic-map-tile span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.news-topic-map-tile[aria-pressed="true"]{background:#176044;border-color:#74d6a5}
+.news-topic-map-tile:focus-visible{outline:2px solid #ffd878;outline-offset:-3px}
+
 #dedupe-news{cursor:pointer}
 #dedupe-news:disabled{opacity:1;cursor:progress}
 #symbol-analysis-modal .analysis-header{display:grid;gap:4px;flex:none;margin:0 0 8px}
@@ -78,6 +88,14 @@
         <div class="page-head"><div class="news-feed-heading"><h1>News Feed</h1><p id="news-count" role="status">Loading saved stories…</p></div><div class="head-actions"><span class="source-pill news-status" id="news-last-scanned">Checking scan status…</span><button class="news-search-submit" type="button" id="open-news-sources">News Source Manager</button><button class="news-search-submit" id="scan-news" type="button"><span class="refresh-icon" aria-hidden="true">↻</span> Scan for news</button><button class="news-search-submit" id="news-scan-activity-reopen" type="button">Scan activity</button><button class="news-search-submit news-add-url-btn" id="add-news-url" type="button" title="Paste a news story URL and add it to the feed">＋ Add news URL</button><button class="news-search-submit news-paste-content-btn" id="paste-news-content" type="button" title="Paste the text of a news story and add it to the feed">▤ Paste story</button><button class="source-pill news-dedupe-btn" id="dedupe-news" type="button" title="Compare story text and remove duplicate reports, even when headlines differ" aria-label="Remove duplicate stories">Remove duplicates</button><button class="news-search-submit news-topics-btn" id="build-topic-filters" type="button" title="Scan stored news and build recurring topic filters">Build topic filters</button><button class="news-search-submit news-relevance-btn" id="rank-news-relevance" type="button" title="Score saved stories for Three Peaks and watchlist relevance">Rank relevance</button></div></div>
         <section class="content-card news-card">
           <div class="table-header"><div class="table-controls"><label class="review-limit-control"><span>Peak</span><select id="news-peak" aria-label="Filter news by RHTC peak"><option value="All">All Peaks</option><option value="AI/I">AI / Infrastructure</option><option value="EFM/I">Energy / Infrastructure</option><option value="DS/I">Defense / Space</option><option value="Cross-Peak">Cross-Peak</option><option value="Other">Other</option></select></label><label class="review-limit-control"><span>Publication</span><select id="news-publication" aria-label="Filter news by publication status"><option value="All">All stories</option><option value="Published">Published</option><option value="Not published">Not published</option></select></label><label class="review-limit-control"><span>Topic</span><select id="news-topic" aria-label="Filter news by topic"><option value="All topics">All topics</option></select></label><label class="review-limit-control"><span>Story range</span><select id="news-story-range" aria-label="Filter news by story date"><option value="breaking">Breaking</option><option value="24h">24 hours</option><option value="48h">48 hours</option><option value="3d">Last 3 days</option><option value="7d">Last 7 days</option><option value="14d">Last 14 days</option><option value="30d">Last 30 days</option><option value="3m">Last 3 months</option><option value="6m">Last 6 months</option><option value="year">This year</option><option value="all" selected>All time</option></select></label><label class="review-limit-control"><span>Relevance</span><select id="news-relevance" aria-label="Filter news by relevance"><option value="All relevance">All relevance</option><option value="High">High · 0 stories</option><option value="Medium">Medium · 0 stories</option><option value="Low">Low · 0 stories</option><option value="Not ranked">Not ranked · 0 stories</option></select></label><form id="news-search-form" class="news-search-form"><label class="searchbox"><span>⌕</span><input id="news-search" type="search" placeholder="Search stories or topic" autocomplete="off"></label><button id="news-search-submit" class="news-search-submit" type="submit">Search web</button></form><button class="news-search-submit news-summarize-btn" id="summarize-news" type="button" title="Create a printable summary of stories matching the current filters">Summarize</button></div></div>
+          <section id="news-topic-map-panel" aria-label="Topic heat map" hidden>
+            <div class="news-topic-map-actions">
+              <button class="news-search-submit" id="list-selected-news" type="button" disabled>List selected stories</button>
+              <button class="news-search-submit" id="list-all-news" type="button">List all stories</button>
+              <span id="news-topic-selection" role="status"></span>
+            </div>
+            <div id="news-topic-map"></div>
+          </section>
           <div id="news-items" class="news-items"><p class="loading">Loading recent news…</p></div>
           <div class="table-footer"><span>Fresh Perplexity search on request · automatic scan daily at 6:00 a.m. Pacific · all stored stories, no date cutoff</span><span>Headlines link to original sources. Summaries are source snippets.</span></div>
         </section>
@@ -232,7 +250,7 @@
 <div id="news-scan-log" role="log" aria-label="Live scan activity" tabindex="0"></div>
 <p id="news-scan-results" role="status"></p><small>Hiding this window does not stop the scan. Select Scan activity to reopen.</small>
 </dialog>
-<script src="/options/static/app.js?v=news-duplicates-removed-1"></script>
+<script src="/options/static/app.js?v=news-topic-map-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

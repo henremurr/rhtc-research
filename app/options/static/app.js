@@ -2513,7 +2513,106 @@ async function refreshNewsScanStatus(){
 }
 setInterval(refreshNewsScanStatus,15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshNewsScanStatus();});
-async function loadNews({quiet=false}={}){try{const params=new URLSearchParams({peak:$('#news-peak').value,publication:$('#news-publication').value,topic:$('#news-topic').value,relevance:$('#news-relevance').value,story_range:$('#news-story-range').value,q:$('#news-search').value.trim()});const response=await fetch(`/options/api/news?${params}`);if(!response.ok)throw Error('News feed is unavailable.');const data=await response.json();updateNewsTopicOptions(data.topics||[]);updateNewsRelevanceOptions(data.relevance_counts||{});renderNews(data.items||[]);updateNewsScanBanner(data);if(!data.configured)$('#news-count').textContent='Add PERPLEXITY_API_KEY in Railway Variables to enable scanning.'}catch(error){if(!quiet){$('#news-items').innerHTML=`<p class="news-empty">${safe(error.message)}</p>`;toast('Could not load the RHTC news feed.')}}}
+let topicMapStories=[];
+let topicMapOrder=[];
+let topicMapMode='map';
+const selectedNewsTopics=new Set();
+const listedNewsTopics=new Set();
+const newsTopicName=story=>story.topic||'Other topics';
+
+function renderTopicMapBranch(topics,width,height){
+  if(topics.length===1){
+    const {name,count,light}=topics[0];
+    const tile=document.createElement('button');
+    tile.type='button';tile.className='news-topic-map-tile';
+    tile.setAttribute('aria-pressed',String(selectedNewsTopics.has(name)));
+    tile.setAttribute('aria-label',name+', '+count+' stories');
+    tile.title=tile.getAttribute('aria-label');
+    tile.style.setProperty('--topic-light',light+'%');
+    for(const value of [name,count.toLocaleString(),selectedNewsTopics.has(name)?'Selected':'Select']){
+      const label=document.createElement('span');
+      label.textContent=value;tile.append(label);
+    }
+    tile.addEventListener('click',()=>{
+      if(selectedNewsTopics.has(name))selectedNewsTopics.delete(name);else selectedNewsTopics.add(name);
+      tile.setAttribute('aria-pressed',String(selectedNewsTopics.has(name)));
+      tile.lastElementChild.textContent=selectedNewsTopics.has(name)?'Selected':'Select';
+      updateTopicMapSelection();
+    });
+    return tile;
+  }
+  const total=topics.reduce((sum,topic)=>sum+topic.count,0);
+  let first=topics[0].count,cut=1;
+  while(cut<topics.length-1&&Math.abs(total/2-first-topics[cut].count)<Math.abs(total/2-first)){
+    first+=topics[cut].count;cut++;
+  }
+  const horizontal=width>=height;
+  const split=document.createElement('div');
+  split.className='news-topic-map-split';
+  split.style.flexDirection=horizontal?'row':'column';
+  for(const [group,fraction] of [[topics.slice(0,cut),first/total],[topics.slice(cut),1-first/total]]){
+    const child=renderTopicMapBranch(group,horizontal?width*fraction:width,horizontal?height:height*fraction);
+    child.style.flex='0 0 '+fraction*100+'%';
+    split.append(child);
+  }
+  return split;
+}
+
+function updateTopicMapSelection(){
+  const count=selectedNewsTopics.size;
+  $('#list-selected-news').disabled=!count;
+  $('#news-topic-selection').textContent=count?count+' '+(count===1?'topic':'topics')+' selected':'';
+}
+
+function showNewsTopicList(){
+  const list=$('#news-items');
+  list.hidden=topicMapMode==='map'&&topicMapStories.length>0;
+  if(list.hidden){
+    const count=topicMapStories.length;
+    $('#news-count').textContent=count.toLocaleString()+' '+(count===1?'story':'stories')+' · '+($('#news-story-range').selectedOptions[0]?.textContent||'All time');
+    $('#count-news').textContent=String(count);
+    return;
+  }
+  renderNews(topicMapMode==='selected'?topicMapStories.filter(item=>listedNewsTopics.has(newsTopicName(item))):topicMapStories);
+}
+
+function renderNewsTopicMap(items){
+  topicMapStories=items;
+  const counts=new Map();
+  for(const item of items){const name=newsTopicName(item);counts.set(name,(counts.get(name)||0)+1)}
+  if(topicMapOrder.length!==counts.size||topicMapOrder.some(name=>!counts.has(name))){
+    topicMapOrder=[...counts.keys()];
+    for(let i=topicMapOrder.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));
+      [topicMapOrder[i],topicMapOrder[j]]=[topicMapOrder[j],topicMapOrder[i]];
+    }
+  }
+  for(const name of selectedNewsTopics)if(!counts.has(name))selectedNewsTopics.delete(name);
+  const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
+  panel.hidden=!counts.size;
+  if(counts.size){
+    const largest=Math.max(...counts.values());
+    const topics=topicMapOrder.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
+    map.replaceChildren(renderTopicMapBranch(topics,map.clientWidth||600,map.clientHeight||350));
+  }else map.replaceChildren();
+  updateTopicMapSelection();
+  showNewsTopicList();
+}
+
+$('#list-selected-news').addEventListener('click',()=>{
+  listedNewsTopics.clear();
+  for(const name of selectedNewsTopics)listedNewsTopics.add(name);
+  topicMapMode='selected';
+  showNewsTopicList();
+  $('#news-items').scrollIntoView({block:'start'});
+});
+$('#list-all-news').addEventListener('click',()=>{
+  topicMapMode='all';
+  showNewsTopicList();
+  $('#news-items').scrollIntoView({block:'start'});
+});
+
+async function loadNews({quiet=false}={}){try{const params=new URLSearchParams({peak:$('#news-peak').value,publication:$('#news-publication').value,topic:$('#news-topic').value,relevance:$('#news-relevance').value,story_range:$('#news-story-range').value,q:$('#news-search').value.trim()});const response=await fetch(`/options/api/news?${params}`);if(!response.ok)throw Error('News feed is unavailable.');const data=await response.json();updateNewsTopicOptions(data.topics||[]);updateNewsRelevanceOptions(data.relevance_counts||{});renderNewsTopicMap(data.items||[]);updateNewsScanBanner(data);if(!data.configured)$('#news-count').textContent='Add PERPLEXITY_API_KEY in Railway Variables to enable scanning.'}catch(error){if(!quiet){$('#news-items').innerHTML=`<p class="news-empty">${safe(error.message)}</p>`;toast('Could not load the RHTC news feed.')}}}
 async function rankNewsRelevance(){const button=$('#rank-news-relevance');button.disabled=true;const label=button.textContent;button.textContent='Ranking stories…';try{const response=await fetch('/options/api/news/relevance/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not rank news relevance.');if(Number(data.unranked||0)>0)throw Error(`${data.unranked} stories still have no saved relevance score.`);$('#news-relevance').value='All relevance';await loadNews({quiet:true});const counts=data.counts||{};toast(`Saved relevance scores for ${data.ranked||0} stories · ${counts.high||0} high · ${counts.medium||0} medium · ${counts.low||0} low.`)}catch(error){toast(error.message||'Could not rank news relevance.')}finally{button.disabled=false;button.textContent=label}}
 async function buildNewsTopicFilters(){const button=$('#build-topic-filters');button.disabled=true;const label=button.textContent;button.textContent='Scanning stories…';try{const response=await fetch('/options/api/news/topics/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not build topic filters.');$('#news-topic').value='All topics';await loadNews({quiet:true});toast(`Scanned ${data.scanned||0} stories and built ${data.topic_count||0} topic filters.`)}catch(error){toast(error.message||'Could not build topic filters.')}finally{button.disabled=false;button.textContent=label}}
 let newsActivityTimer=null,newsActivityBusy=false,newsActivityRun=null;
