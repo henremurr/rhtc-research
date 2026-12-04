@@ -1,0 +1,264 @@
+'use strict';
+
+const form = document.getElementById('question-form');
+const input = document.getElementById('question');
+const askButton = document.getElementById('ask');
+const newQuestion = document.getElementById('new-question');
+const continueTopic = document.getElementById('continue-topic');
+const printDiscussion = document.getElementById('print-discussion');
+const preview = document.getElementById('discussion-preview');
+const printContent = document.getElementById('print-content');
+const status = document.getElementById('request-status');
+const conversation = document.getElementById('conversation');
+const examples = document.getElementById('examples');
+const history = [];
+const discussion = [];
+let answerCount = 0;
+
+const labels = {
+  answered: 'Answered from saved evidence',
+  partial: 'Partially answered',
+  insufficient_evidence: 'Insufficient evidence',
+};
+
+function element(tag, content, className) {
+  const node = document.createElement(tag);
+  if (content !== undefined) node.textContent = content;
+  if (className) node.className = className;
+  return node;
+}
+
+function addPoint(parent, point, turnId, citations, tag) {
+  const line = element(tag, point.text);
+  for (const id of point.sources) {
+    if (!citations.has(id)) continue;
+    const link = element('a', '[' + id + ']', 'citation');
+    link.href = '#' + turnId + '-' + id;
+    link.addEventListener('click', () => {
+      const reference = document.getElementById(turnId + '-' + id);
+      reference.parentElement.open = true;
+      reference.open = true;
+    });
+    line.append(link);
+  }
+  parent.append(line);
+}
+
+function renderAnswer(question, answer) {
+  const turnId = 'answer-' + (++answerCount);
+  const article = element('article', undefined, 'answer');
+  article.id = turnId;
+  const heading = element('h2', question);
+  heading.tabIndex = -1;
+  article.append(heading, element('p', labels[answer.status], 'answer-meta'));
+  const citations = new Set(answer.sources.map(source => source.id));
+  article.append(element('h3', 'Bottom line'));
+  addPoint(article, answer.bottom_line, turnId, citations, 'p');
+  for (const [title, points] of [
+    ['What changed and why it matters', answer.developments],
+    ['Risks, conflicting signals and gaps', answer.risks_and_gaps],
+    ['Hypotheses to test', answer.hypotheses],
+    ['What to watch next', answer.what_to_watch],
+  ]) {
+    if (!points.length) continue;
+    const list = element('ul');
+    for (const point of points) addPoint(list, point, turnId, citations, 'li');
+    article.append(element('h3', title), list);
+  }
+  if (answer.sources.length) {
+    const sources = element('details', undefined, 'references');
+    sources.append(element('summary', `Cited sources (${answer.sources.length})`));
+    for (const source of answer.sources) {
+      const reference = element('details');
+      reference.id = turnId + '-' + source.id;
+      reference.append(element('summary', [source.id, source.title, source.date?.slice(0, 10)].filter(Boolean).join(' · ')));
+      reference.append(element('p', source.kind), element('p', source.detail));
+      if (source.url) {
+        const link = element('a', 'Open source');
+        link.href = source.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        reference.append(link);
+      }
+      sources.append(reference);
+    }
+    article.append(sources);
+  }
+  const coverage = element('details', undefined, 'references');
+  coverage.append(element('summary', 'Research coverage'),
+    element('p', Object.entries(answer.coverage).map(([name, count]) => `${name} (${count})`).join(' · ')));
+  for (const gap of answer.coverage_gaps) coverage.append(element('p', gap));
+  article.append(coverage);
+  conversation.prepend(article);
+  heading.focus();
+}
+
+examples.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  input.value = button.textContent.trim();
+  input.focus();
+});
+
+continueTopic.addEventListener('click', () => input.focus());
+
+let cachedBrief = null;
+let preparingBrief = false;
+const discussionLimit = 24;
+
+function discussionInput() {
+  const sources = new Map();
+  const sourceKeys = new Map();
+  const turns = discussion.map(({question, answer}) => {
+    const ids = new Map();
+    for (const source of answer.sources) {
+      const key = JSON.stringify([source.kind, source.title, source.date, source.url, source.detail]);
+      if (!sourceKeys.has(key)) {
+        const id = 'R' + (sources.size + 1);
+        sources.set(id, source);
+        sourceKeys.set(key, id);
+      }
+      ids.set(source.id, sourceKeys.get(key));
+    }
+    const findings = [answer.bottom_line, ...answer.developments, ...answer.risks_and_gaps,
+      ...answer.hypotheses.map(point => ({...point, text: 'Hypothesis: ' + point.text})),
+      ...answer.what_to_watch].map(point => point.text + point.sources
+        .filter(id => ids.has(id)).map(id => ' [' + ids.get(id) + ']').join('')).join('\n');
+    return {question, findings: findings.slice(0, 18000), source_ids: [...new Set(ids.values())]};
+  });
+  return {sources, turns};
+}
+
+function renderBrief(brief, sources) {
+  const date = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+  printContent.replaceChildren(element('h1', brief.title),
+    element('p', 'Three Peaks Research · ' + date.format(new Date()), 'answer-meta'));
+  const cited = new Set();
+  const paragraph = (parent, point) => {
+    const text = element('p', point.text);
+    for (const id of point.sources) {
+      if (!sources.has(id)) continue;
+      cited.add(id);
+      const citation = element('a', '[' + id + ']', 'citation');
+      citation.href = '#summary-source-' + id;
+      text.append(citation);
+    }
+    parent.append(text);
+  };
+  for (const {heading, paragraphs} of brief.sections) {
+    const section = element('section', undefined, 'print-turn');
+    if (heading) section.append(element('h2', heading));
+    for (const point of paragraphs) paragraph(section, point);
+    printContent.append(section);
+  }
+  if (cited.size) {
+    const references = element('section', undefined, 'print-turn');
+    references.append(element('h2', 'Cited sources'));
+    const list = element('ul');
+    for (const id of cited) {
+      const source = sources.get(id);
+      const label = [id, source.title, source.date?.slice(0, 10)].filter(Boolean).join(' · ');
+      const row = element('li');
+      row.id = 'summary-source-' + id;
+      if (source.url) {
+        const link = element('a', label);
+        link.href = source.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        row.append(link);
+      } else row.textContent = label;
+      list.append(row);
+    }
+    references.append(list);
+    printContent.append(references);
+  }
+}
+
+async function request(path, payload) {
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof result.detail === 'string' ? result.detail : 'The request could not be processed.');
+  }
+  return result;
+}
+
+printDiscussion.addEventListener('click', async () => {
+  if (preparingBrief || !discussion.length) return;
+  preparingBrief = true;
+  printDiscussion.disabled = newQuestion.disabled = true;
+  status.classList.remove('error');
+  try {
+    if (!cachedBrief) {
+      status.textContent = 'Writing a narrative summary of the discussion…';
+      const {sources, turns} = discussionInput();
+      const brief = await request('/options/api/ask-three-peaks/discussion-summary', {turns});
+      cachedBrief = {brief, sources};
+    }
+    renderBrief(cachedBrief.brief, cachedBrief.sources);
+    preview.showModal();
+    status.textContent = 'Discussion summary ready.';
+  } catch (error) {
+    status.classList.add('error');
+    status.textContent = error.message || 'Discussion summary failed. Try again.';
+  } finally {
+    preparingBrief = false;
+    printDiscussion.disabled = newQuestion.disabled = false;
+  }
+});
+document.getElementById('do-print').addEventListener('click', () => window.print());
+
+newQuestion.addEventListener('click', () => {
+  history.length = 0;
+  discussion.length = 0;
+  cachedBrief = null;
+  askButton.disabled = false;
+  input.readOnly = false;
+  conversation.replaceChildren();
+  newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = true;
+  examples.hidden = false;
+  input.value = '';
+  input.placeholder = 'Ask a question about your research or portfolio…';
+  status.textContent = '';
+  input.focus();
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const question = input.value.trim();
+  if (!question || askButton.disabled || preparingBrief) return;
+  if (discussion.length >= discussionLimit) return;
+  askButton.disabled = true;
+  newQuestion.disabled = printDiscussion.disabled = true;
+  input.readOnly = true;
+  status.classList.remove('error');
+  status.textContent = 'Reading saved research and preparing an answer…';
+  try {
+    const answer = await request('/options/api/ask-three-peaks', {question, history: history.slice(-4)});
+    cachedBrief = null;
+    renderAnswer(question, answer);
+    discussion.push({question, answer});
+    const summary = [answer.bottom_line, ...answer.developments, ...answer.risks_and_gaps, ...answer.hypotheses, ...answer.what_to_watch]
+      .map(point => point.text).join('\n');
+    history.push({question, answer: summary.slice(0, 2400)});
+    if (history.length > 4) history.shift();
+    input.value = '';
+    input.placeholder = 'Ask a follow-up or move to a new topic…';
+    examples.hidden = true;
+    newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = false;
+    status.textContent = discussion.length < discussionLimit ? 'Answer ready.' :
+      'This discussion has reached 24 questions. Print its summary or start a new question.';
+  } catch (error) {
+    status.classList.add('error');
+    status.textContent = error.message || 'Research request failed. Try again.';
+  } finally {
+    askButton.disabled = discussion.length >= discussionLimit;
+    newQuestion.disabled = printDiscussion.disabled = false;
+    input.readOnly = askButton.disabled;
+  }
+});

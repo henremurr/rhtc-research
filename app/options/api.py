@@ -25,6 +25,12 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 
 import httpx
 from app.application_metrics import workflow as metric_workflow
+from app.options.ask_three_peaks import (
+    Discussion as ThreePeaksDiscussion,
+    Question as ThreePeaksQuestion,
+    ask as ask_three_peaks,
+    summarize_discussion,
+)
 from fastapi import FastAPI, HTTPException, Query, Request
 from pypdf import PdfReader
 from json_repair import repair_json
@@ -1446,6 +1452,24 @@ async def home():
         BASE / "templates" / "index.html",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache", "Expires": "0"},
     )
+
+
+@app.get("/ask-three-peaks", response_class=HTMLResponse)
+def ask_three_peaks_page():
+    return FileResponse(BASE / "templates" / "ask_three_peaks.html",
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/ask-three-peaks")
+async def ask_three_peaks_answer(data: ThreePeaksQuestion, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await ask_three_peaks(data)
+
+
+@app.post("/api/ask-three-peaks/discussion-summary")
+async def ask_three_peaks_discussion_summary(data: ThreePeaksDiscussion, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await summarize_discussion(data)
 
 
 @app.get("/api/application-data-model/pdf")

@@ -1,0 +1,116 @@
+import csv
+from datetime import date
+import io
+import os
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.options import api
+from app.options.ask_three_peaks import Answer, Brief, Point, collect_evidence, response_payload
+from app.options.ask_transactions import transaction_window
+from app.options.trading_import import HEADERS, import_history
+from main import app
+
+
+class AskThreePeaksTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            "RHTC_DATA_DIR": directory,
+            "RHTC_PASSKEY_MODE": "required",
+            "OPENAI_API_KEY": "fixture-only",
+        }))
+        self.client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+
+    def import_rows(self, account, rows):
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(HEADERS)
+        writer.writerows(rows)
+        import_history(api.watchlist_db_path(), account, buffer.getvalue().encode())
+
+    def test_research_page_and_both_model_routes_require_signin(self):
+        self.assertEqual(self.client.get("/options/ask-three-peaks", follow_redirects=False).status_code, 303)
+        for route in ("/options/api/ask-three-peaks", "/options/api/ask-three-peaks/discussion-summary"):
+            self.assertEqual(self.client.post(route, json={}).status_code, 401)
+        with patch("app.options.api.dashboard_authenticated", return_value=True):
+            page = self.client.get("/options/ask-three-peaks")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Print discussion summary", page.text)
+            self.assertIn("no-store", page.headers["cache-control"])
+
+    def test_transactions_aggregate_all_accounts_and_match_narrow_scope(self):
+        rows = [
+            ["06/17/2026", "YOU BOUGHT", "OKLO", "", "", "10", "2", "0.4", "", "", "-20.4", "", ""],
+            ["06/20/2026", "MARGIN INTEREST", "", "", "", "", "", "", "", "", "-5.23", "", ""],
+        ]
+        self.import_rows("Fidelity Brokerage", rows)
+        self.import_rows("Fidelity IRA", [rows[0]])
+        self.import_rows("private-id-123", [["06/21/2026", "DIVIDEND RECEIVED", "MU", "", "", "", "", "",
+                                            "", "", "4", "", ""]])
+
+        with patch("app.options.prediction_markets.research_context", return_value={"selected": []}):
+            broad, _ = collect_evidence("What happened in all accounts during June 2026?", [])
+            narrow, _ = collect_evidence("What did I buy in OKLO in Fidelity IRA during June 2026?", [])
+        transaction_records = [row for row in broad if row["kind"] == "Account transactions"]
+        detail = "".join(record["detail"] for record in transaction_records)
+        self.assertIn('"count":4', detail)
+        self.assertIn('"Margin interest":[1,1,"-5.23"', detail)
+        self.assertIn('"stock_buy":[1,1,"-20.4","0.4"', detail)
+        self.assertIn("Unclassified account 1", detail)
+        self.assertNotIn("private-id-123", detail)
+        scoped = "".join(row["detail"] for row in narrow if row["kind"] == "Account transactions")
+        self.assertIn('"count":1', scoped)
+        self.assertIn("Fidelity IRA", scoped)
+        self.assertNotIn("Fidelity Brokerage", scoped)
+
+    def test_calendar_periods(self):
+        self.assertEqual(transaction_window("last week", date(2026, 12, 4)),
+                         (date(2026, 11, 23), date(2026, 11, 29)))
+        self.assertEqual(transaction_window("in February 2024", date(2026, 12, 4)),
+                         (date(2024, 2, 1), date(2024, 2, 29)))
+
+    def test_unknown_citation_is_rejected_and_insufficient_data_is_valid(self):
+        answer = Answer(status="insufficient_evidence", bottom_line=Point(text="No record", sources=[]),
+                        developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[])
+        self.assertEqual(response_payload(answer, [], [])["status"], "insufficient_evidence")
+        answer.bottom_line.sources = ["S99"]
+        with self.assertRaises(ValueError):
+            response_payload(answer, [], [])
+
+    def test_print_summary_uses_all_turns_and_only_valid_references(self):
+        turns = [{"question": "What changed?", "findings": "Demand grew [R1]", "source_ids": ["R1"]},
+                 {"question": "What is missing?", "findings": "Power delivery dates remain unknown.", "source_ids": []}]
+        brief = Brief(title="Demand and power delivery",
+                      sections=[{"heading": "",
+                                 "paragraphs": [{"text": "Demand grew.", "sources": ["R1"]}]},
+                                {"heading": "What remains uncertain",
+                                 "paragraphs": [{"text": "Power delivery dates remain unknown.", "sources": []}]}])
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.generate", new_callable=AsyncMock, return_value=brief
+        ) as provider:
+            response = self.client.post("/options/api/ask-three-peaks/discussion-summary", json={"turns": turns})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["title"], brief.title)
+            self.assertEqual(provider.await_args.args[-1]["turns"], turns)
+            brief.sections[0].paragraphs[0].sources = ["R99"]
+            self.assertEqual(self.client.post("/options/api/ask-three-peaks/discussion-summary",
+                                              json={"turns": turns}).status_code, 502)
+
+    def test_ask_route_forwards_followup_and_saved_citations(self):
+        record = {"id": "S1", "kind": "News", "title": "Saved article", "date": "2026-06-17",
+                  "url": "https://example.com/news", "detail": "An event occurred."}
+        answer = Answer(status="answered", bottom_line=Point(text="The event occurred", sources=["S1"]),
+                        developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[])
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.collect_evidence", return_value=([record], [])
+        ), patch("app.options.ask_three_peaks.generate", new_callable=AsyncMock, return_value=answer) as provider:
+            history = [{"question": "What changed?", "answer": "An event occurred."}]
+            response = self.client.post("/options/api/ask-three-peaks",
+                                        json={"question": "When was that?", "history": history})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["sources"], [record])
+            self.assertEqual(provider.await_args.args[-1]["history"], history)

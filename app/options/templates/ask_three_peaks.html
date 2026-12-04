@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ask Three Peaks</title>
+  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=1">
+  <script src="/options/static/ask_three_peaks.js?v=1" defer></script>
+</head>
+<body>
+  <header class="top">
+    <nav class="wrap top-inner" aria-label="Dashboard navigation">
+      <a href="/options/">‹ Dashboard</a>
+      <div>Three Peaks Research</div>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">Ask Three Peaks</h1>
+      <p>Ask across your saved research, portfolio, and financing plan. Start broad or drill into a specific question.</p>
+    </section>
+
+    <section id="examples" class="examples" aria-label="Example questions">
+      <button type="button">What changed across the Three Peaks this week that matters to my holdings?</button>
+      <button type="button">What does the saved evidence say about OKLO, and where do the scores disagree?</button>
+      <button type="button">How would six months of margin interest compare with using my line of credit?</button>
+    </section>
+
+    <form id="question-form">
+      <label for="question">Research question</label>
+      <textarea id="question" name="question" maxlength="1500" rows="3" required
+                placeholder="Ask a question about your research or portfolio…"></textarea>
+      <div class="form-actions">
+        <button class="primary" id="ask" type="submit">Ask Three Peaks</button>
+        <button id="continue-topic" type="button" hidden>Continue topic</button>
+        <button id="print-discussion" type="button" hidden>Print discussion summary</button>
+        <button id="new-question" type="button" hidden>New question</button>
+        <span class="form-note">Uses saved data</span>
+      </div>
+      <p id="request-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="conversation" aria-label="Research answers"></section>
+    <details class="refresh">
+      <summary>Refresh saved inputs</summary>
+      <p>Run the relevant scan or update the saved record, then ask again to use the updated evidence.</p>
+      <nav aria-label="Research inputs">
+        <a href="/options/?view=news" target="_blank" rel="noopener">News Feed</a>
+        <a href="/options/prediction-markets" target="_blank" rel="noopener">Prediction Markets</a>
+        <a href="/options/" target="_blank" rel="noopener">Watchlist and ticker reports</a>
+        <a href="/options/trading-import" target="_blank" rel="noopener">Account transactions</a>
+        <a href="/options/long-game-report" target="_blank" rel="noopener">Long Game</a>
+      </nav>
+    </details>
+  </main>
+  <dialog id="discussion-preview" aria-labelledby="discussion-preview-title">
+    <div class="preview-toolbar">
+      <h2 id="discussion-preview-title">Discussion summary preview</h2>
+      <button id="do-print" type="button" class="primary">Print</button>
+      <form method="dialog"><button type="submit">Return</button></form>
+    </div>
+    <div id="print-content"></div>
+  </dialog>
+</body>
+</html>
