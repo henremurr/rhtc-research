@@ -1910,7 +1910,10 @@ function youtubeDescription(transcript,story,citationList=activeAnalysisCitation
 function showYouTubeConnection(connected){
   document.querySelectorAll('[data-youtube-connection]').forEach(link=>{
     link.dataset.connected=String(connected);
-    link.textContent=connected?'Connected to YouTube':'Connect to YouTube';
+    link.textContent=connected===true?'Connected to YouTube':connected===false?'Connect to YouTube':'Checking YouTube connection…';
+    link.setAttribute('aria-disabled',String(connected!==false));
+    if(connected===false)link.setAttribute('href',link.dataset.youtubeConnection);
+    else link.removeAttribute('href');
   });
 }
 document.addEventListener('visibilitychange',()=>{
@@ -1918,7 +1921,7 @@ document.addEventListener('visibilitychange',()=>{
     void refreshYouTubeStatus();
   }
 });
-async function refreshYouTubeStatus(){const status=$('#youtube-publish-status');status.textContent='Checking YouTube connection…';try{const response=await fetch('/options/api/youtube/status',{cache:'no-store'});const data=await response.json();if(response.ok)showYouTubeConnection(Array.isArray(data.missing)&&data.missing.length===0);youtubeReady=Boolean(response.ok&&data.configured);if(youtubeReady){status.textContent='YouTube connected. News publishing requests Public visibility; YouTube may keep API uploads Private until this project passes its audit.'}else{const missing=(data.missing||[]).join(', ');status.textContent=missing?'Add '+missing+' in Railway Variables to enable uploads.':'MP4 conversion is unavailable in this deployment.'}}catch(error){youtubeReady=false;status.textContent='Could not check YouTube upload readiness.'}updateYouTubePublishButton()}
+async function refreshYouTubeStatus(){const status=$('#youtube-publish-status');status.textContent='Checking YouTube connection…';try{const response=await fetch('/options/api/youtube/status',{cache:'no-store'});const data=await response.json();if(response.ok&&Array.isArray(data.missing))showYouTubeConnection(data.missing.length===0);youtubeReady=Boolean(response.ok&&data.configured);if(youtubeReady){status.textContent='YouTube connected. News publishing requests Public visibility; YouTube may keep API uploads Private until this project passes its audit.'}else{const missing=(data.missing||[]).join(', ');status.textContent=missing?'Add '+missing+' in Railway Variables to enable uploads.':'MP4 conversion is unavailable in this deployment.'}}catch(error){youtubeReady=false;status.textContent='Could not check YouTube upload readiness.'}updateYouTubePublishButton()}
 function updateYouTubePublishButton(){const button=$('#youtube-publish-btn');if(button)button.disabled=analysisPublishBusy||!youtubeReady||!analysisPodcastAudioBlob||!$('#youtube-review-confirm').checked}
 function youtubeTitleForTheme(title,series){const theme=NEWS_ARTWORK_THEMES.find(([value])=>value===series);const label=(theme?.[1]||'Policy & Power').split(' — ')[0];return ('RHTC '+label+' | '+title).slice(0,100)}
 function setupYouTubePublish(title,subtitle,transcript){const section=$('#youtube-publish-section');if(!activeNewsStory){section.hidden=true;return}section.hidden=false;const story=activeNewsStory,artworkCard=[...document.querySelectorAll('.news-item')].find(item=>item.dataset.newsUrl===story.url);$('#youtube-series').value=artworkCard?.dataset.newsArtworkTheme||preferredYouTubeSeries(story);$('#youtube-video-title').value=youtubeTitleForTheme(story.title,$('#youtube-series').value);$('#youtube-video-description').value=youtubeDescription(transcript,story);$('#youtube-review-confirm').checked=false;$('#youtube-publish-status').textContent='Review the complete MP3, title, description, and artwork before uploading.';refreshYouTubeStatus()}
