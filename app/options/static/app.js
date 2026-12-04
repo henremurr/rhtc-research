@@ -2517,28 +2517,55 @@ let topicMapStories=[];
 let topicMapOrder=[];
 let topicMapMode='map';
 const selectedNewsTopics=new Set();
+const hiddenNewsTopics=new Set();
 const listedNewsTopics=new Set();
 const newsTopicName=story=>story.topic||'Other topics';
 
 function renderTopicMapBranch(topics,width,height){
   if(topics.length===1){
     const {name,count,light}=topics[0];
-    const tile=document.createElement('button');
-    tile.type='button';tile.className='news-topic-map-tile';
-    tile.setAttribute('aria-pressed',String(selectedNewsTopics.has(name)));
-    tile.setAttribute('aria-label',name+', '+count+' stories');
-    tile.title=tile.getAttribute('aria-label');
+    const tile=document.createElement('div');
+    tile.className='news-topic-map-tile';
+    tile.title=name+', '+count+' stories';
     tile.style.setProperty('--topic-light',light+'%');
-    for(const value of [name,count.toLocaleString(),selectedNewsTopics.has(name)?'Selected':'Select']){
-      const label=document.createElement('span');
-      label.textContent=value;tile.append(label);
-    }
-    tile.addEventListener('click',()=>{
+
+    const controls=document.createElement('div');
+    controls.className='news-topic-tile-controls';
+    const hide=document.createElement('button');
+    hide.type='button';
+    hide.textContent='−';
+    hide.title='Hide '+name+' from the heat map';
+    hide.setAttribute('aria-label',hide.title);
+    hide.addEventListener('click',()=>{
+      hiddenNewsTopics.add(name);
+      selectedNewsTopics.delete(name);
+      listedNewsTopics.delete(name);
+      renderNewsTopicMap(topicMapStories);
+    });
+
+    const select=document.createElement('button');
+    select.type='button';
+    select.title='Select '+name+' for the story list';
+    select.setAttribute('aria-label',select.title);
+    const syncSelection=()=>{
+      const selected=selectedNewsTopics.has(name);
+      select.textContent=selected?'●':'○';
+      select.setAttribute('aria-pressed',String(selected));
+      tile.classList.toggle('is-selected',selected);
+    };
+    syncSelection();
+    select.addEventListener('click',()=>{
       if(selectedNewsTopics.has(name))selectedNewsTopics.delete(name);else selectedNewsTopics.add(name);
-      tile.setAttribute('aria-pressed',String(selectedNewsTopics.has(name)));
-      tile.lastElementChild.textContent=selectedNewsTopics.has(name)?'Selected':'Select';
+      syncSelection();
       updateTopicMapSelection();
     });
+    controls.append(hide,select);
+    tile.append(controls);
+    for(const value of [name,count.toLocaleString()]){
+      const label=document.createElement('span');
+      label.textContent=value;
+      tile.append(label);
+    }
     return tile;
   }
   const total=topics.reduce((sum,topic)=>sum+topic.count,0);
@@ -2561,6 +2588,7 @@ function renderTopicMapBranch(topics,width,height){
 function updateTopicMapSelection(){
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
+  $('#restore-hidden-news-topics').hidden=!hiddenNewsTopics.size;
   $('#news-topic-selection').textContent=count?count+' '+(count===1?'topic':'topics')+' selected':'';
 }
 
@@ -2601,9 +2629,10 @@ function renderNewsTopicMap(items){
   for(const name of selectedNewsTopics)if(!counts.has(name))selectedNewsTopics.delete(name);
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
   panel.hidden=!counts.size;
-  if(counts.size){
+  const visibleTopics=topicMapOrder.filter(name=>!hiddenNewsTopics.has(name));
+  if(visibleTopics.length){
     const largest=Math.max(...counts.values());
-    const topics=topicMapOrder.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
+    const topics=visibleTopics.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
     map.replaceChildren(renderTopicMapBranch(topics,map.clientWidth||600,map.clientHeight||350));
   }else map.replaceChildren();
   updateTopicMapSelection();
@@ -2616,6 +2645,10 @@ $('#list-selected-news').addEventListener('click',()=>{
   topicMapMode='selected';
   showNewsTopicList();
   $('#news-items').scrollIntoView({block:'start'});
+});
+$('#restore-hidden-news-topics').addEventListener('click',()=>{
+  hiddenNewsTopics.clear();
+  renderNewsTopicMap(topicMapStories);
 });
 $('#list-all-news').addEventListener('click',()=>{
   topicMapMode='all';
