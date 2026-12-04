@@ -1914,7 +1914,7 @@ function showYouTubeConnection(connected){
   });
 }
 document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden&&activeNewsStory&&$('#symbol-analysis-modal').classList.contains('is-fullscreen')){
+  if(!document.hidden&&activeNewsStory&&$('#symbol-analysis-modal').classList.contains('open')){
     void refreshYouTubeStatus();
   }
 });
