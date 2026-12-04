@@ -31,9 +31,8 @@
 .news-topic-map-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;padding:3px;border:1px solid #594b2f;border-radius:3px;background:hsl(42 45% var(--topic-light));color:#fff7df;cursor:pointer}
 .news-topic-map-tile span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .news-topic-map-tile.is-selected{background:#176044;border-color:#74d6a5}
-#restore-hidden-news-topics[hidden]{display:none}
 .news-topic-map-tile{position:relative;cursor:default;container-type:size}
-.news-topic-tile-controls{position:absolute;top:2px;left:2px;right:2px;display:flex;justify-content:space-between;gap:1px}
+.news-topic-tile-controls{position:absolute;top:2px;left:2px;right:2px;display:flex;justify-content:flex-end;gap:1px}
 .news-topic-tile-controls button{border:1px solid #c6a75e;border-radius:3px;background:#302a20;color:#fff7df;min-width:24px;min-height:24px;padding:0 4px;cursor:pointer}
 .news-topic-tile-controls button:focus-visible{outline:2px solid #ffd878;outline-offset:-2px}
 .news-topic-tile-controls button[aria-pressed="true"]{color:#a7efcb}
@@ -116,7 +115,6 @@
             <div class="news-topic-map-actions">
               <button class="news-search-submit" id="list-selected-news" type="button" disabled>List selected stories</button>
               <button class="news-search-submit" id="list-all-news" type="button">List all stories</button>
-              <button class="news-search-submit" id="restore-hidden-news-topics" type="button" hidden>Restore hidden topics</button>
               <span id="news-topic-selection" role="status"></span>
             </div>
             <div id="news-topic-map"></div>
@@ -275,7 +273,7 @@
 <div id="news-scan-log" role="log" aria-label="Live scan activity" tabindex="0"></div>
 <p id="news-scan-results" role="status"></p><small>Hiding this window does not stop the scan. Select Scan activity to reopen.</small>
 </dialog>
-<script src="/options/static/app.js?v=youtube-login-check-1"></script>
+<script src="/options/static/app.js?v=news-map-filter-controls-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
