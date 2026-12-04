@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import shutil
@@ -13,6 +14,8 @@ import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
 
+from app.options.dashboard_passkeys import consume_publish_approval
+from app.options.publish_jobs import claim_publish_job, finish_publish_job, publish_digest, release_publish_job
 from app.options.news import NewsPublishedInput, mark_news_published
 from app.options.youtube_oauth import saved_refresh_token
 
@@ -294,12 +297,14 @@ async def start_youtube_upload(client: httpx.AsyncClient, token: str, video_path
 
 @router.post("/publish")
 async def publish_video(
+    request: Request,
     audio: UploadFile = File(...),
     title: str = Form(..., min_length=1, max_length=100),
     description: str = Form("", max_length=5000),
     series: str = Form("policy_power_news"),
     privacy_status: str = Form("public"),
     story_url: str = Form("", max_length=2000),
+    approval: str = Form("", max_length=80),
 ) -> dict[str, Any]:
     if privacy_status not in {"private", "unlisted", "public"}:
         raise HTTPException(400, "Choose Private, Unlisted, or Public visibility.")
@@ -321,11 +326,27 @@ async def publish_video(
         audio_path = work / "episode.mp3"
         video_path = work / "episode.mp4"
         audio_path.write_bytes(payload)
-        await asyncio.to_thread(render_video, audio_path, artwork_path, video_path)
+        digest = publish_digest("youtube", title, description, series, privacy_status,
+                                story_url, hashlib.sha256(payload).hexdigest())
+        await asyncio.to_thread(consume_publish_approval, request, digest, approval)
+        cached = await asyncio.to_thread(claim_publish_job, digest)
+        if cached is not None:
+            return cached
+        try:
+            await asyncio.to_thread(render_video, audio_path, artwork_path, video_path)
+        except Exception:
+            await asyncio.to_thread(release_publish_job, digest)
+            raise
         timeout = httpx.Timeout(connect=20.0, read=180.0, write=180.0, pool=20.0)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            token = await refresh_access_token(client)
+            try:
+                token = await refresh_access_token(client)
+            except Exception:
+                await asyncio.to_thread(release_publish_job, digest)
+                raise
             result = await start_youtube_upload(client, token, video_path, title.strip(), description.strip(), SERIES_ARTWORKS[series][0], privacy_status)
+            result.update(title=title.strip(), series=SERIES_ARTWORKS[series][0])
+            await asyncio.to_thread(finish_publish_job, digest, result)
             if story_url.strip():
                 # Record the confirmed YouTube ID before sending it back to the
                 # browser. A lost browser response must not make a successful
@@ -337,4 +358,4 @@ async def publish_video(
                     privacy_status=result["privacy_status"],
                 ))
             result["thumbnail_set"] = await set_custom_thumbnail(client, token, result["video_id"], artwork_path)
-    return {**result, "title": title.strip(), "series": SERIES_ARTWORKS[series][0]}
+    return result

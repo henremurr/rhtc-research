@@ -1927,6 +1927,42 @@ function youtubeTitleForTheme(title,series){const theme=NEWS_ARTWORK_THEMES.find
 function setupYouTubePublish(title,subtitle,transcript){const section=$('#youtube-publish-section');if(!activeNewsStory){section.hidden=true;return}section.hidden=false;const story=activeNewsStory,artworkCard=[...document.querySelectorAll('.news-item')].find(item=>item.dataset.newsUrl===story.url);$('#youtube-series').value=artworkCard?.dataset.newsArtworkTheme||preferredYouTubeSeries(story);$('#youtube-video-title').value=youtubeTitleForTheme(story.title,$('#youtube-series').value);$('#youtube-video-description').value=youtubeDescription(transcript,story);$('#youtube-review-confirm').checked=false;$('#youtube-publish-status').textContent='Review the complete MP3, title, description, and artwork before uploading.';refreshYouTubeStatus()}
 const analysisYouTubeUploads=new Map();
 let analysisPublishBusy=false,activeNewsPublishCard=null;
+async function approvePublication(fields) {
+  const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), b => b.toString(16).padStart(2,'0')).join('');
+  const publish_digest = await digest(new TextEncoder().encode(JSON.stringify(fields.map(field => field.replace(/\r\n?/g,'\n')))));
+  const post = async (step, payload) => {
+    const response = await fetch('/options/auth/passkey/publish/'+step, {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,publish_digest}),
+    });
+    if (!response.ok) throw Error(await readApiError(response,'Passkey approval failed.'));
+    return response.json();
+  };
+  const decode = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
+  const encode = value => btoa(String.fromCharCode(...new Uint8Array(value))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  const {id,options} = await post('begin',{});
+  options.challenge = decode(options.challenge);
+  for (const entry of options.allowCredentials || []) entry.id = decode(entry.id);
+  const credential = await navigator.credentials.get({publicKey:options});
+  const assertion = credential.response;
+  const response = {
+    clientDataJSON:encode(assertion.clientDataJSON),
+    authenticatorData:encode(assertion.authenticatorData),
+    signature:encode(assertion.signature),
+  };
+  if (assertion.userHandle) response.userHandle = encode(assertion.userHandle);
+  const result = await post('finish',{challenge_id:id,credential:{
+    id:credential.id,rawId:encode(credential.rawId),type:credential.type,response,
+  }});
+  return result.approval;
+}
+
+async function approveYouTubeUpload(form) {
+  const bytes = await form.get('audio').arrayBuffer();
+  const audioHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), b => b.toString(16).padStart(2,'0')).join('');
+  const fields = ['title','description','series','privacy_status','story_url'].map(key => form.get(key) ?? '');
+  form.set('approval',await approvePublication(['youtube',...fields,audioHash]));
+}
+
 async function publishAnalysisToYouTube(){
   const button=$('#youtube-publish-btn'),status=$('#youtube-publish-status'),story=activeNewsStory;
   if(analysisPublishBusy)return;
@@ -1950,6 +1986,7 @@ async function publishAnalysisToYouTube(){
       form.append('privacy_status',$('#youtube-privacy').value);
       form.append('story_url',sourceUrl);
       button.textContent='Converting and uploading…';status.textContent='Creating the branded MP4 and uploading it to YouTube…';
+      await approveYouTubeUpload(form);
       const response=await fetch('/options/api/youtube/publish',{method:'POST',body:form});
       if(!response.ok)throw Error(await readApiError(response,'YouTube upload failed.'));
       uploaded=await response.json();
@@ -2274,7 +2311,17 @@ async function publishNewsStoryToX(card,button){
   if(card.dataset.newsXPublished==='true'){updateNewsPublishControl(card);return true}
   if(!/^https?:\/\//i.test(youtubeUrl)||String(card.dataset.newsYoutubePrivacy||'').toLowerCase()==='private'){status.hidden=false;status.textContent='Publish this story publicly or unlisted to YouTube first so X can link to the RHTC video.';return false}
   const pending=readPendingXPosts()[sourceUrl];if(pending?.stage==='saved'){return await savePendingXPost(card,pending)}if(pending){restorePendingXPost(card);return false}
-  if(!writePendingXPost(sourceUrl,{stage:'posting',started_at:new Date().toISOString()})){status.hidden=false;status.textContent='Browser storage is unavailable, so this post cannot be started safely.';return false}
+  button.disabled=true;
+  status.hidden=false;
+  status.textContent='Approve the X post with your passkey…';
+  try {
+    story.approval=await approvePublication(['x',story.title,story.url,story.peak,story.story_url,story.artwork_theme]);
+  } catch (error) {
+    button.disabled=false;
+    status.textContent=error.message||'X post approval was canceled. YouTube remains published.';
+    return false;
+  }
+  if(!writePendingXPost(sourceUrl,{stage:'posting',started_at:new Date().toISOString()})){status.hidden=false;status.textContent='Browser storage is unavailable, so this post cannot be started safely.';button.disabled=false;return false}
   button.disabled=true;button.textContent='Posting to X…';status.hidden=false;status.textContent='YouTube is published. Posting its RHTC video link to X…';
   try{
     const response=await fetch('/options/api/x/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(story)});
@@ -2378,6 +2425,7 @@ async function publishNewsStory(card,button){
     form.append('series',story.artwork_theme);
     form.append('privacy_status','public');
     form.append('story_url',story.url);
+    await approveYouTubeUpload(form);
     const uploadResponse=await fetch('/options/api/youtube/publish',{method:'POST',body:form});
     if(!uploadResponse.ok)throw Error(await readApiError(uploadResponse,'YouTube upload failed.'));
     const uploadData=await uploadResponse.json();
