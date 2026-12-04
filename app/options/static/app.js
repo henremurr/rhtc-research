@@ -2573,7 +2573,18 @@ function showNewsTopicList(){
     $('#count-news').textContent=String(count);
     return;
   }
-  renderNews(topicMapMode==='selected'?topicMapStories.filter(item=>listedNewsTopics.has(newsTopicName(item))):topicMapStories);
+  const stories=topicMapMode==='selected'
+    ?topicMapStories.filter(item=>listedNewsTopics.has(newsTopicName(item)))
+    :topicMapStories;
+  const timestamp=story=>{
+    for(const value of [story.published_at,story.first_seen_at]){
+      const parsed=Date.parse(String(value??'').trim().replace(/^(\d{4}-\d{2}-\d{2}) /,'$1T'));
+      if(Number.isFinite(parsed))return parsed;
+    }
+    return -Infinity;
+  };
+  renderNews(stories.map(story=>({story,time:timestamp(story)}))
+    .sort((a,b)=>b.time-a.time).map(entry=>entry.story));
 }
 
 function renderNewsTopicMap(items){
