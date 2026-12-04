@@ -2809,9 +2809,10 @@ async def get_news(
     q: str | None = Query(default=None, max_length=120),
     publication: str | None = None,
     topic: str | None = Query(default=None, max_length=120),
-    relevance: str | None = Query(default=None, max_length=20),
+    relevance: str | None = Query(default=None, max_length=64),
     story_range: str = Query(default="all", max_length=20),
     summary_preview: bool = False,
+    sources: list[str] | None = Query(default=None),
 ):
     query = """SELECT url,title,source,published_at,snippet,peak,topic,relevance_score,youtube_series,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at FROM news_items"""
     count_query = """SELECT
@@ -2856,18 +2857,21 @@ async def get_news(
     if topic and topic not in {"All", "All topics"}:
         filters.append("topic = ?")
         params.append(topic)
-    if relevance == "High":
-        relevance_filter = "relevance_score >= 4"
-    elif relevance == "Medium":
-        relevance_filter = "relevance_score BETWEEN 2 AND 3"
-    elif relevance == "Low":
-        relevance_filter = "relevance_score BETWEEN 0 AND 1"
-    elif relevance == "Not ranked":
-        relevance_filter = "relevance_score IS NULL"
-    elif relevance not in {None, "All relevance"}:
-        raise HTTPException(400, "Choose a valid relevance filter.")
-    else:
-        relevance_filter = ""
+    relevance_clauses = {
+        "High": "relevance_score >= 4",
+        "Medium": "relevance_score BETWEEN 2 AND 3",
+        "Low": "relevance_score BETWEEN 0 AND 1",
+        "Not ranked": "relevance_score IS NULL",
+    }
+    relevance_levels = {value.strip() for value in relevance.split(",")} if relevance else set()
+    relevance_levels.discard("All relevance")
+    if not relevance_levels <= relevance_clauses.keys():
+        raise HTTPException(400, "Choose valid relevance filters.")
+    relevance_filter = (
+        "(" + " OR ".join(clause for level, clause in relevance_clauses.items() if level in relevance_levels) + ")"
+        if relevance_levels else ""
+    )
+    rank_missing = bool(relevance_levels & {"High", "Medium", "Low"})
     if q and q.strip():
         filters.append("""(title LIKE ? OR snippet LIKE ? OR source LIKE ? OR EXISTS (
             SELECT 1 FROM watchlist_newsrooms w WHERE
@@ -2878,6 +2882,13 @@ async def get_news(
         ))""")
         term = f"%{q.strip()}%"
         params.extend([term, term, term, q.strip(), q.strip()])
+    source_where = " WHERE " + " AND ".join([*filters, relevance_filter]) if relevance_filter else (
+        " WHERE " + " AND ".join(filters) if filters else ""
+    )
+    source_params = params.copy()
+    if sources:
+        filters.append("source IN (" + ",".join("?" for _ in sources) + ")")
+        params.extend(sources)
     where_clause = " WHERE " + " AND ".join(filters) if filters else ""
     if summary_preview:
         query = "SELECT url FROM news_items"
@@ -2885,9 +2896,9 @@ async def get_news(
     if relevance_filter:
         query += " AND " + relevance_filter if where_clause else " WHERE " + relevance_filter
     query += " ORDER BY last_seen_at DESC, COALESCE(NULLIF(published_at,''), first_seen_at) DESC"
-    symbols = news_watchlist_symbols() if relevance in {"High", "Medium", "Low"} else None
+    symbols = news_watchlist_symbols() if rank_missing else None
     with closing(connect_db()) as connection:
-        if relevance in {"High", "Medium", "Low"}:
+        if rank_missing:
             unranked_rows = [dict(row) for row in connection.execute(
                 "SELECT url,title,snippet,story_content FROM news_items WHERE relevance_score IS NULL"
             )]
@@ -2909,6 +2920,12 @@ async def get_news(
         rows = [dict(row) for row in connection.execute(query, params)]
         meta = {row["key"]: row["value"] for row in connection.execute("SELECT key,value FROM news_meta")}
         scan_status = latest_news_scan_status(connection)
+        source_counts = [dict(row) for row in connection.execute(
+            "SELECT source, COUNT(*) AS count FROM news_items"
+            + source_where
+            + " GROUP BY source ORDER BY source COLLATE NOCASE",
+            source_params,
+        )]
         available_topics = [dict(row) for row in connection.execute(
             "SELECT topic, COUNT(*) AS count FROM news_items WHERE "
             + " AND ".join(topic_filters)
@@ -2930,6 +2947,7 @@ async def get_news(
         **scan_status,
         "topics": topics,
         "available_topics": available_topics,
+        "source_counts": source_counts,
         "relevance_counts": relevance_counts,
         "relevance_scan_at": meta.get("relevance_scan_at"),
     }
