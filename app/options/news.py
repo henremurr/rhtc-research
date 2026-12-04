@@ -2845,6 +2845,8 @@ async def get_news(
     if peak and peak not in {"All", "All Peaks"}:
         filters.append("peak = ?")
         params.append(peak)
+    topic_filters = ["topic != ''", *filters]
+    topic_params = params.copy()
     if publication == "Published":
         filters.append("youtube_published = 1 AND x_published = 1")
     elif publication == "Not published":
@@ -2907,6 +2909,12 @@ async def get_news(
         rows = [dict(row) for row in connection.execute(query, params)]
         meta = {row["key"]: row["value"] for row in connection.execute("SELECT key,value FROM news_meta")}
         scan_status = latest_news_scan_status(connection)
+        available_topics = [dict(row) for row in connection.execute(
+            "SELECT topic, COUNT(*) AS count FROM news_items WHERE "
+            + " AND ".join(topic_filters)
+            + " GROUP BY topic ORDER BY topic COLLATE NOCASE",
+            topic_params,
+        )]
         topics = [dict(row) for row in connection.execute(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         )]
@@ -2921,6 +2929,7 @@ async def get_news(
         "total": len(rows),
         **scan_status,
         "topics": topics,
+        "available_topics": available_topics,
         "relevance_counts": relevance_counts,
         "relevance_scan_at": meta.get("relevance_scan_at"),
     }
