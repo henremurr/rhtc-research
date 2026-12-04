@@ -2809,7 +2809,7 @@ async def get_news(
     q: str | None = Query(default=None, max_length=120),
     publication: str | None = None,
     topic: str | None = Query(default=None, max_length=120),
-    relevance: str | None = Query(default=None, max_length=20),
+    relevance: str | None = Query(default=None, max_length=64),
     story_range: str = Query(default="all", max_length=20),
     summary_preview: bool = False,
 ):
@@ -2856,18 +2856,21 @@ async def get_news(
     if topic and topic not in {"All", "All topics"}:
         filters.append("topic = ?")
         params.append(topic)
-    if relevance == "High":
-        relevance_filter = "relevance_score >= 4"
-    elif relevance == "Medium":
-        relevance_filter = "relevance_score BETWEEN 2 AND 3"
-    elif relevance == "Low":
-        relevance_filter = "relevance_score BETWEEN 0 AND 1"
-    elif relevance == "Not ranked":
-        relevance_filter = "relevance_score IS NULL"
-    elif relevance not in {None, "All relevance"}:
-        raise HTTPException(400, "Choose a valid relevance filter.")
-    else:
-        relevance_filter = ""
+    relevance_clauses = {
+        "High": "relevance_score >= 4",
+        "Medium": "relevance_score BETWEEN 2 AND 3",
+        "Low": "relevance_score BETWEEN 0 AND 1",
+        "Not ranked": "relevance_score IS NULL",
+    }
+    relevance_levels = {value.strip() for value in relevance.split(",")} if relevance else set()
+    relevance_levels.discard("All relevance")
+    if not relevance_levels <= relevance_clauses.keys():
+        raise HTTPException(400, "Choose valid relevance filters.")
+    relevance_filter = (
+        "(" + " OR ".join(clause for level, clause in relevance_clauses.items() if level in relevance_levels) + ")"
+        if relevance_levels else ""
+    )
+    rank_missing = bool(relevance_levels & {"High", "Medium", "Low"})
     if q and q.strip():
         filters.append("""(title LIKE ? OR snippet LIKE ? OR source LIKE ? OR EXISTS (
             SELECT 1 FROM watchlist_newsrooms w WHERE
@@ -2885,9 +2888,9 @@ async def get_news(
     if relevance_filter:
         query += " AND " + relevance_filter if where_clause else " WHERE " + relevance_filter
     query += " ORDER BY last_seen_at DESC, COALESCE(NULLIF(published_at,''), first_seen_at) DESC"
-    symbols = news_watchlist_symbols() if relevance in {"High", "Medium", "Low"} else None
+    symbols = news_watchlist_symbols() if rank_missing else None
     with closing(connect_db()) as connection:
-        if relevance in {"High", "Medium", "Low"}:
+        if rank_missing:
             unranked_rows = [dict(row) for row in connection.execute(
                 "SELECT url,title,snippet,story_content FROM news_items WHERE relevance_score IS NULL"
             )]
