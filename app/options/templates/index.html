@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=ticker-news-progress-1">
   <style>
-#news-source-filter{position:relative}
-#news-source-filter-label{cursor:pointer;white-space:nowrap}
+#news-source-filter,#news-topic-filter{position:relative}
+#news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
 .news-source-filter-options{min-width:min(230px,80vw);width:max-content;max-width:min(350px,80vw)}
-#news-source-filter-items{max-height:min(320px,45vh);overflow:auto;overflow-wrap:anywhere}
+#news-source-filter-items,#news-topic-filter-items{max-height:min(320px,45vh);overflow:auto;overflow-wrap:anywhere}
 
 #news-relevance-menu{position:relative}
 #news-relevance-label{cursor:pointer;white-space:nowrap}
@@ -111,7 +111,7 @@
 <label><input type="checkbox" value="Medium" data-relevance-count="medium"><span>Medium · 0 stories</span></label>
 <label><input type="checkbox" value="Low" data-relevance-count="low"><span>Low · 0 stories</span></label>
 <label><input type="checkbox" value="Not ranked" data-relevance-count="not_ranked"><span>Not ranked · 0 stories</span></label>
-</fieldset></details><input id="news-relevance" type="hidden" value="All relevance"></div><div class="review-limit-control"><span>News source</span><details id="news-source-filter"><summary class="news-search-submit" id="news-source-filter-label">All sources</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News sources"><button class="news-search-submit" id="clear-news-sources" type="button">All sources</button><div id="news-source-filter-items"></div></fieldset></details></div><label class="review-limit-control"><span>Topic</span><select id="news-topic" aria-label="Filter news by topic"><option value="All topics">All topics</option></select></label><form id="news-search-form" class="news-search-form"><label class="searchbox"><span>⌕</span><input id="news-search" type="search" placeholder="Search stories or topic" autocomplete="off"></label><button id="news-search-submit" class="news-search-submit" type="submit">Search web</button></form><button class="news-search-submit news-summarize-btn" id="summarize-news" type="button" title="Create a printable summary of stories matching the current filters">Summarize</button></div></div>
+</fieldset></details><input id="news-relevance" type="hidden" value="All relevance"></div><div class="review-limit-control"><span>News source</span><details id="news-source-filter"><summary class="news-search-submit" id="news-source-filter-label">All sources</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News sources"><button class="news-search-submit" id="clear-news-sources" type="button">All sources</button><div id="news-source-filter-items"></div></fieldset></details></div><div class="review-limit-control"><span>Topic</span><details id="news-topic-filter"><summary class="news-search-submit" id="news-topic-filter-label">All topics</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News topics"><button class="news-search-submit" id="clear-news-topics" type="button">All topics</button><div id="news-topic-filter-items"></div></fieldset></details></div><form id="news-search-form" class="news-search-form"><label class="searchbox"><span>⌕</span><input id="news-search" type="search" placeholder="Search stories or topic" autocomplete="off"></label><button id="news-search-submit" class="news-search-submit" type="submit">Search web</button></form><button class="news-search-submit news-summarize-btn" id="summarize-news" type="button" title="Create a printable summary of stories matching the current filters">Summarize</button></div></div>
           <section id="news-topic-map-panel" aria-label="Topic heat map" hidden>
             <div class="news-topic-map-actions">
               <button class="news-search-submit" id="list-selected-news" type="button" disabled>List selected stories</button>
@@ -275,7 +275,7 @@
 <div id="news-scan-log" role="log" aria-label="Live scan activity" tabindex="0"></div>
 <p id="news-scan-results" role="status"></p><small>Hiding this window does not stop the scan. Select Scan activity to reopen.</small>
 </dialog>
-<script src="/options/static/app.js?v=news-source-multi-1"></script>
+<script src="/options/static/app.js?v=news-topic-multi-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
