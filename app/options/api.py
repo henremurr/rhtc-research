@@ -2378,7 +2378,7 @@ async def fetch_company_website_description(website: str | None) -> str | None:
     return None
 
 
-def _compact_source_text(text: str, limit: int = 5200) -> str:
+def _compact_source_text(text: str, limit: int = 5200, extra_terms: tuple[str, ...] = ()) -> str:
     normalized = re.sub(r"\s+", " ", unescape(text)).strip()
     if len(normalized) <= limit:
         return normalized
@@ -2391,7 +2391,7 @@ def _compact_source_text(text: str, limit: int = 5200) -> str:
         "pricing power", "risk factors",
     )
     windows: list[tuple[int, int]] = []
-    for term in terms:
+    for term in (*terms, *extra_terms):
         pos = low.find(term)
         if pos >= 0:
             windows.append((max(0, pos - 260), min(len(normalized), pos + 560)))
@@ -2446,7 +2446,9 @@ def _extract_pdf_source_text(data: bytes) -> str:
     return "\n".join(pages)
 
 
-async def fetch_saved_stock_sources(source_links: list[dict[str, str]]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+async def fetch_saved_stock_sources(
+    source_links: list[dict[str, str]], *, excerpt_limit: int = 5200, excerpt_terms: tuple[str, ...] = (),
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     semaphore = asyncio.Semaphore(5)
     timeout = httpx.Timeout(8.0, connect=4.0)
     headers = {"User-Agent": "RHTC-Research/1.0", "Accept": "text/html,application/xhtml+xml,text/plain,application/json,application/xml,text/xml,application/pdf;q=0.8"}
@@ -2492,7 +2494,7 @@ async def fetch_saved_stock_sources(source_links: list[dict[str, str]]) -> tuple
                                     pdf_chunks.append(chunk)
                                     pdf_size += len(chunk)
                                 pdf_text = await asyncio.to_thread(_extract_pdf_source_text, b"".join(pdf_chunks))
-                                compact = _compact_source_text(pdf_text)
+                                compact = _compact_source_text(pdf_text, excerpt_limit, excerpt_terms)
                                 if not compact:
                                     raise ValueError("PDF contains no extractable text.")
                                 title = str(link.get("title") or current)[:300]
@@ -2530,7 +2532,7 @@ async def fetch_saved_stock_sources(source_links: list[dict[str, str]]) -> tuple
                                 extracted = "\n".join(parser.parts)
                             else:
                                 extracted = raw
-                            compact = _compact_source_text(extracted)
+                            compact = _compact_source_text(extracted, excerpt_limit, excerpt_terms)
                             document = {"title": title[:300], "url": original, "content": compact}
                             audit = {
                                 "title": title[:300], "url": original, "status": "reviewed",

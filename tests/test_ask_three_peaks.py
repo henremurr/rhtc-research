@@ -1,3 +1,4 @@
+import asyncio
 import csv
 from datetime import date
 import io
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
+from reportlab.pdfgen.canvas import Canvas
 
 from app.options import api
 from app.options.ask_three_peaks import Answer, Brief, Point, collect_evidence, response_payload
@@ -128,6 +130,55 @@ class AskThreePeaksTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["title"], "Demand")
         self.assertEqual(len(requests), 2)
+
+    def test_source_fetch_extracts_pdf_without_filename_extension(self):
+        pdf = io.BytesIO()
+        page = Canvas(pdf)
+        page.drawString(60, 700, "Rocket Lab backlog reached $3.57 billion.")
+        page.save()
+        client = httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, headers={"content-type": "application/pdf"}, content=pdf.getvalue())
+        ))
+        url = "https://investors.example.com/static-files/abc"
+        with patch("app.options.api.httpx.AsyncClient", return_value=client), patch(
+            "app.options.api.pinned_public_request", new_callable=AsyncMock,
+            return_value=("https://192.0.2.1/static-files/abc", {"Host": "investors.example.com"}, {}),
+        ):
+            documents, audit = asyncio.run(api.fetch_saved_stock_sources(
+                [{"url": url}], excerpt_limit=11000, excerpt_terms=("backlog",),
+            ))
+        self.assertEqual(audit[0]["status"], "reviewed")
+        self.assertEqual(documents[0]["url"], url)
+        self.assertIn("$3.57 billion", documents[0]["content"])
+
+    def test_link_only_followup_adds_source_and_reports_unavailable_link(self):
+        pdf = "https://investors.example.com/static-files/abc"
+        missing = "https://example.com/unavailable"
+        answer = Answer(status="answered", bottom_line=Point(text="Backlog grew.", sources=["S1"]),
+                        developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[])
+
+        async def fetch(links, **kwargs):
+            url = links[0]["url"]
+            return ([{"title": "Earnings presentation", "content": "Backlog grew."}], []) if url == pdf else ([], [])
+
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.collect_evidence", return_value=([], [])
+        ), patch("app.options.api.fetch_saved_stock_sources", side_effect=fetch) as fetch_source, patch(
+            "app.options.ask_three_peaks.generate", new_callable=AsyncMock, return_value=answer
+        ) as provider:
+            response = self.client.post("/options/api/ask-three-peaks", json={
+                "question": pdf, "source_urls": [pdf, missing],
+                "history": [{"question": "What is the backlog?", "answer": "No saved figure."}],
+            })
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["sources"][0]["url"], pdf)
+        self.assertEqual(payload["sources"][0]["kind"], "Linked source")
+        self.assertEqual(payload["source_urls"], [pdf, missing])
+        self.assertIn(missing, payload["coverage_gaps"][0])
+        self.assertEqual(fetch_source.await_count, 2)
+        self.assertIn("previous research question", provider.await_args.args[-1]["question"])
 
     def test_ask_route_forwards_followup_and_saved_citations(self):
         record = {"id": "S1", "kind": "News", "title": "Saved article", "date": "2026-06-17",

@@ -2,6 +2,7 @@
 
 const form = document.getElementById('question-form');
 const input = document.getElementById('question');
+const sourceInput = document.getElementById('source-urls');
 const askButton = document.getElementById('ask');
 const newQuestion = document.getElementById('new-question');
 const continueTopic = document.getElementById('continue-topic');
@@ -16,7 +17,7 @@ const discussion = [];
 let answerCount = 0;
 
 const labels = {
-  answered: 'Answered from saved evidence',
+  answered: 'Answered from research evidence',
   partial: 'Partially answered',
   insufficient_evidence: 'Insufficient evidence',
 };
@@ -222,7 +223,7 @@ newQuestion.addEventListener('click', () => {
   conversation.replaceChildren();
   newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = true;
   examples.hidden = false;
-  input.value = '';
+  input.value = sourceInput.value = '';
   input.placeholder = 'Ask a question about your research or portfolio…';
   status.textContent = '';
   input.focus();
@@ -231,27 +232,32 @@ newQuestion.addEventListener('click', () => {
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const question = input.value.trim();
-  if (!question || askButton.disabled || preparingBrief) return;
+  const sourceUrls = sourceInput.value.split(/\s+/).filter(Boolean);
+  if ((!question && !sourceUrls.length) || askButton.disabled || preparingBrief) return;
   if (discussion.length >= discussionLimit) return;
   askButton.disabled = true;
   newQuestion.disabled = printDiscussion.disabled = true;
-  input.readOnly = true;
+  input.readOnly = sourceInput.readOnly = true;
   status.classList.remove('error');
   status.textContent = 'Reading saved research and preparing an answer…';
   try {
-    const answer = await request('/options/api/ask-three-peaks', {question, history: history.slice(-4)});
+    const answer = await request('/options/api/ask-three-peaks', {question, source_urls: [...new Set(sourceUrls)], history: history.slice(-4)});
     cachedBrief = null;
-    renderAnswer(question, answer);
-    discussion.push({question, answer});
+    const topic = question || 'Research linked sources';
+    renderAnswer(topic, answer);
+    discussion.push({question: topic, answer});
     const summary = [answer.bottom_line, ...answer.developments, ...answer.risks_and_gaps, ...answer.hypotheses, ...answer.what_to_watch]
       .map(point => point.text).join('\n');
-    history.push({question, answer: summary.slice(0, 2400)});
+    history.push({question: topic, answer: summary.slice(0, 2400)});
     if (history.length > 4) history.shift();
     input.value = '';
+    sourceInput.value = (answer.source_urls || []).join('\n');
     input.placeholder = 'Ask a follow-up or move to a new topic…';
     examples.hidden = true;
     newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = false;
-    status.textContent = discussion.length < discussionLimit ? 'Answer ready.' :
+    const unreadable = (answer.source_urls || []).length - (answer.coverage['Linked source'] || 0);
+    const ready = unreadable ? 'Answer ready. See Research coverage for unreadable links.' : 'Answer ready.';
+    status.textContent = discussion.length < discussionLimit ? ready :
       'This discussion has reached 24 questions. Print its summary or start a new question.';
   } catch (error) {
     status.classList.add('error');
@@ -259,6 +265,6 @@ form.addEventListener('submit', async event => {
   } finally {
     askButton.disabled = discussion.length >= discussionLimit;
     newQuestion.disabled = printDiscussion.disabled = false;
-    input.readOnly = askButton.disabled;
+    input.readOnly = sourceInput.readOnly = askButton.disabled;
   }
 });
