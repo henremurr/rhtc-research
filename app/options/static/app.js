@@ -3466,7 +3466,7 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
   return {...data,root:[...data.root,key],groups:[...data.groups,{key,label,native:true,children:[item]}]};
  }
  const restore=data=>{if(!data||!Array.isArray(data.root)||!Array.isArray(data.groups))return false;
-  for(const item of ['open-long-game-report','open-uncertainty-report','open-prediction-markets']){
+  for(const item of ['open-ask-three-peaks','open-long-game-report','open-uncertainty-report','open-prediction-markets']){
    data=addDefaultMenuItem(data,item,'group:other-reports','Other Reports');
   }
   const oldGuideLinks=new Set([
@@ -3586,6 +3586,8 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
 })();
 
 if(new URLSearchParams(location.search).get("youtube")==="connected"){const notice=document.createElement("div");notice.setAttribute("role","status");notice.style.cssText="padding:16px;background:#174b35;color:white;text-align:center";notice.textContent="YouTube connected. You can now publish a reviewed video from the dashboard.";document.body.prepend(notice);const u=new URL(location.href);u.searchParams.delete("youtube");history.replaceState(null,"",u.pathname+u.search+u.hash);}
+
+if(new URLSearchParams(location.search).get("view")==="news")setMode("news");
 
 // The dashboard document is loaded anew after sign-in.
 void refreshYouTubeStatus();

@@ -1,0 +1,101 @@
+:root {
+  color-scheme: dark;
+  --page: #111922;
+  --surface: #18222d;
+  --border: #3c4855;
+  --text: #e9eff5;
+  --muted: #acb8c5;
+  --gold: #e2c778;
+  font: 16px/1.55 system-ui, -apple-system, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); }
+[hidden] { display: none !important; }
+.wrap { width: min(100% - 32px, 900px); margin-inline: auto; }
+.top { border-bottom: 1px solid var(--border); }
+.top-inner { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 54px; }
+.top-inner div { color: var(--muted); font-size: .85rem; text-align: right; }
+a { color: var(--gold); text-underline-offset: 3px; }
+.intro { margin-block: 28px 18px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.3rem); line-height: 1.2; }
+.intro p, .refresh p { color: var(--muted); margin-top: 8px; }
+.examples { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px; }
+button, textarea { font: inherit; color: inherit; }
+button, textarea, #question-form, .answer {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+button { min-height: 44px; padding: 8px 12px; cursor: pointer; }
+button:disabled { opacity: .62; cursor: wait; }
+button:hover:not(:disabled) { border-color: var(--gold); }
+.examples button { font-size: .88rem; text-align: left; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+#question-form, .answer { padding: clamp(12px, 3vw, 20px); }
+label { display: block; font-weight: 650; margin-bottom: 6px; }
+textarea { background: var(--page); padding: 10px 12px; resize: vertical; width: 100%; }
+.form-actions, .refresh nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.primary { background: var(--gold); border-color: var(--gold); color: #1b1710; font-weight: 700; }
+.form-note, .answer-meta { color: var(--muted); font-size: .84rem; }
+#request-status:not(:empty) { margin-top: 10px; }
+#request-status.error { color: #ffb5aa; }
+#conversation { display: grid; gap: 14px; margin-top: 16px; }
+.answer { overflow-wrap: anywhere; }
+.answer h2 { font-size: 1.12rem; margin-bottom: 4px; }
+.answer h3 { font-size: 1rem; margin-block: 15px 4px; }
+.answer p, .answer li { white-space: pre-wrap; }
+.answer ul, .answer ol { margin: 5px 0 0; padding-inline-start: 23px; }
+.answer li + li { margin-top: 6px; }
+.references { margin-top: 16px; }
+.references details { margin-block: 6px; }
+.references p { margin-block: 5px; color: var(--muted); font-size: .88rem; }
+summary { cursor: pointer; font-weight: 650; }
+.citation { font-size: .8rem; margin-inline-start: .45em; }
+.refresh { margin: 18px 0 30px; border-top: 1px solid var(--border); padding-top: 12px; }
+@media (max-width: 640px) { .examples { grid-template-columns: 1fr; } }
+#discussion-preview {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0;
+  width: min(900px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+}
+#discussion-preview::backdrop { background: #000b; }
+.preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding: 12px;
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.preview-toolbar h2 { font-size: 1rem; flex: 1 0 180px; }
+#print-content { padding: clamp(12px, 4vw, 28px); }
+.print-turn { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.print-turn h2 { font-size: 1.15rem; }
+.print-turn h3 { font-size: .95rem; margin-top: 12px; }
+.print-turn p + p { margin-top: 4px; }
+@media print {
+  :root { color-scheme: light; --text: #171717; --muted: #404040; --border: #ccc; --gold: #222; }
+  body { background: white; }
+  body > :not(#discussion-preview), .preview-toolbar { display: none !important; }
+  #discussion-preview[open] {
+    position: static;
+    overflow: visible;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    background: white;
+  }
+  #discussion-preview::backdrop { display: none; }
+  #print-content { padding: 0; }
+  .print-turn h2, .print-turn h3 { break-after: avoid; }
+}
