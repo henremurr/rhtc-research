@@ -99,3 +99,5 @@ summary { cursor: pointer; font-weight: 650; }
   #print-content { padding: 0; }
   .print-turn h2, .print-turn h3 { break-after: avoid; }
 }
+
+label[for="source-urls"] { margin-top: 10px; }
