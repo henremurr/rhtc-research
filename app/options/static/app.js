@@ -1907,10 +1907,10 @@ async function copyAnalysisPodcastTranscript(){const text=$('#analysis-podcast-t
 const NEWS_ARTWORK_THEMES=[['ai_infrastructure','AI/I — AI & Infrastructure'],['energy_fuels_infrastructure','EFM/I — Energy, Fuels & Infrastructure'],['defense_space_infrastructure','DS/I — Defense, Space & Infrastructure'],['policy_power_news','Cross-Peak — Policy & Power'],['think_tank_watch','Think-Tank Watch'],['three_peaks_audio_brief','Three Peaks Audio Brief'],['pentagon_contract_watch','Pentagon Contract Watch']];
 function preferredYouTubeSeries(story){const combined=(story.title+' '+story.snippet+' '+story.url).toLowerCase();if(/think[ -]?tank|hudson|fdd|heritage|csis|afpi/.test(combined))return'think_tank_watch';if(/pentagon|contract|award|procurement/.test(combined))return'pentagon_contract_watch';return({'AI/I':'ai_infrastructure','EFM/I':'energy_fuels_infrastructure','DS/I':'defense_space_infrastructure','Cross-Peak':'policy_power_news','Other':'policy_power_news'})[story.peak]||'policy_power_news'}
 function youtubeDescription(transcript,story,citationList=activeAnalysisCitations,validatedLinks=analysisPodcastValidatedLinks){const valid=new Set(validatedLinks||[]);const citations=citationList.map(item=>item.url).filter(url=>url&&valid.has(url)).slice(0,10);const storyUrl=story.url&&valid.has(story.url)?story.url:'';const parts=[transcript.slice(0,2600).trim(),storyUrl?'Story: '+storyUrl:'',citations.length?'Additional sources:\n'+citations.join('\n'):'','RHTC Three Peaks analysis. Educational and informational content only; not investment advice.'];return parts.filter(Boolean).join('\n\n').slice(0,5000)}
-function showYouTubeConnection(connected){
+function showYouTubeConnection(connected,unknown=false){
   document.querySelectorAll('[data-youtube-connection]').forEach(link=>{
     link.dataset.connected=String(connected);
-    link.textContent=connected===true?'Connected to YouTube':connected===false?'Connect to YouTube':'Checking YouTube connection…';
+    link.textContent=connected===true?'Connected to YouTube':connected===false?'Connect to YouTube':unknown?'YouTube status unavailable':'Checking YouTube connection…';
     link.setAttribute('aria-disabled',String(connected!==false));
     if(connected===false)link.setAttribute('href',link.dataset.youtubeConnection);
     else link.removeAttribute('href');
@@ -1921,7 +1921,38 @@ document.addEventListener('visibilitychange',()=>{
     void refreshYouTubeStatus();
   }
 });
-async function refreshYouTubeStatus(){const status=$('#youtube-publish-status');status.textContent='Checking YouTube connection…';try{const response=await fetch('/options/api/youtube/status',{cache:'no-store'});const data=await response.json();if(response.ok&&Array.isArray(data.missing))showYouTubeConnection(data.missing.length===0);youtubeReady=Boolean(response.ok&&data.configured);if(youtubeReady){status.textContent='YouTube connected. News publishing requests Public visibility; YouTube may keep API uploads Private until this project passes its audit.'}else{const missing=(data.missing||[]).join(', ');status.textContent=missing?'Add '+missing+' in Railway Variables to enable uploads.':'MP4 conversion is unavailable in this deployment.'}}catch(error){youtubeReady=false;status.textContent='Could not check YouTube upload readiness.'}updateYouTubePublishButton()}
+let youtubeStatusRequest;
+function refreshYouTubeStatus(){
+  if(youtubeStatusRequest)return youtubeStatusRequest;
+  const status=$('#youtube-publish-status');
+  showYouTubeConnection(null);
+  youtubeReady=false;
+  updateYouTubePublishButton();
+  status.textContent='Checking YouTube connection…';
+  youtubeStatusRequest=(async()=>{
+    try{
+      const response=await fetch('/options/api/youtube/status?verify_token=true',{cache:'no-store'});
+      if(!response.ok)throw Error('YouTube status unavailable.');
+      const data=await response.json();
+      const connected=data.authorization==='valid';
+      const reconnect=data.authorization==='invalid'||Boolean(data.missing?.length);
+      showYouTubeConnection(connected?true:reconnect?false:null,!connected&&!reconnect);
+      youtubeReady=connected&&Boolean(data.configured);
+      status.textContent=youtubeReady
+        ?'YouTube connected. API uploads may be kept private until the project passes its audit.'
+        :connected?'MP4 conversion is unavailable in this deployment.'
+        :reconnect?'Connect or reconnect your YouTube channel to publish.'
+        :'Could not verify the YouTube connection. Try again when Google is reachable.';
+    }catch(error){
+      showYouTubeConnection(null,true);
+      status.textContent='Could not verify the YouTube connection.';
+    }finally{
+      youtubeStatusRequest=null;
+      updateYouTubePublishButton();
+    }
+  })();
+  return youtubeStatusRequest;
+}
 function updateYouTubePublishButton(){const button=$('#youtube-publish-btn');if(button)button.disabled=analysisPublishBusy||!youtubeReady||!analysisPodcastAudioBlob||!$('#youtube-review-confirm').checked}
 function youtubeTitleForTheme(title,series){const theme=NEWS_ARTWORK_THEMES.find(([value])=>value===series);const label=(theme?.[1]||'Policy & Power').split(' — ')[0];return ('RHTC '+label+' | '+title).slice(0,100)}
 function setupYouTubePublish(title,subtitle,transcript){const section=$('#youtube-publish-section');if(!activeNewsStory){section.hidden=true;return}section.hidden=false;const story=activeNewsStory,artworkCard=[...document.querySelectorAll('.news-item')].find(item=>item.dataset.newsUrl===story.url);$('#youtube-series').value=artworkCard?.dataset.newsArtworkTheme||preferredYouTubeSeries(story);$('#youtube-video-title').value=youtubeTitleForTheme(story.title,$('#youtube-series').value);$('#youtube-video-description').value=youtubeDescription(transcript,story);$('#youtube-review-confirm').checked=false;$('#youtube-publish-status').textContent='Review the complete MP3, title, description, and artwork before uploading.';refreshYouTubeStatus()}
@@ -2111,13 +2142,14 @@ async function previewNewsSummary(){
   count.textContent = 'Counting matching stories…';
   const filters = [
     ['Peak', 'peak', $('#news-peak')],
-    ['Topic', 'topic', $('#news-topic')],
+    ['Topic', 'topics', {value:[...selectedTopicFilters].join(', ')||'All topics'}],
     ['Relevance', 'relevance', $('#news-relevance')],
     ['Story range', 'story_range', newsSummaryRange],
     ['Search', 'q', $('#news-search')],
   ];
   const params = new URLSearchParams({summary_preview: 'true'});
-  for(const [,key,control] of filters)params.set(key,control.value.trim());
+  for(const [,key,control] of filters)if(key!=='topics')params.set(key,control.value.trim());
+  appendNewsTopics(params);
   appendNewsSources(params);
   const scope = [...filters,['News source','sources',{value:[...selectedNewsSources].join(', ')||'All sources'}]].map(([label,,control])=>{
     const value = control.selectedOptions?.[0]?.textContent || control.value.trim() || 'None';
@@ -2487,7 +2519,65 @@ async function translateNewsStory(card,button){
   }catch(error){toast(error.message);button.textContent=original}
   finally{button.disabled=false}
 }
-function updateNewsTopicOptions(topics,assignmentTopics=topics){newsTopicChoices=assignmentTopics||[];const select=$('#news-topic');const current=select.value;const options=(topics||[]).map(item=>`<option value="${safe(item.topic)}">${safe(item.topic)} (${Number(item.count)||0})</option>`).join('');select.innerHTML='<option value="All topics">All topics</option>'+options;if((topics||[]).some(item=>item.topic===current))select.value=current}
+const selectedTopicFilters=new Set();
+const newsTopicFilter=$('#news-topic-filter');
+
+function appendNewsTopics(params){
+  for(const topic of selectedTopicFilters)params.append('topics',topic);
+}
+
+function syncNewsTopicLabel(){
+  const names=[...selectedTopicFilters];
+  const label=$('#news-topic-filter-label');
+  label.textContent=names.length>1?names.length+' selected':names[0]||'All topics';
+  label.setAttribute('aria-label','Topic filter: '+(names.join(', ')||'All topics'));
+}
+
+function resetNewsTopics(){
+  selectedTopicFilters.clear();
+  for(const option of newsTopicFilter.querySelectorAll('input'))option.checked=false;
+  syncNewsTopicLabel();
+}
+
+function updateNewsTopicOptions(topics,assignmentTopics=topics){
+  newsTopicChoices=assignmentTopics;
+  const available=new Set(topics.map(item=>item.topic));
+  const priorCount=selectedTopicFilters.size;
+  for(const topic of selectedTopicFilters)if(!available.has(topic))selectedTopicFilters.delete(topic);
+  const items=$('#news-topic-filter-items');
+  const scroll=items.scrollTop;
+  const focused=items.contains(document.activeElement)?document.activeElement.value:null;
+  items.replaceChildren();
+  for(const {topic,count} of topics){
+    const label=document.createElement('label');
+    const checkbox=document.createElement('input');
+    checkbox.type='checkbox';
+    checkbox.value=topic;
+    checkbox.checked=selectedTopicFilters.has(topic);
+    label.append(checkbox,topic+' · '+count.toLocaleString());
+    items.append(label);
+    if(focused===topic)checkbox.focus({preventScroll:true});
+  }
+  items.scrollTop=scroll;
+  syncNewsTopicLabel();
+  return priorCount!==selectedTopicFilters.size;
+}
+
+newsTopicFilter.addEventListener('change',event=>{
+  const option=event.target;
+  if(option.checked)selectedTopicFilters.add(option.value);else selectedTopicFilters.delete(option.value);
+  syncNewsTopicLabel();
+  loadNews();
+});
+$('#clear-news-topics').addEventListener('click',()=>{resetNewsTopics();loadNews()});
+document.addEventListener('click',event=>{if(!newsTopicFilter.contains(event.target))newsTopicFilter.open=false});
+newsTopicFilter.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&newsTopicFilter.open){
+    event.stopPropagation();
+    newsTopicFilter.open=false;
+    $('#news-topic-filter-label').focus();
+  }
+});
 const selectedNewsSources=new Set();
 const newsSourceFilter=$('#news-source-filter');
 
@@ -2744,9 +2834,9 @@ $('#list-all-news').addEventListener('click',()=>{
 });
 
 let newsLoadSequence=0;
-async function loadNews({quiet=false}={}){const sequence=++newsLoadSequence;try{const params=new URLSearchParams({peak:$('#news-peak').value,topic:$('#news-topic').value,relevance:$('#news-relevance').value,story_range:$('#news-story-range').value,q:$('#news-search').value.trim()});appendNewsSources(params);const response=await fetch(`/options/api/news?${params}`);if(!response.ok)throw Error('News feed is unavailable.');const data=await response.json();if(sequence!==newsLoadSequence)return;updateNewsSourceOptions(data.source_counts||[]);updateNewsTopicOptions(data.available_topics||data.topics||[],data.topics||[]);if($('#news-topic').value!==params.get('topic'))return loadNews({quiet});updateNewsRelevanceOptions(data.relevance_counts||{});renderNewsTopicMap(data.items||[]);updateNewsScanBanner(data);if(!data.configured)$('#news-count').textContent='Add PERPLEXITY_API_KEY in Railway Variables to enable scanning.'}catch(error){if(sequence===newsLoadSequence&&!quiet){$('#news-items').innerHTML=`<p class="news-empty">${safe(error.message)}</p>`;toast('Could not load the RHTC news feed.')}}}
+async function loadNews({quiet=false}={}){const sequence=++newsLoadSequence;try{const params=new URLSearchParams({peak:$('#news-peak').value,relevance:$('#news-relevance').value,story_range:$('#news-story-range').value,q:$('#news-search').value.trim()});appendNewsSources(params);appendNewsTopics(params);const response=await fetch(`/options/api/news?${params}`);if(!response.ok)throw Error('News feed is unavailable.');const data=await response.json();if(sequence!==newsLoadSequence)return;updateNewsSourceOptions(data.source_counts||[]);if(updateNewsTopicOptions(data.available_topics||data.topics||[],data.topics||[]))return loadNews({quiet});updateNewsRelevanceOptions(data.relevance_counts||{});renderNewsTopicMap(data.items||[]);updateNewsScanBanner(data);if(!data.configured)$('#news-count').textContent='Add PERPLEXITY_API_KEY in Railway Variables to enable scanning.'}catch(error){if(sequence===newsLoadSequence&&!quiet){$('#news-items').innerHTML=`<p class="news-empty">${safe(error.message)}</p>`;toast('Could not load the RHTC news feed.')}}}
 async function rankNewsRelevance(){const button=$('#rank-news-relevance');button.disabled=true;const label=button.textContent;button.textContent='Ranking stories…';try{const response=await fetch('/options/api/news/relevance/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not rank news relevance.');if(Number(data.unranked||0)>0)throw Error(`${data.unranked} stories still have no saved relevance score.`);resetNewsRelevance();await loadNews({quiet:true});const counts=data.counts||{};toast(`Saved relevance scores for ${data.ranked||0} stories · ${counts.high||0} high · ${counts.medium||0} medium · ${counts.low||0} low.`)}catch(error){toast(error.message||'Could not rank news relevance.')}finally{button.disabled=false;button.textContent=label}}
-async function buildNewsTopicFilters(){const button=$('#build-topic-filters');button.disabled=true;const label=button.textContent;button.textContent='Scanning stories…';try{const response=await fetch('/options/api/news/topics/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not build topic filters.');$('#news-topic').value='All topics';await loadNews({quiet:true});toast(`Scanned ${data.scanned||0} stories and built ${data.topic_count||0} topic filters.`)}catch(error){toast(error.message||'Could not build topic filters.')}finally{button.disabled=false;button.textContent=label}}
+async function buildNewsTopicFilters(){const button=$('#build-topic-filters');button.disabled=true;const label=button.textContent;button.textContent='Scanning stories…';try{const response=await fetch('/options/api/news/topics/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not build topic filters.');resetNewsTopics();await loadNews({quiet:true});toast(`Scanned ${data.scanned||0} stories and built ${data.topic_count||0} topic filters.`)}catch(error){toast(error.message||'Could not build topic filters.')}finally{button.disabled=false;button.textContent=label}}
 let newsActivityTimer=null,newsActivityBusy=false,newsActivityRun=null;
 function showNewsScanActivity(reset=false){
  const dialog=$('#news-scan-activity');
@@ -3237,7 +3327,7 @@ $('#news-summary-form').addEventListener('submit',event=>{
     void summarizeFilteredNews(newsSummaryPreview);
   }
 });
-$('#scan-news').addEventListener('click',()=>scanNews());$('#add-news-url').addEventListener('click',addNewsUrl);$('#paste-news-content').addEventListener('click',openPasteNewsModal);$('#paste-news-form').addEventListener('submit',submitPastedNews);$('#dedupe-news').addEventListener('click',deduplicateNews);$('#build-topic-filters').addEventListener('click',buildNewsTopicFilters);$('#rank-news-relevance').addEventListener('click',rankNewsRelevance);$('#news-search-form').addEventListener('submit',event=>{event.preventDefault();scanNews($('#news-search').value.trim())});$('#news-peak').addEventListener('change',()=>loadNews());$('#news-topic').addEventListener('change',()=>loadNews());$('#news-story-range').addEventListener('change',()=>loadNews());let newsSearchTimer;$('#news-search').addEventListener('input',()=>{clearTimeout(newsSearchTimer);newsSearchTimer=setTimeout(()=>loadNews({quiet:true}),220)});
+$('#scan-news').addEventListener('click',()=>scanNews());$('#add-news-url').addEventListener('click',addNewsUrl);$('#paste-news-content').addEventListener('click',openPasteNewsModal);$('#paste-news-form').addEventListener('submit',submitPastedNews);$('#dedupe-news').addEventListener('click',deduplicateNews);$('#build-topic-filters').addEventListener('click',buildNewsTopicFilters);$('#rank-news-relevance').addEventListener('click',rankNewsRelevance);$('#news-search-form').addEventListener('submit',event=>{event.preventDefault();scanNews($('#news-search').value.trim())});$('#news-peak').addEventListener('change',()=>loadNews());$('#news-story-range').addEventListener('change',()=>loadNews());let newsSearchTimer;$('#news-search').addEventListener('input',()=>{clearTimeout(newsSearchTimer);newsSearchTimer=setTimeout(()=>loadNews({quiet:true}),220)});
 $('#analysis-read-btn').addEventListener('click',toggleAnalysisSpeech);$('#analysis-stop-btn').addEventListener('click',()=>stopAnalysisSpeech());
 $('#analysis-mp3-btn').addEventListener('click',createAnalysisPodcast);$('#analysis-copy-transcript').addEventListener('click',copyAnalysisPodcastTranscript);$('#youtube-publish-btn').addEventListener('click',publishAnalysisToYouTube);$('#youtube-series').addEventListener('change',()=>{if(!activeNewsStory)return;const field=$('#youtube-video-title'),current=field.value,separator=current.indexOf(' | '),headline=separator>=0?current.slice(separator+3).trim():activeNewsStory.title;field.value=youtubeTitleForTheme(headline,$('#youtube-series').value)});$('#youtube-review-confirm').addEventListener('change',updateYouTubePublishButton);
 $('#news-items').addEventListener('click',event=>{const button=event.target.closest('[data-news-action]');if(!button)return;const card=button.closest('.news-item');if(!card)return;if(button.dataset.newsAction==='read')toggleNewsSpeech(card);else if(button.dataset.newsAction==='stop')stopNewsSpeech();else if(button.dataset.newsAction==='analyze')analyzeNewsStory(card,button);else if(button.dataset.newsAction==='publish')publishNewsStory(card,button);else if(button.dataset.newsAction==='republish')republishNewsStory(card,button);else if(button.dataset.newsAction==='retry-x')unlockXRetry(card);else if(button.dataset.newsAction==='translate')translateNewsStory(card,button);else if(button.dataset.newsAction==='change-peak'){const select=card.querySelector('.news-peak-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-topic'){const select=card.querySelector('.news-topic-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-relevance'){const select=card.querySelector('.news-relevance-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='delete-story')deleteNewsStory(card,button)});
@@ -3515,3 +3605,7 @@ $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/opti
 })();
 
 if(new URLSearchParams(location.search).get("youtube")==="connected"){const notice=document.createElement("div");notice.setAttribute("role","status");notice.style.cssText="padding:16px;background:#174b35;color:white;text-align:center";notice.textContent="YouTube connected. You can now publish a reviewed video from the dashboard.";document.body.prepend(notice);const u=new URL(location.href);u.searchParams.delete("youtube");history.replaceState(null,"",u.pathname+u.search+u.hash);}
+
+// The dashboard document is loaded anew after sign-in.
+void refreshYouTubeStatus();
+window.addEventListener('pageshow',event=>{if(event.persisted)void refreshYouTubeStatus()});

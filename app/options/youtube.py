@@ -105,8 +105,11 @@ def google_error_message(response: httpx.Response) -> str:
 
 
 @router.get("/status")
-async def youtube_status(verify: bool = Query(False)) -> dict[str, Any]:
-    missing = missing_youtube_settings()
+async def youtube_status(verify: bool = Query(False), verify_token: bool = Query(False)) -> dict[str, Any]:
+    try:
+        missing = missing_youtube_settings()
+    except HTTPException:
+        missing = ["YOUTUBE_REFRESH_TOKEN"]
     ffmpeg_ready = shutil.which("ffmpeg") is not None
     result: dict[str, Any] = {
         "configured": not missing and ffmpeg_ready,
@@ -114,11 +117,14 @@ async def youtube_status(verify: bool = Query(False)) -> dict[str, Any]:
         "ffmpeg_ready": ffmpeg_ready,
         "privacy_note": "Unverified YouTube API projects may restrict uploads to private viewing.",
     }
-    if verify and not missing:
+    if (verify or verify_token) and not missing:
         timeout = httpx.Timeout(connect=20.0, read=30.0, write=30.0, pool=20.0)
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 token = await refresh_access_token(client)
+                if not verify:
+                    result["authorization"] = "valid"
+                    return result
                 channel = await client.get(
                     "https://www.googleapis.com/youtube/v3/channels",
                     params={"part": "id,snippet", "mine": "true"},
@@ -134,7 +140,7 @@ async def youtube_status(verify: bool = Query(False)) -> dict[str, Any]:
                     result["authorization"] = "invalid"
                     result["authorization_error"] = google_error_message(channel) or "YouTube rejected the channel authorization."
         except HTTPException as exc:
-            result["authorization"] = "invalid"
+            result["authorization"] = "unreachable" if exc.status_code == 503 else "invalid"
             result["authorization_error"] = str(exc.detail)
         except httpx.HTTPError:
             result["authorization"] = "unreachable"
@@ -155,6 +161,8 @@ async def refresh_access_token(client: httpx.AsyncClient) -> str:
             "grant_type": "refresh_token",
         },
     )
+    if response.status_code == 429 or response.status_code >= 500:
+        raise HTTPException(503, "Google authorization is temporarily unavailable.")
     if response.status_code != 200:
         reason = google_error_message(response)
         detail = "Google could not refresh the YouTube authorization."

@@ -2813,6 +2813,7 @@ async def get_news(
     story_range: str = Query(default="all", max_length=20),
     summary_preview: bool = False,
     sources: list[str] | None = Query(default=None),
+    topics: list[str] | None = Query(default=None),
 ):
     query = """SELECT url,title,source,published_at,snippet,peak,topic,relevance_score,youtube_series,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at FROM news_items"""
     count_query = """SELECT
@@ -2854,7 +2855,10 @@ async def get_news(
         filters.append("NOT (youtube_published = 1 AND x_published = 1)")
     elif publication not in {None, "All"}:
         raise HTTPException(400, "Choose a valid publication filter.")
-    if topic and topic not in {"All", "All topics"}:
+    if topics:
+        filters.append("topic IN (" + ",".join("?" for _ in topics) + ")")
+        params.extend(topics)
+    elif topic and topic not in {"All", "All topics"}:
         filters.append("topic = ?")
         params.append(topic)
     relevance_clauses = {
