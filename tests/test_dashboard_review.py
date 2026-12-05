@@ -1,0 +1,130 @@
+import csv
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+import io
+import json
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.options import api, news
+from app.options.ask_three_peaks import DashboardContext, collect_evidence
+from app.options.dashboard_review import PACIFIC
+from app.options.trading_import import HEADERS, import_history
+from main import app
+
+
+PATH = "/options/api/dashboard-review"
+
+
+class DashboardReviewTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict("os.environ", {"RHTC_DATA_DIR": directory, "RHTC_PASSKEY_MODE": "required"}))
+        self.client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        self.enterContext(patch("app.options.api.dashboard_authenticated", return_value=True))
+        self.predictions = self.enterContext(patch("app.options.prediction_markets.research_context", return_value={}))
+        today = datetime.now(PACIFIC).date()
+        self.earnings = (today + timedelta(days=7)).isoformat()
+        self.expiry = today + timedelta(days=18)
+        with closing(api.connect_watchlist_db()) as db, db:
+            db.execute("DELETE FROM symbols")
+            db.execute("""INSERT INTO symbols(position,symbol,peak,quantity,share_price,account,
+                          stock_score,call_score,lt_call,lt_expy,lt_qty,lt_premium)
+                          VALUES (1,'OKLO','EFM/I',100,40,'Fidelity Brokerage',3,2,'$50',?,1,200)""",
+                       (self.expiry.strftime("%y%m%d"),))
+            db.execute("""INSERT INTO symbols(position,symbol,peak,quantity,share_price,account)
+                          VALUES (2,'MU','AI/I',100,90,'Fidelity IRA')""")
+            db.execute("INSERT INTO ticker_earnings(symbol,next_json,updated_at) VALUES (?,?,?)",
+                       ("OKLO", json.dumps({"date": self.earnings}), datetime.now(timezone.utc).isoformat()))
+
+    def get_review(self, account="Fidelity Brokerage"):
+        response = self.client.get(PATH, params={"account": account})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("no-store", response.headers["cache-control"])
+        return response.json()
+
+    def mark(self, data, account="Fidelity Brokerage"):
+        return self.client.post(PATH + "/checkpoint", params={
+            "account": account, "through": data["as_of"], "revision": data["revision"]
+        })
+
+    def test_account_review_keeps_checkpoint_and_records_milestone_revision(self):
+        rule = {"account": "Fidelity Brokerage", "ticker": "OKLO", "peak": "EFM/I",
+                "title": "Aurora milestone", "window": "Q1", "confirms": "Published decision",
+                "capture": 75, "source": "https://example.com/aurora"}
+        saved = self.client.put(PATH + "/rules/new", json=rule)
+        self.assertEqual(saved.status_code, 200)
+        first = self.get_review()
+        self.assertEqual(first["decisions"][0]["title"], "Earnings before expiry")
+        self.assertEqual(first["decisions"][0]["call"]["target"], 75)
+        self.assertEqual(first["financing"]["brokerage_cost_basis"], 4000)
+        self.assertEqual(self.mark(first).status_code, 200)
+        changed = self.client.put(PATH + "/rules/" + saved.json()["id"], json={**rule, "window": "Q2"})
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(self.mark(first).status_code, 409)
+        next_review = self.get_review()
+        self.assertIn("Q1 → Q2", next_review["changes"][0]["why"])
+        self.assertIsNone(self.get_review("Fidelity IRA")["reviewed_at"])
+        self.assertEqual(self.get_review("Fidelity IRA")["rules"], [])
+        self.assertEqual(self.mark(next_review).status_code, 200)
+        self.assertFalse(self.get_review()["changes"])
+
+    def test_news_and_prediction_changes_match_the_selected_account(self):
+        recent = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+        with closing(news.connect_db()) as db, db:
+            db.executemany("""INSERT INTO news_items(url,title,source,published_at,first_seen_at,last_seen_at,peak,relevance_score)
+                              VALUES (?, ?, 'Example', ?, ?, ?, ?, 5)""", [
+                ("https://example.com/oklo", "OKLO announces a milestone", recent, recent, recent, "EFM/I"),
+                ("https://example.com/mu", "Micron ($MU) releases guidance", recent, recent, recent, "AI/I"),
+            ])
+        self.predictions.return_value = {"selected": [{
+            "snapshot_as_of": recent, "title": "OKLO related contract", "topics": ["EFM/I"],
+            "watchlist_matches": ["OKLO"], "provider": "kalshi", "changes_pp": {"1": {"yes": 6.5, "no": -6.5}}
+        }]}
+        self.assertEqual({item["title"] for item in self.get_review()["changes"]},
+                         {"OKLO announces a milestone", "OKLO related contract"})
+        self.assertEqual([item["title"] for item in self.get_review("Fidelity IRA")["changes"]],
+                         ["Micron ($MU) releases guidance"])
+
+    def test_finance_uses_matched_lot_gain_and_signed_margin_charge(self):
+        today = datetime.now(PACIFIC).strftime("%m/%d/%Y")
+        payload = io.StringIO()
+        writer = csv.writer(payload)
+        writer.writerow(HEADERS)
+        writer.writerows([
+            [today, "YOU SOLD", "OKLO271217C50", "CALL", "", "", "1", "", "", "", "200", "1,250.00", ""],
+            [today, "YOU BOUGHT", "OKLO271217C50", "CALL", "", "", "1", "", "", "", "-30", "1,220.00", ""],
+            [today, "MARGIN INTEREST", "", "", "", "", "", "", "", "", "-9.00", "1,211.00", ""],
+        ])
+        import_history(api.watchlist_db_path(), "Fidelity Brokerage", payload.getvalue().encode())
+        first = self.get_review()["financing"]["accounts"][0]
+        self.assertEqual((first["option_income"], first["margin_cost"], first["cash"], first["net"]),
+                         (170, 9, 1211, 161))
+        evidence, _ = collect_evidence("What changed?", [], DashboardContext(account="Fidelity IRA", tickers=["MU"]))
+        self.assertFalse(any("OKLO" in row["detail"] for row in evidence if row["kind"] == "Holdings"))
+
+    def test_call_quote_uses_exact_contract_and_bid_minus_ask(self):
+        replacement = self.expiry + timedelta(days=7)
+        provider = AsyncMock()
+        provider.get.side_effect = [
+            {"options": {"option": [
+                {"option_type": "call", "strike": 50, "contract_size": 10, "ask": 0.01},
+                {"option_type": "call", "strike": 50, "contract_size": 100, "ask": 0.45},
+            ]}},
+            {"options": {"option": {"option_type": "call", "strike": 55, "contract_size": 100, "bid": 1.2}}},
+            {"quotes": {"quote": {"last": 51}}},
+        ]
+        with patch("app.options.api.Tradier", return_value=provider), patch.dict("os.environ", {"TRADIER_API_TOKEN": "fixture"}):
+            response = self.client.get(PATH + "/call/OKLO", params={
+                "expiry": self.expiry, "strike": 50, "roll_expiry": replacement, "roll_strike": 55
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["net_per_share"], 0.75)
+
+    def test_routes_require_dashboard_signin(self):
+        with patch("app.options.api.dashboard_authenticated", return_value=False):
+            self.assertEqual(self.client.get(PATH).status_code, 401)
+            self.assertEqual(self.client.put(PATH + "/rules/new", json={}).status_code, 401)

@@ -3991,9 +3991,12 @@ async def long_game_quotes(watchlist):
         return {}
     provider = Tradier(token)
     batches = [symbols[index:index + 50] for index in range(0, len(symbols), 50)]
-    results = await asyncio.gather(*(
-        provider.get("/markets/quotes", {"symbols": ",".join(batch)}) for batch in batches
-    ), return_exceptions=True)
+    try:
+        results = await asyncio.gather(*(
+            provider.get("/markets/quotes", {"symbols": ",".join(batch)}) for batch in batches
+        ), return_exceptions=True)
+    finally:
+        await provider.close()
     prices = {}
     for result in results:
         if not isinstance(result, dict):

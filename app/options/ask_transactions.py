@@ -58,12 +58,14 @@ def decimal_amount(value):
     return amount if amount.is_finite() else None
 
 
-def transaction_evidence(db, question, today, symbols):
+def transaction_evidence(db, question, today, symbols, context=None):
     columns = {row[1] for row in db.execute("PRAGMA table_info(trading_transactions)")}
     if not columns:
         return None
     broker_column = "broker" if "broker" in columns else "'Fidelity'"
     start, end = transaction_window(question, today)
+    if context:
+        start, end = context.start or start, context.through or end
     known_aliases = (*ACCOUNT_TYPES, "Schwab PCRA Trust")
     selected_aliases = {name for name in known_aliases if name.casefold() in question.casefold()}
     for broker, accounts in (
@@ -73,6 +75,8 @@ def transaction_evidence(db, question, today, symbols):
     ):
         if broker in question.casefold() and not selected_aliases.intersection(accounts):
             selected_aliases.update(accounts)
+    if context and context.account != "All Accounts":
+        selected_aliases = {"Schwab PCRA Trust" if context.account == "Schwab PRCA" else context.account}
     aliases = {}
     summaries = defaultdict(lambda: defaultdict(lambda: [0, 0, Decimal(0), Decimal(0), Decimal(0), Decimal(0)]))
     scoped_count = 0
@@ -92,7 +96,10 @@ def transaction_evidence(db, question, today, symbols):
         account = account_display(row["account"])
         if account == "Schwab PRCA":
             account = "Schwab PCRA Trust"
-        if selected_aliases and account not in selected_aliases:
+        if selected_aliases == {"No account"}:
+            if account in known_aliases:
+                continue
+        elif selected_aliases and account not in selected_aliases:
             continue
         if account not in known_aliases:
             key = (row["broker"], row["account"])

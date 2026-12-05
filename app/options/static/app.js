@@ -1332,6 +1332,7 @@ async function printTickerReport(){
 async function viewChain(symbol){
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
+  document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: state.accountFilter}}));
   $('#detail-subtitle').textContent='Loading stock quote and listed call candidates…';
   $('#detail-description').hidden=true;
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
