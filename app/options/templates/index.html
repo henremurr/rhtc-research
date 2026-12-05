@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=news-feed-compact-1">
-  <link rel="stylesheet" href="/options/static/dashboard-review.css?v=2">
-  <script src="/options/static/dashboard-review.js?v=5" defer></script>
+  <link rel="stylesheet" href="/options/static/dashboard-review.css?v=3">
+  <script src="/options/static/dashboard-review.js?v=6" defer></script>
   <style>
 #news-source-filter,#news-topic-filter{position:relative}
 #news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
@@ -127,7 +127,10 @@
               </div>
               <div class="review-actions"><button type="submit" id="review-save-rule">Save entry</button><button type="button" id="review-cancel-rule">Cancel</button><button type="button" id="review-remove-rule" hidden>Remove entry</button><span id="review-rule-status" class="review-status" role="status"></span></div>
             </form>
-            <h3>Active tracker entries</h3>
+            <div class="review-actions">
+              <h3>Active tracker entries</h3>
+              <button id="review-toggle-rule-details" type="button" aria-controls="review-rules" hidden>Show all details</button>
+            </div>
             <div id="review-rules"></div>
           </details>
         </section>

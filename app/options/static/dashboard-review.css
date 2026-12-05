@@ -68,3 +68,6 @@
 #ask-workspace-frames { flex: 1; min-height: 0; }
 #ask-workspace iframe { width: 100%; height: 100%; border: 0; }
 #ask-workspace iframe[hidden] { display: none; }
+
+.review-rule-entry { padding-block: 3px; }
+.review-rule-entry > .review-actions { margin-block: 6px; }
