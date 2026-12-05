@@ -9,6 +9,10 @@
   const ruleStatus = find('review-rule-status');
   const saveRuleButton = find('review-save-rule');
   const removeRuleButton = find('review-remove-rule');
+  const toggleRuleDetails = find('review-toggle-rule-details');
+  const ruleList = find('review-rules');
+  const ruleDetailOverrides = new Map();
+  let openRuleDetailsByDefault = false;
   const financePanel = find('review-finance-panel');
   const path = '/options/api/dashboard-review';
   const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
@@ -308,12 +312,33 @@
     return row;
   }
 
+  function updateRuleDetailsControl() {
+    toggleRuleDetails.hidden = !ruleList.querySelector('.review-rule-entry');
+    toggleRuleDetails.textContent = ruleList.querySelector('.review-rule-entry[open]') ?
+      'Hide all details' : 'Show all details';
+  }
+
+  toggleRuleDetails.addEventListener('click', () => {
+    openRuleDetailsByDefault = !ruleList.querySelector('.review-rule-entry[open]');
+    ruleDetailOverrides.clear();
+    for (const entry of ruleList.querySelectorAll('.review-rule-entry')) {
+      entry.open = openRuleDetailsByDefault;
+    }
+    updateRuleDetailsControl();
+  });
+
   function trackerSection(rules) {
-    const container = find('review-rules');
-    container.replaceChildren();
+    ruleList.replaceChildren();
     for (const rule of rules) {
-      const row = node('article', '', 'review-item');
-      row.append(node('strong', [rule.ticker, rule.title].filter(Boolean).join(' · ')),
+      const row = node('details', '', 'review-item review-rule-entry');
+      row.open = ruleDetailOverrides.get(rule.id) ?? openRuleDetailsByDefault;
+      row.addEventListener('toggle', () => {
+        if (!row.isConnected) return;
+        if (row.open === openRuleDetailsByDefault) ruleDetailOverrides.delete(rule.id);
+        else ruleDetailOverrides.set(rule.id, row.open);
+        updateRuleDetailsControl();
+      });
+      row.append(node('summary', [rule.ticker, rule.title].filter(Boolean).join(' · ')),
         node('p', [rule.peak, rule.account, rule.window, rule.due, rule.status,
           rule.shares ? rule.shares + ' shares' : '', rule.capture ? rule.capture + '% capture' : ''].filter(Boolean).join(' · '), 'review-status'));
       if (rule.research) {
@@ -332,9 +357,10 @@
       if (rule.source) actions.append(link('Evidence source', rule.source));
       actions.append(button('Edit', () => editRule(rule)), link('Ask about this', askUrl(rule.title, {ticker: rule.ticker, scope: rule.account})));
       row.append(actions);
-      container.append(row);
+      ruleList.append(row);
     }
-    if (!rules.length) container.append(node('p', 'No active tracker entries.', 'review-status'));
+    if (!rules.length) ruleList.append(node('p', 'No active tracker entries.', 'review-status'));
+    updateRuleDetailsControl();
   }
 
   async function refresh() {
@@ -346,6 +372,7 @@
     for (const id of ['review-changes', 'review-decisions', 'review-financing', 'review-rules', 'review-suggestions']) {
       find(id).replaceChildren();
     }
+    updateRuleDetailsControl();
     ruleForm.hidden = true;
     find('review-suggestion-status').textContent = '';
     find('review-add-rule').disabled = true;
