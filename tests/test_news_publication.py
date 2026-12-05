@@ -76,7 +76,9 @@ class NewsPublicationRegressionTest(unittest.TestCase):
                     client.return_value.__aenter__.return_value.responses.create = create
                     data = news.SavedNewsStoryInput(url=url)
                     result = asyncio.run(news.fact_check_news_story(data))
-                    self.assertEqual(result, asyncio.run(news.fact_check_news_story(data)))
+                    self.assertEqual(
+                        {**result, "already_checked": True}, asyncio.run(news.fact_check_news_story(data))
+                    )
                     create.assert_awaited_once()
                 self.assertEqual(result["rating"], expected)
                 self.assertEqual(result["citations"][0]["url"], source_url)

@@ -55,6 +55,7 @@ def news_scan_event(message, level="info"):
         del events[:-600]
 
 NEWS_SUMMARY_JOBS: dict[str, dict[str, Any]] = {}
+NEWS_FACT_CHECKS_IN_PROGRESS: set[str] = set()
 DetectorFactory.seed = 0
 MAX_RESULTS_PER_QUERY = 20
 MAX_QUERIES_PER_REQUEST = 5
@@ -3567,6 +3568,16 @@ async def fact_check_news_story(data: SavedNewsStoryInput) -> dict[str, Any]:
         raise HTTPException(400, "Invalid story URL.") from exc
     if not url:
         raise HTTPException(400, "Invalid story URL.")
+    if url in NEWS_FACT_CHECKS_IN_PROGRESS:
+        raise HTTPException(409, "This story is already being fact-checked.")
+    NEWS_FACT_CHECKS_IN_PROGRESS.add(url)
+    try:
+        return await _check_saved_news_story(url)
+    finally:
+        NEWS_FACT_CHECKS_IN_PROGRESS.remove(url)
+
+
+async def _check_saved_news_story(url: str) -> dict[str, Any]:
     with closing(connect_db()) as connection:
         story = connection.execute(
             "SELECT title,source,published_at,snippet,story_content,fact_check FROM news_items WHERE url=?",
@@ -3575,7 +3586,7 @@ async def fact_check_news_story(data: SavedNewsStoryInput) -> dict[str, Any]:
     if story is None:
         raise HTTPException(404, "This story is no longer in the News Feed.")
     if story["fact_check"]:
-        return json.loads(story["fact_check"])
+        return {**json.loads(story["fact_check"]), "already_checked": True}
 
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -3643,14 +3654,14 @@ async def fact_check_news_story(data: SavedNewsStoryInput) -> dict[str, Any]:
         "checked_at": now_pacific().isoformat(),
     }
     with closing(connect_db()) as connection, connection:
-        connection.execute(
+        updated = connection.execute(
             "UPDATE news_items SET fact_check=? WHERE url=? AND fact_check=''",
             (json.dumps(result), url),
         )
         saved = connection.execute("SELECT fact_check FROM news_items WHERE url=?", (url,)).fetchone()
         if saved is None:
             raise HTTPException(404, "This story was removed while it was being checked.")
-        return json.loads(saved["fact_check"])
+        return result if updated.rowcount else {**json.loads(saved["fact_check"]), "already_checked": True}
 
 
 @router.post("/analyze")
