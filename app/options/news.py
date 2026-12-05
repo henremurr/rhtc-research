@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import xml.etree.ElementTree as ET
+from calendar import monthrange
 from collections import Counter, defaultdict
 from contextlib import closing
 from html.parser import HTMLParser
@@ -2949,7 +2950,7 @@ async def get_news(
     publication: str | None = None,
     topic: str | None = Query(default=None, max_length=120),
     relevance: str | None = Query(default=None, max_length=64),
-    story_range: str = Query(default="all", max_length=20),
+    story_range: str = Query(default="24h", max_length=20),
     summary_preview: bool = False,
     sources: Annotated[list[str] | None, Query()] = None,
     topics: Annotated[list[str] | None, Query()] = None,
@@ -2977,8 +2978,13 @@ async def get_news(
     }
     ranges.update({
         key: (date_filter, [(today - timedelta(days=days - 1)).isoformat()])
-        for key, days in {"3d": 3, "7d": 7, "14d": 14, "30d": 30, "3m": 90, "6m": 180}.items()
+        for key, days in {"3d": 3, "7d": 7, "14d": 14, "30d": 30, "6m": 180}.items()
     })
+    year, month_index = divmod(today.year * 12 + (today.month - 1) - 3, 12)
+    month = month_index + 1
+    three_month_cutoff = today.replace(year=year, month=month, day=min(today.day, monthrange(year, month)[1]))
+    ranges["3m"] = (date_filter, [three_month_cutoff.isoformat()])
+    ranges["older-3m"] = (f"date({story_date}) < date(?)", [three_month_cutoff.isoformat()])
     ranges["year"] = (date_filter, [today.replace(month=1, day=1).isoformat()])
     ranges["all"] = ("1", [])
     active_range = "breaking" if story_range == "today" else story_range

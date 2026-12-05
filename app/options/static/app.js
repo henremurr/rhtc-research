@@ -3004,7 +3004,7 @@ const NEWS_REUSE_MS=60_000;
 
 function selectedNewsRangeLabel(){
   const option=$('#news-story-range').selectedOptions[0];
-  return option?.dataset.rangeLabel||option?.textContent||'All time';
+  return option?.dataset.rangeLabel||option?.textContent||'24 hours';
 }
 
 function updateNewsStoryRangeCounts(counts){
