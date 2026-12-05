@@ -18,6 +18,13 @@ let answerCount = 0;
 
 const params = new URLSearchParams(location.search);
 const dashboardTopic = params.get('context');
+const embedded = params.get('embedded') === '1' && window.parent !== window;
+if (embedded) {
+  document.documentElement.classList.add('embedded-ask');
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !preview.open) window.parent.postMessage({type: 'rhtc:ask-close'}, location.origin);
+  });
+}
 const dateValue = key => /^\d{4}-\d{2}-\d{2}$/.test(params.get(key) || '') ? params.get(key) : null;
 const dashboardAccounts = ['All Accounts', 'Fidelity Brokerage', 'Fidelity IRA', 'Schwab PRCA',
   'Vanguard 401k', 'Vanguard IRA-M', 'No account'];
@@ -93,6 +100,11 @@ function addTrackingButton(line, point, sources, context) {
       if (result.decision === 'pending') {
         const link = element('a', 'View suggestions');
         link.href = '/options/#review-suggestions';
+        if (embedded) link.addEventListener('click', event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          window.parent.postMessage({type: 'rhtc:ask-suggestions'}, location.origin);
+        });
         feedback.append(link);
       }
     } catch (error) {

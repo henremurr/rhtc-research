@@ -413,11 +413,16 @@
     const scope = detail.account && detail.account !== 'all' ? detail.account : account.value;
     find('review-ask-holding').href = askUrl('Review this holding', {ticker: detail.symbol, scope});
   });
+  function showSuggestions() {
+    const suggestions = find('review-suggestions');
+    suggestions.closest('details').open = true;
+    refresh().then(() => suggestions.scrollIntoView({block: 'start'}));
+  }
+
+  document.addEventListener('rhtc:show-suggestions', showSuggestions);
   if (new URLSearchParams(location.search).get('view') !== 'news') {
     if (location.hash === '#review-suggestions') {
-      const suggestions = find('review-suggestions');
-      suggestions.closest('details').open = true;
-      refresh().then(() => suggestions.scrollIntoView({block: 'start'}));
+      showSuggestions();
     } else refresh();
   }
   else {
@@ -425,7 +430,7 @@
     const observer = new MutationObserver(() => {
       if (view.hidden) return;
       observer.disconnect();
-      refresh();
+      if (!sequence) refresh();
     });
     observer.observe(view, {attributes: true, attributeFilter: ['hidden']});
   }
