@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ask Three Peaks</title>
-  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=2">
-  <script src="/options/static/ask_three_peaks.js?v=2" defer></script>
+  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=3">
+  <script src="/options/static/ask_three_peaks.js?v=3" defer></script>
 </head>
 <body>
   <header class="top">
@@ -28,8 +28,12 @@
 
     <form id="question-form">
       <label for="question">Research question</label>
+      <div class="dictation-field">
       <textarea id="question" name="question" maxlength="1500" rows="3"
                 placeholder="Ask a question about your research or portfolio…"></textarea>
+      <button id="dictate" type="button" aria-label="Start dictation" aria-pressed="false" title="Start dictation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button>
+      </div>
+      <p id="dictation-status" class="form-note" role="status" aria-live="polite"></p>
       <label for="source-urls">Source URLs <span class="form-note">(optional)</span></label>
       <textarea id="source-urls" name="source-urls" rows="2" maxlength="8195"
                 placeholder="Paste up to 4 public links, one per line"></textarea>
