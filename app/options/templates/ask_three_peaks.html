@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ask Three Peaks</title>
   <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=4">
-  <script src="/options/static/ask_three_peaks.js?v=4" defer></script>
+  <script src="/options/static/ask_three_peaks.js?v=5" defer></script>
 </head>
 <body>
   <header class="top">
     <nav class="wrap top-inner" aria-label="Dashboard navigation">
       <a href="/options/">‹ Dashboard</a>
-      <h1 id="page-title">Ask Three Peaks</h1>
+      
     </nav>
   </header>
   <main class="wrap">
@@ -23,10 +23,10 @@
     </details>
 
     <form id="question-form">
-      <label for="question">Research question</label>
+      
       <div class="dictation-field">
       <textarea id="question" name="question" maxlength="1500" rows="3"
-                ></textarea>
+                 aria-label="Research question" placeholder="Ask Three Peaks"></textarea>
       <button id="dictate" type="button" aria-label="Start dictation" aria-pressed="false" title="Start dictation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button>
       </div>
       <p id="dictation-status" class="form-note" role="status" aria-live="polite"></p>
@@ -34,7 +34,7 @@
       <textarea id="source-urls" name="source-urls" rows="2" maxlength="8195"
                 placeholder="Up to 4 links, one per line"></textarea>
       <div class="form-actions">
-        <button class="primary" id="ask" type="submit">Ask</button>
+        <button class="primary" id="ask" type="submit">Submit</button>
         <button id="continue-topic" type="button" hidden>Continue topic</button>
         <button id="print-discussion" type="button" hidden>Print discussion summary</button>
         <button id="new-question" type="button" hidden>New question</button>
