@@ -2905,30 +2905,32 @@ async def get_news(
         FROM news_items"""
     filters: list[str] = []
     params: list[Any] = []
-    # Use the publication date when available; otherwise the date first retrieved.
-    # Do not use last_seen_at: a rescan must not make an old article appear new.
+    # Count and filter using the same publication date, falling back to first retrieval.
     now = now_pacific()
     today = now.date()
-    range_days = {"3d": 3, "7d": 7, "14d": 14, "30d": 30, "3m": 90, "6m": 180}
-    range_hours = {"breaking": 8, "today": 8, "24h": 24, "48h": 48}
-    if story_range in range_days:
-        cutoff = today - timedelta(days=range_days[story_range] - 1)
-        filters.append("date(COALESCE(NULLIF(published_at, ''), first_seen_at)) >= date(?)")
-        params.append(cutoff.isoformat())
-    elif story_range in range_hours:
-        filters.append("julianday(COALESCE(NULLIF(published_at, ''), first_seen_at)) BETWEEN julianday(?) AND julianday(?)")
-        current_utc = now.astimezone(timezone.utc)
-        params.extend([(current_utc - timedelta(hours=range_hours[story_range])).isoformat(), current_utc.isoformat()])
-    elif story_range == "year":
-        filters.append("date(COALESCE(NULLIF(published_at, ''), first_seen_at)) >= date(?)")
-        params.append(today.replace(month=1, day=1).isoformat())
-    elif story_range != "all":
+    current_utc = now.astimezone(timezone.utc)
+    story_date = "COALESCE(NULLIF(published_at, ''), first_seen_at)"
+    date_filter = f"date({story_date}) >= date(?)"
+    window_filter = f"julianday({story_date}) BETWEEN julianday(?) AND julianday(?)"
+    ranges = {
+        key: (window_filter, [(current_utc - timedelta(hours=hours)).isoformat(), current_utc.isoformat()])
+        for key, hours in {"breaking": 8, "24h": 24, "48h": 48}.items()
+    }
+    ranges.update({
+        key: (date_filter, [(today - timedelta(days=days - 1)).isoformat()])
+        for key, days in {"3d": 3, "7d": 7, "14d": 14, "30d": 30, "3m": 90, "6m": 180}.items()
+    })
+    ranges["year"] = (date_filter, [today.replace(month=1, day=1).isoformat()])
+    ranges["all"] = ("1", [])
+    active_range = "breaking" if story_range == "today" else story_range
+    if active_range not in ranges:
         raise HTTPException(400, "Choose a valid story range.")
+    range_filter, range_params = ranges[active_range]
     if peak and peak not in {"All", "All Peaks"}:
         filters.append("peak = ?")
         params.append(peak)
-    topic_filters = ["topic != ''", *filters]
-    topic_params = params.copy()
+    topic_filters = ["topic != ''", range_filter, *filters]
+    topic_params = [*range_params, *params]
     if publication == "Published":
         filters.append("youtube_published = 1 AND x_published = 1")
     elif publication == "Not published":
@@ -2966,19 +2968,22 @@ async def get_news(
         ))""")
         term = f"%{q.strip()}%"
         params.extend([term, term, term, q.strip(), q.strip()])
-    source_where = " WHERE " + " AND ".join([*filters, relevance_filter]) if relevance_filter else (
-        " WHERE " + " AND ".join(filters) if filters else ""
-    )
-    source_params = params.copy()
+    source_filters = [range_filter, *filters]
+    if relevance_filter:
+        source_filters.append(relevance_filter)
+    source_where = " WHERE " + " AND ".join(source_filters)
+    source_params = [*range_params, *params]
     if sources:
         filters.append("source IN (" + ",".join("?" for _ in sources) + ")")
         params.extend(sources)
-    where_clause = " WHERE " + " AND ".join(filters) if filters else ""
+    where_clause = " WHERE " + " AND ".join([range_filter, *filters])
     if summary_preview:
         query = "SELECT url FROM news_items"
     query += where_clause
+    facet_filters = filters.copy()
     if relevance_filter:
-        query += " AND " + relevance_filter if where_clause else " WHERE " + relevance_filter
+        query += " AND " + relevance_filter
+        facet_filters.append(relevance_filter)
     query += " ORDER BY last_seen_at DESC, COALESCE(NULLIF(published_at,''), first_seen_at) DESC"
     symbols = news_watchlist_symbols() if rank_missing else None
     with closing(connect_db()) as connection:
@@ -2994,14 +2999,20 @@ async def get_news(
                 )
                 connection.commit()
         if summary_preview:
-            urls = [row["url"] for row in connection.execute(query, params)]
+            urls = [row["url"] for row in connection.execute(query, [*range_params, *params])]
             return {"urls": urls}
-        relevance_count_row = connection.execute(count_query + where_clause, params).fetchone()
+        relevance_count_row = connection.execute(count_query + where_clause, [*range_params, *params]).fetchone()
         relevance_counts = {
             key: int(relevance_count_row[key] or 0)
             for key in ("total", "high", "medium", "low", "not_ranked")
         }
-        rows = [dict(row) for row in connection.execute(query, params)]
+        rows = [dict(row) for row in connection.execute(query, [*range_params, *params])]
+        range_columns = ", ".join(f"COUNT(CASE WHEN {clause} THEN 1 END)" for clause, _ in ranges.values())
+        range_where = " WHERE " + " AND ".join(facet_filters) if facet_filters else ""
+        range_counts = dict(zip(ranges, connection.execute(
+            "SELECT " + range_columns + " FROM news_items" + range_where,
+            [value for _, values in ranges.values() for value in values] + params,
+        ).fetchone()))
         meta = {row["key"]: row["value"] for row in connection.execute("SELECT key,value FROM news_meta")}
         scan_status = latest_news_scan_status(connection)
         source_counts = [dict(row) for row in connection.execute(
@@ -3034,6 +3045,7 @@ async def get_news(
         "available_topics": available_topics,
         "source_counts": source_counts,
         "relevance_counts": relevance_counts,
+        "story_range_counts": range_counts,
         "relevance_scan_at": meta.get("relevance_scan_at"),
     }
 

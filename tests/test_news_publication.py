@@ -167,6 +167,27 @@ class NewsPublicationRegressionTest(unittest.TestCase):
             survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
         self.assertEqual(survivors, {"medium-relevance", "published", "unranked"})
 
+    def test_story_range_counts_use_other_filters_and_ignore_selected_range(self):
+        rows = [
+            ("breaking", "2026-12-05T10:00:00-08:00", "example.com", 4),
+            ("fallback", "", "example.com", 5),
+            ("older", "2026-11-27T10:00:00-08:00", "example.com", 4),
+            ("wrong-source", "2026-12-05T11:00:00-08:00", "example.org", 4),
+            ("wrong-rank", "2026-12-05T11:00:00-08:00", "example.com", 2),
+        ]
+        for slug, published, source, score in rows:
+            url = f"https://{source}/{slug}"
+            self.insert_story(url, published_at=published, first_seen_at="2026-12-04T14:00:00-08:00", source=source)
+            with news.connect_db() as connection:
+                connection.execute("UPDATE news_items SET relevance_score=? WHERE url=?", (score, url))
+        with patch.object(news, "now_pacific", return_value=datetime.fromisoformat("2026-12-05T12:00:00-08:00")):
+            result = asyncio.run(news.get_news(
+                peak="DS/I", q="infrastructure", publication=None, topic=None,
+                relevance="High", story_range="breaking", sources=["example.com"], topics=None,
+            ))
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(list(result["story_range_counts"].values()), [1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3])
+
     def test_summary_preview_uses_rolling_48_hours_and_preserves_peak_filter(self):
         recent = "https://example.com/recent"
         boundary = "https://example.com/boundary"
