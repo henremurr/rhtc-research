@@ -117,3 +117,5 @@ label[for="source-urls"] { margin-top: 10px; }
 .example-menu > summary { color: var(--gold); font-size: .85rem; }
 .example-menu .examples { margin: 8px 0 0; }
 main.wrap { padding-top: 4px; }
+
+.embedded-ask .top { display: none; }
