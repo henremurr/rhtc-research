@@ -224,7 +224,7 @@ newQuestion.addEventListener('click', () => {
   newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = true;
   examples.hidden = false;
   input.value = sourceInput.value = '';
-  input.placeholder = 'Ask a question about your research or portfolio…';
+  input.placeholder = 'Ask Three Peaks';
   status.textContent = '';
   input.focus();
 });
@@ -252,7 +252,7 @@ form.addEventListener('submit', async event => {
     if (history.length > 4) history.shift();
     input.value = '';
     sourceInput.value = (answer.source_urls || []).join('\n');
-    input.placeholder = 'Ask a follow-up or move to a new topic…';
+    input.placeholder = 'Follow-up question…';
     examples.hidden = true;
     newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = false;
     const unreadable = (answer.source_urls || []).length - (answer.coverage['Linked source'] || 0);

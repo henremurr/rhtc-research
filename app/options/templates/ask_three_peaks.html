@@ -4,41 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ask Three Peaks</title>
-  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=3">
-  <script src="/options/static/ask_three_peaks.js?v=3" defer></script>
+  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=4">
+  <script src="/options/static/ask_three_peaks.js?v=5" defer></script>
 </head>
 <body>
   <header class="top">
     <nav class="wrap top-inner" aria-label="Dashboard navigation">
       <a href="/options/">‹ Dashboard</a>
-      <div>Three Peaks Research</div>
+      
     </nav>
   </header>
   <main class="wrap">
-    <section class="intro" aria-labelledby="page-title">
-      <h1 id="page-title">Ask Three Peaks</h1>
-      <p>Ask across your saved research, portfolio, and financing plan. Start broad or drill into a specific question.</p>
-    </section>
-
-    <section id="examples" class="examples" aria-label="Example questions">
+    <details id="examples" class="example-menu"><summary>Example questions</summary><div class="examples">
       <button type="button">What changed across the Three Peaks this week that matters to my holdings?</button>
       <button type="button">What does the saved evidence say about OKLO, and where do the scores disagree?</button>
       <button type="button">How would six months of margin interest compare with using my line of credit?</button>
-    </section>
+      </div>
+    </details>
 
     <form id="question-form">
-      <label for="question">Research question</label>
+      
       <div class="dictation-field">
       <textarea id="question" name="question" maxlength="1500" rows="3"
-                placeholder="Ask a question about your research or portfolio…"></textarea>
+                 aria-label="Research question" placeholder="Ask Three Peaks"></textarea>
       <button id="dictate" type="button" aria-label="Start dictation" aria-pressed="false" title="Start dictation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button>
       </div>
       <p id="dictation-status" class="form-note" role="status" aria-live="polite"></p>
       <label for="source-urls">Source URLs <span class="form-note">(optional)</span></label>
-      <textarea id="source-urls" name="source-urls" rows="2" maxlength="8195"
-                placeholder="Paste up to 4 public links, one per line"></textarea>
+      <textarea id="source-urls" name="source-urls" rows="4" maxlength="8195"
+                placeholder="Up to 4 links, one per line"></textarea>
       <div class="form-actions">
-        <button class="primary" id="ask" type="submit">Ask Three Peaks</button>
+        <button class="primary" id="ask" type="submit">Submit</button>
         <button id="continue-topic" type="button" hidden>Continue topic</button>
         <button id="print-discussion" type="button" hidden>Print discussion summary</button>
         <button id="new-question" type="button" hidden>New question</button>
