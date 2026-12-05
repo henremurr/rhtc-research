@@ -254,6 +254,48 @@
     ruleForm.elements.title.focus();
   }
 
+  function suggestionCard(item) {
+    const draft = item.rule;
+    const row = node('article', '', 'review-item');
+    row.append(node('strong', draft.title),
+      node('p', [draft.ticker, draft.peak, draft.account].join(' · '), 'review-status'),
+      node('p', item.reason, 'review-details'));
+    const fields = node('details', '', 'review-details');
+    fields.append(node('summary', 'Prefilled tracker entry'),
+      node('p', 'Status on confirmation · Watching'),
+      node('p', 'Expected window · ' + draft.window),
+      node('p', 'Proposed review date · ' + (draft.due || 'Flexible')),
+      node('p', 'Confirming evidence · ' + draft.confirms),
+      node('p', 'Weakening evidence · ' + draft.weakens));
+    if (draft.capture) fields.append(node('p', 'Premium capture target · ' + draft.capture + '%'));
+    if (draft.shares) fields.append(node('p', 'Share target · ' + draft.shares));
+    if (draft.source) fields.append(link('Evidence source', draft.source));
+    const actions = node('div', '', 'review-actions');
+    const feedback = find('review-suggestion-status');
+    for (const [decision, caption] of [['confirm', 'Confirm'], ['deny', 'Deny'], ['defer', 'Defer 7 days']]) {
+      actions.append(button(caption, async () => {
+        const current = sequence;
+        const buttons = [...actions.querySelectorAll('button')];
+        buttons.forEach(control => { control.disabled = true; });
+        feedback.textContent = 'Saving decision…';
+        try {
+          const result = await request(path + '/suggestions/' + item.id, {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({decision})
+          });
+          if (current !== sequence) return;
+          await refresh();
+          feedback.textContent = decision === 'confirm' ? 'Added to the thesis tracker.' :
+            decision === 'deny' ? 'Suggestion dismissed.' : 'Deferred until ' + result.until + '.';
+        } catch (error) {
+          if (current === sequence) feedback.textContent = error.message;
+          buttons.forEach(control => { control.disabled = false; });
+        }
+      }));
+    }
+    row.append(fields, actions);
+    return row;
+  }
+
   function trackerSection(rules) {
     const container = find('review-rules');
     container.replaceChildren();
@@ -270,7 +312,7 @@
       row.append(actions);
       container.append(row);
     }
-    if (!rules.length) container.append(node('p', 'Add a milestone, share target, or premium capture target.', 'review-status'));
+    if (!rules.length) container.append(node('p', 'No active tracker entries.', 'review-status'));
   }
 
   async function refresh() {
@@ -279,10 +321,11 @@
     review = null;
     mark.disabled = true;
     status.textContent = 'Loading review…';
-    for (const id of ['review-changes', 'review-decisions', 'review-financing', 'review-rules']) {
+    for (const id of ['review-changes', 'review-decisions', 'review-financing', 'review-rules', 'review-suggestions']) {
       find(id).replaceChildren();
     }
     ruleForm.hidden = true;
+    find('review-suggestion-status').textContent = '';
     find('review-add-rule').disabled = true;
     try {
       const data = await request(path + '?' + new URLSearchParams({account: scope}));
@@ -299,6 +342,8 @@
       automatedChecks = 0;
       compactList('review-decisions', data.decisions, decisionItem, 'No tracked decisions or saved open calls for this account.');
       financeSection(data.financing);
+      compactList('review-suggestions', data.suggestions, suggestionCard,
+        'No new suggestions from saved research and open calls.');
       trackerSection(data.rules);
       mark.disabled = markPending;
       find('review-add-rule').disabled = false;

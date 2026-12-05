@@ -1,0 +1,150 @@
+"""Build evidence-backed tracker drafts and retain review decisions."""
+
+from datetime import date, timedelta
+from hashlib import sha256
+import re
+
+CATALYST = re.compile(
+    r"\b(?:award(?:s|ed)?|contract(?:s|ed)?|permit(?:s|ted)?|licen[cs](?:e|es|ed|ing)|"
+    r"approval|financing|construction|commissioning|launch(?:es|ed)?|qualification|"
+    r"shipment(?:s)?|production|deployment|guidance|backlog)\b", re.I
+)
+
+
+CATALYST_EVIDENCE = (
+    (re.compile(r"permit|licen[cs]|approval", re.I),
+     "The responsible agency publishes a decision that identifies the project, approval scope, and effective date.",
+     "A filing shows a delay, denial, or conditions that prevent the next scheduled milestone."),
+    (re.compile(r"award|contract|backlog", re.I),
+     "A customer notice or company filing identifies the award, funded scope, or booking and delivery schedule.",
+     "The scope is reduced, award funding is delayed, or the order is excluded from reported backlog."),
+    (re.compile(r"production|shipment|qualification|launch|commissioning|deployment|construction", re.I),
+     "A company or customer update confirms completion or delivery and names the next scheduled milestone.",
+     "A documented schedule change, failed qualification, or lower delivered volume pushes the milestone out."),
+    (re.compile(r"financing|guidance", re.I),
+     "A filing or earnings release provides the amount, commitments, timing, and relevant assumptions.",
+     "The company revises its assumptions, reduces guidance, or reports a funding gap."),
+)
+
+
+def proposals(positions, rules, changes, today):
+    from .dashboard_review import ALL, PEAKS, Rule, label, parse_stamp, strike_price
+
+    def draft(key, reason, **fields):
+        return {"id": sha256(key.encode()).hexdigest(), "reason": reason,
+                "rule": Rule(**fields).model_dump(mode="json")}
+
+    def active(rule, ticker, account):
+        return rule["ticker"] == ticker and rule["account"] in {ALL, account} and rule["status"] == "Watching"
+
+    items = {}
+    for row in positions:
+        ticker, peak, account = row["ticker"], row["peak"], label(row["account"])
+        if peak not in PEAKS or any(active(rule, ticker, account) and rule["capture"] for rule in rules):
+            continue
+        calls = [call for call in row["saved_calls"] if parse_stamp(call["expiry"])
+                 and call["expiry"][:10] >= today.isoformat() and (call["saved_premium"] or 0) > 0
+                 and call["contracts"] and strike_price(call["strike"])]
+        if not calls:
+            continue
+        expiry = min(call["expiry"][:10] for call in calls)
+        item = draft(f"capture:{account}:{ticker}", "A recorded open call has an opening premium. The saved Long Game plan uses 75% as a review point.",
+                     title=f"Review {ticker} covered calls at 75% premium capture", ticker=ticker, peak=peak,
+                     account=account, window="While eligible calls are open", due=expiry, capture=75,
+                     confirms="An exact-contract closing ask implies at least 75% capture of the saved opening premium.",
+                     weakens="The quote is stale or illiquid, or the estimated close or roll cost materially changes the economics.",
+                     source="/options/long-game-report")
+        items[item["id"]] = item
+
+    for change in changes:
+        if (change.get("kind") != "news" or change["peak"] not in PEAKS
+                or len(change["tickers"]) != 1 or not CATALYST.search(change["title"])
+                or not change["url"].startswith(("https://", "http://"))):
+            continue
+        ticker = change["tickers"][0]
+        headline = " ".join(change["title"].split())
+        title = f"Follow up on {headline}"[:160]
+        if any(rule["ticker"] == ticker and (rule["title"] == title or rule["source"] == change["url"]) for rule in rules):
+            continue
+        event_key = " ".join(re.findall(r"\w+", headline.casefold()))
+        confirms, weakens = next((positive, negative) for pattern, positive, negative in CATALYST_EVIDENCE
+                                  if pattern.search(headline))
+        item = draft(f"news:{ticker}:{event_key}", change["why"][:280] or f"Saved reporting from {change['source']}.",
+                     title=title, ticker=ticker, peak=change["peak"], account=ALL,
+                     window="Timing to verify with the primary source", due=today + timedelta(days=14),
+                     confirms=confirms, weakens=weakens,
+                     source=change["url"])
+        items[item["id"]] = item
+        if len(items) >= 24:
+            break
+    return items
+
+
+def inbox(db, generated, scope, symbols, rules, today):
+    from .dashboard_review import ALL, load, save
+
+    key = "dashboard_suggestions_v1"
+    db.execute("BEGIN IMMEDIATE")
+    records = load(db, key, {})
+    added = False
+    for item_id, item in generated.items():
+        if item_id not in records:
+            # The evidence and proposed fields stay fixed while the draft is pending or deferred.
+            records[item_id] = {**item, "decision": "pending", "until": None}
+            added = True
+        elif item["rule"]["capture"] and records[item_id]["decision"] in {"pending", "defer"}:
+            stored = records[item_id]["rule"]
+            if stored["due"] != item["rule"]["due"]:
+                stored["due"] = item["rule"]["due"]
+                added = True
+    if added:
+        save(db, key, records)
+    visible = []
+    for item in records.values():
+        draft = item["rule"]
+        if draft["capture"] and item["id"] not in generated:
+            continue
+        if scope != ALL and draft["account"] != scope and not (draft["account"] == ALL and draft["ticker"] in symbols):
+            continue
+        if item["decision"] in {"confirm", "deny"} or (item["until"] and item["until"] > today.isoformat()):
+            continue
+        if any(rule["ticker"] == draft["ticker"] and (
+            rule["title"] == draft["title"] or (
+                draft["capture"] and rule["capture"] and rule["account"] in {ALL, draft["account"]}
+            )
+        ) for rule in rules):
+            continue
+        visible.append(item)
+    visible.sort(key=lambda item: (item["decision"] != "defer", not bool(item["rule"]["capture"])))
+    return visible[:12]
+
+
+def resolve(db, item_id, decision, today):
+    from .dashboard_review import load, save
+    from fastapi import HTTPException
+
+    db.execute("BEGIN IMMEDIATE")
+    records = load(db, "dashboard_suggestions_v1", {})
+    item = records.get(item_id)
+    if not item:
+        raise HTTPException(404, "Tracking suggestion is unavailable.")
+    if item["decision"] in {"confirm", "deny"}:
+        if item["decision"] == decision:
+            return item
+        raise HTTPException(409, "This suggestion has already been reviewed.")
+    if decision == "confirm":
+        rules = load(db, "dashboard_rules_v1", {})
+        if item_id not in rules and len(rules) >= 100:
+            raise HTTPException(409, "The thesis tracker allows up to 100 entries.")
+        draft = dict(item["rule"])
+        due = draft["due"]
+        if due and date.fromisoformat(due) < today:
+            draft["due"] = today.isoformat()
+        if not any(rule["ticker"] == draft["ticker"] and rule["account"] == draft["account"]
+                   and rule["title"] == draft["title"] for rule in rules.values()):
+            rules[item_id] = {"id": item_id, **draft}
+            save(db, "dashboard_rules_v1", rules)
+    item["decision"] = decision
+    item["until"] = (today + timedelta(days=7)).isoformat() if decision == "defer" else None
+    save(db, "dashboard_suggestions_v1", records)
+    return item

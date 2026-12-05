@@ -124,6 +124,43 @@ class DashboardReviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["net_per_share"], 0.75)
 
+    def test_suggestions_can_be_deferred_denied_or_confirmed(self):
+        from app.options.dashboard_review import load, save
+
+        recent = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+        with closing(news.connect_db()) as db, db:
+            db.execute("""INSERT INTO news_items(url,title,source,published_at,first_seen_at,last_seen_at,peak,relevance_score)
+                          VALUES ('https://example.com/permit','OKLO reports permit approval','Example',?,?,?,'EFM/I',5)""",
+                       (recent, recent, recent))
+        review = self.get_review()
+        capture = next(item for item in review["suggestions"] if item["rule"]["capture"])
+        milestone = next(item for item in review["suggestions"] if not item["rule"]["capture"])
+        self.assertEqual(capture["rule"]["capture"], 75)
+        self.assertEqual(milestone["rule"]["source"], "https://example.com/permit")
+        self.assertFalse(self.get_review("Fidelity IRA")["suggestions"])
+
+        def decide(item, decision):
+            return self.client.post(PATH + "/suggestions/" + item["id"], json={"decision": decision})
+
+        deferred = decide(capture, "defer")
+        self.assertEqual(deferred.status_code, 200)
+        self.assertEqual(deferred.json()["until"], (datetime.now(PACIFIC).date() + timedelta(days=7)).isoformat())
+        self.assertEqual(decide(milestone, "deny").status_code, 200)
+        self.assertEqual(self.get_review()["suggestions"], [])
+        self.assertEqual(self.get_review()["rules"], [])
+        with closing(api.connect_watchlist_db()) as db, db:
+            history = load(db, "dashboard_suggestions_v1", {})
+            history[capture["id"]]["until"] = datetime.now(PACIFIC).date().isoformat()
+            save(db, "dashboard_suggestions_v1", history)
+        self.assertEqual(self.get_review()["suggestions"][0]["id"], capture["id"])
+        self.assertEqual(decide(capture, "confirm").status_code, 200)
+        self.assertEqual(decide(capture, "confirm").status_code, 200)
+        saved = self.get_review()
+        self.assertEqual(len(saved["rules"]), 1)
+        self.assertEqual(saved["rules"][0]["status"], "Watching")
+        self.assertEqual(saved["decisions"][0]["call"]["target"], 75)
+        self.assertFalse(saved["suggestions"])
+
     def test_routes_require_dashboard_signin(self):
         with patch("app.options.api.dashboard_authenticated", return_value=False):
             self.assertEqual(self.client.get(PATH).status_code, 401)

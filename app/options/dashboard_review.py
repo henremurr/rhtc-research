@@ -133,11 +133,11 @@ def change_list(rows, scope, previous, current, earnings, rules, account, now):
             holdings.setdefault(row["symbol"], set()).add(label(row.get("account")))
     items = []
 
-    def add(title, why, tickers, peak, source, url, stamp, rank=0):
+    def add(title, why, tickers, peak, source, url, stamp, rank=0, kind=""):
         exposure = sorted({name for ticker in tickers for name in holdings.get(ticker, ())
                            if account == ALL or account == name})
         items.append({"title": title, "why": why, "tickers": sorted(tickers), "peak": peak,
-                      "accounts": exposure, "source": source, "url": safe_url(url), "at": stamp,
+                      "accounts": exposure, "kind": kind, "source": source, "url": safe_url(url), "at": stamp,
                       "rank": rank + (5 if exposure else 2 if tickers else 0)})
 
     for symbol, score in current["scores"].items():
@@ -195,7 +195,7 @@ def change_list(rows, scope, previous, current, earnings, rules, account, now):
         seen.add(headline)
         source = story["source"] if story["published_at"] else f"{story['source']} · first seen"
         add(story["title"], story["snippet"], tickers, story["peak"], source, story["url"],
-            story["published_at"] or story["first_seen_at"], min(5, story["relevance_score"]))
+            story["published_at"] or story["first_seen_at"], min(5, story["relevance_score"]), kind="news")
 
     predictions = prediction_markets.research_context()
     for market in predictions.get("selected", []):
@@ -325,6 +325,8 @@ def financing(account, today, positions):
 
 @router.get("")
 def dashboard_review(response: Response, account: str = ALL):
+    from . import api, tracker_suggestions
+
     check_account(account)
     response.headers["Cache-Control"] = "private, no-store"
     now = datetime.now(timezone.utc)
@@ -333,11 +335,15 @@ def dashboard_review(response: Response, account: str = ALL):
     state = snapshot(scope, earnings, rules)
     changes, prediction_as_of = change_list(rows, scope, previous, state, earnings, rules, account, now)
     positions = portfolio_facts(scope, {}, today.isoformat())["positions"]
+    evidence = [source for change in changes for source in (change, *change.get("related", []))]
+    generated = tracker_suggestions.proposals(positions, rules, evidence, today)
+    with closing(api.connect_watchlist_db()) as db, db:
+        suggestions = tracker_suggestions.inbox(db, generated, account, {row["symbol"] for row in scope}, rules, today)
     reviewed = parse_stamp(previous.get("at"))
     return {"accounts": ACCOUNTS, "reviewed_at": previous.get("at"), "as_of": now.isoformat(),
             "reviewed_date": reviewed.astimezone(PACIFIC).date().isoformat() if reviewed else None,
             "initial_from": (today - timedelta(days=7)).isoformat(),
-            "revision": fingerprint(state), "changes": changes, "rules": rules, "decisions": decision_queue(positions, rules, earnings, today),
+            "revision": fingerprint(state), "changes": changes, "suggestions": suggestions, "rules": rules, "decisions": decision_queue(positions, rules, earnings, today),
             "earnings_as_of": max((event["as_of"] for event in earnings.values()), default=None),
             "prediction_as_of": prediction_as_of, "financing": financing(account, today, positions)}
 
@@ -361,6 +367,18 @@ def checkpoint(account: str = ALL, through: datetime = Query(),
         if not current or current < through:
             save(db, key, {"at": through.isoformat(), **state})
     return {"saved": True}
+
+
+class SuggestionDecision(BaseModel):
+    decision: Literal["confirm", "deny", "defer"]
+
+
+@router.post("/suggestions/{item_id}")
+def decide_suggestion(item_id: str, data: SuggestionDecision):
+    from . import api, tracker_suggestions
+
+    with closing(api.connect_watchlist_db()) as db, db:
+        return tracker_suggestions.resolve(db, item_id, data.decision, datetime.now(PACIFIC).date())
 
 
 @router.put("/rules/{rule_id}")

@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=news-feed-compact-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=1">
-  <script src="/options/static/dashboard-review.js?v=1" defer></script>
+  <script src="/options/static/dashboard-review.js?v=2" defer></script>
   <style>
 #news-source-filter,#news-topic-filter{position:relative}
 #news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
@@ -104,7 +104,12 @@
           </div>
           <details id="review-finance-panel" class="review-fold"><summary>Portfolio and Financing</summary><div id="review-financing"></div></details>
           <details class="review-fold"><summary>Three Peaks Thesis Tracker</summary>
-            <button type="button" id="review-add-rule">Add tracker entry</button>
+            <section aria-labelledby="review-suggestions-title">
+              <h3 id="review-suggestions-title">Suggested tracking</h3>
+              <p id="review-suggestion-status" class="review-status" role="status"></p>
+              <div id="review-suggestions"></div>
+            </section>
+            <button type="button" id="review-add-rule">Add manually</button>
             <form id="review-rule" hidden>
               <div class="review-edit">
                 <label class="review-wide">Title<input name="title" required maxlength="160"></label>
@@ -116,12 +121,13 @@
                 <label>Review date<input name="due" type="date"></label>
                 <label class="review-wide">Evidence that would confirm it<textarea name="confirms" maxlength="400" rows="2"></textarea></label>
                 <label class="review-wide">Evidence that would weaken it<textarea name="weakens" maxlength="400" rows="2"></textarea></label>
-                <label class="review-wide">Source URL<input name="source" type="url" maxlength="2048"></label>
+                <label class="review-wide">Source URL<input name="source" type="text" inputmode="url" maxlength="2048"></label>
                 <label>Share target<input name="shares" type="number" min="1" max="1000000"></label>
                 <label>Premium capture target (%)<input name="capture" type="number" min="0.1" max="100" step="0.1"></label>
               </div>
               <div class="review-actions"><button>Save entry</button><button type="button" id="review-cancel-rule">Cancel</button><span id="review-rule-status" class="review-status" role="status"></span></div>
             </form>
+            <h3>Active tracker entries</h3>
             <div id="review-rules"></div>
           </details>
         </section>
