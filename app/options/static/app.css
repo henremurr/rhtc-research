@@ -2112,3 +2112,9 @@ body.news-mode .checked-call-toolbar { display: none; }
 .trade-sheet-tone.positive { color: #21633e; }
 .trade-sheet-tone.negative { color: #9a292c; }
 .trade-sheet-tone.neutral { color: #47596c; }
+
+
+#news-fact-check-status:not(:empty){display:block;margin:.4rem 0 .75rem}
+.news-fact-check-result:not(:empty){margin-top:.65rem}
+.news-fact-check summary{cursor:pointer}
+.news-fact-check-findings{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -2290,7 +2290,83 @@ async function summarizeFilteredNews(){
     toast(message);
   }finally{button.disabled=false;button.textContent=original}
 }
-function renderNews(items){if(activeNewsSpeech)stopNewsSpeech(false);const container=$('#news-items');$('#news-count').textContent=items.length?`${items.length} ${items.length===1?'story':'stories'} · ${$('#news-story-range').selectedOptions[0]?.textContent||'All time'}`:'No matching stories.';$('#count-news').textContent=items.length?String(items.length):'0';if(!items.length){container.innerHTML='<p class="news-empty">No stories match these filters yet. The daily scan runs at 6:00 a.m. Pacific; use Scan for news to search now.</p>';return}container.innerHTML=items.map(item=>{const storedUrl=String(item.url||'');const manualStory=/^https:\/\/manual\.rhtc\.invalid\//i.test(storedUrl);const url=!manualStory&&/^https?:\/\//i.test(storedUrl)?storedUrl:'#';const language=String(item.language||'en').toLowerCase().split('-')[0];const youtubePublished=Boolean(Number(item.youtube_published));const savedYoutubeUrl=String(item.youtube_url||'').trim();const youtubeId=String(item.youtube_video_id||'').trim();const youtubeUrl=/^https?:\/\//i.test(savedYoutubeUrl)?savedYoutubeUrl:(youtubeId?'https://www.youtube.com/watch?v='+encodeURIComponent(youtubeId):'');const youtubePrivacy=String(item.youtube_privacy_status||'').toLowerCase();const xPublished=Boolean(Number(item.x_published));const workflowPublished=youtubePublished&&xPublished;const publishBlocked=youtubePublished&&!xPublished&&(!youtubeUrl||youtubePrivacy==='private');const publishCheck='<span class="news-workflow-check" data-published="'+workflowPublished+'" role="img" aria-label="'+(workflowPublished?'Published to YouTube and X':'Publishing workflow incomplete')+'" title="'+(workflowPublished?'Published to YouTube and X':'Check appears when YouTube and X publishing are both complete')+'">'+(workflowPublished?'✓':'□')+'</span>';const publishButton='<button class="news-publish-btn" type="button" data-news-action="publish"'+(workflowPublished||publishBlocked?' disabled':'')+(publishBlocked?' title="Publish the RHTC video publicly or unlisted before posting to X"':'')+'>▶ Publish + X</button>'+publishCheck;const republishButton=workflowPublished?'<button class="news-publish-btn news-republish-btn" type="button" data-news-action="republish">↻ Republish + X</button>':'';const peakOptions=['AI/I','EFM/I','DS/I','Cross-Peak','Other'].map(peak=>'<option value="'+safe(peak)+'"'+(peak===(item.peak||'Other')?' selected':'')+'>'+safe(peak)+'</option>').join('');const topicChoices=[...new Set([...newsTopicChoices.map(topic=>topic.topic),item.topic||'Other topics'])].filter(Boolean).sort((a,b)=>a.localeCompare(b));const topicOptions=topicChoices.map(topic=>'<option value="'+safe(topic)+'"'+(topic===(item.topic||'Other topics')?' selected':'')+'>'+safe(topic)+'</option>').join('');const artworkTheme=String(item.youtube_series||'').trim()||preferredYouTubeSeries({title:item.title||'',snippet:item.snippet||'',url:storedUrl,peak:item.peak||'Other'});const artworkOptions=NEWS_ARTWORK_THEMES.map(([value,label])=>'<option value="'+safe(value)+'"'+(value===artworkTheme?' selected':'')+'>'+safe(label)+'</option>').join('');const published= youtubePublished||xPublished;const storyTools='<span class="news-inline-change-control"><button class="news-peak-change-btn" type="button" data-news-action="change-peak">◇ Change Peak</button><select class="news-peak-select" data-news-action="save-peak" aria-label="Assign peak" hidden>'+peakOptions+'</select></span><span class="news-inline-change-control"><button class="news-topic-change-btn" type="button" data-news-action="change-topic">◇ Change topic</button><select class="news-topic-select" aria-label="Assign story topic" hidden>'+topicOptions+'</select></span><span class="news-inline-change-control"><button class="news-relevance-change-btn" type="button" data-news-action="change-relevance">◇ Change rank</button><select class="news-relevance-select" aria-label="Change story relevance rank" hidden><option value="" disabled selected>Choose rank</option><option>High</option><option>Medium</option><option>Low</option><option>Automatic</option></select></span><label class="news-artwork-control">Artwork theme<select class="news-artwork-select" data-news-action="save-artwork-theme" aria-label="Assign artwork theme">'+artworkOptions+'</select></label><button class="news-delete-btn" type="button" data-news-action="delete-story"'+(published?' disabled title="Published stories cannot be deleted"':' title="Delete this unpublished story"')+'>Delete</button>';const translateButton=language!=='en'?'<button class="news-read-btn news-translate-btn" type="button" data-news-action="translate" title="Translate the title and excerpt to English">Translate to English</button>':'';return `<article class="news-item" data-news-url="${safe(storedUrl)}" data-news-youtube-url="${safe(youtubeUrl)}" data-news-youtube-published="${youtubePublished}" data-news-youtube-privacy="${safe(youtubePrivacy)}" data-news-x-published="${xPublished}" data-news-title="${safe(item.title||'')}" data-news-peak="${safe(item.peak||'Other')}" data-news-topic="${safe(item.topic||'Other topics')}" data-news-artwork-theme="${safe(artworkTheme)}" data-news-snippet="${safe(item.snippet||'')}" data-news-published-at="${safe(item.published_at||item.first_seen_at||'')}"><div class="news-item-meta">${newsPeakChip(item.peak)}${item.topic?'<span class="news-topic-chip">'+safe(item.topic)+'</span>':''}${item.relevance_score===null||item.relevance_score===undefined?'':'<span class="news-relevance-chip" data-score="'+safe(String(item.relevance_score))+'">Relevance: '+(Number(item.relevance_score)>=4?'High':Number(item.relevance_score)>=2?'Medium':'Low')+'</span>'}<span class="news-source">${safe(item.source||'Source')}</span><span>Published ${safe(newsDate(item.published_at))}</span><time class="news-retrieved">Retrieved ${safe(newsTimestamp(item.last_seen_at||item.first_seen_at))}</time></div><h3>${manualStory?safe(item.title):`<a href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(item.title)}</a>`}</h3><p class="news-excerpt">${safe(item.snippet||'No source excerpt was returned.')}</p><div class="news-item-actions"><button class="news-read-btn" type="button" data-news-action="read">🔊 Read excerpt</button><button class="news-stop-btn" type="button" data-news-action="stop" aria-label="Stop reading this excerpt" hidden>Stop</button><button class="news-analyze-btn" type="button" data-news-action="analyze">✦ Analyze RHTC impact</button>${publishButton}${republishButton}${storyTools}${translateButton}</div><p class="news-publish-status" role="status" aria-live="polite" hidden></p><p class="news-translation" aria-live="polite" hidden></p></article>`}).join('');container.querySelectorAll('.news-item').forEach(restorePendingXPost);updateNewsSpeechControls()}
+function newsFactCheckDetails(result){
+  if(!result)return '';
+  const sources=result.citations.map(source=>{
+    const href=safeCitationHref(source.url);
+    return href!=='#'?`<li><a href="${href}" target="_blank" rel="noopener noreferrer">${safe(source.title)}</a></li>`:'';
+  }).join('');
+  return `<details class="news-fact-check">
+    <summary><strong>Credibility ${safe(result.rating)}</strong> · ${safe(newsTimestamp(result.checked_at))}</summary>
+    <p class="news-fact-check-findings">${safe(result.findings)}</p>
+    ${sources?`<ul aria-label="Fact check sources">${sources}</ul>`:''}
+  </details>`;
+}
+
+let newsFactCheckRunning=false;
+let stopNewsFactCheck=false;
+
+function updateNewsFactCheckControls(){
+  $('#fact-check-news').disabled=newsFactCheckRunning||!selectedNewsTopics.size;
+  $('#stop-fact-check-news').hidden=!newsFactCheckRunning;
+  $('#stop-fact-check-news').disabled=stopNewsFactCheck;
+  for(const button of document.querySelectorAll('[data-news-action="fact-check"]')){
+    button.disabled=newsFactCheckRunning;
+  }
+}
+
+async function checkNewsStories(stories){
+  if(newsFactCheckRunning||!stories.length)return;
+  if(stories.length>1&&!window.confirm(`Fact-check and save findings for ${stories.length} stories?`))return;
+  newsFactCheckRunning=true;
+  stopNewsFactCheck=false;
+  updateNewsFactCheckControls();
+  const status=$('#news-fact-check-status');
+  let saved=0, failed=0;
+  try{
+    for(const [index,story] of stories.entries()){
+      if(stopNewsFactCheck)break;
+      status.textContent=`Checking ${index+1} of ${stories.length} · ${story.title}`;
+      const card=()=>[...document.querySelectorAll('#news-items .news-item')]
+        .find(item=>item.dataset.newsUrl===story.url);
+      try{
+        const response=await fetch('/options/api/news/fact-check',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:story.url})
+        });
+        const data=await response.json();
+        if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not check this story.');
+        story.fact_check=data;
+        const currentStory=topicMapStories.find(item=>item.url===story.url);
+        if(currentStory)currentStory.fact_check=data;
+        const currentCard=card();
+        if(currentCard){
+          const details=currentCard.querySelector('.news-fact-check-result');
+          details.innerHTML=newsFactCheckDetails(data);
+          details.querySelector('details').open=stories.length===1;
+          currentCard.querySelector('[data-news-action="fact-check"]').hidden=true;
+        }
+        saved++;
+      }catch(error){
+        failed++;
+        const details=card()?.querySelector('.news-fact-check-result');
+        if(details)details.textContent=error.message||'Could not check this story.';
+        if(stories.length===1){
+          status.textContent=error.message||'Could not check this story.';
+          toast(status.textContent);
+          return;
+        }
+      }
+    }
+    status.textContent=`${saved} fact check${saved===1?'':'s'} saved${failed?` · ${failed} failed`:''}${stopNewsFactCheck?' · stopped':''}.`;
+    toast(status.textContent);
+  }finally{
+    newsFactCheckRunning=false;
+    stopNewsFactCheck=false;
+    updateNewsFactCheckControls();
+  }
+}
+
+function renderNews(items){if(activeNewsSpeech)stopNewsSpeech(false);const container=$('#news-items');$('#news-count').textContent=items.length?`${items.length} ${items.length===1?'story':'stories'} · ${$('#news-story-range').selectedOptions[0]?.textContent||'All time'}`:'No matching stories.';$('#count-news').textContent=items.length?String(items.length):'0';if(!items.length){container.innerHTML='<p class="news-empty">No stories match these filters yet. The daily scan runs at 6:00 a.m. Pacific; use Scan for news to search now.</p>';return}container.innerHTML=items.map(item=>{const storedUrl=String(item.url||'');const manualStory=/^https:\/\/manual\.rhtc\.invalid\//i.test(storedUrl);const url=!manualStory&&/^https?:\/\//i.test(storedUrl)?storedUrl:'#';const language=String(item.language||'en').toLowerCase().split('-')[0];const youtubePublished=Boolean(Number(item.youtube_published));const savedYoutubeUrl=String(item.youtube_url||'').trim();const youtubeId=String(item.youtube_video_id||'').trim();const youtubeUrl=/^https?:\/\//i.test(savedYoutubeUrl)?savedYoutubeUrl:(youtubeId?'https://www.youtube.com/watch?v='+encodeURIComponent(youtubeId):'');const youtubePrivacy=String(item.youtube_privacy_status||'').toLowerCase();const xPublished=Boolean(Number(item.x_published));const workflowPublished=youtubePublished&&xPublished;const publishBlocked=youtubePublished&&!xPublished&&(!youtubeUrl||youtubePrivacy==='private');const publishCheck='<span class="news-workflow-check" data-published="'+workflowPublished+'" role="img" aria-label="'+(workflowPublished?'Published to YouTube and X':'Publishing workflow incomplete')+'" title="'+(workflowPublished?'Published to YouTube and X':'Check appears when YouTube and X publishing are both complete')+'">'+(workflowPublished?'✓':'□')+'</span>';const publishButton='<button class="news-publish-btn" type="button" data-news-action="publish"'+(workflowPublished||publishBlocked?' disabled':'')+(publishBlocked?' title="Publish the RHTC video publicly or unlisted before posting to X"':'')+'>▶ Publish + X</button>'+publishCheck;const republishButton=workflowPublished?'<button class="news-publish-btn news-republish-btn" type="button" data-news-action="republish">↻ Republish + X</button>':'';const peakOptions=['AI/I','EFM/I','DS/I','Cross-Peak','Other'].map(peak=>'<option value="'+safe(peak)+'"'+(peak===(item.peak||'Other')?' selected':'')+'>'+safe(peak)+'</option>').join('');const topicChoices=[...new Set([...newsTopicChoices.map(topic=>topic.topic),item.topic||'Other topics'])].filter(Boolean).sort((a,b)=>a.localeCompare(b));const topicOptions=topicChoices.map(topic=>'<option value="'+safe(topic)+'"'+(topic===(item.topic||'Other topics')?' selected':'')+'>'+safe(topic)+'</option>').join('');const artworkTheme=String(item.youtube_series||'').trim()||preferredYouTubeSeries({title:item.title||'',snippet:item.snippet||'',url:storedUrl,peak:item.peak||'Other'});const artworkOptions=NEWS_ARTWORK_THEMES.map(([value,label])=>'<option value="'+safe(value)+'"'+(value===artworkTheme?' selected':'')+'>'+safe(label)+'</option>').join('');const published= youtubePublished||xPublished;const storyTools='<span class="news-inline-change-control"><button class="news-peak-change-btn" type="button" data-news-action="change-peak">◇ Change Peak</button><select class="news-peak-select" data-news-action="save-peak" aria-label="Assign peak" hidden>'+peakOptions+'</select></span><span class="news-inline-change-control"><button class="news-topic-change-btn" type="button" data-news-action="change-topic">◇ Change topic</button><select class="news-topic-select" aria-label="Assign story topic" hidden>'+topicOptions+'</select></span><span class="news-inline-change-control"><button class="news-relevance-change-btn" type="button" data-news-action="change-relevance">◇ Change rank</button><select class="news-relevance-select" aria-label="Change story relevance rank" hidden><option value="" disabled selected>Choose rank</option><option>High</option><option>Medium</option><option>Low</option><option>Automatic</option></select></span><label class="news-artwork-control">Artwork theme<select class="news-artwork-select" data-news-action="save-artwork-theme" aria-label="Assign artwork theme">'+artworkOptions+'</select></label><button class="news-delete-btn" type="button" data-news-action="delete-story"'+(published?' disabled title="Published stories cannot be deleted"':' title="Delete this unpublished story"')+'>Delete</button>';const translateButton=language!=='en'?'<button class="news-read-btn news-translate-btn" type="button" data-news-action="translate" title="Translate the title and excerpt to English">Translate to English</button>':'';return `<article class="news-item" data-news-url="${safe(storedUrl)}" data-news-youtube-url="${safe(youtubeUrl)}" data-news-youtube-published="${youtubePublished}" data-news-youtube-privacy="${safe(youtubePrivacy)}" data-news-x-published="${xPublished}" data-news-title="${safe(item.title||'')}" data-news-peak="${safe(item.peak||'Other')}" data-news-topic="${safe(item.topic||'Other topics')}" data-news-artwork-theme="${safe(artworkTheme)}" data-news-snippet="${safe(item.snippet||'')}" data-news-published-at="${safe(item.published_at||item.first_seen_at||'')}"><div class="news-item-meta">${newsPeakChip(item.peak)}${item.topic?'<span class="news-topic-chip">'+safe(item.topic)+'</span>':''}${item.relevance_score===null||item.relevance_score===undefined?'':'<span class="news-relevance-chip" data-score="'+safe(String(item.relevance_score))+'">Relevance: '+(Number(item.relevance_score)>=4?'High':Number(item.relevance_score)>=2?'Medium':'Low')+'</span>'}<span class="news-source">${safe(item.source||'Source')}</span><span>Published ${safe(newsDate(item.published_at))}</span><time class="news-retrieved">Retrieved ${safe(newsTimestamp(item.last_seen_at||item.first_seen_at))}</time></div><h3>${manualStory?safe(item.title):`<a href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(item.title)}</a>`}</h3><p class="news-excerpt">${safe(item.snippet||'No source excerpt was returned.')}</p><div class="news-item-actions"><button class="news-read-btn" type="button" data-news-action="read">🔊 Read excerpt</button><button class="news-stop-btn" type="button" data-news-action="stop" aria-label="Stop reading this excerpt" hidden>Stop</button><button class="news-analyze-btn" type="button" data-news-action="analyze">✦ Analyze RHTC impact</button><button class="news-analyze-btn" type="button" data-news-action="fact-check"${item.fact_check?' hidden':''}>Fact Check</button>${publishButton}${republishButton}${storyTools}${translateButton}</div><div class="news-fact-check-result" aria-live="polite">${newsFactCheckDetails(item.fact_check)}</div><p class="news-publish-status" role="status" aria-live="polite" hidden></p><p class="news-translation" aria-live="polite" hidden></p></article>`}).join('');container.querySelectorAll('.news-item').forEach(restorePendingXPost);updateNewsSpeechControls();updateNewsFactCheckControls()}
 
 async function changeNewsArtworkTheme(card,select){
   const status=card.querySelector('.news-publish-status');
@@ -2834,6 +2910,7 @@ function renderTopicMapBranch(topics,width,height){
 function updateTopicMapSelection(){
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
+  updateNewsFactCheckControls();
   $('#news-topic-selection').textContent=count?count+' '+(count===1?'topic':'topics')+' selected':'';
 }
 
@@ -2894,6 +2971,20 @@ $('#list-all-news').addEventListener('click',()=>{
   topicMapMode='all';
   showNewsTopicList();
   $('#news-items').scrollIntoView({block:'start'});
+});
+
+$('#fact-check-news').addEventListener('click',()=>{
+  if(newsFactCheckRunning)return;
+  const stories=topicMapStories.filter(item=>selectedNewsTopics.has(newsTopicName(item))&&!item.fact_check);
+  if(stories.length){
+    void checkNewsStories(stories);
+  }else{
+    $('#news-fact-check-status').textContent='The selected stories already have saved fact checks.';
+  }
+});
+$('#stop-fact-check-news').addEventListener('click',()=>{
+  stopNewsFactCheck=true;
+  updateNewsFactCheckControls();
 });
 
 let newsLoadSequence=0;
@@ -3434,7 +3525,11 @@ $('#summarize-news').addEventListener('click',()=>{void summarizeFilteredNews()}
 $('#scan-news').addEventListener('click',()=>scanNews());$('#add-news-url').addEventListener('click',addNewsUrl);$('#paste-news-content').addEventListener('click',openPasteNewsModal);$('#paste-news-form').addEventListener('submit',submitPastedNews);$('#dedupe-news').addEventListener('click',deduplicateNews);$('#build-topic-filters').addEventListener('click',buildNewsTopicFilters);$('#rank-news-relevance').addEventListener('click',rankNewsRelevance);$('#news-search-form').addEventListener('submit',event=>{event.preventDefault();scanNews($('#news-search').value.trim())});$('#news-peak').addEventListener('change',()=>loadNews());$('#news-story-range').addEventListener('change',()=>loadNews());let newsSearchTimer;$('#news-search').addEventListener('input',()=>{clearTimeout(newsSearchTimer);newsSearchTimer=setTimeout(()=>loadNews({quiet:true}),220)});
 $('#analysis-read-btn').addEventListener('click',toggleAnalysisSpeech);$('#analysis-stop-btn').addEventListener('click',()=>stopAnalysisSpeech());
 $('#analysis-mp3-btn').addEventListener('click',createAnalysisPodcast);$('#analysis-copy-transcript').addEventListener('click',copyAnalysisPodcastTranscript);$('#youtube-publish-btn').addEventListener('click',publishAnalysisToYouTube);$('#youtube-series').addEventListener('change',()=>{if(!activeNewsStory)return;const field=$('#youtube-video-title'),current=field.value,separator=current.indexOf(' | '),headline=separator>=0?current.slice(separator+3).trim():activeNewsStory.title;field.value=youtubeTitleForTheme(headline,$('#youtube-series').value)});$('#youtube-review-confirm').addEventListener('change',updateYouTubePublishButton);
-$('#news-items').addEventListener('click',event=>{const button=event.target.closest('[data-news-action]');if(!button)return;const card=button.closest('.news-item');if(!card)return;if(button.dataset.newsAction==='read')toggleNewsSpeech(card);else if(button.dataset.newsAction==='stop')stopNewsSpeech();else if(button.dataset.newsAction==='analyze')analyzeNewsStory(card,button);else if(button.dataset.newsAction==='publish')publishNewsStory(card,button);else if(button.dataset.newsAction==='republish')republishNewsStory(card,button);else if(button.dataset.newsAction==='retry-x')unlockXRetry(card);else if(button.dataset.newsAction==='translate')translateNewsStory(card,button);else if(button.dataset.newsAction==='change-peak'){const select=card.querySelector('.news-peak-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-topic'){const select=card.querySelector('.news-topic-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-relevance'){const select=card.querySelector('.news-relevance-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='delete-story')deleteNewsStory(card,button)});
+$('#news-items').addEventListener('click',event=>{const button=event.target.closest('[data-news-action]');if(!button)return;const card=button.closest('.news-item');if(!card)return;if(button.dataset.newsAction==='fact-check'){
+  const story=topicMapStories.find(item=>item.url===card.dataset.newsUrl);
+  if(story&&!story.fact_check)void checkNewsStories([story]);
+  return;
+}if(button.dataset.newsAction==='read')toggleNewsSpeech(card);else if(button.dataset.newsAction==='stop')stopNewsSpeech();else if(button.dataset.newsAction==='analyze')analyzeNewsStory(card,button);else if(button.dataset.newsAction==='publish')publishNewsStory(card,button);else if(button.dataset.newsAction==='republish')republishNewsStory(card,button);else if(button.dataset.newsAction==='retry-x')unlockXRetry(card);else if(button.dataset.newsAction==='translate')translateNewsStory(card,button);else if(button.dataset.newsAction==='change-peak'){const select=card.querySelector('.news-peak-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-topic'){const select=card.querySelector('.news-topic-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-relevance'){const select=card.querySelector('.news-relevance-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='delete-story')deleteNewsStory(card,button)});
 $('#news-items').addEventListener('change',event=>{const artwork=event.target.closest('.news-artwork-select');if(artwork){changeNewsArtworkTheme(artwork.closest('.news-item'),artwork);return}const select=event.target.closest('.news-peak-select');if(select){changeNewsPeak(select.closest('.news-item'),select);return}const relevanceSelect=event.target.closest('.news-relevance-select');if(relevanceSelect){changeNewsRelevance(relevanceSelect.closest('.news-item'),relevanceSelect);return}const topicSelect=event.target.closest('.news-topic-select');if(topicSelect)changeNewsTopic(topicSelect.closest('.news-item'),topicSelect)});$('#auto-reload').addEventListener('change',e=>setAutoReload(e.target.value));try{setAutoReload(localStorage.getItem('rhtc-options-auto-reload')||'0',false)}catch(e){setAutoReload('0',false)};$('#refresh').addEventListener('click',()=>{recentScreens.clear();loadRows({ai:true,snapshot:true})});$('#review-limit').addEventListener('change',e=>{state.displayLimit=Number(e.target.value)||300;renderRows()});$('#max-spend').addEventListener('change',e=>{const spend=parseMaxSpend(e.target.value);if(Number.isFinite(spend))e.target.value=formatMaxSpend(spend);loadRows({ai:false,snapshot:false})});$('#sort').addEventListener('change',e=>{state.sort=e.target.value;loadRows({reuse:true})});let searchTimer;$('#search').addEventListener('input',e=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.query=e.target.value.trim();loadRows({reuse:true})},220)});
 function recoverTickerReportLayout(){
   const report=$('#ticker-print-report'),detailModal=$('#detail-modal .detail-modal');
