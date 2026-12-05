@@ -1,0 +1,364 @@
+'use strict';
+
+(() => {
+  const find = id => document.getElementById(id);
+  const account = find('review-account');
+  const mark = find('review-mark');
+  const status = find('review-status');
+  const ruleForm = find('review-rule');
+  const ruleStatus = find('review-rule-status');
+  const financePanel = find('review-finance-panel');
+  const path = '/options/api/dashboard-review';
+  const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+  const dateTime = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short'
+  });
+  let review;
+  let sequence = 0;
+  let editId;
+  let markPending = false;
+  let quoteChecks = new Map();
+  let automatedChecks = 0;
+
+  function checkCall(item, replacement, fresh = false) {
+    const query = new URLSearchParams({expiry: item.due, strike: item.call.strike});
+    if (replacement) {
+      query.set('roll_expiry', replacement.expiry);
+      query.set('roll_strike', replacement.strike);
+    }
+    const url = path + '/call/' + encodeURIComponent(item.ticker) + '?' + query;
+    if (replacement || fresh) return request(url);
+    if (!quoteChecks.has(url)) quoteChecks.set(url, request(url));
+    return quoteChecks.get(url);
+  }
+
+  function capturePercent(call, quote) {
+    const premium = call.saved_premium;
+    return premium > 0 && quote.ask != null ? (premium - quote.ask * call.contracts * 100) / premium * 100 : null;
+  }
+
+  function node(tag, text, className) {
+    const element = document.createElement(tag);
+    if (text) element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  }
+
+  function askUrl(title, {ticker, scope = account.value, period = true} = {}) {
+    const params = new URLSearchParams({context: title.slice(0, 500), account: scope});
+    if (ticker) params.set('ticker', ticker);
+    if (period && review) {
+      params.set('from', review.reviewed_date || review.initial_from);
+      params.set('through', review.financing.through);
+    }
+    return '/options/ask-three-peaks?' + params;
+  }
+
+  function link(text, href) {
+    const element = node('a', text);
+    element.href = href;
+    return element;
+  }
+
+  function button(text, onClick) {
+    const element = node('button', text);
+    element.type = 'button';
+    element.addEventListener('click', onClick);
+    return element;
+  }
+
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    const result = await response.json();
+    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check the entered values and try again.');
+    return result;
+  }
+
+  function stamp(value) {
+    return value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) + ' PT' : '';
+  }
+
+  function compactList(id, items, draw, empty) {
+    const container = find(id);
+    container.replaceChildren(...items.slice(0, 3).map(draw));
+    if (items.length > 3) {
+      const more = node('details');
+      more.append(node('summary', 'Show ' + (items.length - 3) + ' more'), ...items.slice(3).map(draw));
+      container.append(more);
+    }
+    if (!items.length) container.append(node('p', empty, 'review-status'));
+  }
+
+  function changeItem(item) {
+    const row = node('article', '', 'review-item');
+    const meta = [item.peak, item.tickers.join(', '),
+      item.accounts.join(', ') || (item.tickers.length ? 'Watchlist' : ''), stamp(item.at)].filter(Boolean);
+    row.append(node('strong', item.title), node('p', meta.join(' · '), 'review-status'),
+      node('p', (item.why || '').slice(0, 340), 'review-details'));
+    const actions = node('div', '', 'review-actions review-details');
+    if (item.url) actions.append(link(item.source, item.url));
+    else actions.append(node('span', item.source));
+    actions.append(link('Ask about this', askUrl(item.title, {ticker: item.tickers.join(', ')})));
+    row.append(actions);
+    if (item.related?.length) {
+      const related = node('details', '', 'review-details');
+      related.append(node('summary', 'Related source coverage'), ...item.related.map(changeItem));
+      row.append(related);
+    }
+    return row;
+  }
+
+  function callForm(item) {
+    const form = node('form', '', 'review-call-form');
+    const makeInput = (title, type) => {
+      const label = node('label', title);
+      const field = node('input');
+      field.type = type;
+      label.append(field);
+      form.append(label);
+      return field;
+    };
+    const expiry = makeInput('Replacement expiry', 'date');
+    const strike = makeInput('Replacement strike', 'number');
+    strike.min = '0.001';
+    strike.step = '0.001';
+    const check = node('button', 'Check quote');
+    const result = node('p', item.call.target ? 'Capture target ' + item.call.target + '%' : '', 'review-status');
+    result.setAttribute('role', 'status');
+    form.append(check);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (Boolean(expiry.value) !== Boolean(strike.value)) {
+        result.textContent = 'Enter both replacement fields to estimate a roll.';
+        return;
+      }
+      check.disabled = true;
+      try {
+        const quote = await checkCall(item, expiry.value ? {expiry: expiry.value, strike: strike.value} : null, true);
+        const contracts = item.call.contracts * 100;
+        const capture = capturePercent(item.call, quote);
+        const roll = quote.net_per_share == null ? null : quote.net_per_share * contracts;
+        const parts = [
+          quote.ask == null ? 'Close ask unavailable' : 'Estimated close cost ' + currency.format(quote.ask * contracts),
+          capture == null ? 'Capture unavailable' : capture.toFixed(1) + '% captured',
+          item.call.target && capture != null ? (capture >= item.call.target ? 'Target reached' : 'Below target') : '',
+          quote.last == null ? 'Stock quote unavailable' :
+            (quote.last > Number(item.call.strike) ? 'In the money' : quote.last === Number(item.call.strike) ? 'At the money' : 'Out of the money') +
+            ' · ' + item.call.contracts * 100 + ' shares subject to assignment',
+          expiry.value ? roll == null ? 'Replacement bid or close ask unavailable' :
+            (roll >= 0 ? 'Estimated roll credit ' : 'Estimated roll debit ') + currency.format(Math.abs(roll)) : '',
+          quote.source === 'tradier_sandbox' ? 'Tradier sandbox, delayed' : 'Tradier quote, execution may differ',
+          quote.as_of ? stamp(quote.as_of) : ''
+        ];
+        result.textContent = parts.filter(Boolean).join(' · ');
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        check.disabled = false;
+      }
+    });
+    const details = node('details', '', 'review-details');
+    details.append(node('summary', 'Capture, assignment and roll'), form, result);
+    return details;
+  }
+
+  function decisionItem(item) {
+    const row = node('article', '', 'review-item');
+    row.append(node('strong', item.ticker + ' · ' + item.title),
+      node('p', [item.due, item.detail].filter(Boolean).join(' · '), 'review-status'),
+      link('Ask about this', askUrl(item.title, {ticker: item.ticker, scope: item.call?.account || account.value})));
+    if (item.call) row.append(callForm(item));
+    if (item.call?.target && item.call.saved_premium > 0 && automatedChecks < 8) {
+      ++automatedChecks;
+      const capture = node('p', 'Checking premium capture…', 'review-status');
+      row.insertBefore(capture, row.querySelector('a'));
+      checkCall(item).then(quote => {
+        const percent = capturePercent(item.call, quote);
+        if (percent == null) {
+          capture.textContent = 'Closing ask unavailable';
+          return;
+        }
+        capture.textContent = percent.toFixed(1) + '% captured · ' + item.call.target + '% target' +
+          (percent >= item.call.target ? ' reached' : '');
+        if (percent >= item.call.target && item.title === 'Covered call') {
+          row.querySelector('strong').textContent = item.ticker + ' · Premium capture target reached';
+        }
+      }).catch(() => { capture.textContent = 'Closing quote unavailable'; });
+    }
+    return row;
+  }
+
+  async function loadExposure() {
+    const line = find('review-exposure');
+    if (!line || !financePanel.open || line.dataset.requested) return;
+    line.dataset.requested = 'true';
+    line.textContent = 'Checking Fidelity Brokerage quotes…';
+    try {
+      const quote = await request(path + '/brokerage-exposure');
+      line.textContent = quote.quoted_value == null ? 'Fidelity Brokerage quoted stock value unavailable' :
+        ['Fidelity Brokerage quoted stock value ' + currency.format(quote.quoted_value),
+          quote.priced + ' of ' + quote.positions + ' holdings priced',
+          quote.source === 'tradier_sandbox' ? 'Tradier sandbox, delayed' : 'Tradier',
+          quote.oldest_quote_ms ? 'Oldest quote ' + stamp(quote.oldest_quote_ms) : 'Quote time unavailable'].join(' · ');
+    } catch {
+      line.textContent = 'Fidelity Brokerage quotes unavailable.';
+    }
+  }
+
+  function financeSection(finance) {
+    const container = find('review-financing');
+    container.replaceChildren(node('p', finance.since + ' to ' + finance.through + ' · Imported records', 'review-status'));
+    const money = amount => amount == null ? 'Unavailable' : currency.format(amount);
+    if (['All Accounts', 'Fidelity Brokerage'].includes(account.value)) {
+      const exposure = node('p', '', 'review-status');
+      exposure.id = 'review-exposure';
+      container.append(exposure);
+      loadExposure();
+    }
+    if (finance.brokerage_cost_basis != null) {
+      container.append(node('p', 'Fidelity Brokerage recorded stock cost basis ' + money(finance.brokerage_cost_basis)));
+    }
+    for (const item of finance.accounts) {
+      const row = node('article', '', 'review-item');
+      row.append(node('strong', item.account), node('p', [
+        'Realized option P/L ' + money(item.option_income),
+        'Posted margin interest ' + money(item.margin_cost),
+        'After posted margin interest ' + money(item.net),
+        'Imported cash ' + money(item.cash) + (item.cash_date ? ' (' + item.cash_date + ')' : ''),
+        'Buying power unavailable'
+      ].join(' · '), 'review-details'));
+      if (item.through) row.append(node('p', 'Transactions through ' + item.through, 'review-status'));
+      container.append(row);
+    }
+    if (!finance.accounts.some(item => item.through)) {
+      container.append(node('p', 'No imported transactions for this review account.'));
+    }
+    if (['All Accounts', 'Fidelity Brokerage'].includes(account.value)) {
+      container.append(node('p', 'Saved plan estimates per $10,000 borrowed for six months · Margin $625 at 12.5% APR · External credit line $1,025 at 20.5% APR. Actual external interest is unavailable.', 'review-details'));
+    }
+    container.append(link('View transaction imports', '/options/trading-import'));
+  }
+
+  function editRule(rule) {
+    ruleForm.reset();
+    editId = rule?.id || 'new';
+    ruleStatus.textContent = '';
+    ruleForm.elements.account.value = account.value;
+    if (rule) {
+      for (const [key, value] of Object.entries(rule)) {
+        const field = ruleForm.elements.namedItem(key);
+        if (field) field.value = value ?? '';
+      }
+    }
+    ruleForm.hidden = false;
+    ruleForm.elements.title.focus();
+  }
+
+  function trackerSection(rules) {
+    const container = find('review-rules');
+    container.replaceChildren();
+    for (const rule of rules) {
+      const row = node('article', '', 'review-item');
+      row.append(node('strong', rule.ticker + ' · ' + rule.title),
+        node('p', [rule.peak, rule.account, rule.window, rule.due, rule.status,
+          rule.shares ? rule.shares + ' shares' : '', rule.capture ? rule.capture + '% capture' : ''].filter(Boolean).join(' · '), 'review-status'));
+      if (rule.confirms) row.append(node('p', 'Confirm with ' + rule.confirms));
+      if (rule.weakens) row.append(node('p', 'Would weaken if ' + rule.weakens));
+      const actions = node('div', '', 'review-actions');
+      if (rule.source) actions.append(link('Evidence source', rule.source));
+      actions.append(button('Edit', () => editRule(rule)), link('Ask about this', askUrl(rule.title, {ticker: rule.ticker, scope: rule.account})));
+      row.append(actions);
+      container.append(row);
+    }
+    if (!rules.length) container.append(node('p', 'Add a milestone, share target, or premium capture target.', 'review-status'));
+  }
+
+  async function refresh() {
+    const current = ++sequence;
+    const scope = account.value;
+    review = null;
+    mark.disabled = true;
+    status.textContent = 'Loading review…';
+    for (const id of ['review-changes', 'review-decisions', 'review-financing', 'review-rules']) {
+      find(id).replaceChildren();
+    }
+    ruleForm.hidden = true;
+    find('review-add-rule').disabled = true;
+    try {
+      const data = await request(path + '?' + new URLSearchParams({account: scope}));
+      if (current !== sequence) return;
+      review = data;
+      account.replaceChildren(...data.accounts.map(name => new Option(name, name)));
+      account.value = scope;
+      ruleForm.elements.account.replaceChildren(...data.accounts.map(name => new Option(name, name)));
+      const period = data.reviewed_at ? 'Reviewed ' + stamp(data.reviewed_at) : 'First review · past 7 days';
+      status.textContent = [period, data.earnings_as_of ? 'Earnings saved ' + stamp(data.earnings_as_of) : 'No saved earnings',
+        data.prediction_as_of ? 'Prediction data ' + stamp(data.prediction_as_of) : 'No fresh prediction scan'].join(' · ');
+      compactList('review-changes', data.changes, changeItem, 'No qualifying changes in the saved evidence.');
+      quoteChecks = new Map();
+      automatedChecks = 0;
+      compactList('review-decisions', data.decisions, decisionItem, 'No tracked decisions or saved open calls for this account.');
+      financeSection(data.financing);
+      trackerSection(data.rules);
+      mark.disabled = markPending;
+      find('review-add-rule').disabled = false;
+    } catch (error) {
+      if (current === sequence) status.textContent = error.message;
+    }
+  }
+
+  mark.addEventListener('click', async () => {
+    if (!review || markPending) return;
+    const current = sequence;
+    const query = new URLSearchParams({account: account.value, through: review.as_of, revision: review.revision});
+    markPending = mark.disabled = true;
+    try {
+      await request(path + '/checkpoint?' + query, {method: 'POST'});
+      if (current === sequence) await refresh();
+    } catch (error) {
+      if (current === sequence) status.textContent = error.message;
+    } finally {
+      markPending = false;
+      mark.disabled = !review;
+    }
+  });
+
+  ruleForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = ruleForm.querySelector('button:not([type])');
+    const data = Object.fromEntries(new FormData(ruleForm));
+    data.ticker = data.ticker.trim().toUpperCase();
+    data.due ||= null;
+    for (const key of ['shares', 'capture']) data[key] = data[key] ? Number(data[key]) : null;
+    submit.disabled = true;
+    try {
+      await request(path + '/rules/' + editId, {
+        method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+      });
+      await refresh();
+    } catch (error) {
+      ruleStatus.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  find('review-add-rule').addEventListener('click', () => editRule());
+  find('review-cancel-rule').addEventListener('click', () => { ruleForm.hidden = true; });
+  find('review-refresh').addEventListener('click', refresh);
+  account.addEventListener('change', refresh);
+  financePanel.addEventListener('toggle', loadExposure);
+  document.addEventListener('rhtc:holding-opened', ({detail}) => {
+    const scope = detail.account && detail.account !== 'all' ? detail.account : account.value;
+    find('review-ask-holding').href = askUrl('Review this holding', {ticker: detail.symbol, scope});
+  });
+  if (new URLSearchParams(location.search).get('view') !== 'news') refresh();
+  else {
+    const view = find('options-view');
+    const observer = new MutationObserver(() => {
+      if (view.hidden) return;
+      observer.disconnect();
+      refresh();
+    });
+    observer.observe(view, {attributes: true, attributeFilter: ['hidden']});
+  }
+})();

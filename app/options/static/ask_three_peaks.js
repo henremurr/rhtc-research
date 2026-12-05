@@ -16,6 +16,28 @@ const history = [];
 const discussion = [];
 let answerCount = 0;
 
+const params = new URLSearchParams(location.search);
+const dashboardTopic = params.get('context');
+const dateValue = key => /^\d{4}-\d{2}-\d{2}$/.test(params.get(key) || '') ? params.get(key) : null;
+const dashboardAccounts = ['All Accounts', 'Fidelity Brokerage', 'Fidelity IRA', 'Schwab PRCA',
+  'Vanguard 401k', 'Vanguard IRA-M', 'No account'];
+let dashboardContext = null;
+if (dashboardTopic) {
+  const scope = params.get('account');
+  const tickers = (params.get('ticker') || '').split(/,\s*/).filter(ticker => /^[A-Z][A-Z0-9.\-]{0,9}$/.test(ticker)).slice(0, 20);
+  dashboardContext = {
+    account: dashboardAccounts.includes(scope) ? scope : 'All Accounts',
+    tickers, start: dateValue('from'), through: dateValue('through')
+  };
+  const label = [dashboardContext.account, tickers.join(', '),
+    [dashboardContext.start, dashboardContext.through].filter(Boolean).join(' to ')].filter(Boolean).join(' · ');
+  document.getElementById('dashboard-question-context').textContent = label;
+  input.value = 'What should I know about ' + dashboardTopic.slice(0, 500) +
+    (tickers.length ? ' for ' + tickers.join(', ') : '') + '?';
+  window.history.replaceState(null, '', location.pathname);
+}
+
+
 const labels = {
   answered: 'Answered from research evidence',
   partial: 'Partially answered',
@@ -224,6 +246,8 @@ newQuestion.addEventListener('click', () => {
   newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = true;
   examples.hidden = false;
   input.value = sourceInput.value = '';
+  dashboardContext = null;
+  document.getElementById('dashboard-question-context').textContent = '';
   input.placeholder = 'Ask Three Peaks';
   status.textContent = '';
   input.focus();
@@ -241,7 +265,7 @@ form.addEventListener('submit', async event => {
   status.classList.remove('error');
   status.textContent = 'Reading saved research and preparing an answer…';
   try {
-    const answer = await request('/options/api/ask-three-peaks', {question, source_urls: [...new Set(sourceUrls)], history: history.slice(-4)});
+    const answer = await request('/options/api/ask-three-peaks', {question, source_urls: [...new Set(sourceUrls)], history: history.slice(-4), dashboard_context: dashboardContext});
     cachedBrief = null;
     const topic = question || 'Research linked sources';
     renderAnswer(topic, answer);
