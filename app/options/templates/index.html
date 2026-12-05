@@ -152,28 +152,6 @@
   </section>
 </div>
 <div class="modal-backdrop infra-backdrop" id="infra-modal" role="presentation" data-dashboard-action="hideInfrastructureInventory" data-dashboard-backdrop><section class="modal infra-modal" role="dialog" aria-modal="true" aria-labelledby="infra-title"><div class="infra-modal-header"><div><div class="eyebrow">RHTC PLATFORM REVIEW</div><h2 id="infra-title">Development &amp; deployment inventory</h2><p class="infra-subtitle">Live runtime and deployment configuration, plus the APIs, credentials, ownership, pricing, and lifecycle notes for connected services.</p></div><div class="infra-header-actions"><a class="trade-action" href="/options/application-metrics">Application Metrics</a><button id="infra-refresh" class="refresh-btn" type="button">↻ Recheck deployment</button><button class="modal-close" type="button" data-dashboard-action="hideInfrastructureInventory" aria-label="Close infrastructure inventory">×</button></div></div><div id="infra-status" class="infra-status" role="status" aria-live="polite">Checking deployed runtime…</div><div id="infra-inventory-results" class="infra-inventory-results"><div class="infra-loading">Loading current inventory…</div></div></section></div>
-<dialog id="news-summary-dialog" class="guide-menu-rename-dialog" aria-labelledby="news-summary-title">
-  <form id="news-summary-form">
-    <h2 id="news-summary-title">RHTC News Summary</h2>
-    <label class="review-limit-control">Story range
-      <select id="news-summary-range">
-        <option value="breaking" selected>Breaking</option>
-        <option value="24h">24 hours</option>
-        <option value="48h">48 hours</option>
-        <option value="7d">1 week</option>
-        <option value="14d">2 weeks</option>
-        <option value="30d">1 month</option>
-        <option value="3m">3 months</option>
-        <option value="all">All time</option>
-      </select>
-    </label>
-    <p id="news-summary-count" role="status"></p>
-    <div class="guide-menu-editbar-actions">
-      <button id="news-summary-cancel" class="news-search-submit" type="button">Cancel</button>
-      <button id="news-summary-run" class="news-search-submit news-summarize-btn" type="submit" disabled>Run summary</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="earnings-preview" aria-modal="true" aria-label="Earnings Calendar PDF preview">
 <nav class="earnings-preview-toolbar"><button type="button" class="trade-action" id="earnings-preview-close" data-dashboard-action="closeEarningsPreview">Close preview</button><button type="button" class="trade-action" data-dashboard-action="closeEarningsPreviewAndReport">Return to dashboard</button><button type="button" class="trade-action" id="earnings-preview-expand" data-dashboard-action="toggleEarningsPreviewFullScreen">Full screen</button><button type="button" class="trade-action" data-dashboard-action="saveOrPrintEarningsPdf">Print or save PDF</button><button type="button" class="trade-action" id="earnings-preview-save" data-dashboard-action="saveEarningsReport">Save to DB</button><button type="button" class="trade-action" data-dashboard-action="openEarningsHistory">View History</button></nav><div id="earnings-preview-save-status" role="status" aria-live="polite" style="color:#e6cf86;background:#17212a;padding:0 12px;flex-shrink:0"></div>
 <div id="earnings-preview-pages" role="region" aria-label="Scrollable Earnings Calendar preview" tabindex="0" hidden></div>
@@ -273,7 +251,7 @@
 <div id="news-scan-log" role="log" aria-label="Live scan activity" tabindex="0"></div>
 <p id="news-scan-results" role="status"></p><small>Hiding this window does not stop the scan. Select Scan activity to reopen.</small>
 </dialog>
-<script src="/options/static/app.js?v=ask-three-peaks-1"></script>
+<script src="/options/static/app.js?v=direct-news-summary-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

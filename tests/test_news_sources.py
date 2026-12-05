@@ -662,9 +662,17 @@ class NewsSourceManagerTests(unittest.TestCase):
 
     def test_news_range_selectors(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
-        self.assertIn('<option value="breaking" selected>Breaking</option>', template)
-        self.assertEqual(template.count('<option value="24h">24 hours</option>'), 2)
-        self.assertEqual(template.count('<option value="48h">48 hours</option>'), 2)
+        self.assertIn('<option value="breaking">Breaking</option>', template)
+        self.assertEqual(template.count('<option value="24h">24 hours</option>'), 1)
+        self.assertEqual(template.count('<option value="48h">48 hours</option>'), 1)
+        self.assertNotIn('id="news-summary-dialog"', template)
+        script = (Path(__file__).resolve().parents[1]/"app/options/static/app.js").read_text()
+        summary = script.split("async function summarizeFilteredNews(){", 1)[1].split("function renderNews(", 1)[0]
+        self.assertIn("['Story range','story_range',$('#news-story-range')]", summary)
+        self.assertIn("params.set(key,control.value.trim())", summary)
+        self.assertIn("appendNewsTopics(params)", summary)
+        self.assertIn("appendNewsSources(params)", summary)
+        self.assertIn("fetch('/options/api/news?'+params", summary)
 
     def test_news_summary_layout_normalization(self):
         original = ("## Peak 1 — AI/I intelligence Material developments (ranked)\n"
