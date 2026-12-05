@@ -664,7 +664,12 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_news_range_selectors(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertIn('<option value="breaking">Breaking</option>', template)
-        self.assertEqual(template.count('<option value="24h">24 hours</option>'), 1)
+        menu = template.split('id="news-story-range"', 1)[1].split('</select>', 1)[0]
+        self.assertIn('<option value="24h" selected>24 hours</option>', menu)
+        self.assertIn('<option value="older-3m">Older than 3 months</option>', menu)
+        self.assertNotIn('value="all"', menu)
+        self.assertNotIn('value="year"', menu)
+        self.assertNotIn('value="6m"', menu)
         self.assertEqual(template.count('<option value="48h">48 hours</option>'), 1)
         self.assertNotIn('id="news-summary-dialog"', template)
         script = (Path(__file__).resolve().parents[1]/"app/options/static/app.js").read_text()

@@ -211,7 +211,27 @@ class NewsPublicationRegressionTest(unittest.TestCase):
                 relevance="High", story_range="breaking", sources=["example.com"], topics=None,
             ))
         self.assertEqual(result["total"], 1)
-        self.assertEqual(list(result["story_range_counts"].values()), [1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3])
+        self.assertEqual(result["story_range_counts"], {
+            "breaking": 1, "24h": 2, "48h": 2, "3d": 2, "7d": 2, "14d": 3, "30d": 3,
+            "3m": 3, "older-3m": 0, "6m": 3, "year": 3, "all": 3,
+        })
+
+    def test_older_than_three_months_uses_calendar_cutoff_and_matches_count(self):
+        recent = "https://example.com/recent"
+        boundary = "https://example.com/cutoff"
+        older = "https://example.com/older"
+        self.insert_story(recent, published_at="2026-05-31T10:00:00-07:00")
+        self.insert_story(boundary, published_at="2026-02-28")
+        self.insert_story(older, published_at="", first_seen_at="2026-02-27T10:00:00-08:00")
+        with patch.object(news, "now_pacific", return_value=datetime.fromisoformat("2026-05-31T12:00:00-07:00")):
+            result = asyncio.run(news.get_news(
+                peak=None, q=None, publication=None, topic=None, relevance=None,
+                story_range="older-3m", sources=None, topics=None,
+            ))
+        self.assertEqual([item["url"] for item in result["items"]], [older])
+        self.assertEqual(result["story_range_counts"]["older-3m"], 1)
+        self.assertEqual(result["story_range_counts"]["3m"], 2)
+        self.assertEqual(result["story_range_counts"]["24h"], 1)
 
     def test_news_search_resolves_publication_times_and_enforces_six_hours(self):
         now = datetime.fromisoformat("2026-12-05T12:00:00-08:00")
