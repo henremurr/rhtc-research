@@ -106,7 +106,7 @@ def inbox(db, generated, scope, symbols, rules, today):
             continue
         if scope != ALL and draft["account"] != scope and not (draft["account"] == ALL and draft["ticker"] in symbols):
             continue
-        if item["decision"] in {"confirm", "deny"} or (item["until"] and item["until"] > today.isoformat()):
+        if item["decision"] in {"confirm", "deny", "removed"} or (item["until"] and item["until"] > today.isoformat()):
             continue
         if any(rule["id"] == item["id"] or (not item.get("research") and rule["ticker"] == draft["ticker"] and (
             rule["title"] == draft["title"] or (
@@ -130,7 +130,7 @@ def resolve(db, item_id, decision, today):
     item = records.get(item_id)
     if not item:
         raise HTTPException(404, "Tracking suggestion is unavailable.")
-    if item["decision"] in {"confirm", "deny"}:
+    if item["decision"] in {"confirm", "deny", "removed"}:
         if item["decision"] == decision:
             return item
         raise HTTPException(409, "This suggestion has already been reviewed.")

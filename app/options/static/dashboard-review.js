@@ -7,6 +7,8 @@
   const status = find('review-status');
   const ruleForm = find('review-rule');
   const ruleStatus = find('review-rule-status');
+  const saveRuleButton = find('review-save-rule');
+  const removeRuleButton = find('review-remove-rule');
   const financePanel = find('review-finance-panel');
   const path = '/options/api/dashboard-review';
   const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
@@ -16,6 +18,7 @@
   let review;
   let sequence = 0;
   let editId;
+  let savedTitle;
   let markPending = false;
   let quoteChecks = new Map();
   let automatedChecks = 0;
@@ -242,6 +245,8 @@
   function editRule(rule) {
     ruleForm.reset();
     editId = rule?.id || 'new';
+    savedTitle = rule?.title;
+    removeRuleButton.hidden = !rule;
     ruleStatus.textContent = '';
     ruleForm.elements.account.value = account.value;
     if (rule) {
@@ -387,12 +392,12 @@
 
   ruleForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const submit = ruleForm.querySelector('button:not([type])');
+    const submit = saveRuleButton;
     const data = Object.fromEntries(new FormData(ruleForm));
     data.ticker = data.ticker.trim().toUpperCase();
     data.due ||= null;
     for (const key of ['shares', 'capture']) data[key] = data[key] ? Number(data[key]) : null;
-    submit.disabled = true;
+    submit.disabled = removeRuleButton.disabled = true;
     try {
       await request(path + '/rules/' + editId, {
         method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
@@ -401,7 +406,22 @@
     } catch (error) {
       ruleStatus.textContent = error.message;
     } finally {
-      submit.disabled = false;
+      submit.disabled = removeRuleButton.disabled = false;
+    }
+  });
+  removeRuleButton.addEventListener('click', async () => {
+    if (editId === 'new' || !window.confirm(`Remove “${savedTitle}” from the Thesis Tracker?`)) return;
+    const current = sequence;
+    saveRuleButton.disabled = removeRuleButton.disabled = true;
+    try {
+      await request(path + '/rules/' + encodeURIComponent(editId), {method: 'DELETE'});
+      if (current !== sequence) return;
+      await refresh();
+      find('review-suggestion-status').textContent = 'Tracker entry removed.';
+    } catch (error) {
+      if (current === sequence) ruleStatus.textContent = error.message;
+    } finally {
+      saveRuleButton.disabled = removeRuleButton.disabled = false;
     }
   });
   find('review-add-rule').addEventListener('click', () => editRule());

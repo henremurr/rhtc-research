@@ -424,6 +424,23 @@ def store_rule(rule_id: str, rule: Rule):
     return rules[rule_id]
 
 
+@router.delete("/rules/{rule_id}")
+def remove_rule(rule_id: str):
+    from . import api
+
+    with closing(api.connect_watchlist_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        rules = load(db, "dashboard_rules_v1", {})
+        if rules.pop(rule_id, None) is None:
+            raise HTTPException(404, "Tracker entry is unavailable.")
+        save(db, "dashboard_rules_v1", rules)
+        suggestions = load(db, "dashboard_suggestions_v1", {})
+        if (item := suggestions.get(rule_id)) and item["decision"] == "confirm":
+            item.update(decision="removed", until=None)
+            save(db, "dashboard_suggestions_v1", suggestions)
+    return {"removed": True}
+
+
 @router.get("/brokerage-exposure")
 async def brokerage_exposure(response: Response):
     from starlette.concurrency import run_in_threadpool

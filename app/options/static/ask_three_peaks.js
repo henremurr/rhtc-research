@@ -94,7 +94,7 @@ function addTrackingButton(line, point, sources, context) {
           .slice(0, 32).map(source => ({title: source.title.slice(0, 300), url: source.url}))
       });
       const messages = {pending: 'Added to Suggested tracking', defer: 'Already deferred',
-        confirm: 'Already tracking', deny: 'Previously dismissed'};
+        confirm: 'Already tracking', deny: 'Previously dismissed', removed: 'Previously removed'};
       button.textContent = messages[result.decision] || messages.pending;
       feedback.textContent = '';
       if (result.decision === 'pending') {
