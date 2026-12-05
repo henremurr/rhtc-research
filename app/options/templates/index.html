@@ -25,7 +25,8 @@
 :root[data-theme="light"] .news-relevance-options{background:#fff;color:#29333e}
 
 #news-topic-map-panel{padding:12px}
-#news-items[hidden]{display:none}
+#news-items[hidden],#news-list-scope[hidden],.news-topic-map-actions button[hidden]{display:none}
+#news-list-scope{margin:0;padding:12px;border-top:1px solid var(--line);font:600 14px var(--sans);color:var(--ink);scroll-margin-top:85px}
 .news-topic-map-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
 #news-topic-map{height:clamp(280px,55vh,560px);display:flex;overflow:hidden}
 #news-topic-map:empty{display:none}
@@ -161,6 +162,7 @@
             <div class="news-topic-map-actions">
               <button class="news-search-submit" id="list-selected-news" type="button" disabled>List selected stories</button>
               <button class="news-search-submit" id="list-all-news" type="button">List all stories</button>
+              <button class="news-search-submit" id="clear-selected-news" type="button" hidden>Clear topic selection</button>
               <button class="news-delete-btn" id="delete-selected-news" type="button" disabled>Permanently delete selected stories</button>
               <button class="news-search-submit" id="fact-check-news" type="button" title="Fact-check saved stories in the selected topics" disabled>Fact Check</button>
               <button class="news-search-submit" id="stop-fact-check-news" type="button" hidden>Stop after current story</button>
@@ -169,7 +171,8 @@
             <output id="news-fact-check-status" role="status"></output>
             <div id="news-topic-map"></div>
           </section>
-          <div id="news-items" class="news-items"><p class="loading">Loading recent news…</p></div>
+          <h2 id="news-list-scope" hidden></h2>
+          <div id="news-items" aria-labelledby="news-list-scope" class="news-items"><p class="loading">Loading recent news…</p></div>
           <div class="table-footer"><span>Fresh Perplexity search on request · automatic scan daily at 6:00 a.m. Pacific · all stored stories, no date cutoff</span><span>Headlines link to original sources. Summaries are source snippets.</span></div>
         </section>
       </section>
@@ -308,7 +311,7 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
-<script src="/options/static/app.js?v=news-selected-list-1"></script>
+<script src="/options/static/app.js?v=news-list-scope-enforced-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
