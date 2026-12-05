@@ -268,3 +268,64 @@ form.addEventListener('submit', async event => {
     input.readOnly = sourceInput.readOnly = askButton.disabled;
   }
 });
+
+// Browser-native dictation; never submits a research request.
+const dictate = document.getElementById('dictate');
+const dictationStatus = document.getElementById('dictation-status');
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let activeSpeech = null;
+function resetSpeech(cancel = false) {
+  const session = activeSpeech;
+  if (!session) return;
+  activeSpeech = null;
+  dictate.setAttribute('aria-pressed', 'false');
+  dictate.setAttribute('aria-label', 'Start dictation');
+  dictate.title = 'Start dictation';
+  if (cancel) { try { session.abort(); } catch (_) {} }
+}
+dictate.addEventListener('click', () => {
+  if (activeSpeech) {
+    try { activeSpeech.stop(); } catch (_) { resetSpeech(true); }
+    return;
+  }
+  if (input.readOnly || askButton.disabled) return;
+  if (!SpeechRecognition) {
+    dictationStatus.textContent = 'Browser dictation unavailable. Tap the question field and use your keyboard microphone.';
+    input.focus();
+    return;
+  }
+  const prefix = input.value;
+  const session = new SpeechRecognition();
+  activeSpeech = session;
+  session.lang = navigator.language || 'en-US';
+  session.continuous = true;
+  session.interimResults = true;
+  session.onresult = event => {
+    if (activeSpeech !== session || input.readOnly) return;
+    const spoken = Array.from(event.results).map(result => result[0].transcript).join(' ').trim();
+    input.value = (prefix + (prefix && spoken && !/\\s$/.test(prefix) ? ' ' : '') + spoken).slice(0, input.maxLength);
+  };
+  session.onerror = () => {
+    if (activeSpeech !== session) return;
+    resetSpeech(true);
+    dictationStatus.textContent = 'Dictation unavailable or interrupted. Check microphone permissions or use keyboard dictation.';
+  };
+  session.onend = () => {
+    if (activeSpeech !== session) return;
+    resetSpeech();
+    dictationStatus.textContent = 'Dictation stopped. Review your question before submitting.';
+  };
+  try {
+    session.start();
+    dictate.setAttribute('aria-pressed', 'true');
+    dictate.setAttribute('aria-label', 'Stop dictation');
+    dictate.title = 'Stop dictation';
+    dictationStatus.textContent = 'Listening… Tap the microphone again to stop.';
+  } catch (_) {
+    resetSpeech(true);
+    dictationStatus.textContent = 'Unable to start dictation. Use your keyboard microphone instead.';
+  }
+});
+for (const [node, event] of [[form, 'submit'], [newQuestion, 'click'], [examples, 'click'], [input, 'input'], [window, 'pagehide']]) {
+  node.addEventListener(event, () => { resetSpeech(true); dictationStatus.textContent = ''; }, true);
+}
