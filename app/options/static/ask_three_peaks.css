@@ -101,3 +101,10 @@ summary { cursor: pointer; font-weight: 650; }
 }
 
 label[for="source-urls"] { margin-top: 10px; }
+
+.dictation-field { position: relative; }
+.dictation-field textarea { padding-right: 64px; min-height: 100px; display: block; }
+#dictate { position: absolute; right: 10px; bottom: 10px; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--gold); color: #1b1710; border-color: var(--gold); }
+#dictate[aria-pressed="true"] { background: #d83242; color: white; border-color: #d83242; animation: dictation-pulse 1.4s infinite; }
+@keyframes dictation-pulse { 50% { box-shadow: 0 0 0 5px #d8324255; } }
+@media (prefers-reduced-motion: reduce) { #dictate { animation: none !important; } }
