@@ -394,6 +394,7 @@ def connect_db() -> sqlite3.Connection:
     ):
         if column not in existing_columns:
             connection.execute(f"ALTER TABLE news_items ADD COLUMN {column} {declaration}")
+    connection.execute("CREATE TABLE IF NOT EXISTS permanently_deleted_news (url TEXT PRIMARY KEY)")
     connection.execute("CREATE TABLE IF NOT EXISTS news_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     connection.execute("""CREATE TABLE IF NOT EXISTS news_scan_history (
         id TEXT PRIMARY KEY, started TEXT NOT NULL, finished TEXT, trigger TEXT NOT NULL,
@@ -2860,9 +2861,12 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             news_scan_event(f"Verifying publication times for the last {NEWS_SEARCH_HOURS} hours")
             candidates = await recent_news_search_items(candidates, datetime.fromisoformat(seen_at))
             news_scan_event(f"{len(candidates)} candidates published within the search window")
-        clean_items = {item["url"]: item for item in candidates}
         symbols = news_watchlist_symbols()
         with closing(connect_db()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            blocked = {row["url"] for row in connection.execute("SELECT url FROM permanently_deleted_news")}
+            candidates = [item for item in candidates if item["url"] not in blocked]
+            clean_items = {item["url"]: item for item in candidates}
             existing_urls: set[str] = set()
             if clean_items:
                 placeholders = ",".join("?" for _ in clean_items)
@@ -3255,6 +3259,9 @@ async def add_news_content(data: NewsContentInput) -> dict[str, Any]:
     item = pasted_story_record(data, seen_at)
     symbols = news_watchlist_symbols()
     with closing(connect_db()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM permanently_deleted_news WHERE url=?", (item["url"],)).fetchone():
+            raise HTTPException(409, "This story was permanently deleted from the News Feed.")
         existing = connection.execute(
             "SELECT url FROM news_items WHERE url=?",
             (item["url"],),
@@ -3306,6 +3313,9 @@ async def add_news_url(data: NewsUrlInput) -> dict[str, Any]:
     peak = classify_peak(metadata["title"], metadata["snippet"])
     symbols = news_watchlist_symbols()
     with closing(connect_db()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM permanently_deleted_news WHERE url=?", (metadata["url"],)).fetchone():
+            raise HTTPException(409, "This story was permanently deleted from the News Feed.")
         existing = connection.execute(
             "SELECT url FROM news_items WHERE url=?",
             (metadata["url"],),
@@ -3369,7 +3379,8 @@ async def delete_news_story(data: NewsDeleteInput) -> dict[str, Any]:
 
 
 class NewsCleanupInput(BaseModel):
-    selection: Literal["low_credibility", "low_medium_relevance"]
+    selection: Literal["low_credibility", "low_medium_relevance", "selected"]
+    urls: list[str] | None = None
     preview_token: str | None = Field(default=None, min_length=64, max_length=64)
 
 
@@ -3377,14 +3388,22 @@ class NewsCleanupInput(BaseModel):
 def cleanup_news_stories(data: NewsCleanupInput) -> dict[str, Any]:
     if data.selection == "low_credibility":
         criterion = "CASE WHEN json_valid(fact_check) THEN json_extract(fact_check, '$.rating') END = 'Low'"
-    else:
+        params = ()
+    elif data.selection == "low_medium_relevance":
         criterion = "relevance_score BETWEEN 0 AND 3"
+        params = ()
+    else:
+        if not data.urls:
+            raise HTTPException(400, "Select at least one story to delete.")
+        criterion = "url IN (SELECT value FROM json_each(?))"
+        params = (json.dumps(data.urls),)
 
     with closing(connect_db()) as connection, connection:
         if data.preview_token is not None:
             connection.execute("BEGIN IMMEDIATE")
         matches = connection.execute(
-            f"SELECT url, youtube_published OR x_published AS published FROM news_items WHERE {criterion} ORDER BY url"
+            f"SELECT url, youtube_published OR x_published AS published FROM news_items WHERE {criterion} ORDER BY url",
+            params,
         ).fetchall()
         urls = [row["url"] for row in matches if not row["published"]]
         token = hashlib.sha256(json.dumps([data.selection, urls]).encode()).hexdigest()
@@ -3392,6 +3411,9 @@ def cleanup_news_stories(data: NewsCleanupInput) -> dict[str, Any]:
             return {"eligible": len(urls), "published": len(matches) - len(urls), "preview_token": token}
         if data.preview_token != token:
             raise HTTPException(409, "Matching stories changed. Open cleanup again to review the updated count.")
+        if data.selection == "selected":
+            connection.executemany("INSERT OR IGNORE INTO permanently_deleted_news(url) VALUES(?)",
+                                   ((url,) for url in urls))
         deleted = connection.executemany(
             "DELETE FROM news_items WHERE url=? AND youtube_published=0 AND x_published=0",
             ((url,) for url in urls),

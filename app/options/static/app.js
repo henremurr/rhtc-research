@@ -2925,6 +2925,7 @@ function renderTopicMapBranch(topics,width,height){
 function updateTopicMapSelection(){
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
+  $('#delete-selected-news').disabled=!count||newsCleanupRunning;
   updateNewsFactCheckControls();
   $('#news-topic-selection').textContent=count?count+' '+(count===1?'topic':'topics')+' selected':'';
 }
@@ -3215,8 +3216,12 @@ async function addNewsUrl(){
   }catch(error){toast(error.message||'Could not add the news story.')}
   finally{button.disabled=false;button.textContent=label}
 }
-async function cleanupNewsStories(selection,label){
-  const buttons=[$('#cleanup-low-credibility'),$('#cleanup-low-medium-relevance')];
+let newsCleanupRunning=false;
+
+async function cleanupNewsStories(selection,label,urls){
+  if(newsCleanupRunning)return;
+  newsCleanupRunning=true;
+  const buttons=[$('#cleanup-low-credibility'),$('#cleanup-low-medium-relevance'),$('#delete-selected-news')];
   for(const button of buttons)button.disabled=true;
   const request=async payload=>{
     const response=await fetch('/options/api/news/cleanup',{
@@ -3227,20 +3232,28 @@ async function cleanupNewsStories(selection,label){
     return data;
   };
   try{
-    const {eligible,published,preview_token}=await request({selection});
+    const {eligible,published,preview_token}=await request({selection,urls});
     if(!eligible){toast(`No unpublished ${label} stories to remove.`);return;}
     const protectedMessage=published?` ${published} matching published ${published===1?'story is':'stories are'} protected.`:'';
-    if(!window.confirm(`Permanently remove ${eligible} ${label} ${eligible===1?'story':'stories'} from the saved News Feed across all dates and topics?${protectedMessage}`))return;
-    const result=await request({selection,preview_token});
+    const scope=urls?' in the current filters':' across all dates and topics';
+    const rediscovery=urls?' Deleted story URLs will be blocked from future imports.':'';
+    if(!window.confirm(`Permanently remove ${eligible} ${label} ${eligible===1?'story':'stories'} from the saved News Feed${scope}?${protectedMessage}${rediscovery}`))return;
+    const result=await request({selection,urls,preview_token});
     await loadNews({quiet:true});
     toast(`Removed ${result.deleted} ${label} ${result.deleted===1?'story':'stories'}.`);
   }catch(error){
     toast(error.message||'Could not clean up the News Feed.');
   }finally{
+    newsCleanupRunning=false;
     for(const button of buttons)button.disabled=false;
+    updateTopicMapSelection();
   }
 }
 
+$('#delete-selected-news').addEventListener('click',()=>{
+  const urls=topicMapStories.filter(story=>selectedNewsTopics.has(newsTopicName(story))).map(story=>story.url);
+  if(urls.length)void cleanupNewsStories('selected','selected',urls);
+});
 $('#cleanup-low-credibility').addEventListener('click',()=>cleanupNewsStories('low_credibility','Low credibility'));
 $('#cleanup-low-medium-relevance').addEventListener('click',()=>cleanupNewsStories('low_medium_relevance','Low or Medium relevance'));
 
