@@ -108,3 +108,10 @@ label[for="source-urls"] { margin-top: 10px; }
 #dictate[aria-pressed="true"] { background: #d83242; color: white; border-color: #d83242; animation: dictation-pulse 1.4s infinite; }
 @keyframes dictation-pulse { 50% { box-shadow: 0 0 0 5px #d8324255; } }
 @media (prefers-reduced-motion: reduce) { #dictate { animation: none !important; } }
+
+.top-inner h1 { font-size: clamp(1rem, 3vw, 1.35rem); text-align: right; }
+.top-inner { min-height: 44px; }
+.example-menu { margin-block: 8px; }
+.example-menu > summary { color: var(--gold); font-size: .85rem; }
+.example-menu .examples { margin: 8px 0 0; }
+main.wrap { padding-top: 4px; }
