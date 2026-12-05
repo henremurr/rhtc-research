@@ -398,6 +398,9 @@ def connect_db() -> sqlite3.Connection:
             connection.execute(f"ALTER TABLE news_items ADD COLUMN {column} {declaration}")
     connection.execute("CREATE TABLE IF NOT EXISTS permanently_deleted_news (url TEXT PRIMARY KEY)")
     connection.execute("CREATE TABLE IF NOT EXISTS news_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS news_custom_topics (topic_key TEXT PRIMARY KEY, topic TEXT NOT NULL)"
+    )
     connection.execute("""CREATE TABLE IF NOT EXISTS news_scan_history (
         id TEXT PRIMARY KEY, started TEXT NOT NULL, finished TEXT, trigger TEXT NOT NULL,
         status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')""")
@@ -3103,7 +3106,14 @@ async def get_news(
             topic_params,
         )]
         topics = [dict(row) for row in connection.execute(
-            "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
+            """WITH counts AS (
+                SELECT topic, COUNT(*) AS count FROM news_items WHERE topic != '' GROUP BY topic
+            )
+            SELECT topic, count FROM (
+                SELECT topic, count FROM counts
+                UNION ALL
+                SELECT topic, 0 FROM news_custom_topics WHERE topic NOT IN (SELECT topic FROM counts)
+            ) ORDER BY topic COLLATE NOCASE"""
         )]
     with closing(connect_db()) as connection:
         corporate_rows = [dict(r) for r in connection.execute("SELECT w.symbol,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)") if r["domain"]]
@@ -3241,7 +3251,8 @@ async def suggest_news_topics(data: SavedNewsStoryInput) -> dict[str, Any]:
         if row is None:
             raise HTTPException(404, "The story is no longer in the stored news feed.")
         saved_topics = [item["topic"] for item in connection.execute(
-            "SELECT DISTINCT topic FROM news_items WHERE topic != '' ORDER BY topic COLLATE NOCASE"
+            """SELECT topic FROM news_items WHERE topic != ''
+               UNION SELECT topic FROM news_custom_topics"""
         )]
     current = row["topic"] or "Other topics"
     excluded = {"Other topics", current}
@@ -3287,8 +3298,6 @@ async def suggest_news_topics(data: SavedNewsStoryInput) -> dict[str, Any]:
 @router.patch("/topic")
 async def update_news_topic(data: NewsTopicInput) -> dict[str, Any]:
     """Change the assigned topic for one stored story."""
-    # A manual selection must keep the exact topic label chosen in the UI.
-    # Canonicalizing here can collapse distinct options such as singular/plural labels.
     topic = " ".join(data.topic.split())
     if not topic or len(topic) > 120:
         raise HTTPException(400, "Choose a valid news topic.")
@@ -3296,6 +3305,26 @@ async def update_news_topic(data: NewsTopicInput) -> dict[str, Any]:
     if not url:
         raise HTTPException(400, "A valid story URL is required.")
     with closing(connect_db()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        topic_key = topic.casefold()
+        registered = connection.execute(
+            "SELECT topic FROM news_custom_topics WHERE topic_key=?", (topic_key,)
+        ).fetchone()
+        built_in = {label.casefold(): label for label, _ in NEWS_TOPIC_CATEGORIES}
+        built_in["other topics"] = "Other topics"
+        if registered:
+            topic = registered["topic"]
+        elif topic_key in built_in:
+            topic = built_in[topic_key]
+        else:
+            existing = [row["topic"] for row in connection.execute(
+                "SELECT DISTINCT topic FROM news_items WHERE topic != '' ORDER BY topic"
+            )]
+            if topic not in existing:
+                topic = next((label for label in existing if " ".join(label.split()).casefold() == topic_key), topic)
+            connection.execute(
+                "INSERT INTO news_custom_topics(topic_key, topic) VALUES(?, ?)", (topic_key, topic)
+            )
         result = connection.execute(
             "UPDATE news_items SET topic=?, topic_override=?, topic_override_at=? WHERE url=?",
             (topic, topic, datetime.now(timezone.utc).isoformat(), url),

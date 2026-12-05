@@ -191,6 +191,28 @@ class NewsPublicationRegressionTest(unittest.TestCase):
         self.assertIn({"topic": "Corrected topic", "count": 1}, result["available_topics"])
         self.assertEqual(feed("Original topic")["total"], 0)
 
+    def test_custom_topic_stays_available_after_reassignment_and_reuses_saved_spelling(self):
+        url = "https://example.com/custom-topic"
+        self.insert_story(url)
+
+        def assign(topic):
+            return asyncio.run(news.update_news_topic(news.NewsTopicInput(url=url, topic=topic)))["topic"]
+
+        def feed():
+            return asyncio.run(news.get_news(
+                peak=None, q=None, publication=None, topic=None, relevance=None,
+                story_range="all", sources=None, topics=None,
+            ))
+
+        self.assertEqual(assign("  Quantum   Networking  "), "Quantum Networking")
+        self.assertIn({"topic": "Quantum Networking", "count": 1}, feed()["available_topics"])
+        assign("Other topics")
+        result = feed()
+        self.assertNotIn("Quantum Networking", {item["topic"] for item in result["available_topics"]})
+        self.assertIn({"topic": "Quantum Networking", "count": 0}, result["topics"])
+        self.assertEqual(assign("quantum networking"), "Quantum Networking")
+        self.assertEqual(feed()["items"][0]["topic"], "Quantum Networking")
+
     def test_topic_suggestions_rank_valid_alternatives_without_changing_story(self):
         url = "https://example.com/chips"
         self.insert_story(url, title="Chip exports face tighter controls", snippet="New restrictions on semiconductor trade.")
