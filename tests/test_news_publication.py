@@ -182,11 +182,36 @@ class NewsPublicationRegressionTest(unittest.TestCase):
                 connection.execute("UPDATE news_items SET relevance_score=? WHERE url=?", (score, url))
         with patch.object(news, "now_pacific", return_value=datetime.fromisoformat("2026-12-05T12:00:00-08:00")):
             result = asyncio.run(news.get_news(
-                peak="DS/I", q="infrastructure", publication=None, topic=None,
+                peak="DS/I", q=None, publication=None, topic=None,
                 relevance="High", story_range="breaking", sources=["example.com"], topics=None,
             ))
         self.assertEqual(result["total"], 1)
         self.assertEqual(list(result["story_range_counts"].values()), [1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3])
+
+    def test_news_search_resolves_publication_times_and_enforces_six_hours(self):
+        now = datetime.fromisoformat("2026-12-05T12:00:00-08:00")
+        items = [
+            {"url": "https://example.com/boundary", "published_at": "2026-12-05T14:00:00Z"},
+            {"url": "https://example.com/old", "published_at": "2026-12-05T13:59:59Z"},
+            {"url": "https://example.com/future", "published_at": "2026-12-05T20:00:01Z"},
+            {"url": "https://example.com/date-only", "published_at": "2026-12-05"},
+            {"url": "https://example.com/unknown", "published_at": ""},
+        ]
+
+        async def metadata(url):
+            return {"published_at": "2026-12-05T19:00:00Z" if url.endswith("date-only") else ""}
+
+        with patch.object(news, "fetch_news_url_metadata", side_effect=metadata):
+            accepted = asyncio.run(news.recent_news_search_items(items, now))
+        self.assertEqual(accepted, [items[0], {**items[3], "published_at": "2026-12-05T19:00:00Z"}])
+        for item in items:
+            self.insert_story(item["url"], published_at=item["published_at"], first_seen_at=now.isoformat())
+        with patch.object(news, "now_pacific", return_value=now):
+            search = asyncio.run(news.get_news(
+                peak=None, q="infrastructure", publication=None, topic=None,
+                relevance=None, story_range="all", sources=None, topics=None,
+            ))
+        self.assertEqual([row["url"] for row in search["items"]], [items[0]["url"]])
 
     def test_summary_preview_uses_rolling_48_hours_and_preserves_peak_filter(self):
         recent = "https://example.com/recent"

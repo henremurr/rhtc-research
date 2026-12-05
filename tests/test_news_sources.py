@@ -102,12 +102,13 @@ class NewsSourceManagerTests(unittest.TestCase):
 
     def test_corporate_ticker_search_matches_registered_domain_and_company(self):
         import asyncio
+        published = news.now_pacific().isoformat()
         with closing(news.connect_db()) as conn:
             conn.execute("INSERT INTO watchlist_newsrooms VALUES(?,?,?,?,?,?)",
                 ("NOC","Northrop Grumman","https://northropgrumman.com","https://northropgrumman.com/news","northropgrumman.com",0))
             for domain,title in (("news.northropgrumman.com","Company announcement"),("example.org","Northrop Grumman wins contract"),("other.org","Unrelated item")):
-                conn.execute("INSERT INTO news_items(url,title,source,first_seen_at,last_seen_at) VALUES(?,?,?,?,?)",
-                    ("https://"+domain+"/news",title,domain,"2026-11-29","2026-11-29"))
+                conn.execute("INSERT INTO news_items(url,title,source,published_at,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?)",
+                    ("https://"+domain+"/news",title,domain,published,published,published))
             conn.commit()
         result = asyncio.run(news.get_news(peak=None,q="NOC",publication=None,topic=None,relevance=None,story_range="all",summary_preview=True))
         self.assertEqual(set(result["urls"]), {"https://news.northropgrumman.com/news","https://example.org/news"})

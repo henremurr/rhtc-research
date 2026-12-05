@@ -60,6 +60,7 @@ NEWS_FACT_CHECKS_IN_PROGRESS: set[str] = set()
 DetectorFactory.seed = 0
 MAX_RESULTS_PER_QUERY = 20
 MAX_QUERIES_PER_REQUEST = 5
+NEWS_SEARCH_HOURS = 6
 
 
 class NewsTranslationInput(BaseModel):
@@ -2613,9 +2614,51 @@ async def finish_news_scan(run_id: str) -> dict[str, Any]:
     return results
 
 
+async def recent_news_search_items(items: list[dict[str, str]], now: datetime) -> list[dict[str, str]]:
+    end = now.astimezone(timezone.utc)
+    start = end - timedelta(hours=NEWS_SEARCH_HOURS)
+    semaphore = asyncio.Semaphore(8)
+
+    def timestamp(value: str) -> datetime | None:
+        if len(value) < 16:
+            return None
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+
+    async def check(item):
+        published = item["published_at"]
+        stamp = timestamp(published)
+        if stamp is None:
+            # A date-only result can overlap the window across midnight and time zones.
+            if published and published < (start.date() - timedelta(days=1)).isoformat():
+                return None
+            async with semaphore:
+                try:
+                    metadata = await asyncio.wait_for(fetch_news_url_metadata(item["url"]), timeout=15)
+                except (HTTPException, asyncio.TimeoutError):
+                    return None
+            published = metadata["published_at"]
+            stamp = timestamp(published)
+        return {**item, "published_at": published} if stamp and start <= stamp <= end else None
+
+    unique = {}
+    for item in items:
+        existing = unique.get(item["url"])
+        if existing is None or timestamp(item["published_at"]) is not None:
+            unique[item["url"]] = item
+    checked = await asyncio.gather(*(check(item) for item in unique.values()))
+    recent_by_url = {item["url"]: item for item in checked if item is not None}
+    return [{**item, "published_at": recent_by_url[item["url"]]["published_at"]}
+            for item in items if item["url"] in recent_by_url]
+
+
 @metric_workflow("News Scan")
 async def _perform_news_scan(*, scheduled: bool = False, query: str | None = None, failed_only: bool = False) -> dict[str, Any]:
     async with SCAN_LOCK:
+        targeted_search = bool(query and query.strip())
         api_key = os.getenv("PERPLEXITY_API_KEY")
         if not api_key and not failed_only:
             raise HTTPException(503, "News search is not configured. Add PERPLEXITY_API_KEY to the Railway service variables.")
@@ -2723,6 +2766,10 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                             payload["search_domain_filter"] = enabled_domains[group*group_size:(group+1)*group_size]
                         if group_count > 1 and not (chosen):
                             payload["search_recency_filter"] = "week" if group_count <= 7 else "month"
+                    if targeted_search:
+                        payload["search_recency_filter"] = "day"
+                        payload["query"] = [f"{term}. News published in the last {NEWS_SEARCH_HOURS} hours."
+                                            for term in payload["query"]]
                     started = time.monotonic()
                     status = 0
                     try:
@@ -2793,11 +2840,13 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
 
         news_scan_event("Validating sources, dates and canonical URLs")
         seen_at = now_pacific().isoformat()
-        clean_items: dict[str, dict[str, str]] = {}
         candidates = []
         for raw in raw_results:
             if isinstance(raw, dict):
-                cleaned = clean_result({**raw, "date": raw.get("date") or raw.get("published_at")}, seen_at)
+                article = {**raw, "date": raw.get("date") or raw.get("published_at")}
+                if targeted_search:
+                    article.update(date=raw.get("published_at") or raw.get("date"), last_updated="")
+                cleaned = clean_result(article, seen_at)
                 if cleaned:
                     owning_domain = corporate_source_domain(cleaned["source"], all_corporate, settings)
                     registered = source_rows.get(owning_domain, {})
@@ -2806,8 +2855,12 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                         cleaned["peak"] = registered["peak"]
                 if cleaned and settings.get(owning_domain, True):
                     candidates.append(cleaned)
-                    clean_items[cleaned["url"]] = cleaned
 
+        if targeted_search:
+            news_scan_event(f"Verifying publication times for the last {NEWS_SEARCH_HOURS} hours")
+            candidates = await recent_news_search_items(candidates, datetime.fromisoformat(seen_at))
+            news_scan_event(f"{len(candidates)} candidates published within the search window")
+        clean_items = {item["url"]: item for item in candidates}
         symbols = news_watchlist_symbols()
         with closing(connect_db()) as connection:
             existing_urls: set[str] = set()
@@ -2837,8 +2890,10 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 """INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at,scan_fact_check_pending)
                    VALUES(:url,:title,:source,:published_at,:snippet,:peak,:seen_at,:seen_at,1)
                    ON CONFLICT(url) DO UPDATE SET title=excluded.title, source=excluded.source,
-                     published_at=excluded.published_at, snippet=excluded.snippet, peak=excluded.peak,
-                     last_seen_at=excluded.last_seen_at,
+                     published_at=CASE
+                         WHEN length(excluded.published_at) < 16 AND length(news_items.published_at) >= 16
+                         THEN news_items.published_at ELSE excluded.published_at END,
+                     snippet=excluded.snippet, peak=excluded.peak, last_seen_at=excluded.last_seen_at,
                      scan_fact_check_pending=(news_items.fact_check='')""",
                 list(clean_items.values()),
             )
@@ -2968,6 +3023,8 @@ async def get_news(
         ))""")
         term = f"%{q.strip()}%"
         params.extend([term, term, term, q.strip(), q.strip()])
+        filters.append("length(published_at) >= 16 AND julianday(published_at) BETWEEN julianday(?) AND julianday(?)")
+        params.extend([(current_utc - timedelta(hours=NEWS_SEARCH_HOURS)).isoformat(), current_utc.isoformat()])
     source_filters = [range_filter, *filters]
     if relevance_filter:
         source_filters.append(relevance_filter)
