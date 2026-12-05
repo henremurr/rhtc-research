@@ -390,6 +390,7 @@ def connect_db() -> sqlite3.Connection:
         ("scan_fact_check_pending", "INTEGER NOT NULL DEFAULT 0"),
         ("topic", "TEXT NOT NULL DEFAULT ''"),
         ("topic_override", "TEXT NOT NULL DEFAULT ''"),
+        ("topic_override_at", "TEXT NOT NULL DEFAULT ''"),
         ("relevance_score", "INTEGER"),
         ("relevance_override", "INTEGER"),
     ):
@@ -3296,8 +3297,8 @@ async def update_news_topic(data: NewsTopicInput) -> dict[str, Any]:
         raise HTTPException(400, "A valid story URL is required.")
     with closing(connect_db()) as connection:
         result = connection.execute(
-            "UPDATE news_items SET topic=?, topic_override=? WHERE url=?",
-            (topic, topic, url),
+            "UPDATE news_items SET topic=?, topic_override=?, topic_override_at=? WHERE url=?",
+            (topic, topic, datetime.now(timezone.utc).isoformat(), url),
         )
         if result.rowcount == 0:
             raise HTTPException(404, "The story is no longer in the stored news feed.")
@@ -3717,15 +3718,20 @@ def remove_duplicate_news(report: Callable[[str, int, int], None], *, scan_only:
                     keep["url"],
                 ),
             )
-            manually_assigned = max(
-                (item for item in group if item.get("topic_override")),
-                key=lambda item: item.get("last_seen_at", ""),
-                default=None,
-            )
+            # Read overrides after the merge transaction has acquired its write lock.
+            # A fresh manual edit takes precedence over when the copies were retrieved.
+            group_urls = json.dumps([item["url"] for item in group])
+            manually_assigned = connection.execute(
+                """SELECT topic_override, topic_override_at FROM news_items
+                   WHERE topic_override != '' AND url IN (SELECT value FROM json_each(?))
+                   ORDER BY topic_override_at DESC, (url = ?) DESC, last_seen_at DESC LIMIT 1""",
+                (group_urls, keep["url"]),
+            ).fetchone()
             if manually_assigned:
                 connection.execute(
-                    "UPDATE news_items SET topic=?, topic_override=? WHERE url=?",
-                    (manually_assigned["topic_override"], manually_assigned["topic_override"], keep["url"]),
+                    "UPDATE news_items SET topic=?, topic_override=?, topic_override_at=? WHERE url=?",
+                    (manually_assigned["topic_override"], manually_assigned["topic_override"],
+                     manually_assigned["topic_override_at"], keep["url"]),
                 )
             manual_rank = max(
                 (item for item in group if item["relevance_override"] is not None),
