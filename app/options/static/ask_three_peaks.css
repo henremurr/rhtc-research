@@ -51,6 +51,8 @@ textarea { background: var(--page); padding: 10px 12px; resize: vertical; width:
 .references details { margin-block: 6px; }
 .references p { margin-block: 5px; color: var(--muted); font-size: .88rem; }
 summary { cursor: pointer; font-weight: 650; }
+.watch-tracking { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
+.watch-tracking button { min-height: 36px; font-size: .8rem; }
 .citation { font-size: .8rem; margin-inline-start: .45em; }
 .refresh { margin: 18px 0 30px; border-top: 1px solid var(--border); padding-top: 12px; }
 @media (max-width: 640px) { .examples { grid-template-columns: 1fr; } }

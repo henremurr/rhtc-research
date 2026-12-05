@@ -161,7 +161,37 @@ class DashboardReviewTests(unittest.TestCase):
         self.assertEqual(saved["decisions"][0]["call"]["target"], 75)
         self.assertFalse(saved["suggestions"])
 
+    def test_ask_watch_item_enters_suggestions_and_keeps_sources_after_confirmation(self):
+        item = {
+            "text": "Company events: Track OKLO and MU earnings and compare changes to guidance.",
+            "sources": [
+                {"title": "Earnings calendar", "url": "/options/"},
+                {"title": "Filing", "url": "https://example.com/filing"},
+                {"title": "Unsafe URL", "url": "javascript:alert(1)"},
+            ],
+        }
+        response = self.client.post(PATH + "/suggestions", json=item)
+        self.assertEqual(response.status_code, 200, response.text)
+        suggestion_id = response.json()["id"]
+        self.assertEqual(self.client.post(PATH + "/suggestions", json=item).json()["id"], suggestion_id)
+        review = self.get_review("All Accounts")
+        suggestion = review["suggestions"][0]
+        self.assertEqual(suggestion["id"], suggestion_id)
+        self.assertEqual(suggestion["rule"]["ticker"], "")
+        self.assertEqual(suggestion["rule"]["peak"], "Cross-Peak")
+        self.assertEqual(suggestion["research"]["tickers"], ["MU", "OKLO"])
+        self.assertEqual(len(suggestion["research"]["sources"]), 2)
+        self.assertFalse(review["rules"])
+        confirmed = self.client.post(PATH + "/suggestions/" + suggestion_id, json={"decision": "confirm"})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        saved = self.get_review("All Accounts")["rules"][0]
+        self.assertEqual(saved["research"]["text"], item["text"])
+        self.assertEqual(saved["status"], "Watching")
+        edited = self.client.put(PATH + "/rules/" + suggestion_id, json={**saved, "title": "Earnings follow-up"})
+        self.assertEqual(edited.json()["research"], saved["research"])
+
     def test_routes_require_dashboard_signin(self):
         with patch("app.options.api.dashboard_authenticated", return_value=False):
             self.assertEqual(self.client.get(PATH).status_code, 401)
             self.assertEqual(self.client.put(PATH + "/rules/new", json={}).status_code, 401)
+            self.assertEqual(self.client.post(PATH + "/suggestions", json={"text": "Watch guidance"}).status_code, 401)
