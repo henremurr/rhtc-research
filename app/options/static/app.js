@@ -2306,8 +2306,17 @@ function newsFactCheckDetails(result){
 let newsFactCheckRunning=false;
 let stopNewsFactCheck=false;
 
+function uncheckedSelectedNewsStories(){
+  return topicMapStories.filter(story=>selectedNewsTopics.has(newsTopicName(story))&&!story.fact_check);
+}
+
 function updateNewsFactCheckControls(){
-  $('#fact-check-news').disabled=newsFactCheckRunning||!selectedNewsTopics.size;
+  const pending=uncheckedSelectedNewsStories().length;
+  const button=$('#fact-check-news');
+  button.disabled=newsFactCheckRunning||pending===0;
+  button.textContent=selectedNewsTopics.size?`Fact Check (${pending})`:'Fact Check';
+  button.title=pending?'Fact-check unchecked stories in the selected topics':
+    selectedNewsTopics.size?'All selected stories have saved fact checks':'Select a topic to fact-check its stories';
   $('#stop-fact-check-news').hidden=!newsFactCheckRunning;
   $('#stop-fact-check-news').disabled=stopNewsFactCheck;
   for(const button of document.querySelectorAll('[data-news-action="fact-check"]')){
@@ -2322,7 +2331,7 @@ async function checkNewsStories(stories){
   stopNewsFactCheck=false;
   updateNewsFactCheckControls();
   const status=$('#news-fact-check-status');
-  let saved=0, failed=0;
+  let saved=0, skipped=0, failed=0;
   try{
     for(const [index,story] of stories.entries()){
       if(stopNewsFactCheck)break;
@@ -2333,8 +2342,9 @@ async function checkNewsStories(stories){
         const response=await fetch('/options/api/news/fact-check',{
           method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:story.url})
         });
-        const data=await response.json();
-        if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not check this story.');
+        const payload=await response.json();
+        if(!response.ok)throw Error(typeof payload.detail==='string'?payload.detail:'Could not check this story.');
+        const {already_checked,...data}=payload;
         story.fact_check=data;
         const currentStory=topicMapStories.find(item=>item.url===story.url);
         if(currentStory)currentStory.fact_check=data;
@@ -2345,7 +2355,9 @@ async function checkNewsStories(stories){
           details.querySelector('details').open=stories.length===1;
           currentCard.querySelector('[data-news-action="fact-check"]').hidden=true;
         }
-        saved++;
+        if(already_checked)skipped++;
+        else saved++;
+        updateNewsFactCheckControls();
       }catch(error){
         failed++;
         const details=card()?.querySelector('.news-fact-check-result');
@@ -2357,7 +2369,7 @@ async function checkNewsStories(stories){
         }
       }
     }
-    status.textContent=`${saved} fact check${saved===1?'':'s'} saved${failed?` · ${failed} failed`:''}${stopNewsFactCheck?' · stopped':''}.`;
+    status.textContent=`${saved} fact check${saved===1?'':'s'} saved${skipped?` · ${skipped} already checked`:''}${failed?` · ${failed} failed`:''}${stopNewsFactCheck?' · stopped':''}.`;
     toast(status.textContent);
   }finally{
     newsFactCheckRunning=false;
@@ -2974,13 +2986,7 @@ $('#list-all-news').addEventListener('click',()=>{
 });
 
 $('#fact-check-news').addEventListener('click',()=>{
-  if(newsFactCheckRunning)return;
-  const stories=topicMapStories.filter(item=>selectedNewsTopics.has(newsTopicName(item))&&!item.fact_check);
-  if(stories.length){
-    void checkNewsStories(stories);
-  }else{
-    $('#news-fact-check-status').textContent='The selected stories already have saved fact checks.';
-  }
+  void checkNewsStories(uncheckedSelectedNewsStories());
 });
 $('#stop-fact-check-news').addEventListener('click',()=>{
   stopNewsFactCheck=true;
