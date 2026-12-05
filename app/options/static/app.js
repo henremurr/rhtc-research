@@ -2155,7 +2155,7 @@ async function summarizeFilteredNews(){
     const preview=await fetch('/options/api/news?'+params,{credentials:'same-origin',cache:'no-store'});
     if(!preview.ok)throw Error('Could not count matching stories.');
     const data=await preview.json();
-    const urls=[...new Set((data.items||[]).filter(item=>!chosenTopics.size||chosenTopics.has(newsTopicName(item))).map(item=>item.url).filter(url=>/^https?:\\/\\//i.test(url)))];
+    const urls=[...new Set((data.items||[]).filter(item=>!chosenTopics.size||chosenTopics.has(newsTopicName(item))).map(item=>item.url).filter(url=>/^https?:\/\//i.test(url)))];
     if(!urls.length)throw Error('No matching stories. Adjust the News Feed filters and try again.');
     if(printWindow.closed)throw Error('The summary tab was closed.');
     printWindow.document.open();printWindow.document.write(newsSummaryStatusPage(theme,'Preparing your RHTC news summary…','Summarizing '+urls.length+' matching stories. Keep this tab open.','This uses OpenAI API credits.',0,'Starting summary'));printWindow.document.close();
