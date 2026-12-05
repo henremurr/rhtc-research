@@ -6,7 +6,8 @@ import asyncio
 import json
 from threading import Event
 from datetime import datetime
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from app.options import news
 
@@ -54,6 +55,34 @@ class NewsPublicationRegressionTest(unittest.TestCase):
                 ":youtube_published,:youtube_video_id,:youtube_url,:youtube_published_at,:youtube_privacy_status,"
                 ":x_published,:x_post_id,:x_post_url,:x_published_at)", values,
             )
+
+    def test_fact_check_persists_evidence_and_reuses_saved_result(self):
+        for source_url, expected in (
+            ("https://agency.gov/contract", "High"),
+            ("https://news.example.com/story", "Low"),
+        ):
+            with self.subTest(rating=expected):
+                url = "https://example.com/" + expected.lower()
+                self.insert_story(url)
+                source = SimpleNamespace(type="url_citation", title="Contract record", url=source_url)
+                output = SimpleNamespace(content=[SimpleNamespace(annotations=[source])])
+                response = SimpleNamespace(
+                    output_text="HIGH\nThe award date matches the contract record.",
+                    status="completed",
+                    output=[output],
+                )
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch("openai.AsyncOpenAI") as client:
+                    create = AsyncMock(return_value=response)
+                    client.return_value.__aenter__.return_value.responses.create = create
+                    data = news.SavedNewsStoryInput(url=url)
+                    result = asyncio.run(news.fact_check_news_story(data))
+                    self.assertEqual(result, asyncio.run(news.fact_check_news_story(data)))
+                    create.assert_awaited_once()
+                self.assertEqual(result["rating"], expected)
+                self.assertEqual(result["citations"][0]["url"], source_url)
+                with news.connect_db() as connection:
+                    stored = connection.execute("SELECT fact_check FROM news_items WHERE url=?", (url,)).fetchone()
+                self.assertEqual(json.loads(stored["fact_check"]), result)
 
     def test_summary_preview_uses_rolling_48_hours_and_preserves_peak_filter(self):
         recent = "https://example.com/recent"
