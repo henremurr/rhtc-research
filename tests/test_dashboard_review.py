@@ -190,8 +190,16 @@ class DashboardReviewTests(unittest.TestCase):
         edited = self.client.put(PATH + "/rules/" + suggestion_id, json={**saved, "title": "Earnings follow-up"})
         self.assertEqual(edited.json()["research"], saved["research"])
 
+        self.assertEqual(self.client.delete(PATH + "/rules/" + suggestion_id).status_code, 200)
+        review = self.get_review("All Accounts")
+        self.assertFalse(review["rules"])
+        self.assertFalse(any(draft["id"] == suggestion_id for draft in review["suggestions"]))
+        self.assertEqual(self.client.post(PATH + "/suggestions", json=item).json()["decision"], "removed")
+        self.assertEqual(self.client.delete(PATH + "/rules/" + suggestion_id).status_code, 404)
+
     def test_routes_require_dashboard_signin(self):
         with patch("app.options.api.dashboard_authenticated", return_value=False):
             self.assertEqual(self.client.get(PATH).status_code, 401)
             self.assertEqual(self.client.put(PATH + "/rules/new", json={}).status_code, 401)
+            self.assertEqual(self.client.delete(PATH + "/rules/private-entry").status_code, 401)
             self.assertEqual(self.client.post(PATH + "/suggestions", json={"text": "Watch guidance"}).status_code, 401)
