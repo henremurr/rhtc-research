@@ -3299,6 +3299,37 @@ async def delete_news_story(data: NewsDeleteInput) -> dict[str, Any]:
     return {"status": "deleted", "url": url}
 
 
+class NewsCleanupInput(BaseModel):
+    selection: Literal["low_credibility", "low_medium_relevance"]
+    preview_token: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+@router.post("/cleanup")
+def cleanup_news_stories(data: NewsCleanupInput) -> dict[str, Any]:
+    if data.selection == "low_credibility":
+        criterion = "CASE WHEN json_valid(fact_check) THEN json_extract(fact_check, '$.rating') END = 'Low'"
+    else:
+        criterion = "relevance_score BETWEEN 0 AND 3"
+
+    with closing(connect_db()) as connection, connection:
+        if data.preview_token is not None:
+            connection.execute("BEGIN IMMEDIATE")
+        matches = connection.execute(
+            f"SELECT url, youtube_published OR x_published AS published FROM news_items WHERE {criterion} ORDER BY url"
+        ).fetchall()
+        urls = [row["url"] for row in matches if not row["published"]]
+        token = hashlib.sha256(json.dumps([data.selection, urls]).encode()).hexdigest()
+        if data.preview_token is None:
+            return {"eligible": len(urls), "published": len(matches) - len(urls), "preview_token": token}
+        if data.preview_token != token:
+            raise HTTPException(409, "Matching stories changed. Open cleanup again to review the updated count.")
+        deleted = connection.executemany(
+            "DELETE FROM news_items WHERE url=? AND youtube_published=0 AND x_published=0",
+            ((url,) for url in urls),
+        ).rowcount
+        return {"deleted": deleted}
+
+
 @router.post("/republish-reset")
 async def reset_news_publication(data: NewsRepublishResetInput) -> dict[str, Any]:
     """Clear stored publication IDs so a manually deleted episode and X post can be republished."""
