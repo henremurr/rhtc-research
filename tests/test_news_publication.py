@@ -167,6 +167,26 @@ class NewsPublicationRegressionTest(unittest.TestCase):
             survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
         self.assertEqual(survivors, {"medium-relevance", "published", "unranked"})
 
+    def test_topic_suggestions_rank_valid_alternatives_without_changing_story(self):
+        url = "https://example.com/chips"
+        self.insert_story(url, title="Chip exports face tighter controls", snippet="New restrictions on semiconductor trade.")
+        with news.connect_db() as connection:
+            connection.execute("UPDATE news_items SET topic='Other topics' WHERE url=?", (url,))
+        answer = SimpleNamespace(output_text=json.dumps({
+            "topics": ["Geopolitics & Trade", "Semiconductors & Memory", "Other topics", "Unknown label", "Geopolitics & Trade"],
+        }))
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch("openai.AsyncOpenAI") as client:
+            create = AsyncMock(return_value=answer)
+            client.return_value.__aenter__.return_value.responses.create = create
+            result = asyncio.run(news.suggest_news_topics(news.SavedNewsStoryInput(url=url)))
+        self.assertEqual(result, {
+            "current_topic": "Other topics", "suggestions": ["Geopolitics & Trade", "Semiconductors & Memory"],
+        })
+        self.assertIn("semiconductor trade", create.await_args.kwargs["input"])
+        with news.connect_db() as connection:
+            self.assertEqual(connection.execute("SELECT topic FROM news_items WHERE url=?", (url,)).fetchone()[0],
+                             "Other topics")
+
     def test_permanent_delete_only_removes_selected_unpublished_stories(self):
         from fastapi import HTTPException
 

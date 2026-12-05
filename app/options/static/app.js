@@ -2431,9 +2431,50 @@ async function changeNewsRelevance(card, select) {
   }
 }
 
+async function openNewsTopicSuggestions(card,button){
+  const select=card.querySelector('.news-topic-select');
+  if(!select.hidden){select.hidden=true;return;}
+  button.disabled=true;
+  const label=button.textContent;
+  button.textContent='Analyzing topics…';
+  const available=[...select.options].map(option=>option.value).filter(Boolean);
+  let suggestions=[];
+  const current=card.dataset.newsTopic||'Other topics';
+  try{
+    const response=await fetch('/options/api/news/topic/suggestions',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:card.dataset.newsUrl})
+    });
+    if(!response.ok)throw Error(await readApiError(response,'Could not suggest topics.'));
+    suggestions=(await response.json()).suggestions;
+  }catch(error){
+    toast(error.message||'Could not suggest topics.');
+  }finally{
+    button.disabled=false;
+    button.textContent=label;
+  }
+  if(!card.isConnected)return;
+  select.replaceChildren(new Option(`Current topic · ${current}`,'',true,true));
+  select.options[0].disabled=true;
+  const groups=[
+    ['Suggested alternatives',suggestions],
+    ['All other topics',available.filter(topic=>topic!==current&&!suggestions.includes(topic))]
+  ];
+  for(const [name,topics] of groups){
+    if(!topics.length)continue;
+    const group=document.createElement('optgroup');
+    group.label=name;
+    for(const topic of topics)group.append(new Option(topic,topic));
+    select.append(group);
+  }
+  if(!suggestions.length)toast('No suggested alternatives. You can choose another topic from the list.');
+  select.hidden=false;
+  select.focus();
+}
+
 async function changeNewsTopic(card,select){
   const status=card.querySelector('.news-publish-status');
   const topic=select.value;
+  if(!topic)return;
   select.disabled=true;
   try{
     const response=await fetch('/options/api/news/topic',{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:card.dataset.newsUrl,topic})});
@@ -3630,7 +3671,7 @@ $('#news-items').addEventListener('click',event=>{const button=event.target.clos
   const story=topicMapStories.find(item=>item.url===card.dataset.newsUrl);
   if(story&&!story.fact_check)void checkNewsStories([story]);
   return;
-}if(button.dataset.newsAction==='read')toggleNewsSpeech(card);else if(button.dataset.newsAction==='stop')stopNewsSpeech();else if(button.dataset.newsAction==='analyze')analyzeNewsStory(card,button);else if(button.dataset.newsAction==='publish')publishNewsStory(card,button);else if(button.dataset.newsAction==='republish')republishNewsStory(card,button);else if(button.dataset.newsAction==='retry-x')unlockXRetry(card);else if(button.dataset.newsAction==='translate')translateNewsStory(card,button);else if(button.dataset.newsAction==='change-peak'){const select=card.querySelector('.news-peak-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-topic'){const select=card.querySelector('.news-topic-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-relevance'){const select=card.querySelector('.news-relevance-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='delete-story')deleteNewsStory(card,button)});
+}if(button.dataset.newsAction==='read')toggleNewsSpeech(card);else if(button.dataset.newsAction==='stop')stopNewsSpeech();else if(button.dataset.newsAction==='analyze')analyzeNewsStory(card,button);else if(button.dataset.newsAction==='publish')publishNewsStory(card,button);else if(button.dataset.newsAction==='republish')republishNewsStory(card,button);else if(button.dataset.newsAction==='retry-x')unlockXRetry(card);else if(button.dataset.newsAction==='translate')translateNewsStory(card,button);else if(button.dataset.newsAction==='change-peak'){const select=card.querySelector('.news-peak-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='change-topic')openNewsTopicSuggestions(card,button);else if(button.dataset.newsAction==='change-relevance'){const select=card.querySelector('.news-relevance-select');select.hidden=!select.hidden;if(!select.hidden)select.focus()}else if(button.dataset.newsAction==='delete-story')deleteNewsStory(card,button)});
 $('#news-items').addEventListener('change',event=>{const artwork=event.target.closest('.news-artwork-select');if(artwork){changeNewsArtworkTheme(artwork.closest('.news-item'),artwork);return}const select=event.target.closest('.news-peak-select');if(select){changeNewsPeak(select.closest('.news-item'),select);return}const relevanceSelect=event.target.closest('.news-relevance-select');if(relevanceSelect){changeNewsRelevance(relevanceSelect.closest('.news-item'),relevanceSelect);return}const topicSelect=event.target.closest('.news-topic-select');if(topicSelect)changeNewsTopic(topicSelect.closest('.news-item'),topicSelect)});$('#auto-reload').addEventListener('change',e=>setAutoReload(e.target.value));try{setAutoReload(localStorage.getItem('rhtc-options-auto-reload')||'0',false)}catch(e){setAutoReload('0',false)};$('#refresh').addEventListener('click',()=>{recentScreens.clear();loadRows({ai:true,snapshot:true})});$('#review-limit').addEventListener('change',e=>{state.displayLimit=Number(e.target.value)||300;renderRows()});$('#max-spend').addEventListener('change',e=>{const spend=parseMaxSpend(e.target.value);if(Number.isFinite(spend))e.target.value=formatMaxSpend(spend);loadRows({ai:false,snapshot:false})});$('#sort').addEventListener('change',e=>{state.sort=e.target.value;loadRows({reuse:true})});let searchTimer;$('#search').addEventListener('input',e=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.query=e.target.value.trim();loadRows({reuse:true})},220)});
 function recoverTickerReportLayout(){
   const report=$('#ticker-print-report'),detailModal=$('#detail-modal .detail-modal');
