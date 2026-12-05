@@ -2244,7 +2244,7 @@ async function summarizeFilteredNews(){
   for(const [,key,control] of filters)params.set(key,control.value.trim());
   appendNewsTopics(params);
   appendNewsSources(params);
-  const chosenTopics=new Set(topicMapMode==='selected'?listedNewsTopics:topicMapMode==='all'?[]:selectedNewsTopics);
+  const chosenTopics=new Set(topicMapMode==='all'?[]:selectedNewsTopics);
   const scope=[...filters,
     ['Topic','topics',{value:[...selectedTopicFilters].join(', ')||'All topics'}],
     ['News source','sources',{value:[...selectedNewsSources].join(', ')||'All sources'}],
@@ -2307,7 +2307,7 @@ let newsFactCheckRunning=false;
 let stopNewsFactCheck=false;
 
 function uncheckedSelectedNewsStories(){
-  return topicMapStories.filter(story=>selectedNewsTopics.has(newsTopicName(story))&&!story.fact_check);
+  return storiesInSelectedNewsTopics().filter(story=>!story.fact_check);
 }
 
 function updateNewsFactCheckControls(){
@@ -2908,8 +2908,11 @@ let topicMapStories=[];
 let topicMapOrder=[];
 let topicMapMode='map';
 const selectedNewsTopics=new Set();
-const listedNewsTopics=new Set();
 const newsTopicName=story=>story.topic||'Other topics';
+
+function storiesInSelectedNewsTopics(){
+  return topicMapStories.filter(story=>selectedNewsTopics.has(newsTopicName(story)));
+}
 
 function renderTopicMapBranch(topics,width,height){
   if(topics.length===1){
@@ -2935,6 +2938,10 @@ function renderTopicMapBranch(topics,width,height){
     select.addEventListener('click',()=>{
       if(selectedNewsTopics.has(name))selectedNewsTopics.delete(name);else selectedNewsTopics.add(name);
       syncSelection();
+      if(topicMapMode!=='map'){
+        topicMapMode=selectedNewsTopics.size?'selected':'map';
+        showNewsTopicList();
+      }
       updateTopicMapSelection();
     });
     controls.append(select);
@@ -2966,9 +2973,14 @@ function renderTopicMapBranch(topics,width,height){
 function updateTopicMapSelection(){
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
+  $('#list-selected-news').setAttribute('aria-pressed',String(topicMapMode==='selected'));
+  $('#list-all-news').setAttribute('aria-pressed',String(topicMapMode==='all'));
   $('#delete-selected-news').disabled=!count||newsCleanupRunning;
   updateNewsFactCheckControls();
-  $('#news-topic-selection').textContent=count?count+' '+(count===1?'topic':'topics')+' selected':'';
+  const selection=count?`${count} ${count===1?'topic':'topics'} selected`:'';
+  const scope=topicMapMode==='all'?'Showing all matching stories':
+    topicMapMode==='selected'?`Showing selected stories · ${[...selectedNewsTopics].join(', ')}`:'';
+  $('#news-topic-selection').textContent=[selection,scope].filter(Boolean).join(' · ');
 }
 
 function showNewsTopicList(){
@@ -2981,7 +2993,7 @@ function showNewsTopicList(){
     return;
   }
   const stories=topicMapMode==='selected'
-    ?topicMapStories.filter(item=>listedNewsTopics.has(newsTopicName(item)))
+    ?storiesInSelectedNewsTopics()
     :topicMapStories;
   const timestamp=story=>{
     for(const value of [story.published_at,story.first_seen_at]){
@@ -3006,6 +3018,7 @@ function renderNewsTopicMap(items){
     }
   }
   for(const name of selectedNewsTopics)if(!counts.has(name))selectedNewsTopics.delete(name);
+  if(topicMapMode==='selected'&&!selectedNewsTopics.size)topicMapMode='map';
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
   panel.hidden=!counts.size;
   if(topicMapOrder.length){
@@ -3018,14 +3031,15 @@ function renderNewsTopicMap(items){
 }
 
 $('#list-selected-news').addEventListener('click',()=>{
-  listedNewsTopics.clear();
-  for(const name of selectedNewsTopics)listedNewsTopics.add(name);
+  if(!selectedNewsTopics.size)return;
   topicMapMode='selected';
+  updateTopicMapSelection();
   showNewsTopicList();
   $('#news-items').scrollIntoView({block:'start'});
 });
 $('#list-all-news').addEventListener('click',()=>{
   topicMapMode='all';
+  updateTopicMapSelection();
   showNewsTopicList();
   $('#news-items').scrollIntoView({block:'start'});
 });
@@ -3292,7 +3306,7 @@ async function cleanupNewsStories(selection,label,urls){
 }
 
 $('#delete-selected-news').addEventListener('click',()=>{
-  const urls=topicMapStories.filter(story=>selectedNewsTopics.has(newsTopicName(story))).map(story=>story.url);
+  const urls=storiesInSelectedNewsTopics().map(story=>story.url);
   if(urls.length)void cleanupNewsStories('selected','selected',urls);
 });
 $('#cleanup-low-credibility').addEventListener('click',()=>cleanupNewsStories('low_credibility','Low credibility'));
