@@ -164,7 +164,7 @@
 
   function decisionItem(item) {
     const row = node('article', '', 'review-item');
-    row.append(node('strong', item.ticker + ' · ' + item.title),
+    row.append(node('strong', [item.ticker, item.title].filter(Boolean).join(' · ')),
       node('p', [item.due, item.detail].filter(Boolean).join(' · '), 'review-status'),
       link('Ask about this', askUrl(item.title, {ticker: item.ticker, scope: item.call?.account || account.value})));
     if (item.call) row.append(callForm(item));
@@ -258,7 +258,7 @@
     const draft = item.rule;
     const row = node('article', '', 'review-item');
     row.append(node('strong', draft.title),
-      node('p', [draft.ticker, draft.peak, draft.account].join(' · '), 'review-status'),
+      node('p', [draft.ticker || item.research?.tickers.join(', '), draft.peak, draft.account].filter(Boolean).join(' · '), 'review-status'),
       node('p', item.reason, 'review-details'));
     const fields = node('details', '', 'review-details');
     fields.append(node('summary', 'Prefilled tracker entry'),
@@ -269,7 +269,14 @@
       node('p', 'Weakening evidence · ' + draft.weakens));
     if (draft.capture) fields.append(node('p', 'Premium capture target · ' + draft.capture + '%'));
     if (draft.shares) fields.append(node('p', 'Share target · ' + draft.shares));
-    if (draft.source) fields.append(link('Evidence source', draft.source));
+    if (item.research) {
+      fields.append(node('p', item.research.text));
+      for (const source of item.research.sources) {
+        const evidence = node('p');
+        evidence.append(link(source.title || 'Evidence source', source.url));
+        fields.append(evidence);
+      }
+    } else if (draft.source) fields.append(link('Evidence source', draft.source));
     const actions = node('div', '', 'review-actions');
     const feedback = find('review-suggestion-status');
     for (const [decision, caption] of [['confirm', 'Confirm'], ['deny', 'Deny'], ['defer', 'Defer 7 days']]) {
@@ -301,9 +308,19 @@
     container.replaceChildren();
     for (const rule of rules) {
       const row = node('article', '', 'review-item');
-      row.append(node('strong', rule.ticker + ' · ' + rule.title),
+      row.append(node('strong', [rule.ticker, rule.title].filter(Boolean).join(' · ')),
         node('p', [rule.peak, rule.account, rule.window, rule.due, rule.status,
           rule.shares ? rule.shares + ' shares' : '', rule.capture ? rule.capture + '% capture' : ''].filter(Boolean).join(' · '), 'review-status'));
+      if (rule.research) {
+        const details = node('details', '', 'review-details');
+        details.append(node('summary', 'Original research item'), node('p', rule.research.text));
+        for (const source of rule.research.sources) {
+          const evidence = node('p');
+          evidence.append(link(source.title || 'Evidence source', source.url));
+          details.append(evidence);
+        }
+        row.append(details);
+      }
       if (rule.confirms) row.append(node('p', 'Confirm with ' + rule.confirms));
       if (rule.weakens) row.append(node('p', 'Would weaken if ' + rule.weakens));
       const actions = node('div', '', 'review-actions');
@@ -396,7 +413,13 @@
     const scope = detail.account && detail.account !== 'all' ? detail.account : account.value;
     find('review-ask-holding').href = askUrl('Review this holding', {ticker: detail.symbol, scope});
   });
-  if (new URLSearchParams(location.search).get('view') !== 'news') refresh();
+  if (new URLSearchParams(location.search).get('view') !== 'news') {
+    if (location.hash === '#review-suggestions') {
+      const suggestions = find('review-suggestions');
+      suggestions.closest('details').open = true;
+      refresh().then(() => suggestions.scrollIntoView({block: 'start'}));
+    } else refresh();
+  }
   else {
     const view = find('options-view');
     const observer = new MutationObserver(() => {

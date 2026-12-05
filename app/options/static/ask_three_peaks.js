@@ -65,6 +65,41 @@ function addPoint(parent, point, turnId, citations, tag) {
     line.append(link);
   }
   parent.append(line);
+  return line;
+}
+
+function addTrackingButton(line, point, sources, context) {
+  const actions = element('div', undefined, 'watch-tracking');
+  const button = element('button', 'Add to Suggested tracking');
+  const feedback = element('span', '', 'form-note');
+  feedback.setAttribute('role', 'status');
+  button.type = 'button';
+  actions.append(button, feedback);
+  line.append(actions);
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    feedback.textContent = 'Saving…';
+    try {
+      const result = await request('/options/api/dashboard-review/suggestions', {
+        text: point.text,
+        context,
+        sources: point.sources.map(id => sources.get(id)).filter(source => source?.url)
+          .slice(0, 32).map(source => ({title: source.title.slice(0, 300), url: source.url}))
+      });
+      const messages = {pending: 'Added to Suggested tracking', defer: 'Already deferred',
+        confirm: 'Already tracking', deny: 'Previously dismissed'};
+      button.textContent = messages[result.decision] || messages.pending;
+      feedback.textContent = '';
+      if (result.decision === 'pending') {
+        const link = element('a', 'View suggestions');
+        link.href = '/options/#review-suggestions';
+        feedback.append(link);
+      }
+    } catch (error) {
+      feedback.textContent = error.message || 'Could not save the suggestion.';
+      button.disabled = false;
+    }
+  });
 }
 
 function renderAnswer(question, answer) {
@@ -74,18 +109,21 @@ function renderAnswer(question, answer) {
   const heading = element('h2', question);
   heading.tabIndex = -1;
   article.append(heading, element('p', labels[answer.status], 'answer-meta'));
-  const citations = new Set(answer.sources.map(source => source.id));
+  const citations = new Map(answer.sources.map(source => [source.id, source]));
   article.append(element('h3', 'Bottom line'));
   addPoint(article, answer.bottom_line, turnId, citations, 'p');
-  for (const [title, points] of [
+  for (const [title, points, tracking] of [
     ['What changed and why it matters', answer.developments],
     ['Risks, conflicting signals and gaps', answer.risks_and_gaps],
     ['Hypotheses to test', answer.hypotheses],
-    ['What to watch next', answer.what_to_watch],
+    ['What to watch next', answer.what_to_watch, true],
   ]) {
     if (!points.length) continue;
     const list = element('ul');
-    for (const point of points) addPoint(list, point, turnId, citations, 'li');
+    for (const point of points) {
+      const line = addPoint(list, point, turnId, citations, 'li');
+      if (tracking) addTrackingButton(line, point, citations, dashboardContext);
+    }
     article.append(element('h3', title), list);
   }
   if (answer.sources.length) {

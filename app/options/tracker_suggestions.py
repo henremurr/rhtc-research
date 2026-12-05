@@ -108,14 +108,16 @@ def inbox(db, generated, scope, symbols, rules, today):
             continue
         if item["decision"] in {"confirm", "deny"} or (item["until"] and item["until"] > today.isoformat()):
             continue
-        if any(rule["ticker"] == draft["ticker"] and (
+        if any(rule["id"] == item["id"] or (not item.get("research") and rule["ticker"] == draft["ticker"] and (
             rule["title"] == draft["title"] or (
                 draft["capture"] and rule["capture"] and rule["account"] in {ALL, draft["account"]}
             )
-        ) for rule in rules):
+        )) for rule in rules):
             continue
         visible.append(item)
-    visible.sort(key=lambda item: (item["decision"] != "defer", not bool(item["rule"]["capture"])))
+    visible.reverse()
+    visible.sort(key=lambda item: (not bool(item.get("research")), item["decision"] != "defer",
+                                   not bool(item["rule"]["capture"])))
     return visible[:12]
 
 
@@ -140,11 +142,52 @@ def resolve(db, item_id, decision, today):
         due = draft["due"]
         if due and date.fromisoformat(due) < today:
             draft["due"] = today.isoformat()
-        if not any(rule["ticker"] == draft["ticker"] and rule["account"] == draft["account"]
-                   and rule["title"] == draft["title"] for rule in rules.values()):
+        if item.get("research") or not any(
+            rule["ticker"] == draft["ticker"] and rule["account"] == draft["account"]
+            and rule["title"] == draft["title"] for rule in rules.values()
+        ):
             rules[item_id] = {"id": item_id, **draft}
+            if item.get("research"):
+                rules[item_id]["research"] = item["research"]
             save(db, "dashboard_rules_v1", rules)
     item["decision"] = decision
     item["until"] = (today + timedelta(days=7)).isoformat() if decision == "defer" else None
     save(db, "dashboard_suggestions_v1", records)
     return item
+
+
+def add_from_research(db, data, watchlist, today):
+    from fastapi import HTTPException
+    from .dashboard_review import ALL, PEAKS, Rule, load, safe_url, save
+
+    text = " ".join(data.text.split())
+    if not text:
+        raise HTTPException(422, "The research item is empty.")
+    account = data.context.account if data.context else ALL
+    key = sha256(f"research:{account}:{text.casefold()}".encode()).hexdigest()
+    by_ticker = {row["symbol"]: row["peak"] for row in watchlist}
+    words = set(re.findall(r"(?<![\w.])[A-Z][A-Z0-9.\-]{0,9}\b", text))
+    matches = words & by_ticker.keys()
+    if not matches and data.context:
+        matches = set(data.context.tickers) & by_ticker.keys()
+    peaks = {by_ticker[ticker] for ticker in matches}
+    peak = next(iter(peaks)) if len(peaks) == 1 and peaks <= set(PEAKS) else "Cross-Peak"
+    ticker = next(iter(matches)) if len(matches) == 1 else ""
+    sources = list({url: {"title": source.title, "url": url} for source in data.sources
+                    if (url := safe_url(source.url))}.values())
+    short_heading, separator, _ = text.partition(":")
+    title = short_heading if separator and 8 <= len(short_heading) <= 90 else text
+    if len(title) > 160:
+        title = title[:157].rsplit(" ", 1)[0] + "…"
+    rule = Rule(account=account, ticker=ticker, peak=peak, title=title,
+                window="Timing from the research item", due=today + timedelta(days=14),
+                confirms=text[:400], weakens="New evidence contradicts the signal, changes its timing, or reduces its relevance.",
+                source=sources[0]["url"] if sources else "").model_dump(mode="json")
+    db.execute("BEGIN IMMEDIATE")
+    records = load(db, "dashboard_suggestions_v1", {})
+    if key not in records:
+        records[key] = {"id": key, "reason": "Added from Ask Three Peaks", "rule": rule,
+                        "research": {"text": text, "sources": sources, "tickers": sorted(matches)},
+                        "decision": "pending", "until": None}
+        save(db, "dashboard_suggestions_v1", records)
+    return {"id": key, "decision": records[key]["decision"]}

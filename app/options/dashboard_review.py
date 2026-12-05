@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from .account_policy import ACCOUNT_TYPES, account_name
-from .ask_three_peaks import PEAKS, safe_url
+from .ask_three_peaks import DashboardContext, PEAKS, safe_url
 from .ask_transactions import decimal_amount
 from .long_game import portfolio_facts
 from .trading_import import cash_activity_type, tax_lot_rows
@@ -32,8 +32,8 @@ SCORE_FIELDS = ("stock_score", "call_score", "forward_adjustment", "rhtc_composi
 class Rule(BaseModel):
     account: Literal["All Accounts", "Fidelity Brokerage", "Fidelity IRA", "Schwab PRCA",
                      "Vanguard 401k", "Vanguard IRA-M", "No account"]
-    ticker: str = Field(pattern=r"^[A-Z][A-Z0-9.\-]{0,9}$")
-    peak: Literal["AI/I", "EFM/I", "DS/I"]
+    ticker: str = Field(pattern=r"^(?:[A-Z][A-Z0-9.\-]{0,9})?$")
+    peak: Literal["AI/I", "EFM/I", "DS/I", "Cross-Peak"]
     title: str = Field(min_length=1, max_length=160)
     window: str = Field(default="", max_length=80)
     due: date | None = None
@@ -164,7 +164,7 @@ def change_list(rows, scope, previous, current, earnings, rules, account, now):
             prior = old[1] or old[0] or "Undated"
             revised = new[1] or new[0] or "Undated"
             add(rule["title"], f"{prior} → {revised} · {old[2]} → {new[2]}. {rule['confirms']}",
-                {rule["ticker"]}, rule["peak"], "Thesis tracker", rule["source"], now.isoformat(), 8)
+                {rule["ticker"]} - {""}, rule["peak"], "Thesis tracker", rule["source"], now.isoformat(), 8)
 
     with closing(news.connect_db()) as db:
         stories = db.execute("""
@@ -369,6 +369,27 @@ def checkpoint(account: str = ALL, through: datetime = Query(),
     return {"saved": True}
 
 
+class WatchSource(BaseModel):
+    title: str = Field(default="", max_length=300)
+    url: str = Field(default="", max_length=2048)
+
+
+class WatchSuggestion(BaseModel):
+    text: str = Field(min_length=1, max_length=12000)
+    context: DashboardContext | None = None
+    sources: list[WatchSource] = Field(default_factory=list, max_length=32)
+
+
+@router.post("/suggestions")
+def add_watch_suggestion(data: WatchSuggestion):
+    from . import api, tracker_suggestions
+
+    with closing(api.connect_watchlist_db()) as db, db:
+        return tracker_suggestions.add_from_research(
+            db, data, api.read_watchlist(), datetime.now(PACIFIC).date()
+        )
+
+
 class SuggestionDecision(BaseModel):
     decision: Literal["confirm", "deny", "defer"]
 
@@ -387,6 +408,8 @@ def store_rule(rule_id: str, rule: Rule):
 
     if not rule.title.strip() or (rule.source and not safe_url(rule.source)):
         raise HTTPException(422, "Enter a title and, optionally, a valid source URL.")
+    if not rule.ticker and (rule.shares or rule.capture):
+        raise HTTPException(422, "Enter a ticker for a share or premium capture target.")
     with closing(api.connect_watchlist_db()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         rules = load(db, "dashboard_rules_v1", {})
@@ -396,7 +419,7 @@ def store_rule(rule_id: str, rule: Rule):
             rule_id = uuid4().hex
         elif rule_id not in rules:
             raise HTTPException(404, "Tracker entry is unavailable.")
-        rules[rule_id] = {"id": rule_id, **rule.model_dump(mode="json")}
+        rules[rule_id] = {**rules.get(rule_id, {}), "id": rule_id, **rule.model_dump(mode="json")}
         save(db, "dashboard_rules_v1", rules)
     return rules[rule_id]
 
