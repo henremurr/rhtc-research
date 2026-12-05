@@ -2974,27 +2974,27 @@ function updateTopicMapSelection(){
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
   $('#list-selected-news').setAttribute('aria-pressed',String(topicMapMode==='selected'));
-  $('#list-all-news').setAttribute('aria-pressed',String(topicMapMode==='all'));
+  $('#list-all-news').hidden=Boolean(count);
+  $('#clear-selected-news').hidden=!count;
   $('#delete-selected-news').disabled=!count||newsCleanupRunning;
   updateNewsFactCheckControls();
-  const selection=count?`${count} ${count===1?'topic':'topics'} selected`:'';
-  const scope=topicMapMode==='all'?'Showing all matching stories':
-    topicMapMode==='selected'?`Showing selected stories · ${[...selectedNewsTopics].join(', ')}`:'';
-  $('#news-topic-selection').textContent=[selection,scope].filter(Boolean).join(' · ');
+  $('#news-topic-selection').textContent=count?`${count} ${count===1?'topic':'topics'} selected`:'';
 }
 
 function showNewsTopicList(){
   const list=$('#news-items');
+  const scope=$('#news-list-scope');
   list.hidden=topicMapMode==='map'&&topicMapStories.length>0;
+  scope.hidden=list.hidden||topicMapMode==='map';
   if(list.hidden){
     const count=topicMapStories.length;
     $('#news-count').textContent=count.toLocaleString()+' '+(count===1?'story':'stories')+' · '+(selectedNewsRangeLabel());
     $('#count-news').textContent=String(count);
     return;
   }
-  const stories=topicMapMode==='selected'
-    ?storiesInSelectedNewsTopics()
-    :topicMapStories;
+  const stories=selectedNewsTopics.size?storiesInSelectedNewsTopics():topicMapStories;
+  const topics=[...selectedNewsTopics].join(', ');
+  scope.textContent=`${stories.length.toLocaleString()} ${stories.length===1?'story':'stories'} · ${topics||'All matching topics'}`;
   const timestamp=story=>{
     for(const value of [story.published_at,story.first_seen_at]){
       const parsed=Date.parse(String(value??'').trim().replace(/^(\d{4}-\d{2}-\d{2}) /,'$1T'));
@@ -3035,13 +3035,20 @@ $('#list-selected-news').addEventListener('click',()=>{
   topicMapMode='selected';
   updateTopicMapSelection();
   showNewsTopicList();
-  $('#news-items').scrollIntoView({block:'start'});
+  $('#news-list-scope').scrollIntoView({block:'start'});
 });
 $('#list-all-news').addEventListener('click',()=>{
+  if(selectedNewsTopics.size)return;
   topicMapMode='all';
   updateTopicMapSelection();
   showNewsTopicList();
-  $('#news-items').scrollIntoView({block:'start'});
+  $('#news-list-scope').scrollIntoView({block:'start'});
+});
+
+$('#clear-selected-news').addEventListener('click',()=>{
+  selectedNewsTopics.clear();
+  topicMapMode='map';
+  renderNewsTopicMap(topicMapStories);
 });
 
 $('#fact-check-news').addEventListener('click',()=>{
