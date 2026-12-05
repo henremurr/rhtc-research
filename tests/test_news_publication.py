@@ -167,6 +167,30 @@ class NewsPublicationRegressionTest(unittest.TestCase):
             survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
         self.assertEqual(survivors, {"medium-relevance", "published", "unranked"})
 
+    def test_recent_manual_topic_survives_topic_scan_and_duplicate_merge(self):
+        older_retrieval = "https://example.com/edited"
+        newer_retrieval = "https://example.com/newer"
+        self.insert_story(older_retrieval, snippet="Short original.", last_seen="2026-10-11T10:00:00-07:00")
+        self.insert_story(newer_retrieval, snippet="More complete coverage of the same story.",
+                          last_seen="2026-10-11T14:00:00-07:00")
+        asyncio.run(news.update_news_topic(news.NewsTopicInput(url=newer_retrieval, topic="Original topic")))
+        asyncio.run(news.update_news_topic(news.NewsTopicInput(url=older_retrieval, topic="Corrected topic")))
+        asyncio.run(news.scan_news_topics())
+        merged = news.run_news_deduplication(lambda *_: None)
+        self.assertEqual(merged["removed"], 1)
+
+        def feed(topic):
+            return asyncio.run(news.get_news(
+                peak=None, q=None, publication=None, topic=topic, relevance=None,
+                story_range="all", sources=None, topics=None,
+            ))
+
+        result = feed("Corrected topic")
+        self.assertEqual([(item["url"], item["topic"]) for item in result["items"]],
+                         [(newer_retrieval, "Corrected topic")])
+        self.assertIn({"topic": "Corrected topic", "count": 1}, result["available_topics"])
+        self.assertEqual(feed("Original topic")["total"], 0)
+
     def test_topic_suggestions_rank_valid_alternatives_without_changing_story(self):
         url = "https://example.com/chips"
         self.insert_story(url, title="Chip exports face tighter controls", snippet="New restrictions on semiconductor trade.")
