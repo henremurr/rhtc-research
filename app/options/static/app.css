@@ -2118,3 +2118,18 @@ body.news-mode .checked-call-toolbar { display: none; }
 .news-fact-check-result:not(:empty){margin-top:.65rem}
 .news-fact-check summary{cursor:pointer}
 .news-fact-check-findings{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.news-fact-check a:any-link {
+  color: var(--gold-dark);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+  overflow-wrap: anywhere;
+}
+.news-fact-check a:hover,
+.news-fact-check a:focus-visible {
+  text-decoration-thickness: .14em;
+}
+.news-fact-check a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
