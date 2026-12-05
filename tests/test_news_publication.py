@@ -167,6 +167,31 @@ class NewsPublicationRegressionTest(unittest.TestCase):
             survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
         self.assertEqual(survivors, {"medium-relevance", "published", "unranked"})
 
+    def test_permanent_delete_only_removes_selected_unpublished_stories(self):
+        from fastapi import HTTPException
+
+        selected = "https://example.com/selected"
+        published = "https://example.com/published"
+        unrelated = "https://example.com/unrelated"
+        self.insert_story(selected)
+        self.insert_story(published, youtube_published=1)
+        self.insert_story(unrelated)
+        request = news.NewsCleanupInput(selection="selected", urls=[selected, selected, published])
+        preview = news.cleanup_news_stories(request)
+        self.assertEqual((preview["eligible"], preview["published"]), (1, 1))
+        request.preview_token = preview["preview_token"]
+        self.assertEqual(news.cleanup_news_stories(request), {"deleted": 1})
+        with news.connect_db() as connection:
+            self.assertEqual({row["url"] for row in connection.execute("SELECT url FROM news_items")},
+                             {published, unrelated})
+            self.assertEqual([row["url"] for row in connection.execute("SELECT url FROM permanently_deleted_news")],
+                             [selected])
+        metadata = {"url": selected, "title": "Selected story", "snippet": "", "published_at": ""}
+        with patch.object(news, "fetch_news_url_metadata", return_value=metadata):
+            with self.assertRaises(HTTPException) as blocked:
+                asyncio.run(news.add_news_url(news.NewsUrlInput(url=selected)))
+        self.assertEqual(blocked.exception.status_code, 409)
+
     def test_story_range_counts_use_other_filters_and_ignore_selected_range(self):
         rows = [
             ("breaking", "2026-12-05T10:00:00-08:00", "example.com", 4),
