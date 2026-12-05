@@ -86,6 +86,45 @@ class NewsPublicationRegressionTest(unittest.TestCase):
                     stored = connection.execute("SELECT fact_check FROM news_items WHERE url=?", (url,)).fetchone()
                 self.assertEqual(json.loads(stored["fact_check"]), result)
 
+    def test_scan_consolidates_duplicates_before_fact_checking_and_retries_pending(self):
+        original = "https://example.com/original"
+        duplicate = "https://example.org/duplicate"
+        unrelated = "https://example.com/unrelated"
+        retry = "https://example.com/retry"
+        self.insert_story(original, snippet="Original reporting.")
+        self.insert_story(duplicate, snippet="Syndicated copy.")
+        self.insert_story(unrelated, title="Weather warning for the coast")
+        self.insert_story(retry, title="Research agency publishes telescope calibration data")
+        with news.connect_db() as connection:
+            connection.executemany("UPDATE news_items SET scan_fact_check_pending=1 WHERE url=?", [(duplicate,), (retry,)])
+
+        response = SimpleNamespace(output_text="LOW\nIndependent confirmation was unavailable.", status="completed", output=[])
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch("openai.AsyncOpenAI") as client, patch.object(news, "NEWS_SCAN_ACTIVITY", {}):
+            attempted_retry = False
+
+            async def research(**kwargs):
+                nonlocal attempted_retry
+                article = json.loads(kwargs["input"])
+                if article["url"] == retry and not attempted_retry:
+                    attempted_retry = True
+                    raise RuntimeError("Provider temporarily unavailable")
+                return response
+
+            create = AsyncMock(side_effect=research)
+            client.return_value.__aenter__.return_value.responses.create = create
+            first = asyncio.run(news.finish_news_scan("test"))
+            self.assertEqual(first["duplicates_removed"], 1)
+            self.assertEqual(first["fact_checks_saved"], 1)
+            self.assertEqual(first["fact_checks_pending"], 1)
+            urls = {json.loads(call.kwargs["input"])["url"] for call in create.await_args_list}
+            self.assertEqual(urls, {original, retry})
+
+            second = asyncio.run(news.finish_news_scan("test"))
+            self.assertEqual(second["fact_checks_saved"], 1)
+            self.assertEqual(second["fact_checks_pending"], 0)
+            self.assertEqual(create.await_count, 3)
+            self.assertEqual(json.loads(create.await_args.kwargs["input"])["url"], retry)
+
     def test_summary_preview_uses_rolling_48_hours_and_preserves_peak_filter(self):
         recent = "https://example.com/recent"
         boundary = "https://example.com/boundary"

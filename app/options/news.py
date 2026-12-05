@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
 from contextlib import closing
 from html.parser import HTMLParser
 import ipaddress
@@ -20,7 +21,7 @@ import socket
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 from typing import Annotated, Any, Callable, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
@@ -384,6 +385,7 @@ def connect_db() -> sqlite3.Connection:
         ("x_published_at", "TEXT NOT NULL DEFAULT ''"),
         ("story_content", "TEXT NOT NULL DEFAULT ''"),
         ("fact_check", "TEXT NOT NULL DEFAULT ''"),
+        ("scan_fact_check_pending", "INTEGER NOT NULL DEFAULT 0"),
         ("topic", "TEXT NOT NULL DEFAULT ''"),
         ("topic_override", "TEXT NOT NULL DEFAULT ''"),
         ("relevance_score", "INTEGER"),
@@ -2461,20 +2463,26 @@ async def cancel_news_scan():
 
 
 @router.post("/scan/resume")
-async def resume_news_scan(run_id: str = Query(max_length=64)):
+async def resume_news_scan(run_id: str = Query(max_length=64), background: bool = False):
     with closing(connect_db()) as connection:
         row = connection.execute("""SELECT s.*,h.status FROM news_scan_source_runs s JOIN news_scan_history h ON h.id=s.run_id
             WHERE s.run_id=?""",(run_id,)).fetchone()
         if not row or row["phase"] != "corporate" or row["status"] == "completed":
             raise HTTPException(409,"This scan cannot resume without repeating paid searches.")
         query, failed_only = row["query"], bool(row["failed_only"])
-    return await scan_news(query=query or None, failed_only=failed_only, resume_from=run_id)
+    scan = scan_news(query=query or None, failed_only=failed_only, resume_from=run_id)
+    return await start_background_news_scan(scan) if background else await scan
 
 
 async def monitor_news_scan(task):
+    started = time.monotonic()
     while not task.done():
         await asyncio.sleep(NEWS_SCAN_HEARTBEAT_SECONDS)
         NEWS_SCAN_ACTIVITY["heartbeat"] = now_pacific().isoformat()
+        if NEWS_SCAN_ACTIVITY.get("phase") in {"corporate", "search"} and time.monotonic() - started > 1800:
+            NEWS_SCAN_ACTIVITY["retrieval_timed_out"] = True
+            task.cancel()
+            return
         if (NEWS_SCAN_ACTIVITY.get("phase") == "corporate" and
             time.monotonic()-NEWS_SCAN_ACTIVITY.get("progress_monotonic",time.monotonic()) > NEWS_SCAN_STALL_SECONDS):
             NEWS_SCAN_ACTIVITY["stall_detected"] = True
@@ -2503,12 +2511,9 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
     state = "failed"
     monitor = None
     try:
-        try:
-            NEWS_SCAN_TASK = asyncio.create_task(_perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only))
-            monitor = asyncio.create_task(monitor_news_scan(NEWS_SCAN_TASK))
-            result = await asyncio.wait_for(NEWS_SCAN_TASK, timeout=1800)
-        except asyncio.TimeoutError:
-            raise HTTPException(504, "News scan exceeded its 30-minute safety limit; retry failed sources.")
+        NEWS_SCAN_TASK = asyncio.create_task(_perform_news_scan(scheduled=scheduled, query=query, failed_only=failed_only))
+        monitor = asyncio.create_task(monitor_news_scan(NEWS_SCAN_TASK))
+        result = await NEWS_SCAN_TASK
         result["origin"] = "scheduled" if scheduled else origin
         state = "completed"
         return result
@@ -2518,6 +2523,10 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
     except asyncio.CancelledError:
         state = "cancelled" if NEWS_SCAN_ACTIVITY.get("cancel_requested") else "interrupted"
         result = {"error": "Scan cancelled" if state == "cancelled" else "Scan interrupted or stalled"}
+        if NEWS_SCAN_ACTIVITY.get("retrieval_timed_out"):
+            state = "failed"
+            result = {"error": "News retrieval exceeded its 30-minute safety limit."}
+            raise HTTPException(504, result["error"])
         if NEWS_SCAN_ACTIVITY.get("cancel_requested") or NEWS_SCAN_ACTIVITY.get("stall_detected"):
             raise HTTPException(409 if state == "cancelled" else 504, result["error"])
         raise
@@ -2541,6 +2550,67 @@ async def scan_news(*, scheduled: bool = False, query: str | None = None, origin
             connection.execute("DELETE FROM news_scan_source_runs WHERE created<?", (int(time.time())-7*86400,))
             connection.execute("DELETE FROM news_scan_history WHERE id NOT IN (SELECT id FROM news_scan_history ORDER BY started DESC LIMIT 500)")
             connection.commit()
+
+
+async def finish_news_scan(run_id: str) -> dict[str, Any]:
+    news_scan_event("Consolidating duplicate stories before fact checking")
+    loop = asyncio.get_running_loop()
+    cancelled = Event()
+
+    def report(phase, count, total):
+        if cancelled.is_set():
+            raise InterruptedError("Scan stopped during duplicate cleanup")
+        if phase == "checking" and (count == total or count % max(100, total // 20) == 0):
+            loop.call_soon_threadsafe(news_scan_event, f"Compared {count} of {total} stories for duplicates")
+
+    cleanup = asyncio.create_task(asyncio.to_thread(run_news_deduplication, report, scan_only=True))
+    try:
+        dedup = await asyncio.shield(cleanup)
+    except asyncio.CancelledError:
+        cancelled.set()
+        await asyncio.gather(cleanup, return_exceptions=True)
+        raise
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        news_scan_event("Duplicate cleanup is already running. Pending stories will be checked after the next scan.", "warning")
+        return {"postprocessing_deferred": True}
+
+    with closing(connect_db()) as connection, connection:
+        connection.execute("UPDATE news_scan_source_runs SET phase='fact_check' WHERE run_id=?", (run_id,))
+        pending = connection.execute(
+            """SELECT url,title FROM news_items WHERE scan_fact_check_pending=1 AND fact_check=''
+               ORDER BY first_seen_at, url"""
+        ).fetchall()
+
+    NEWS_SCAN_ACTIVITY.update(phase="fact_check", fact_check_total=len(pending), fact_check_done=0)
+    news_scan_event(f"Removed {dedup['removed']} duplicate stories. {len(pending)} stories need a fact check.")
+    results = {"duplicates_removed": dedup["removed"], "total": dedup["remaining"],
+               "fact_checks_saved": 0, "fact_checks_failed": 0, "fact_checks_pending": 0}
+    if pending and not os.getenv("OPENAI_API_KEY"):
+        results["fact_checks_pending"] = len(pending)
+        news_scan_event("Fact checks deferred because OpenAI is not configured.", "warning")
+        return results
+
+    async def check(story):
+        try:
+            outcome = await fact_check_news_story(SavedNewsStoryInput(url=story["url"]))
+        except HTTPException as exc:
+            results["fact_checks_failed"] += 1
+            news_scan_event(f"Fact check pending for {story['title']}: {exc.detail}", "warning")
+        else:
+            results["fact_checks_saved"] += int(not outcome.get("already_checked"))
+        NEWS_SCAN_ACTIVITY["fact_check_done"] += 1
+
+    for start in range(0, len(pending), 4):
+        await asyncio.gather(*(check(story) for story in pending[start:start + 4]))
+        news_scan_event(f"Fact checks processed: {NEWS_SCAN_ACTIVITY['fact_check_done']} of {len(pending)}")
+
+    with closing(connect_db()) as connection:
+        results["fact_checks_pending"] = connection.execute(
+            "SELECT COUNT(*) FROM news_items WHERE scan_fact_check_pending=1 AND fact_check=''"
+        ).fetchone()[0]
+    return results
 
 
 @metric_workflow("News Scan")
@@ -2764,11 +2834,12 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             added = sum(url not in existing_urls for url in clean_items)
             news_scan_event(f"Deduplication: {added} new, {len(existing_urls)} already stored, {len(candidates)-len(clean_items)} repeated candidates")
             connection.executemany(
-                """INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at)
-                   VALUES(:url,:title,:source,:published_at,:snippet,:peak,:seen_at,:seen_at)
+                """INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at,scan_fact_check_pending)
+                   VALUES(:url,:title,:source,:published_at,:snippet,:peak,:seen_at,:seen_at,1)
                    ON CONFLICT(url) DO UPDATE SET title=excluded.title, source=excluded.source,
                      published_at=excluded.published_at, snippet=excluded.snippet, peak=excluded.peak,
-                     last_seen_at=excluded.last_seen_at""",
+                     last_seen_at=excluded.last_seen_at,
+                     scan_fact_check_pending=(news_items.fact_check='')""",
                 list(clean_items.values()),
             )
             news_scan_event("Ranking relevance and saving results")
@@ -2780,8 +2851,10 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                 if sum(outcomes.values()) == len(corporate) and corporate:
                     restricted = connection.execute("""SELECT COUNT(DISTINCT b.symbol) FROM corporate_host_backoff b JOIN corporate_retrieval_health h USING(symbol) JOIN watchlist_newsrooms w USING(symbol) JOIN news_source_settings s ON s.domain=w.domain WHERE b.retry_after>? AND s.enabled=1 AND h.status IN ('failed','extraction_failed')""", (int(time.time()),)).fetchone()[0]
                     record_corporate_coverage(connection,int(time.time()),outcomes,restricted)
+            connection.execute("UPDATE news_scan_source_runs SET phase='deduplicate' WHERE run_id=?", (NEWS_SCAN_ACTIVITY["run_id"],))
             connection.commit()
             total = connection.execute("SELECT COUNT(*) AS n FROM news_items").fetchone()["n"]
+        NEWS_SCAN_ACTIVITY["phase"] = "deduplicate"
         enabled_corporate_domains = {r["domain"] for r in corporate}
         corporate_count = sum(corporate_source_domain(item["source"], all_corporate, settings) in enabled_corporate_domains for item in clean_items.values())
         news_scan_event(f"Saved {added} new articles; {corporate_count} corporate articles retrieved; {total} stories stored", "success")
@@ -2806,6 +2879,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             "repeated_candidates": len(candidates)-len(clean_items),
             "corporate_outcomes": dict(NEWS_SCAN_ACTIVITY.get("corporate_outcomes",{})),
             "high_relevance": sum(rank_news_relevance(item["title"], item["snippet"], symbols) >= 4 for item in clean_items.values()),
+            **await finish_news_scan(NEWS_SCAN_ACTIVITY["run_id"]),
         }
 
 
@@ -3308,7 +3382,7 @@ async def mark_news_x_published(data: NewsXPublishedInput) -> dict[str, Any]:
     }
 
 
-def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, Any]:
+def remove_duplicate_news(report: Callable[[str, int, int], None], *, scan_only: bool = False) -> dict[str, Any]:
     """Remove reports about the same event using weighted article-content similarity."""
     stop_words = {
         "about", "after", "also", "amid", "and", "are", "been", "before", "being", "between",
@@ -3361,15 +3435,13 @@ def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, 
         distinctive = sum(token_weights.get(word, 1.0) >= 1.5 for word in common)
         return distinctive >= 2 and weighted_overlap >= 0.50
 
-    def same_headline(left: dict[str, Any], right: dict[str, Any]) -> bool:
-        title_a = " ".join(re.findall(r"[\w]+", unicodedata.normalize("NFKC", html.unescape(left.get("title") or "")).casefold()))
-        title_b = " ".join(re.findall(r"[\w]+", unicodedata.normalize("NFKC", html.unescape(right.get("title") or "")).casefold()))
-        day_a, day_b = story_day(left), story_day(right)
-        return len(title_a) >= 8 and title_a == title_b and day_a == day_b
+    def headline_key(row):
+        title = " ".join(re.findall(r"[\w]+", unicodedata.normalize("NFKC", html.unescape(row["title"] or "")).casefold()))
+        return (title, story_day(row)) if len(title) >= 8 else None
 
     with closing(connect_db()) as connection:
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check FROM news_items ORDER BY first_seen_at,url"
+            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items ORDER BY first_seen_at,url"
         )]
         words_by_url = {row["url"]: set(content_words(row)) for row in rows}
         document_frequency: dict[str, int] = {}
@@ -3382,21 +3454,37 @@ def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, 
             for word, frequency in document_frequency.items()
         }
         groups: list[list[dict[str, Any]]] = []
+        group_words = defaultdict(list)
+        group_headlines = defaultdict(list)
+        headlines = {row["url"]: headline_key(row) for row in rows}
         for checked, row in enumerate(rows, 1):
-            for group in groups:
-                # Complete-link matching prevents a chain of related but distinct
-                # stories from being collapsed into one duplicate group.
-                if all(same_story(row, member) or same_headline(row, member) for member in group):
+            words = words_by_url[row["url"]]
+            headline = headlines[row["url"]]
+            # A matching group must first match its earliest member.
+            overlaps = Counter(group for word in words for group in group_words[word])
+            candidates = {group for group, overlap in overlaps.items() if overlap >= 5}
+            if headline:
+                candidates.update(group_headlines[headline])
+            for index in sorted(candidates):
+                group = groups[index]
+                if all((headline and headline == headlines[member["url"]]) or same_story(row, member)
+                       for member in group):
                     group.append(row)
                     break
             else:
+                index = len(groups)
                 groups.append([row])
+                for word in words:
+                    group_words[word].append(index)
+                if headline:
+                    group_headlines[headline].append(index)
             report("checking", checked, len(rows))
 
         removed = 0
         duplicate_groups = 0
         for group in groups:
-            if len(group) < 2:
+            pending = any(item["scan_fact_check_pending"] for item in group)
+            if len(group) < 2 or (scan_only and not pending):
                 continue
             duplicate_groups += 1
             keep = max(group, key=lambda item: (
@@ -3419,7 +3507,7 @@ def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, 
                 default=keep,
             )
             connection.execute(
-                "UPDATE news_items SET first_seen_at=?, last_seen_at=?, snippet=?, story_content=?, published_at=?, youtube_published=?, youtube_video_id=?, youtube_url=?, youtube_published_at=?, youtube_privacy_status=?, x_published=?, x_post_id=?, x_post_url=?, x_published_at=? WHERE url=?",
+                "UPDATE news_items SET first_seen_at=?, last_seen_at=?, snippet=?, story_content=?, published_at=?, youtube_published=?, youtube_video_id=?, youtube_url=?, youtube_published_at=?, youtube_privacy_status=?, x_published=?, x_post_id=?, x_post_url=?, x_published_at=?, scan_fact_check_pending=? WHERE url=?",
                 (
                     first_seen, last_seen, best_snippet, best_content, best_published_at,
                     int(bool(published_copy.get("youtube_published"))),
@@ -3431,6 +3519,7 @@ def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, 
                     x_published_copy.get("x_post_id", ""),
                     x_published_copy.get("x_post_url", ""),
                     x_published_copy.get("x_published_at", ""),
+                    int(pending and not keep["fact_check"]),
                     keep["url"],
                 ),
             )
@@ -3475,11 +3564,11 @@ def remove_duplicate_news(report: Callable[[str, int, int], None]) -> dict[str, 
 NEWS_DEDUPLICATION_LOCK = Lock()
 
 
-def run_news_deduplication(report: Callable[[str, int, int], None]) -> dict[str, Any]:
+def run_news_deduplication(report: Callable[[str, int, int], None], *, scan_only: bool = False) -> dict[str, Any]:
     if not NEWS_DEDUPLICATION_LOCK.acquire(blocking=False):
         raise HTTPException(409, "Duplicate cleanup is already running.")
     try:
-        return remove_duplicate_news(report)
+        return remove_duplicate_news(report, scan_only=scan_only)
     finally:
         NEWS_DEDUPLICATION_LOCK.release()
 
@@ -3520,9 +3609,27 @@ async def deduplicate_news(progress: bool = False):
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+async def start_background_news_scan(scan) -> dict[str, Any]:
+    task = asyncio.create_task(scan)
+    await asyncio.sleep(0)
+    if task.done():
+        return task.result()
+
+    def consume_result(completed):
+        # scan_news records the outcome in Scan Activity and scan history.
+        if not completed.cancelled():
+            completed.exception()
+
+    task.add_done_callback(consume_result)
+    return {"status": "scanning", "run_id": NEWS_SCAN_ACTIVITY["run_id"]}
+
+
 @router.post("/scan")
-async def scan_now(q: str | None = Query(default=None, max_length=200), origin: Literal["feed", "scheduler"] = "feed", failed_only: bool = False):
-    return await scan_news(query=q, origin=origin, failed_only=failed_only)
+async def scan_now(q: str | None = Query(default=None, max_length=200),
+                   origin: Literal["feed", "scheduler"] = "feed", failed_only: bool = False,
+                   background: bool = False):
+    scan = scan_news(query=q, origin=origin, failed_only=failed_only)
+    return await start_background_news_scan(scan) if background else await scan
 
 
 @router.post("/translate")
@@ -3655,7 +3762,7 @@ async def _check_saved_news_story(url: str) -> dict[str, Any]:
     }
     with closing(connect_db()) as connection, connection:
         updated = connection.execute(
-            "UPDATE news_items SET fact_check=? WHERE url=? AND fact_check=''",
+            "UPDATE news_items SET fact_check=?, scan_fact_check_pending=0 WHERE url=? AND fact_check=''",
             (json.dumps(result), url),
         )
         saved = connection.execute("SELECT fact_check FROM news_items WHERE url=?", (url,)).fetchone()

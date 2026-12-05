@@ -2836,7 +2836,7 @@ newsRelevanceMenu.addEventListener('keydown',event=>{
   }
 });
 
-let displayedNewsScan=null;
+let displayedNewsScan=null,displayedNewsScanCompletion=null;
 function updateNewsScanBanner(data){
  const stamp=data.last_scan_at?new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(data.last_scan_at))+' PT':'Not scanned yet';
  const type={scheduled:'Scheduled',scheduler:'Manual (Scheduler)',feed:'Manual (News Feed)',manual:'Manual'}[data.last_scan_origin]||'';
@@ -2844,6 +2844,7 @@ function updateNewsScanBanner(data){
  const counts=Number.isFinite(result.added)?' · '+result.added+' new / '+result.retrieved+' retrieved':'';
  $('#news-last-scanned').textContent=data.last_scan_at?'LAST SCAN · '+stamp+(type?' · '+type:'')+counts+(data.running?' · Scan running':''):data.configured?'LAST SCAN · '+stamp+(data.running?' · Scan running':''):'PERPLEXITY KEY NOT CONFIGURED';
  displayedNewsScan=data.last_scan_at||null;
+ if(result.last_scan_at)displayedNewsScanCompletion=result.last_scan_at;
 }
 let newsScanStatusBusy=false;
 async function refreshNewsScanStatus(){
@@ -2853,7 +2854,9 @@ async function refreshNewsScanStatus(){
  const response=await fetch('/options/api/news/scan/status',{cache:'no-store'});
  if(!response.ok)return;
  const data=await response.json();
- const changed=data.last_scan_at&&data.last_scan_at!==displayedNewsScan;
+ const completed=data.last_scan_result?.last_scan_at;
+ const changed=(data.last_scan_at&&data.last_scan_at!==displayedNewsScan)
+   ||(completed&&completed!==displayedNewsScanCompletion);
  if(changed)await loadNews({quiet:true});
  updateNewsScanBanner(data);
  }catch(e){}finally{newsScanStatusBusy=false;}
@@ -3045,7 +3048,7 @@ function showNewsScanActivity(reset=false){
   }
   $('#news-scan-progress').after(controls);
   $('#news-scan-cancel').onclick=async()=>{try{const r=await fetch('/options/api/news/scan/cancel',{method:'POST'});if(!r.ok)throw Error((await r.json()).detail||'Cancel failed');await pollNewsScanActivity();}catch(e){toast(e.message);}};
-  $('#news-scan-resume').onclick=async()=>{const b=$('#news-scan-resume');b.disabled=true;try{const r=await fetch('/options/api/news/scan/resume?run_id='+encodeURIComponent(newsActivityRun),{method:'POST'});if(!r.ok)throw Error((await r.json()).detail||'Resume failed');await loadNews({quiet:true});}catch(e){toast(e.message);}finally{b.disabled=false;await pollNewsScanActivity();}};
+  $('#news-scan-resume').onclick=async()=>{const b=$('#news-scan-resume');b.disabled=true;try{const r=await fetch('/options/api/news/scan/resume?run_id='+encodeURIComponent(newsActivityRun)+'&background=true',{method:'POST'});const data=await r.json();if(!r.ok)throw Error(data.detail||'Resume failed');await waitForNewsScan(data.run_id);await loadNews({quiet:true});}catch(e){toast(e.message);}finally{b.disabled=false;await pollNewsScanActivity();}};
  }
  if(!dialog.open)dialog.showModal();
  if(newsActivityTimer===null)newsActivityTimer=setInterval(pollNewsScanActivity,1800);
@@ -3066,9 +3069,11 @@ function renderNewsScanActivity(activity){
  if(Number.isFinite(activity.corporate_total))parts.push('Corporate sources '+(activity.corporate_done||0)+'/'+activity.corporate_total);
  if(activity.corporate_outcomes){const c=activity.corporate_outcomes;parts.push((c.successful||0)+' successful / '+(c.no_recent||0)+' no recent / '+(c.extraction_failed||0)+' extraction failures / '+(c.failed||0)+' failed'+(c.deferred?' / '+c.deferred+' deferred by cooldown':''));}
  if(Number.isFinite(activity.search_total))parts.push('Search batches '+(activity.search_done||0)+'/'+activity.search_total);
+ if(activity.status==='scanning'&&activity.phase==='deduplicate')parts.push('Removing duplicates');
+ if(Number.isFinite(activity.fact_check_total))parts.push('Fact checks '+(activity.fact_check_done||0)+'/'+activity.fact_check_total);
  progress.textContent=parts.join(' · ');
  const r=activity.result||{};
- if(activity.status==='completed')results.textContent=[(r.added||0)+' new',(r.retrieved||0)+' retrieved',(r.corporate_retrieved||0)+' corporate',(r.duplicates||0)+' already stored',(r.repeated_candidates||0)+' repeated candidates',(r.high_relevance||0)+' high relevance',(r.total||0)+' stored',(r.paid_requests||0)+' paid requests',r.estimated_api_cost==null?'Cost unavailable':'Estimated cost $'+Number(r.estimated_api_cost).toFixed(4)].join(' · ');
+ if(activity.status==='completed')results.textContent=[(r.added||0)+' new',(r.retrieved||0)+' retrieved',(r.corporate_retrieved||0)+' corporate',(r.duplicates||0)+' already stored',(r.repeated_candidates||0)+' repeated candidates',r.postprocessing_deferred?'Duplicate cleanup and fact checks deferred':(r.duplicates_removed||0)+' duplicates removed',(r.fact_checks_saved||0)+' fact checks saved',...(r.fact_checks_pending?[`${r.fact_checks_pending} fact checks pending`]:[]),(r.high_relevance||0)+' high relevance',(r.total||0)+' stored',(r.paid_requests||0)+' paid requests',r.estimated_api_cost==null?'Cost unavailable':'Estimated cost $'+Number(r.estimated_api_cost).toFixed(4)].join(' · ');
  else if(['failed','interrupted','cancelled'].includes(activity.status))results.textContent=r.error||(activity.resumable?'Scan interrupted. Resume from saved corporate checkpoints.':'Scan interrupted. Start a new scan.');
 }
 async function pollNewsScanActivity(){
@@ -3082,12 +3087,44 @@ function hideNewsScanActivity(){const dialog=$('#news-scan-activity');if(dialog.
 $('#news-scan-activity-close').addEventListener('click',hideNewsScanActivity);
 $('#news-scan-activity').addEventListener('close',()=>{if(newsActivityTimer!==null){clearInterval(newsActivityTimer);newsActivityTimer=null;}});
 $('#news-scan-activity-reopen').addEventListener('click',()=>{showNewsScanActivity();pollNewsScanActivity();});
+async function waitForNewsScan(runId){
+ for(;;){
+  const response=await fetch('/options/api/news/scan/status',{cache:'no-store'}).catch(()=>null);
+  if(response?.status===401||response?.status===403)throw Error('Sign in to see the scan results.');
+  if(response?.ok){
+   const {activity}=await response.json();
+   if(activity?.run_id!==runId)throw Error('Scan activity has switched to a different run.');
+   renderNewsScanActivity(activity);
+   if(activity.status==='completed')return activity.result;
+   if(activity.status!=='scanning')throw Error(activity.result?.error||'News scan stopped.');
+  }
+  await new Promise(resolve=>setTimeout(resolve,2000));
+ }
+}
+
 async function scanNews(query='',origin='feed',failedOnly=false){
- const button=$('#scan-news'),submit=$('#news-search-submit');button.disabled=true;if(submit)submit.disabled=true;button.querySelector('.refresh-icon').classList.add('spin');
+ const button=$('#scan-news'),submit=$('#news-search-submit');
+ button.disabled=true;if(submit)submit.disabled=true;button.querySelector('.refresh-icon').classList.add('spin');
  showNewsScanActivity(true);
- try{const params=new URLSearchParams();if(query)params.set('q',query);if(origin==='scheduler')params.set('origin','scheduler');if(failedOnly)params.set('failed_only','true');const response=await fetch('/options/api/news/scan'+(params.size?'?'+params.toString():''),{method:'POST'});const data=await response.json();if(!response.ok&&response.status!==409)throw Error(data.detail||'News scan failed.');await pollNewsScanActivity();if(response.status!==409){await loadNews({quiet:true});toast((data.added||0)+' new · '+(data.retrieved||0)+' retrieved · '+(data.total||0)+' stories stored.');}}
- catch(error){await pollNewsScanActivity();$('#news-scan-results').textContent=error.message;toast(error.message);}
- finally{button.disabled=false;if(submit)submit.disabled=false;button.querySelector('.refresh-icon').classList.remove('spin');}
+ try{
+  const params=new URLSearchParams({background:'true'});
+  if(query)params.set('q',query);
+  if(origin==='scheduler')params.set('origin','scheduler');
+  if(failedOnly)params.set('failed_only','true');
+  const response=await fetch('/options/api/news/scan?'+params,{method:'POST'});
+  const data=await response.json();
+  if(response.status===409){await pollNewsScanActivity();return;}
+  if(!response.ok)throw Error(data.detail||'News scan failed.');
+  const result=await waitForNewsScan(data.run_id);
+  await loadNews({quiet:true});
+  toast(`${result.added||0} new · ${result.duplicates_removed||0} duplicates removed · ${result.fact_checks_saved||0} fact checks saved.`);
+ }catch(error){
+  await pollNewsScanActivity();
+  $('#news-scan-results').textContent=error.message;
+  toast(error.message);
+ }finally{
+  button.disabled=false;if(submit)submit.disabled=false;button.querySelector('.refresh-icon').classList.remove('spin');
+ }
 }
 window.rhtcScanNews=scanNews;
 function openPasteNewsModal(){
