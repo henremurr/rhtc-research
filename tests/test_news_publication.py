@@ -125,6 +125,48 @@ class NewsPublicationRegressionTest(unittest.TestCase):
             self.assertEqual(create.await_count, 3)
             self.assertEqual(json.loads(create.await_args.kwargs["input"])["url"], retry)
 
+    def test_bulk_cleanup_uses_current_criteria_and_protects_published_stories(self):
+        from fastapi import HTTPException
+
+        rows = [
+            ("low-credibility", "Low", 5, False),
+            ("low-relevance", "High", 1, False),
+            ("medium-relevance", None, 3, False),
+            ("published", "Low", 0, True),
+            ("unranked", None, None, False),
+        ]
+        for slug, rating, score, published in rows:
+            url = f"https://example.com/{slug}"
+            self.insert_story(url, x_published=int(published))
+            with news.connect_db() as connection:
+                connection.execute(
+                    "UPDATE news_items SET fact_check=?, relevance_score=? WHERE url=?",
+                    (json.dumps({"rating": rating}) if rating else "", score, url),
+                )
+
+        def preview(selection):
+            return news.cleanup_news_stories(news.NewsCleanupInput(selection=selection))
+
+        def apply(selection, data):
+            return news.cleanup_news_stories(
+                news.NewsCleanupInput(selection=selection, preview_token=data["preview_token"])
+            )
+
+        credibility = preview("low_credibility")
+        self.assertEqual((credibility["eligible"], credibility["published"]), (1, 1))
+        relevance = preview("low_medium_relevance")
+        self.assertEqual((relevance["eligible"], relevance["published"]), (2, 1))
+        with news.connect_db() as connection:
+            connection.execute("UPDATE news_items SET relevance_score=5 WHERE url LIKE '%medium-relevance'")
+        with self.assertRaises(HTTPException) as stale:
+            apply("low_medium_relevance", relevance)
+        self.assertEqual(stale.exception.status_code, 409)
+        self.assertEqual(apply("low_credibility", credibility), {"deleted": 1})
+        self.assertEqual(apply("low_medium_relevance", preview("low_medium_relevance")), {"deleted": 1})
+        with news.connect_db() as connection:
+            survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
+        self.assertEqual(survivors, {"medium-relevance", "published", "unranked"})
+
     def test_summary_preview_uses_rolling_48_hours_and_preserves_peak_filter(self):
         recent = "https://example.com/recent"
         boundary = "https://example.com/boundary"

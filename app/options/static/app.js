@@ -3199,6 +3199,35 @@ async function addNewsUrl(){
   }catch(error){toast(error.message||'Could not add the news story.')}
   finally{button.disabled=false;button.textContent=label}
 }
+async function cleanupNewsStories(selection,label){
+  const buttons=[$('#cleanup-low-credibility'),$('#cleanup-low-medium-relevance')];
+  for(const button of buttons)button.disabled=true;
+  const request=async payload=>{
+    const response=await fetch('/options/api/news/cleanup',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+    });
+    const data=await response.json();
+    if(!response.ok)throw Error(data.detail||'Could not clean up the News Feed.');
+    return data;
+  };
+  try{
+    const {eligible,published,preview_token}=await request({selection});
+    if(!eligible){toast(`No unpublished ${label} stories to remove.`);return;}
+    const protectedMessage=published?` ${published} matching published ${published===1?'story is':'stories are'} protected.`:'';
+    if(!window.confirm(`Permanently remove ${eligible} ${label} ${eligible===1?'story':'stories'} from the saved News Feed across all dates and topics?${protectedMessage}`))return;
+    const result=await request({selection,preview_token});
+    await loadNews({quiet:true});
+    toast(`Removed ${result.deleted} ${label} ${result.deleted===1?'story':'stories'}.`);
+  }catch(error){
+    toast(error.message||'Could not clean up the News Feed.');
+  }finally{
+    for(const button of buttons)button.disabled=false;
+  }
+}
+
+$('#cleanup-low-credibility').addEventListener('click',()=>cleanupNewsStories('low_credibility','Low credibility'));
+$('#cleanup-low-medium-relevance').addEventListener('click',()=>cleanupNewsStories('low_medium_relevance','Low or Medium relevance'));
+
 async function deduplicateNews(){
   const button=$('#dedupe-news');
   if(!window.confirm('Compare story titles and content across all saved news. Remove reports about the same event even when outlets rewrite the headline or publish several days apart; common sector terms alone are not enough. The most complete copy is kept, along with its publication records.'))return;
