@@ -224,7 +224,7 @@ newQuestion.addEventListener('click', () => {
   newQuestion.hidden = continueTopic.hidden = printDiscussion.hidden = true;
   examples.hidden = false;
   input.value = sourceInput.value = '';
-  input.placeholder = '';
+  input.placeholder = 'Ask Three Peaks';
   status.textContent = '';
   input.focus();
 });
