@@ -4,27 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ask Three Peaks</title>
-  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=3">
+  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=4">
   <script src="/options/static/ask_three_peaks.js?v=3" defer></script>
 </head>
 <body>
   <header class="top">
     <nav class="wrap top-inner" aria-label="Dashboard navigation">
       <a href="/options/">‹ Dashboard</a>
-      <div>Three Peaks Research</div>
+      <h1 id="page-title">Ask Three Peaks</h1>
     </nav>
   </header>
   <main class="wrap">
-    <section class="intro" aria-labelledby="page-title">
-      <h1 id="page-title">Ask Three Peaks</h1>
-      <p>Ask across your saved research, portfolio, and financing plan. Start broad or drill into a specific question.</p>
-    </section>
-
-    <section id="examples" class="examples" aria-label="Example questions">
+    <details id="examples" class="example-menu"><summary>Example questions</summary><div class="examples">
       <button type="button">What changed across the Three Peaks this week that matters to my holdings?</button>
       <button type="button">What does the saved evidence say about OKLO, and where do the scores disagree?</button>
       <button type="button">How would six months of margin interest compare with using my line of credit?</button>
-    </section>
+      </div>
+    </details>
 
     <form id="question-form">
       <label for="question">Research question</label>
