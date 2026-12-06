@@ -180,3 +180,24 @@ class StrategicCalendarTests(unittest.TestCase):
         state = merge_feeds(state, {"BLS":[updated]}, "2026-12-08")
         self.assertEqual(len(state["events"][0]["schedule_history"]),1)
         self.assertEqual(state["events"][0]["reaction"],original["reaction"])
+
+
+    def test_market_reaction_observed_sessions(self):
+        from app.options.strategic_calendar import market_reaction
+        from datetime import timedelta
+        days = [date(2026,12,7)+timedelta(days=i) for i in range(35)]
+        sessions = [d for d in days if d.weekday() < 5 and d != date(2026,12,25)]
+        closes = [(d.isoformat(),100+i) for i,d in enumerate(sessions)]
+        result = market_reaction("2026-12-08", closes)
+        self.assertEqual(result["baseline_date"],"2026-12-07")
+        for n in (1,5,20):
+            self.assertEqual(result["windows"][str(n)]["return_pct"],n)
+            self.assertEqual(result["windows"][str(n)]["date"],sessions[n].isoformat())
+        partial = market_reaction("2026-12-08",closes[:2])
+        self.assertIsNone(partial["windows"]["5"])
+        self.assertIsNone(partial["windows"]["20"])
+        self.assertIsNone(market_reaction("2026-12-06",closes)["baseline_date"])
+        with self.assertRaises(ValueError):
+            market_reaction("2026-12-08",closes+[("2026-12-07",99)])
+        with self.assertRaises(ValueError):
+            market_reaction("2026-12-08",[("2026-12-07",0)])
