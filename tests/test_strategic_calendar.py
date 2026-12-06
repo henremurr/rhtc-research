@@ -93,3 +93,21 @@ class StrategicCalendarTests(unittest.TestCase):
         self.assertEqual(records({"events":events}), events)
         with self.assertRaises(ValueError):
             parse_fomc("<h4>2027 FOMC Meetings</h4>January 26-27", "2026-12-06")
+
+
+    def test_ferc_annual_schedule_and_failure_preservation(self):
+        from app.options.strategic_calendar_feeds import parse_ferc
+        from calendar import month_name
+        source = "https://ferc.gov/news-events/news/ferc-announces-2027-commission-meeting-schedule"
+        dates = " ".join(f"{month_name[m]} 21" for m in range(1,13) if m != 8)
+        body = f"<p>Open meeting dates for calendar year 2027 are as follows:</p><div>{dates}</div><p>The meetings, subject to change.</p>"
+        events = parse_ferc(body, "2026-12-06", 2027, source)
+        self.assertEqual(len(events),11)
+        self.assertTrue(all(e["category"] == "EFM/I" and e["feed"] == "FERC" for e in events))
+        self.assertEqual(events[0]["date"],"2027-01-21")
+        with self.assertRaises(ValueError):
+            parse_ferc(body.replace("December 21",""), "2026-12-06", 2027, source)
+        state = merge_feeds([], {"FERC":events}, "2026-12-06")
+        failed = merge_feeds(state, {"FERC":ValueError()}, "2026-12-07")
+        self.assertEqual(failed["events"], state["events"])
+        self.assertEqual(failed["feeds"]["FERC"]["status"],"stale")
