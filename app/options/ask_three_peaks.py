@@ -269,6 +269,17 @@ def collect_evidence(question, history, dashboard_context=None):
                     if r["symbol"] in earnings_symbols][:12]:
             add("Earnings", f'{row["symbol"]} · earnings calendar', {"prior": row["prior_json"], "next": row["next_json"]},
                 date=row["updated_at"], url="/options/", limit=1200)
+    from . import strategic_calendar, dashboard_review
+    calendar_account = dashboard_context.account if dashboard_context else dashboard_review.ALL
+    _, calendar_rows, _, calendar_rules, calendar_earnings = dashboard_review.read_review(calendar_account)
+    with closing(api.connect_watchlist_db()) as db:
+        saved_catalysts = dashboard_review.load(db, strategic_calendar.KEY, [])
+    catalysts = strategic_calendar.calendar(today, calendar_rows, calendar_earnings, facts["positions"], calendar_rules, saved_catalysts)
+    upcoming = [event for event in catalysts["events"] if event["date"] >= today.isoformat()]
+    upcoming.sort(key=lambda event: (bool(event["ticker"]) and event["ticker"] not in selected, event["date"]))
+    if upcoming:
+        add("Strategic calendar", "Upcoming recorded strategic catalysts", upcoming[:30], url="/options/", limit=9000)
+    gaps.append("External strategic calendars are not yet synchronized; missing events are not evidence of absence.")
     fis_symbols = selected or held
     fis_records = {row["symbol"]: row["forward_intelligence"] for row in watchlist
                    if row["symbol"] in fis_symbols and row.get("forward_intelligence")}
