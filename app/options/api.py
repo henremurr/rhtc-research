@@ -1194,6 +1194,36 @@ class Tradier:
         response.raise_for_status()
         return response.json()
 
+    async def daily_history(self, symbol: str, start: date, end: date) -> list[tuple[str, float]]:
+        """Retrieve bounded daily market closes; never substitute current quotes."""
+        import re
+        if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
+            raise ValueError("Invalid historical price symbol")
+        if not start <= end or (end - start).days > 400:
+            raise ValueError("Invalid historical price range")
+        payload = await self.get("/markets/history", {
+            "symbol": symbol, "interval": "daily",
+            "start": start.isoformat(), "end": end.isoformat(),
+        })
+        history = payload.get("history") or {}
+        days = history.get("day", []) if isinstance(history, dict) else []
+        if isinstance(days, dict):
+            days = [days]
+        if not isinstance(days, list):
+            raise ValueError("Invalid historical price response")
+        closes = {}
+        for row in days:
+            session = date.fromisoformat(row["date"])
+            close = float(row["close"])
+            if not start <= session <= end or session.weekday() >= 5:
+                raise ValueError("Unexpected historical trading date")
+            if not math.isfinite(close) or close <= 0:
+                raise ValueError("Invalid historical close")
+            if session in closes and closes[session] != close:
+                raise ValueError("Conflicting historical closes")
+            closes[session] = close
+        return [(day.isoformat(), closes[day]) for day in sorted(closes)]
+
     async def company_metrics(self, symbol: str) -> dict[str, Any]:
         api_key = os.getenv("FINNHUB_API_KEY")
         if not api_key:
