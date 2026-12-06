@@ -38,7 +38,17 @@ KEY = "strategic_catalysts_v1"
 def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
     """Merge dated portfolio evidence and vetted persisted source records."""
     events = {}
-    tickers = {r["symbol"]: r for r in rows}
+    tickers = {}
+    for row in rows:
+        symbol = row["symbol"]
+        prior = tickers.get(symbol, {})
+        tickers[symbol] = {**prior, **row, "quantity": (prior.get("quantity") or 0) + (row.get("quantity") or 0)}
+    def exposure(category, ticker):
+        relevant = [ticker] if ticker else sorted(symbol for symbol, row in tickers.items()
+            if category == "Macro" or row.get("peak") == category)
+        return {"holdings": [symbol for symbol in relevant if (tickers.get(symbol, {}).get("quantity") or 0) > 0],
+                "watchlist": relevant}
+
     def add(title, day, category, source, status="reported", ticker="", **extra):
         try:
             d = date.fromisoformat(str(day)[:10])
@@ -54,7 +64,7 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
                            source=source, status=status, ticker=ticker,
                            peak=row.get("peak") or (category if category in {"AI/I","EFM/I","DS/I"} else "Cross-Peak"),
                            priority="Critical" if category == "Macro" or ticker and (row.get("quantity") or 0)>0 else "High",
-                           **extra)
+                           exposure=exposure(category, ticker), **extra)
     for ticker, event in earnings.items():
         add(f"{ticker} earnings", event.get("date"), "Portfolio", "/options/", ticker=ticker,
             verified_at=event.get("as_of"))
