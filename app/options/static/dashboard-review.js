@@ -347,6 +347,16 @@
       }
       if (!matching.length) list.append(node('p','No recorded events for these filters.','review-status'));
     };
+    const sourcePanel = host.querySelector('[data-catalyst-sources]');
+    if (sourcePanel) {
+      sourcePanel.replaceChildren();
+      for (const s of data.sources || []) {
+        const item = node('p', s.category + ' · ' + s.name + ' · ' + s.coverage);
+        if (s.last_success) item.append(' · ' + stamp(s.last_success));
+        if (s.url && s.url.startsWith('https://')) item.append(' · ', link('Official source', s.url));
+        sourcePanel.append(item);
+      }
+    }
     const refreshButton = host.querySelector('[data-catalyst-refresh]');
     const feedback = host.querySelector('[data-catalyst-status]');
     refreshButton.onclick = async () => {
