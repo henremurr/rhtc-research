@@ -1,0 +1,80 @@
+"""Account-scoped strategic catalyst calendar, sourced from saved portfolio evidence.
+
+Dates not supplied by a source are never inferred for corporate/regulatory events.
+"""
+from datetime import date, timedelta
+from hashlib import sha256
+
+SOURCES = (
+    ("Macro", "Federal Reserve FOMC", "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"),
+    ("Macro", "BLS", "https://www.bls.gov/schedule/"),
+    ("Macro", "BEA", "https://www.bea.gov/news/schedule"),
+    ("Macro", "Treasury auctions", "https://www.treasurydirect.gov/auctions/upcoming/"),
+    ("Macro", "Federal Reserve releases", "https://www.federalreserve.gov/data/releaseschedule.htm"),
+    ("Macro", "ISM", "https://www.ismworld.org/supply-management-news-and-reports/reports/ism-report-on-business/"),
+    ("Macro", "ECB", "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html"),
+    ("Macro", "Bank of Japan", "https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm"),
+    ("Macro", "Bank of England", "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates"),
+    ("Macro", "Federal Register", "https://www.federalregister.gov/"),
+    ("AI/I", "BIS export controls", "https://www.bis.gov/"),
+    ("AI/I", "NVIDIA GTC", "https://www.nvidia.com/gtc/"),
+    ("EFM/I", "NRC", "https://www.nrc.gov/public-involve/public-meetings/"),
+    ("EFM/I", "DOE", "https://www.energy.gov/"),
+    ("EFM/I", "FERC", "https://www.ferc.gov/"),
+    ("EFM/I", "EIA", "https://www.eia.gov/"),
+    ("EFM/I", "USGS", "https://www.usgs.gov/centers/national-minerals-information-center"),
+    ("EFM/I", "PJM", "https://www.pjm.com/"),
+    ("DS/I", "Defense contracts", "https://www.defense.gov/News/Contracts/"),
+    ("DS/I", "NASA", "https://www.nasa.gov/"),
+    ("DS/I", "Space Force", "https://www.spaceforce.mil/"),
+    ("DS/I", "FAA", "https://www.faa.gov/space"),
+    ("DS/I", "FCC", "https://www.fcc.gov/"),
+    ("Portfolio", "NYSE", "https://www.nyse.com/markets/hours-calendars"),
+    ("Portfolio", "SEC", "https://www.sec.gov/"),
+    ("Portfolio", "IRS", "https://www.irs.gov/"),
+)
+KEY = "strategic_catalysts_v1"
+
+def calendar(today, rows, earnings, positions, rules, saved=()):
+    """Merge dated portfolio evidence and vetted persisted source records."""
+    events = {}
+    tickers = {r["symbol"]: r for r in rows}
+    def add(title, day, category, source, status="reported", ticker="", **extra):
+        try:
+            d = date.fromisoformat(str(day)[:10])
+        except (ValueError, TypeError):
+            return
+        if not today - timedelta(days=365) <= d <= today + timedelta(days=366):
+            return
+        if ticker and ticker not in tickers:
+            return
+        key = sha256(f"{category}|{ticker}|{title.casefold()}|{d}".encode()).hexdigest()
+        row = tickers.get(ticker, {})
+        events[key] = dict(id=key, title=title, date=d.isoformat(), category=category,
+                           source=source, status=status, ticker=ticker,
+                           peak=row.get("peak") or (category if category in {"AI/I","EFM/I","DS/I"} else "Cross-Peak"),
+                           priority="Critical" if category == "Macro" or ticker and (row.get("quantity") or 0)>0 else "High",
+                           **extra)
+    for ticker, event in earnings.items():
+        add(f"{ticker} earnings", event.get("date"), "Portfolio", "/options/", ticker=ticker,
+            verified_at=event.get("as_of"))
+    for row in positions:
+        for call in row.get("saved_calls", []):
+            if call.get("contracts"):
+                add(f"{row['ticker']} covered-call expiration", call.get("expiry"), "Portfolio",
+                    "/options/long-game-report", status="recorded", ticker=row["ticker"])
+    for rule in rules:
+        if rule.get("due") and rule.get("status") == "Watching":
+            add(rule["title"], rule["due"], rule["peak"] if rule["peak"] != "Cross-Peak" else "Portfolio",
+                rule.get("source") or "/options/", status="review target", ticker=rule.get("ticker",""))
+    for event in saved:
+        if event.get("category") not in {"Macro","AI/I","EFM/I","DS/I","Portfolio"}:
+            continue
+        add(event["title"], event["date"], event["category"], event["source"],
+            status=event.get("status","tentative"), ticker=event.get("ticker",""),
+            verified_at=event.get("verified_at"), consensus=event.get("consensus"),
+            outcome=event.get("outcome"), probability=event.get("probability"),
+            scenarios=event.get("scenarios"), reaction=event.get("reaction"))
+    return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
+            "sources": [{"category":c,"name":n,"url":u,"coverage":"not synchronized"} for c,n,u in SOURCES],
+            "as_of":today.isoformat()}
