@@ -163,3 +163,20 @@ class StrategicCalendarTests(unittest.TestCase):
         self.assertEqual(events[0]["source"], "https://www.energy.gov/edf/events/nuclear-financing")
         with self.assertRaises(ValueError):
             parse_doe("<html>Service unavailable</html>", "2026-12-06")
+
+
+    def test_refresh_preserves_research_and_schedule_history(self):
+        original = {"uid":"cpi","feed":"BLS","date":"2026-12-10",
+                    "consensus":2.8,"outcome":2.9,"probability":0.65,
+                    "scenarios":["above consensus"],"reaction":{"one_day":-0.02}}
+        state = {"events":[original],"feeds":{}}
+        updated = {"uid":"cpi","feed":"BLS","date":"2026-12-11"}
+        state = merge_feeds(state, {"BLS":[updated]}, "2026-12-07")
+        event = state["events"][0]
+        for field in ("consensus","outcome","probability","scenarios","reaction"):
+            self.assertEqual(event[field],original[field])
+        self.assertEqual(event["schedule_history"],[{"previous_date":"2026-12-10",
+            "new_date":"2026-12-11","observed_at":"2026-12-07"}])
+        state = merge_feeds(state, {"BLS":[updated]}, "2026-12-08")
+        self.assertEqual(len(state["events"][0]["schedule_history"]),1)
+        self.assertEqual(state["events"][0]["reaction"],original["reaction"])
