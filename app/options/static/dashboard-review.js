@@ -361,6 +361,23 @@
           for (const change of e.schedule_history) revisions.append(node('p', change.previous_date + ' → ' + change.new_date + ' · observed ' + change.observed_at));
           item.append(revisions);
         }
+        const securityReactions = Object.entries(e.reactions_by_symbol || {}).filter(([, reaction]) => reaction && reaction.windows);
+        if (securityReactions.length) {
+          const detail = node('details');
+          detail.append(node('summary', 'Security reactions (' + securityReactions.length + ')'));
+          for (const [symbol, reaction] of securityReactions.sort(([a],[b]) => a.localeCompare(b))) {
+            detail.append(node('p', symbol + ' · baseline ' + (reaction.baseline_date || 'unavailable')));
+            const values = ['1','5','20'].map(n => {
+              const w = reaction.windows[n];
+              return n + 'D: ' + (w && Number.isFinite(w.return_pct) ? (w.return_pct > 0 ? '+' : '') + w.return_pct.toFixed(2) + '% (' + w.date + ')' : 'Pending');
+            });
+            detail.append(node('p', values.join(' · '), 'review-status'));
+          }
+          detail.append(node('p', 'Observed price changes are not proof that the catalyst caused them.', 'review-status'));
+          item.append(detail);
+        } else if (historical && e.status === 'confirmed') {
+          item.append(node('p', 'Verified security reaction data not yet available.', 'review-status'));
+        }
         if (e.reaction && e.reaction.windows) {
           const detail = node('details');
           detail.append(node('summary', 'Recorded market reaction'));
