@@ -201,3 +201,33 @@ class StrategicCalendarTests(unittest.TestCase):
             market_reaction("2026-12-08",closes+[("2026-12-07",99)])
         with self.assertRaises(ValueError):
             market_reaction("2026-12-08",[("2026-12-07",0)])
+
+
+    def test_calendar_tracker_proposals_scope_relevance_and_reschedule(self):
+        from app.options.tracker_suggestions import calendar_proposals
+        from app.options.dashboard_review import ALL
+        today = date(2026,12,6)
+        base = {"id":"event1","source_uid":"license-1","feed":"NRC",
+                "title":"Advanced reactor licensing briefing","category":"EFM/I",
+                "date":"2026-12-10","status":"tentative",
+                "source":"https://www.nrc.gov/public-meetings-hearings/commission-meeting-schedule",
+                "exposure":{"holdings":["OKLO"],"watchlist":["OKLO"]}}
+        items = calendar_proposals([base],today,ALL)
+        self.assertEqual(len(items),1)
+        key, item = next(iter(items.items()))
+        self.assertEqual(item["rule"]["due"],"2026-12-10")
+        self.assertEqual(item["rule"]["peak"],"EFM/I")
+        self.assertEqual(item["rule"]["account"],ALL)
+        self.assertTrue(item["calendar"])
+        revised = calendar_proposals([{**base,"date":"2026-12-12","id":"event2"}],today,ALL)
+        self.assertIn(key,revised)
+        self.assertEqual(revised[key]["rule"]["due"],"2026-12-12")
+        scoped = calendar_proposals([base],today,"Fidelity IRA")
+        self.assertEqual(len(scoped),1)
+        self.assertNotIn(key,scoped)
+        self.assertEqual(next(iter(scoped.values()))["rule"]["account"],"Fidelity IRA")
+        for change in ({"status":"cancelled"},{"date":"2027-02-01"},
+                       {"exposure":{"holdings":[],"watchlist":["OKLO"]}},
+                       {"category":"Macro"},{"title":"Routine administrative meeting"},
+                       {"source":"/options/"}):
+            self.assertEqual(calendar_proposals([{**base,**change}],today,ALL),{})
