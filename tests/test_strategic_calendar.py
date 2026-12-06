@@ -174,12 +174,30 @@ class StrategicCalendarTests(unittest.TestCase):
         state = merge_feeds(state, {"BLS":[updated]}, "2026-12-07")
         event = state["events"][0]
         for field in ("consensus","outcome","probability","scenarios","reaction"):
-            self.assertEqual(event[field],original[field])
+            self.assertNotIn(field,event)
         self.assertEqual(event["schedule_history"],[{"previous_date":"2026-12-10",
             "new_date":"2026-12-11","observed_at":"2026-12-07"}])
         state = merge_feeds(state, {"BLS":[updated]}, "2026-12-08")
         self.assertEqual(len(state["events"][0]["schedule_history"]),1)
-        self.assertEqual(state["events"][0]["reaction"],original["reaction"])
+        self.assertNotIn("reaction",state["events"][0])
+
+    def test_verified_outcome_survives_unchanged_schedule_only_refresh(self):
+        original = {"uid":"fomc1","feed":"Federal Reserve FOMC","date":"2026-12-09",
+                    "status":"confirmed","outcome":"Target range published",
+                    "outcome_source":"https://www.federalreserve.gov/newsevents/",
+                    "reaction_date":"2026-12-09","price_adjustment_verified":True,
+                    "reactions_by_symbol":{"MU":{"windows":{"1":{"return_pct":1.2}}}}}
+        incoming = {"uid":"fomc1","feed":"Federal Reserve FOMC","date":"2026-12-09","status":"reported"}
+        state = merge_feeds({"events":[original],"feeds":{}},{"Federal Reserve FOMC":[incoming]},"2026-12-10")
+        self.assertEqual(state["events"][0]["status"],"confirmed")
+        self.assertEqual(state["events"][0]["outcome_source"],original["outcome_source"])
+        self.assertEqual(state["events"][0]["reactions_by_symbol"],original["reactions_by_symbol"])
+        changed = merge_feeds(state,{"Federal Reserve FOMC":[{**incoming,"date":"2026-12-11"}]},"2026-12-10")
+        self.assertEqual(changed["events"][0]["status"],"reported")
+        for field in ("outcome","outcome_source","reaction_date","price_adjustment_verified","reactions_by_symbol"):
+            self.assertNotIn(field,changed["events"][0])
+        cancelled = merge_feeds(state,{"Federal Reserve FOMC":[{**incoming,"status":"cancelled"}]},"2026-12-10")
+        self.assertEqual(cancelled["events"][0]["status"],"cancelled")
 
 
     def test_market_reaction_observed_sessions(self):
