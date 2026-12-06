@@ -333,11 +333,14 @@
     const period = host.querySelector('select');
     const category = host.querySelectorAll('select')[1];
     const list = host.querySelector('[data-catalyst-list]');
+    const direction = host.querySelector('[data-catalyst-direction]');
     const render = () => {
       const end = new Date(data.as_of + 'T00:00:00Z');
-      end.setUTCDate(end.getUTCDate() + Number(period.value));
+      const historical = direction && direction.value === 'past';
+      end.setUTCDate(end.getUTCDate() + Number(period.value) * (historical ? -1 : 1));
       const until = end.toISOString().slice(0,10);
-      const matching = data.events.filter(e => e.date >= data.as_of && e.date <= until && (category.value === 'All' || e.category === category.value));
+      const matching = data.events.filter(e => (historical ? e.date >= until && e.date < data.as_of : e.date >= data.as_of && e.date <= until) && (category.value === 'All' || e.category === category.value));
+      if (historical) matching.reverse();
       list.replaceChildren();
       for (const e of matching) {
         const item = node('p', e.date + ' · ' + e.title + ' · ' + e.status + ' · ' + e.priority);
@@ -350,6 +353,21 @@
           detail.append(node('summary', 'Exposure: ' + held.length + ' held · ' + watched.length + ' watchlist-only'));
           if (held.length) detail.append(node('p', 'Holdings: ' + held.join(', ')));
           if (watched.length) detail.append(node('p', 'Watchlist only: ' + watched.join(', ')));
+          item.append(detail);
+        }
+        if (e.schedule_history && e.schedule_history.length) {
+          const revisions = node('details');
+          revisions.append(node('summary', 'Schedule revisions: ' + e.schedule_history.length));
+          for (const change of e.schedule_history) revisions.append(node('p', change.previous_date + ' → ' + change.new_date + ' · observed ' + change.observed_at));
+          item.append(revisions);
+        }
+        if (e.reaction && e.reaction.windows) {
+          const detail = node('details');
+          detail.append(node('summary', 'Recorded market reaction'));
+          for (const n of ['1','5','20']) {
+            const w = e.reaction.windows[n];
+            detail.append(node('p', n + ' trading sessions: ' + (w && Number.isFinite(w.return_pct) ? w.return_pct.toFixed(2) + '% · ' + w.date : 'Not available')));
+          }
           item.append(detail);
         }
         list.append(item);
@@ -382,6 +400,7 @@
       }
     };
     period.onchange = category.onchange = render;
+    if (direction) direction.onchange = render;
     render();
   }
 
