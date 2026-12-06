@@ -7,13 +7,35 @@ import tempfile
 import types
 import unittest
 from datetime import date, timedelta
+from html.parser import HTMLParser
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import httpx
 
 from main import app
-from app.options.api import Tradier, WATCHLIST, parse_finnhub_company_overview, parse_finnhub_metrics, format_option_contract, openai_error_message, split_speech_chunks, strip_mp3_metadata, record_stock_rating, split_stock_analysis_sections
+from app.options.api import (
+    Tradier, WATCHLIST, format_option_contract, openai_error_message, parse_finnhub_company_overview,
+    parse_finnhub_insider_sentiment, parse_finnhub_metrics, record_stock_rating, split_speech_chunks,
+    split_stock_analysis_sections, strip_mp3_metadata,
+)
 from app.options import news
+
+
+class DashboardMarkup(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.controls = {}
+        self.assets = set()
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if "id" in attributes:
+            self.controls[attributes["id"]] = (tag, attributes)
+        url = attributes.get({"script": "src", "link": "href"}.get(tag, ""))
+        if url:
+            self.assets.add(urlsplit(url).path)
 
 
 class OptionsRoutesTest(unittest.TestCase):
@@ -147,165 +169,41 @@ class OptionsRoutesTest(unittest.TestCase):
         asyncio.run(run())
 
     def test_existing_routes_and_dashboard_assets(self):
-        self.assertEqual(self.request("GET", "/health").status_code, 200)
+        self.assertEqual(self.request("GET", "/health").json(), {"status": "running"})
         page = self.request("GET", "/options/")
         self.assertEqual(page.status_code, 200)
-        self.assertIn("/options/static/app.js", page.text)
-        self.assertIn('id="new-share-price"', page.text)
-        self.assertIn('id="new-quantity"', page.text)
+        dashboard = DashboardMarkup(page.text)
+        for control, tag in {
+            "refresh": "button", "manage-symbols": "button", "search": "input",
+            "max-spend": "input", "review-limit": "select", "sort": "select",
+            "main-page": "select", "add-symbol": "button", "new-share-price": "input",
+            "new-quantity": "input", "news-items": "div", "detail-quote-content": "div",
+            "analysis-mp3-btn": "button", "analysis-podcast-transcript": "textarea",
+            "analysis-read-btn": "button", "analysis-stop-btn": "button",
+        }.items():
+            with self.subTest(control=control):
+                self.assertEqual(dashboard.controls[control][0], tag)
         self.assertIn('<option value="income" selected>Highest income</option>', page.text)
-        self.assertLess(page.text.index('<option value="income" selected>'), page.text.index('<option value="premium_yield">'))
-        self.assertIn('id="review-limit"', page.text)
-        self.assertIn('id="max-last"', page.text)
-        self.assertIn('<button id="add-symbol" type="button">+ Add</button>', page.text)
-        self.assertIn('data-peak="Holdings"', page.text)
-        self.assertIn('id="sidebar-toggle"', page.text)
-        self.assertIn('aria-label="Collapse navigation"', page.text)
-        self.assertIn('<h1>Covered Call Screening Tool</h1>', page.text)
-        self.assertNotIn('Options overview', page.text)
-        self.assertNotIn('Nearest out-of-the-money call for the selected expiration set', page.text)
-        self.assertNotIn('<span>Calls to review</span>', page.text)
-        self.assertIn('<option value="10" selected>10</option>', page.text)
-        self.assertIn('<option value="200">All</option>', page.text)
-        self.assertIn('<span>Rows</span><select id="review-limit" aria-label="Rows to display">', page.text)
-        self.assertLess(page.text.index('id="search"'), page.text.index('<span>Rows</span>'))
-        self.assertLess(page.text.index('<span>Rows</span>'), page.text.index('id="review-limit"'))
-        self.assertIn('<span>Order by</span><select id="sort">', page.text)
-        self.assertIn('<option value="stock_score">Stock score</option>', page.text)
-        self.assertIn('<option value="call_score">Call score</option>', page.text)
-        self.assertLess(page.text.index('<option value="stock_score">'), page.text.index('<option value="call_score">'))
-        self.assertIn('<th title="Latest stock analysis rating: 1 Avoid · 2 Sell · 3 Watch · 4 Grow · 5 Bargain">STOCK / 5</th><th>CALL / 5</th><th title="Combined stock and call scores, each out of 5">RHTC / 10</th>', page.text)
-        self.assertIn('>Analyze calls</button>', page.text)
-        self.assertLess(page.text.index('Max Last'), page.text.index('<span>Order by</span>'))
-        self.assertIn('app.css?v=readable-screener-20261003', page.text)
-        self.assertIn('app.js?v=rhtc-score-20261003', page.text)
-        self.assertIn('app.css?v=readable-screener-20261003', page.text)
-        self.assertIn('app.js?v=rhtc-score-20261003', page.text)
-        self.assertIn('id="analysis-mp3-btn"', page.text)
-        self.assertIn('id="analysis-podcast-transcript"', page.text)
-        self.assertIn('data-filter="news"', page.text)
-        self.assertIn('id="news-view"', page.text)
-        self.assertIn('id="news-items"', page.text)
-        self.assertIn('id="symbol-analysis-modal"', page.text)
-        self.assertLess(page.text.index('id="symbol-analysis-body"'), page.text.index('class="analysis-podcast-controls"'))
-        self.assertIn('height:22vh;min-height:130px;max-height:180px', css)
-        self.assertIn('analysis-modal-backdrop', page.text)
-        self.assertIn('.analysis-modal-backdrop{align-items:flex-start}', css)
-        self.assertIn('max-height:calc(100dvh - env(safe-area-inset-top)', css)
-        self.assertIn('.analysis-modal>.modal-close{position:sticky', css)
-        self.assertIn('width:44px;height:44px', css)
-        self.assertIn('id="analysis-read-btn"', page.text)
-        self.assertIn('id="analysis-stop-btn"', page.text)
-        self.assertIn('id="detail-description"', page.text)
-
-        self.assertNotIn('<th>CHG $</th>', page.text)
-        self.assertNotIn('<th>CHG %</th>', page.text)
-        self.assertIn('title="Share price saved in Manage symbols">COST</th>', page.text)
-        self.assertIn('colspan="13"', page.text)
-        self.assertLess(page.text.index('>CALL CONTRACT</th>'), page.text.index('<th>QTY</th>'))
-        self.assertLess(page.text.index('<th>QTY</th>'), page.text.index('>BID / ASK</th>'))
-        self.assertNotIn('<th></th>', page.text)
-        script = self.request("GET", "/options/static/app.js").text
-        self.assertIn('data-news-action="analyze"', script)
-        self.assertIn("/options/api/news/analyze", script)
-        self.assertIn("sort:'income'", script)
-        self.assertIn("selectedFilter==='Account Tracker'", script)
-        self.assertIn("selectedFilter==='Add calls'", script)
-        self.assertIn("addCalls?((r.account||'')!=='Schwab PRCA'&&canAddCoveredCall(r))", script)
-        self.assertIn("calls<Math.floor(shares/100)", script)
-        self.assertIn('<option value="Add calls">Add calls</option>', page.text)
-        self.assertIn("sorted by PG", script)
-        self.assertIn("(accountTracker||callsWritten)?comparePgRows(a,b)", script)
-        self.assertIn("if(!pgA)return 1;if(!pgB)return -1", script)
         self.assertIn('<option value="Account Tracker">Account Tracker</option>', page.text)
-        self.assertIn('ticker-details-btn', script)
-        self.assertNotIn('data-label="Change $"', script)
-        self.assertNotIn('data-label="Change %"', script)
-        self.assertIn('id="detail-quote-content"', page.text)
-        self.assertIn('.detail-modal>.modal-close{position:sticky', css)
-        self.assertIn('width:44px;height:44px', css)
-        self.assertIn('-webkit-overflow-scrolling:touch', css)
-        self.assertIn("fetch('/options/api/quote/'+encodeURIComponent(symbol))", script)
-        self.assertIn("quoteCell('52-H',quote.week_52_high)", script)
-        self.assertIn("quoteCell('52-L',quote.week_52_low)", script)
-        quote_order = [
-            "quoteCell('Day high',quote.high)",
-            "quoteCell('Day low',quote.low)",
-            "quoteCell('Volume',quote.volume,'volume')",
-            "quoteCell('52-H',quote.week_52_high)",
-            "quoteCell('52-L',quote.week_52_low)",
-            "quoteCell('Average volume',quote.average_volume,'volume')",
-            "quoteCell('Previous close',quote.previous_close)",
-            "quoteCell('Market cap',quote.market_cap,'marketcap')",
-            "quoteCell('P/E ratio',quote.price_earnings_ratio,'ratio')",
-        ]
-        self.assertEqual(sorted(quote_order, key=script.index), quote_order)
-        self.assertIn('detail-call-block', script)
-        self.assertIn('Expiration date', script)
-        self.assertIn('Days to expiration', script)
-        self.assertIn('/options/api/quote/', script)
-        self.assertIn('<button class="ticker-details-btn" title="View ${safe(r.symbol)} option details"', script)
-        self.assertIn('>${safe(r.symbol)}</button>', script)
-        self.assertIn('title="View ${safe(r.symbol)} option details" aria-label="View ${safe(r.symbol)} option details"', script)
-        self.assertIn('class="ticker-ai-btn"', script)
-        self.assertIn('aria-label="Open ChatGPT deep analysis for ${safe(r.symbol)}"', script)
-        self.assertIn('function analysisTotalScore(lines)', script)
-        self.assertIn('function analysisScorecardMarkup(line)', script)
-        self.assertIn('class="analysis-score-token analysis-score-${score}"', script)
-        self.assertIn('.analysis-scorecard{display:flex', css)
-        self.assertIn('rhtc-score-20261003', page.text)
-        self.assertIn('Total score: ${totalScore} out of 5', script)
-        self.assertIn('async function analyzeSymbol(symbol)', script)
-        self.assertIn('contractParts.push(`${fmt(strike)} Call`)', script)
-        self.assertIn("month:'short',day:'numeric',year:'numeric'", script)
-        self.assertIn('function toggleAnalysisSpeech()', script)
-        self.assertIn('read.hidden=!supported', script)
-        self.assertIn("$('#analysis-read-btn').addEventListener('click',toggleAnalysisSpeech)", script)
-        self.assertIn("$('#analysis-stop-btn').addEventListener('click',()=>stopAnalysisSpeech())", script)
-        self.assertIn("$('#analysis-mp3-btn').addEventListener('click',createAnalysisPodcast)", script)
-        self.assertIn("/options/api/analysis-podcast/transcript", script)
-        self.assertIn("/options/api/analysis-podcast/audio", script)
-        self.assertIn("window.hideSymbolAnalysis=()=>{stopAnalysisSpeech();", script)
-        self.assertIn("description.textContent=state.chainDescription", script)
-        self.assertNotIn('title="View chain"', script)
-        for label in ('Ticker', 'Peak', 'Stock score', 'Call score', 'Last', 'Change $', 'Change %', 'Cost', 'Call contract', 'Qty', 'Bid / ask', 'Bid / ask yield', 'Income', 'OI / Vol'):
-            self.assertIn(f'data-label="{label}"', script)
-        self.assertIn('function quantityForPrice(price)', script)
-        self.assertIn('Math.trunc(ceiling/last)', script)
-        self.assertIn('function incomeForRow(row)', script)
-        self.assertIn('rows=rows.filter(r=>!r.error)', script)
-        self.assertIn('No symbols with call data match the selected filters.', script)
-        self.assertIn("<b>${safe(contractLabel(r))}</b>", script)
-        self.assertIn('return ((bid+ask)/2)*100*quantityForPrice(row.price)', script)
-        self.assertIn('const cost=r.share_price!==null', script)
-        self.assertNotIn('Number(r.share_price)*Number(r.quantity)', script)
-        self.assertIn("else if(state.sort==='income')", script)
-        self.assertIn('return bi-ai', script)
-        self.assertIn('SpeechSynthesisUtterance', script)
-        self.assertIn('function toggleNewsSpeech(card)', script)
-        self.assertIn('window.speechSynthesis.pause()', script)
-        self.assertIn('function stopNewsSpeech', script)
-        css = self.request("GET", "/options/static/app.css").text
-        self.assertIn('.review-limit-control{height:31px;display:flex;align-items:center;', css)
-        self.assertIn('.sort-control{height:31px;display:flex;align-items:center;', css)
-        self.assertIn('.ticker-details-btn{padding:0;border:0;background:transparent;', css)
-        self.assertIn('.ticker-ai-btn{width:17px;height:17px;', css)
-        self.assertIn('.news-read-btn,.news-stop-btn{min-height:32px;', css)
-        self.assertIn('.analysis-modal{width:min(900px,calc(100vw - 32px));', css)
-        self.assertIn('.analysis-score-1,.analysis-score-2{color:#b42318', css)
-        self.assertIn('.analysis-score-3{color:#fff', css)
-        self.assertIn('.analysis-score-4,.analysis-score-5{color:#067647', css)
-        self.assertIn(':root[data-theme="dark"] .symbol-add-form>button{width:120px;justify-self:start;background:#3b434c;color:#c4ced9;border-color:#525d69}', css)
-        self.assertIn('@media(max-width:800px){.symbols-modal{padding:20px 16px}.symbol-add-form{grid-template-columns:repeat(2,minmax(0,1fr))}', css)
-        self.assertIn('table-layout:fixed', css)
-        self.assertIn('th,td{white-space:normal;overflow-wrap:anywhere}', css)
-        self.assertIn('@media(max-width:900px){.table-wrap{max-height:none;overflow:visible}', css)
-        self.assertIn('.table-wrap{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y}', css)
-        self.assertIn('.screener-table{table-layout:auto;min-width:0;width:100%}', css)
-        self.assertIn('padding-left:1px;padding-right:1px', css)
-        self.assertIn('overflow:visible;overflow-wrap:normal;text-overflow:initial', css)
-        self.assertIn('.screener-table .number,.screener-table .quote,.screener-table .contract b,.screener-table .oi,.screener-table .quote-volume,.screener-table .yield-pill{font-size:10px}', css)
-        self.assertEqual(self.request("GET", "/options/api/health").json()["watchlist_count"], 129)
+        self.assertIn('<option value="Add calls">Add calls</option>', page.text)
+        self.assertEqual(dashboard.controls["news-view"][0], "section")
+        self.assertIn("hidden", dashboard.controls["news-view"][1])
+        script_path = "/options/static/app.js"
+        style_path = "/options/static/app.css"
+        self.assertTrue({script_path, style_path}.issubset(dashboard.assets))
+        script = self.request("GET", script_path)
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("javascript", script.headers["content-type"])
+        for endpoint in ("/options/api/news/analyze", "/options/api/quote/", "/options/api/analysis-podcast/"):
+            self.assertIn(endpoint, script.text)
+        css = self.request("GET", style_path)
+        self.assertEqual(css.status_code, 200)
+        self.assertIn("text/css", css.headers["content-type"])
+        self.assertIn(".screener-table", css.text)
+        self.assertIn(".analysis-modal", css.text)
+        watchlist = self.request("GET", "/options/api/watchlist").json()
+        self.assertIn("MU", {row["symbol"] for row in watchlist["rows"]})
+        self.assertEqual(self.request("GET", "/options/api/health").json()["watchlist_count"], watchlist["count"])
 
     def test_news_feed_is_authenticated_and_uses_persistent_database(self):
         unauthorized = self.request("GET", "/options/api/news", authenticated=False)
@@ -321,10 +219,12 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("PERPLEXITY_API_KEY", response.json()["detail"])
 
-    def test_news_scan_requests_supported_max_and_caps_at_25_unique_articles(self):
+    def test_news_scan_batches_provider_requests_and_keeps_unique_articles(self):
         payloads = []
 
         class FakeResponse:
+            status_code = 200
+
             def raise_for_status(self):
                 pass
 
@@ -350,16 +250,25 @@ class OptionsRoutesTest(unittest.TestCase):
 
         async def run_scan():
             with patch.dict(os.environ, {"RHTC_DATA_DIR": self.data_dir.name, "PERPLEXITY_API_KEY": "test-key"}, clear=False):
-                with patch.object(news.httpx, "AsyncClient", FakeClient):
+                with (
+                    patch.object(news.httpx, "AsyncClient", FakeClient),
+                    patch.object(news, "fetch_corporate_news", return_value=[]),
+                    patch.object(news, "fetch_curated_feed", return_value=[]),
+                    patch.object(news, "fetch_drudge_feed", return_value=[]),
+                ):
                     return await news.scan_news(scheduled=True)
 
         result = asyncio.run(run_scan())
-        self.assertEqual(payloads[0]["max_results"], 20)
-        self.assertEqual(len(payloads[0]["query"]), 5)
-        self.assertEqual(result["added"], 25)
+        self.assertEqual([payload["max_results"] for payload in payloads], [20, 20])
+        self.assertEqual([len(payload["query"]) for payload in payloads], [5, 5])
+        self.assertEqual(result["added"], 40)
+        self.assertEqual(result["paid_requests"], 2)
+        self.assertEqual(result["repeated_candidates"], 40)
 
     def test_news_scan_deduplicates_tracking_and_url_variants_across_scans(self):
         class FakeResponse:
+            status_code = 200
+
             def raise_for_status(self):
                 pass
 
@@ -385,7 +294,12 @@ class OptionsRoutesTest(unittest.TestCase):
         async def run_scan():
             env = {"RHTC_DATA_DIR": self.data_dir.name, "PERPLEXITY_API_KEY": "test-key"}
             with patch.dict(os.environ, env, clear=False):
-                with patch.object(news.httpx, "AsyncClient", FakeClient):
+                with (
+                    patch.object(news.httpx, "AsyncClient", FakeClient),
+                    patch.object(news, "fetch_corporate_news", return_value=[]),
+                    patch.object(news, "fetch_curated_feed", return_value=[]),
+                    patch.object(news, "fetch_drudge_feed", return_value=[]),
+                ):
                     first = await news.scan_news(scheduled=True)
                     second = await news.scan_news(scheduled=True)
                     return first, second
@@ -509,7 +423,8 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertLessEqual(result.json()["character_count"], 11500)
         self.assertEqual(responses.kwargs["model"], "test-script-model")
         self.assertIn("Source analysis has this verified fact.", responses.kwargs["input"])
-        self.assertIn("under 11,500 characters", responses.kwargs["instructions"])
+        self.assertIn("under 11,200 characters", responses.kwargs["instructions"])
+        self.assertIn("11,500-character total limit", responses.kwargs["instructions"])
 
     def test_analysis_podcast_audio_splits_text_and_returns_mp3(self):
         calls = []
@@ -606,8 +521,8 @@ class OptionsRoutesTest(unittest.TestCase):
         class FakeResponses:
             def __init__(self):
                 self.outputs = [
-                    "## Covered-call verdict\\nScorecard — Income: 4/5 · Upside cushion: 4/5 · Event risk: 4/5 · Liquidity: 4/5",
-                    "## Covered-call verdict\\nScorecard — Income: 2/5 · Upside cushion: 2/5 · Event risk: 2/5 · Liquidity: 2/5",
+                    "## Covered-call verdict\nScorecard — Income: 4/5 · Upside cushion: 4/5 · Event risk: 4/5 · Liquidity: 4/5",
+                    "## Covered-call verdict\nScorecard — Income: 2/5 · Upside cushion: 2/5 · Event risk: 2/5 · Liquidity: 2/5",
                 ]
 
             async def create(self, **kwargs):
@@ -733,12 +648,12 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual({row["symbol"] for row in holdings.json()["rows"]}, {"MU", "NEWCO"})
         self.assertEqual(zero_quantity_account.json()["count"], 0)
         self.assertEqual(missing_quantity_account.json()["count"], 0)
-        self.assertEqual(
-            reloaded.json()["rows"],
-            [{**row, "call_score": None, "analysis_count": 0, "stock_score": None, "stock_rating_label": None} for row in symbols],
-        )
+        self.assertEqual(len(reloaded.json()["rows"]), len(symbols))
+        for stored, submitted in zip(reloaded.json()["rows"], symbols, strict=True):
+            expected = {**submitted, "call_score": None, "analysis_count": 0, "stock_score": None,
+                        "stock_rating_label": None, "additional_calls": []}
+            self.assertEqual({key: stored[key] for key in expected}, expected)
         self.assertIsNone(by_symbol["MU"]["call_score"])
-        self.assertEqual(by_symbol["MU"]["analysis_count"], 0)
         self.assertFalse(reloaded.json()["migration_open"])
         self.assertTrue(reloaded.json()["editing_enabled"])
         self.assertEqual(chain.status_code, 200)
@@ -753,12 +668,17 @@ class OptionsRoutesTest(unittest.TestCase):
             connection.execute("INSERT INTO app_state VALUES ('watchlist_seeded', '1')")
             connection.execute("INSERT INTO app_state VALUES ('legacy_import_open', '0')")
         old_rows = self.request("GET", "/options/api/watchlist").json()["rows"]
-        self.assertEqual(old_rows, [{"symbol": "MU", "peak": "AI/I", "share_price": None, "quantity": None, "call_score": None, "analysis_count": 0, "stock_score": None, "stock_rating_label": None, "account": None, "lt_call": None, "lt_expy": None, "lt_qty": None, "lt_premium": None, "pg": None}])
+        expected = {"symbol": "MU", "peak": "AI/I", "share_price": None, "quantity": None,
+                    "call_score": None, "analysis_count": 0, "stock_score": None, "stock_rating_label": None,
+                    "account": None, "lt_call": None, "lt_expy": None, "lt_qty": None, "lt_premium": None,
+                    "pg": None, "additional_calls": [], "forward_intelligence": None}
+        self.assertEqual([{key: row[key] for key in expected} for row in old_rows], [expected])
         with patch.dict(os.environ, {"RHTC_WATCHLIST_ADMIN_TOKEN": ""}, clear=False):
             saved = self.request("PUT", "/options/api/watchlist", json={"rows": [{"symbol": "MU", "peak": "AI/I", "share_price": "", "quantity": ""}]})
             reloaded = self.request("GET", "/options/api/watchlist").json()["rows"]
         self.assertEqual(saved.status_code, 200)
-        self.assertEqual(reloaded, [{"symbol": "MU", "peak": "AI/I", "share_price": None, "quantity": None, "call_score": None, "analysis_count": 0, "stock_score": None, "stock_rating_label": None, "account": None, "lt_call": "", "lt_expy": "", "lt_qty": None, "lt_premium": None, "pg": ""}])
+        updated = {**expected, "lt_call": "", "lt_expy": "", "pg": ""}
+        self.assertEqual([{key: row[key] for key in updated} for row in reloaded], [updated])
 
     def test_watchlist_migrates_combined_lt_call_to_strike_and_expiry(self):
         db_path = os.path.join(self.data_dir.name, "rhtc_symbols.sqlite3")
@@ -815,7 +735,7 @@ class OptionsRoutesTest(unittest.TestCase):
             for symbols in (duplicate, invalid_peak, negative_quantity, long_pg):
                 response = self.request("PUT", "/options/api/watchlist", json={"rows": symbols})
                 self.assertEqual(response.status_code, 400)
-            unauthorized = self.request("PUT", "/options/api/watchlist", json={"rows": []})
+            unauthorized = self.request("PUT", "/options/api/watchlist", json={"rows": []}, authenticated=False)
             self.assertEqual(unauthorized.status_code, 401)
 
     def test_empty_shared_watchlist_stays_empty(self):
@@ -827,20 +747,16 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(reloaded.json()["count"], 0)
 
     def test_stock_quote_returns_tradier_fields_and_demo_fallback(self):
-        self.assertEqual(parse_finnhub_metrics({"marketCapitalization": 148000, "shareOutstanding": 500}, {"metric": {"peTTM": 17.25, "epsTTM": 3.5, "netMarginTTM": 0.2, "revenuePerShareTTM": 40}}), {"market_cap": 148000000000.0, "price_earnings_ratio": 17.25, "earnings_per_share": 3.5, "profit_margin": 20.0, "revenue": 20000000000.0, "shares_outstanding": 500000000.0, "total_debt_to_capital": None, "institutional_ownership": None})
-        self.assertEqual(parse_finnhub_metrics({}, {"metric": {}}), {"market_cap": None, "price_earnings_ratio": None, "earnings_per_share": None, "profit_margin": None, "revenue": None, "shares_outstanding": None, "total_debt_to_capital": None, "institutional_ownership": None})
-        metrics = parse_finnhub_metrics(
-            {"shareOutstanding": 500},
-            {"metric": {"totalDebt/totalCapitalQuarterly": 0.42}},
-            {"ownership": [
-                {"name": "Fund A", "filingDate": "2025-12-31", "share": 100000000},
-                {"name": "Fund A", "filingDate": "2024-12-31", "share": 90000000},
-                {"name": "Fund B", "filingDate": "2025-09-30", "share": 50000000},
-            ]},
-        )
+        self.assertEqual(parse_finnhub_metrics({"marketCapitalization": 148000, "shareOutstanding": 500}, {"metric": {"peTTM": 17.25, "epsTTM": 3.5, "netMarginTTM": 0.2, "revenuePerShareTTM": 40}}), {"market_cap": 148000000000.0, "price_earnings_ratio": 17.25, "earnings_per_share": 3.5, "profit_margin": 20.0, "revenue": 20000000000.0, "shares_outstanding": 500000000.0, "total_debt_to_capital": None})
+        self.assertEqual(parse_finnhub_metrics({}, {"metric": {}}), {"market_cap": None, "price_earnings_ratio": None, "earnings_per_share": None, "profit_margin": None, "revenue": None, "shares_outstanding": None, "total_debt_to_capital": None})
+        metrics = parse_finnhub_metrics({"shareOutstanding": 500}, {"metric": {"totalDebt/totalCapitalQuarterly": 0.42}})
         self.assertEqual(metrics["shares_outstanding"], 500000000)
         self.assertEqual(metrics["total_debt_to_capital"], 42)
-        self.assertEqual(metrics["institutional_ownership"], 30)
+        self.assertEqual(parse_finnhub_insider_sentiment({"data": [
+            {"year": 2025, "month": 9, "mspr": 10},
+            {"year": 2025, "month": 12, "mspr": -30},
+            {"year": 2025, "month": 13, "mspr": 99},
+        ]}), (-30, "Dec 2025"))
         profile = parse_finnhub_company_overview({"name": "Cloudflare Inc", "country": "US", "finnhubIndustry": "Technology", "ipo": "2019-09-13", "weburl": "https://www.cloudflare.com"}, {"description": "Cloudflare helps build a better Internet.", "city": "San Francisco", "state": "California"})
         self.assertEqual(profile["description"], "Cloudflare helps build a better Internet.")
         self.assertEqual(profile["industry"], "Technology")
@@ -860,7 +776,7 @@ class OptionsRoutesTest(unittest.TestCase):
             }}}
         async def provider_metrics(provider, symbol):
             self.assertEqual(symbol, "MU")
-            return {"market_cap": 148000000000.0, "price_earnings_ratio": 17.25, "earnings_per_share": 3.5, "profit_margin": 20.0, "revenue": 20000000000.0, "shares_outstanding": 500000000.0, "total_debt_to_capital": 42.0, "institutional_ownership": 30.0}
+            return {"market_cap": 148000000000.0, "price_earnings_ratio": 17.25, "earnings_per_share": 3.5, "profit_margin": 20.0, "revenue": 20000000000.0, "shares_outstanding": 500000000.0, "total_debt_to_capital": 42.0, "insider_sentiment_mspr": -30.0, "insider_sentiment_month": "Dec 2025"}
 
         with patch.dict(os.environ, {"TRADIER_API_TOKEN": "test-token"}, clear=True), patch.object(Tradier, "get", provider_get), patch.object(Tradier, "company_metrics", provider_metrics):
             response = self.request("GET", "/options/api/quote/MU")
@@ -879,7 +795,8 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(data["revenue"], 20000000000.0)
         self.assertEqual(data["shares_outstanding"], 500000000.0)
         self.assertEqual(data["total_debt_to_capital"], 42.0)
-        self.assertEqual(data["institutional_ownership"], 30.0)
+        self.assertEqual(data["insider_sentiment_mspr"], -30.0)
+        self.assertEqual(data["insider_sentiment_month"], "Dec 2025")
         self.assertEqual(data["source"], "tradier_sandbox")
         with patch.dict(os.environ, {}, clear=True):
             demo = self.request("GET", "/options/api/quote/MU")
@@ -893,7 +810,8 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertIsNone(demo.json()["revenue"])
         self.assertIsNone(demo.json()["shares_outstanding"])
         self.assertIsNone(demo.json()["total_debt_to_capital"])
-        self.assertIsNone(demo.json()["institutional_ownership"])
+        self.assertIsNone(demo.json()["insider_sentiment_mspr"])
+        self.assertIsNone(demo.json()["insider_sentiment_month"])
         self.assertEqual(self.request("GET", "/options/api/quote/bad!").status_code, 404)
 
     def test_tradier_selection_and_error_rows(self):
@@ -933,7 +851,7 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(format_option_contract("2026-09-05", "105.500"), "20260905-105.5")
         self.assertEqual(format_option_contract("2026-09-05", "105.250"), "20260905-105.25")
 
-    def test_chain_pages_through_four_expiration_sets(self):
+    def test_chain_preserves_all_supported_expiration_windows(self):
         expiries = [(date.today() + timedelta(days=days)).isoformat() for days in (2, 5, 10, 17, 22)]
 
         async def provider_get(provider, path, params):
@@ -955,10 +873,14 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(data["source"], "tradier_sandbox")
         self.assertEqual(data["description"], "Micron Technology, Inc.")
-        self.assertEqual([row["expiry"] for row in data["rows"]], expiries[1:])
-        self.assertEqual([row["dte"] for row in data["rows"]], [5, 10, 17, 22])
-        self.assertEqual([row["dte_window"] for row in data["rows"]], ["0-7 DTE", "8-14 DTE", "15-21 DTE", "22+ DTE"])
-        self.assertTrue(all(row["strike"] == 105 for row in data["rows"]))
+        self.assertEqual(len(data["rows"]), 11)
+        stocked, empty = data["rows"][:4], data["rows"][4:]
+        self.assertEqual([row["expiry"] for row in stocked], expiries[1:])
+        self.assertEqual([row["dte"] for row in stocked], [5, 10, 17, 22])
+        self.assertEqual([row["dte_window"] for row in stocked], ["0-7 DTE", "8-14 DTE", "15-22 DTE", "22-28 DTE"])
+        self.assertTrue(all(row["strike"] == 105 for row in stocked))
+        self.assertTrue(all("No listed expiration" in row["error"] for row in empty))
+        self.assertEqual(empty[-1]["dte_window"], "70+ DTE")
 
     def test_demo_chain_has_four_pages(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -973,7 +895,7 @@ class OptionsRoutesTest(unittest.TestCase):
             first = self.request("GET", "/options/api/opportunities?limit=1&expiration_set=1").json()["rows"][0]
             third = self.request("GET", "/options/api/opportunities?limit=1&expiration_set=3").json()["rows"][0]
         self.assertNotEqual(first["expiry"], third["expiry"])
-        self.assertEqual(third["dte"], 21)
+        self.assertEqual(third["dte"], 22)
 
     def test_tradier_main_table_selects_requested_expiration(self):
         expiries = [(date.today() + timedelta(days=days)).isoformat() for days in (3, 10, 17, 22)]

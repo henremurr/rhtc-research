@@ -1194,6 +1194,36 @@ class Tradier:
         response.raise_for_status()
         return response.json()
 
+    async def daily_history(self, symbol: str, start: date, end: date) -> list[tuple[str, float]]:
+        """Retrieve bounded daily market closes; never substitute current quotes."""
+        import re
+        if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
+            raise ValueError("Invalid historical price symbol")
+        if not start <= end or (end - start).days > 400:
+            raise ValueError("Invalid historical price range")
+        payload = await self.get("/markets/history", {
+            "symbol": symbol, "interval": "daily",
+            "start": start.isoformat(), "end": end.isoformat(),
+        })
+        history = payload.get("history") or {}
+        days = history.get("day", []) if isinstance(history, dict) else []
+        if isinstance(days, dict):
+            days = [days]
+        if not isinstance(days, list):
+            raise ValueError("Invalid historical price response")
+        closes = {}
+        for row in days:
+            session = date.fromisoformat(row["date"])
+            close = float(row["close"])
+            if not start <= session <= end or session.weekday() >= 5:
+                raise ValueError("Unexpected historical trading date")
+            if not math.isfinite(close) or close <= 0:
+                raise ValueError("Invalid historical close")
+            if session in closes and closes[session] != close:
+                raise ValueError("Conflicting historical closes")
+            closes[session] = close
+        return [(day.isoformat(), closes[day]) for day in sorted(closes)]
+
     async def company_metrics(self, symbol: str) -> dict[str, Any]:
         api_key = os.getenv("FINNHUB_API_KEY")
         if not api_key:
@@ -3418,7 +3448,29 @@ _NYSE_HOLIDAYS = {
 _NYSE_EARLY_CLOSES = frozenset("2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24".split())
 
 
+def _overnight_market_session(eastern_now: datetime) -> str | None:
+    # Overnight session belongs to the next regular trading date.
+    if eastern_now.date() < date(2026, 12, 6):
+        return None
+    hour = eastern_now.hour
+    if hour >= 21:
+        trading_day = eastern_now.date() + timedelta(days=1)
+    elif hour < 4:
+        trading_day = eastern_now.date()
+    else:
+        return None
+    holidays = _NYSE_HOLIDAYS.get(trading_day.year)
+    if holidays is None:
+        return None
+    if trading_day.weekday() >= 5 or trading_day.strftime("%m-%d") in holidays:
+        return "closed"
+    return "overnight"
+
+
 def _fallback_market_session(eastern_now: datetime) -> str | None:
+    overnight = _overnight_market_session(eastern_now)
+    if overnight is not None:
+        return overnight
     holidays = _NYSE_HOLIDAYS.get(eastern_now.year)
     if holidays is None:
         return None
@@ -3484,8 +3536,9 @@ async def market_snapshot() -> dict[str, Any]:
                 snapshot["session"] = session
         if isinstance(calendar_day, dict):
             snapshot["session"] = _calendar_market_session(calendar_day, eastern_now) or snapshot["session"]
-        if snapshot["session"] is None:
-            snapshot["session"] = _fallback_market_session(eastern_now)
+        calendar_session = _fallback_market_session(eastern_now)
+        if calendar_session is not None:
+            snapshot["session"] = calendar_session
         if isinstance(quote_data, dict):
             quotes = (quote_data.get("quotes") or {}).get("quote") or []
             for quote in quotes if isinstance(quotes, list) else [quotes]:
@@ -5049,7 +5102,7 @@ async def analyze_stock(data: StockAnalysisInput):
     prompt = (
         f"Analyze {symbol} for the RHTC Three Peaks research framework.\n"
         f"Quote and company metrics supplied by the dashboard: {quote_json}\n"
-        f"Supplementary prediction context: {json.dumps(prediction,ensure_ascii=False)}\n"
+        f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
         "Search the latest available company filings, earnings, guidance, and material news. If a metric is missing "
         "or appears stale or implausible, say so and do not invent a replacement."
     )
@@ -5249,7 +5302,7 @@ async def analyze_call_contract(data: SymbolAnalysisInput, *, record: bool = Tru
         f"Analyze ticker {symbol} (RHTC theme: {peak}).\n"
         f"Recorded accounts for this ticker (not verified balances): {[{k: r.get(k) for k in ('account', 'tax_status', 'funding_status', 'quantity')} for r in read_watchlist() if r.get('symbol') == symbol and (r.get('quantity') or 0) > 0]}\n"
         f"Current dashboard quote/options snapshot, if available: {screen_json}\n"
-        f"Supplementary prediction context: {json.dumps(prediction,ensure_ascii=False)}\n"
+        f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
         "Search current public information, including the next earnings date, recent filings, guidance, and company news."
     )
     try:
