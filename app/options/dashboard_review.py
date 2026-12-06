@@ -325,7 +325,7 @@ def financing(account, today, positions):
 
 @router.get("")
 def dashboard_review(response: Response, account: str = ALL):
-    from . import api, tracker_suggestions
+    from . import api, tracker_suggestions, strategic_calendar
 
     check_account(account)
     response.headers["Cache-Control"] = "private, no-store"
@@ -339,13 +339,14 @@ def dashboard_review(response: Response, account: str = ALL):
     generated = tracker_suggestions.proposals(positions, rules, evidence, today)
     with closing(api.connect_watchlist_db()) as db, db:
         suggestions = tracker_suggestions.inbox(db, generated, account, {row["symbol"] for row in scope}, rules, today)
+        catalysts = strategic_calendar.calendar(today, scope, earnings, positions, rules, load(db, strategic_calendar.KEY, []))
     reviewed = parse_stamp(previous.get("at"))
     return {"accounts": ACCOUNTS, "reviewed_at": previous.get("at"), "as_of": now.isoformat(),
             "reviewed_date": reviewed.astimezone(PACIFIC).date().isoformat() if reviewed else None,
             "initial_from": (today - timedelta(days=7)).isoformat(),
             "revision": fingerprint(state), "changes": changes, "suggestions": suggestions, "rules": rules, "decisions": decision_queue(positions, rules, earnings, today),
             "earnings_as_of": max((event["as_of"] for event in earnings.values()), default=None),
-            "prediction_as_of": prediction_as_of, "financing": financing(account, today, positions)}
+            "prediction_as_of": prediction_as_of, "catalysts": catalysts, "financing": financing(account, today, positions)}
 
 
 @router.post("/checkpoint")
