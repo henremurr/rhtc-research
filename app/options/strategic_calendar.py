@@ -83,7 +83,7 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
         add(event["title"], event["date"], event["category"], event["source"],
             status=event.get("status","tentative"), ticker=event.get("ticker",""),
             verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"), consensus=event.get("consensus"),
-            outcome=event.get("outcome"), probability=event.get("probability"),
+            outcome=event.get("outcome"), outcome_source=event.get("outcome_source"), probability=event.get("probability"),
             scenarios=event.get("scenarios"), reaction=event.get("reaction"),
             reactions_by_symbol={s: v for s, v in (event.get("reactions_by_symbol") or {}).items() if s in tickers},
             schedule_history=event.get("schedule_history", []))
@@ -124,6 +124,21 @@ def merge_feeds(state, results, stamp):
                 for field in ("consensus", "outcome", "probability", "scenarios", "reaction", "reaction_date", "price_adjustment_verified", "outcome_source", "reaction_symbols", "reactions_by_symbol", "reaction_checked_at"):
                     if field not in event and field in previous:
                         event[field] = previous[field]
+                # A calendar listing is not an outcome source. Preserve separately
+                # verified occurrence evidence only when the scheduled date agrees.
+                if previous.get("date") == event.get("date"):
+                    if (previous.get("status") == "confirmed" and previous.get("outcome")
+                            and previous.get("outcome_source")
+                            and event.get("status") != "cancelled"):
+                        event["status"] = "confirmed"
+                else:
+                    # Outcome and price windows tied to the former date must be
+                    # reverified, rather than silently applied to a revised event.
+                    for field in ("outcome", "outcome_source", "reaction_date",
+                                  "price_adjustment_verified", "reaction_symbols",
+                                  "reaction", "reactions_by_symbol", "reaction_checked_at",
+                                  "consensus", "probability", "scenarios"):
+                        event.pop(field, None)
                 history = list(previous.get("schedule_history", []))
                 if previous.get("date") != event.get("date"):
                     history.append({"previous_date": previous.get("date"),
