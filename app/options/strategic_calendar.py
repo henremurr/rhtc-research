@@ -167,3 +167,33 @@ def market_reaction(event_date, closes):
         else:
             result["windows"][str(n)] = None
     return result
+
+
+async def historical_reactions(provider, event, symbols, today, max_symbols=5):
+    """Calculate per-symbol observations for explicitly verified past events.
+
+    The caller must supply the effective reaction session and independently
+    establish that the provider's closing prices are consistently adjusted.
+    """
+    if event.get("status") != "confirmed" or not event.get("outcome"):
+        return {}
+    if event.get("price_adjustment_verified") is not True:
+        return {}
+    effective = event.get("reaction_date")
+    if not effective:
+        return {}
+    day = date.fromisoformat(effective)
+    if day >= today:
+        return {}
+    end = min(today - timedelta(days=1), day + timedelta(days=45))
+    start = day - timedelta(days=10)
+    results = {}
+    for symbol in sorted(set(symbols))[:max(0, min(max_symbols, 10))]:
+        try:
+            closes = await provider.daily_history(symbol, start, end)
+            result = market_reaction(effective, closes)
+            if result["baseline_date"] and result["windows"].get("1"):
+                results[symbol] = result
+        except (ValueError, TypeError, KeyError):
+            continue
+    return results
