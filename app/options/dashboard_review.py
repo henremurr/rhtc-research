@@ -351,18 +351,8 @@ def dashboard_review(response: Response, account: str = ALL):
 
 @router.post("/catalysts/refresh")
 async def refresh_catalysts():
-    from . import api, strategic_calendar, strategic_calendar_feeds
-    import asyncio
-
-    results = await asyncio.gather(*(strategic_calendar_feeds.fetch_feed(name)
-                                     for name in strategic_calendar_feeds.FEEDS), return_exceptions=True)
-    stamp = datetime.now(timezone.utc).isoformat()
-    with closing(api.connect_watchlist_db()) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        state = load(db, strategic_calendar.KEY, [])
-        state = strategic_calendar.merge_feeds(state, dict(zip(strategic_calendar_feeds.FEEDS, results)), stamp)
-        save(db, strategic_calendar.KEY, state)
-    return {"feeds": state["feeds"], "as_of": stamp}
+    from .strategic_calendar_feeds import synchronize
+    return await synchronize(force=True)
 
 
 @router.post("/checkpoint")
