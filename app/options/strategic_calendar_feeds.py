@@ -338,6 +338,22 @@ async def synchronize(force=False):
             save(db, strategic_calendar.KEY, state)
         return {"feeds": state["feeds"], "as_of": stamp}
 
+async def synchronize_reactions():
+    """Process only previously verified events; absence of credentials is not an error."""
+    from . import api, strategic_calendar
+    from zoneinfo import ZoneInfo
+    token = os.getenv("TRADIER_API_TOKEN", "").strip()
+    if not token or os.getenv("RHTC_CALENDAR_REACTIONS", "1") != "1":
+        return 0
+    now = datetime.now(timezone.utc)
+    provider = api.Tradier(token)
+    try:
+        return await asyncio.wait_for(strategic_calendar.refresh_verified_reactions(
+            api.connect_watchlist_db, provider, os.getenv("TRADIER_BASE_URL", "https://sandbox.tradier.com/v1").strip(),
+            now.astimezone(ZoneInfo("America/New_York")).date(), now.isoformat()), timeout=180)
+    finally:
+        await provider.client.aclose()
+
 async def scheduler():
     if os.getenv("RHTC_CALENDAR_SYNC", "1") != "1":
         return
@@ -347,4 +363,8 @@ async def scheduler():
             await synchronize()
         except Exception:
             logger.exception("Strategic calendar refresh failed")
+        try:
+            await synchronize_reactions()
+        except Exception as exc:
+            logger.warning("Strategic calendar reaction refresh failed: %s", type(exc).__name__)
         await asyncio.sleep(3600)
