@@ -84,7 +84,8 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
             status=event.get("status","tentative"), ticker=event.get("ticker",""),
             verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"), consensus=event.get("consensus"),
             outcome=event.get("outcome"), probability=event.get("probability"),
-            scenarios=event.get("scenarios"), reaction=event.get("reaction"))
+            scenarios=event.get("scenarios"), reaction=event.get("reaction"),
+            schedule_history=event.get("schedule_history", []))
     return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
             "sources": [{"category":c,"name":n,"url":u,"coverage":(health or {}).get(n, {}).get("status", "snapshot" if n == "Federal Reserve FOMC" else "not synchronized"), "last_success":(health or {}).get(n, {}).get("last_success")} for c,n,u in SOURCES],
             "as_of":today.isoformat()}
@@ -114,7 +115,21 @@ def merge_feeds(state, results, stamp):
         # Update rescheduled UID in place; retain past events not repeated in the feed.
         items = [e for e in items if e.get("feed") != name or
                  (e.get("uid") not in incoming and e.get("date","") < today)]
-        items.extend(result)
+        for event in result:
+            previous = next((e for e in prior.get("events", [])
+                             if e.get("feed") == name and e.get("uid") == event.get("uid")), None)
+            if previous:
+                event = dict(event)
+                for field in ("consensus", "outcome", "probability", "scenarios", "reaction"):
+                    if field not in event and field in previous:
+                        event[field] = previous[field]
+                history = list(previous.get("schedule_history", []))
+                if previous.get("date") != event.get("date"):
+                    history.append({"previous_date": previous.get("date"),
+                                    "new_date": event.get("date"), "observed_at": stamp})
+                if history:
+                    event["schedule_history"] = history[-30:]
+            items.append(event)
         health[name] = {"status": "current", "last_attempt": stamp, "last_success": stamp,
                         "count": len(result)}
     return {"events": items, "feeds": health}
