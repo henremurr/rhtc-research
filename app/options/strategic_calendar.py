@@ -78,3 +78,32 @@ def calendar(today, rows, earnings, positions, rules, saved=()):
     return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
             "sources": [{"category":c,"name":n,"url":u,"coverage":"not synchronized"} for c,n,u in SOURCES],
             "as_of":today.isoformat()}
+
+
+def records(state):
+    """Return persisted records and a clearly labeled initial FOMC snapshot."""
+    from .strategic_calendar_feeds import fed_seed
+    items = state.get("events", []) if isinstance(state, dict) else state
+    return [*fed_seed(), *items]
+
+
+def merge_feeds(state, results, stamp):
+    """Preserve last successful records on failures; retain historical events."""
+    prior = state if isinstance(state, dict) else {"events": state, "feeds": {}}
+    items = list(prior.get("events", []))
+    health = dict(prior.get("feeds", {}))
+    today = stamp[:10]
+    for name, result in results.items():
+        old = health.get(name, {})
+        if isinstance(result, Exception):
+            health[name] = {**old, "status": "stale" if old.get("last_success") else "unavailable",
+                            "last_attempt": stamp, "error": type(result).__name__}
+            continue
+        incoming = {e.get("uid"): e for e in result if e.get("uid")}
+        # Update rescheduled UID in place; retain past events not repeated in the feed.
+        items = [e for e in items if e.get("feed") != name or
+                 (e.get("uid") not in incoming and e.get("date","") < today)]
+        items.extend(result)
+        health[name] = {"status": "current", "last_attempt": stamp, "last_success": stamp,
+                        "count": len(result)}
+    return {"events": items, "feeds": health}
