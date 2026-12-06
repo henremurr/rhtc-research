@@ -344,7 +344,7 @@
       };
       const metric = node('p', key.replaceAll('_', ' ') + ': ' + [
         actual != null ? 'actual ' + format(actual) : null,
-        'consensus ' + format(estimate),
+        typeof actual === 'number' || estimate != null ? 'consensus ' + format(estimate) : null,
         surprise != null ? 'surprise ' + format(surprise) : null,
       ].filter(Boolean).join(' · '));
       if (estimate?.source && /^https:\/\//.test(estimate.source)) metric.append(' · ', link('Consensus source', estimate.source));

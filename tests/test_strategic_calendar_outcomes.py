@@ -89,8 +89,9 @@ class EconomicOutcomeParsingTest(unittest.TestCase):
         </table>"""
         self.assertEqual(parse_bls_release(release, "jolts", "2025-09-03")["outcome"],
                          {"job_openings": 7181000})
-        september = release.replace("July<br/>", "Sept.<br/>").replace("JULY 2025", "SEPTEMBER 2025")
-        self.assertEqual(parse_bls_release(september, "jolts", "2025-09-03")["outcome"],
+        september = (release.replace("July<br/>", "Sept.<br/>").replace("JULY 2025", "SEPTEMBER 2025")
+                     .replace("Wednesday, September 3", "Wednesday, November 5"))
+        self.assertEqual(parse_bls_release(september, "jolts", "2025-11-05")["outcome"],
                          {"job_openings": 7181000})
 
     def test_bea_distinguishes_month_over_month_and_year_over_year(self):

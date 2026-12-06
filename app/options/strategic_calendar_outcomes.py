@@ -266,6 +266,8 @@ def parse_bls_release(body, kind, day):
         raise ValueError("Archived BLS release abstract was not recognized")
     published = _publication(abstract, day)
     reference = _monthly(match)
+    if reference >= day[:7]:
+        raise ValueError("Archived BLS reference month did not precede publication")
     text = abstract[match.end():]
     if kind == "jolts":
         figures = _jolts(page, reference)

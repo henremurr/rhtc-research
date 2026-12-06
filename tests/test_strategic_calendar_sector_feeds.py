@@ -1,3 +1,4 @@
+import json
 from unittest import TestCase
 
 from app.options.strategic_calendar_sector_feeds import parse_sector_feed
@@ -27,6 +28,16 @@ def petroleum_table(*rows):
       <th>Release day</th><th>Release time</th><th>Holiday</th>
     </tr></thead><tbody>{"".join(rows)}</tbody></table>
     '''
+
+
+def nasa_release(uid, title, excerpt, published="2026-12-04T10:22:27"):
+    return {
+        "id": uid,
+        "date": published,
+        "link": f"https://www.nasa.gov/news-release/record-{uid}/",
+        "title": {"rendered": title},
+        "excerpt": {"rendered": f"<p>{excerpt}</p>"},
+    }
 
 
 class SectorFeedTests(TestCase):
@@ -89,3 +100,32 @@ class SectorFeedTests(TestCase):
         ):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 parse_sector_feed("NASA", body, STAMP)
+
+    def test_nasa_press_release_dates_the_advisory_and_the_award_announcement(self):
+        briefing = nasa_release(1, "NASA, Italy to Provide Update on Moon Base Plans",
+                                "NASA will host the briefing at 10 a.m. EST on Tuesday, Dec. 8. "
+                                "Attendees should RSVP on Monday, Dec. 7.")
+        award = nasa_release(2, "NASA Awards Moon Base Technology Projects",
+                             "NASA has announced a set of awards.")
+        records = parse_sector_feed("NASA press releases", json.dumps([briefing, award]), STAMP)
+        by_uid = {row["uid"]: row for row in records}
+        self.assertEqual(by_uid["nasa-release:1"]["date"], "2026-12-08")
+        self.assertEqual(by_uid["nasa-release:1"]["status"], "tentative")
+        self.assertNotIn("outcome", by_uid["nasa-release:1"])
+        announcement = by_uid["nasa-release:2"]
+        self.assertEqual(announcement["date"], "2026-12-04")
+        self.assertEqual(announcement["status"], "confirmed")
+        self.assertEqual(announcement["source"], announcement["outcome_source"])
+        self.assertEqual(announcement["outcome_verified_at"], STAMP)
+        self.assertNotIn("reaction_date", announcement)
+
+    def test_nasa_press_advisory_rejects_ambiguous_or_inconsistent_dates(self):
+        records = [
+            nasa_release(1, "NASA to Host Moon Base Briefing",
+                         "NASA will hold the update on Monday, Dec. 8."),
+            nasa_release(2, "NASA to Host Moon Base Briefing",
+                         "NASA will hold sessions on Tuesday, Dec. 8, and Wednesday, Dec. 9."),
+            nasa_release(3, "NASA to Host Moon Base Briefing",
+                         "NASA will hold the update in December."),
+        ]
+        self.assertEqual(parse_sector_feed("NASA press releases", json.dumps(records), STAMP), [])

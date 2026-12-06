@@ -4,6 +4,8 @@ Dates not supplied by a source are never inferred for corporate/regulatory event
 """
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+
+from .strategic_calendar_sector_feeds import SECTOR_FEEDS
 from math import isfinite
 import re
 from zoneinfo import ZoneInfo
@@ -32,6 +34,7 @@ SOURCES = (
     ("EFM/I", "PJM", "https://www.pjm.com/"),
     ("DS/I", "Defense contracts", "https://www.defense.gov/News/Contracts/"),
     ("DS/I", "NASA", "https://www.nasa.gov/event-type/launch-schedule/"),
+    ("DS/I", "NASA press releases", SECTOR_FEEDS["NASA press releases"]),
     ("DS/I", "Space Force", "https://www.spaceforce.mil/"),
     ("DS/I", "FAA", "https://www.faa.gov/space"),
     ("DS/I", "FCC", "https://www.fcc.gov/"),
