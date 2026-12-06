@@ -6,6 +6,7 @@ from .public_http import pinned_public_request
 
 FEEDS = {
     "Federal Reserve FOMC": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+    "FERC": "https://ferc.gov/news-events/news/ferc-announces-2027-commission-meeting-schedule",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
 }
@@ -101,6 +102,33 @@ def parse_fomc(body, stamp):
     return events
 
 
+
+def parse_ferc(body, stamp, year, source):
+    """Extract the explicit dates from FERC's annual open-meeting announcement."""
+    from html.parser import HTMLParser
+    from datetime import date
+    import calendar
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+        def handle_data(self, data):
+            self.parts.append(data.strip())
+    page = Page()
+    page.feed(body)
+    plain = " ".join(page.parts)
+    match = re.search(rf"open meeting dates for calendar year {year} are as follows:\s*(.*?)\s*The meetings,", plain, re.I | re.S)
+    if not match:
+        raise ValueError("FERC schedule section missing")
+    names = {m.lower(): i for i,m in enumerate(calendar.month_name) if m}
+    dates = re.findall(r"\b(" + "|".join(names) + r")\s+(\d{1,2})\b", match.group(1), re.I)
+    if len(dates) != 11 or len({m.lower() for m,d in dates}) != 11:
+        raise ValueError("Incomplete or ambiguous FERC annual schedule")
+    return [dict(title="FERC open commission meeting", date=date(year,names[m.lower()],int(d)).isoformat(),
+                 category="EFM/I", source=source, status="tentative", verified_at=stamp,
+                 feed="FERC", uid=f"ferc:{year}:{names[m.lower()]}") for m,d in dates]
+
+
 async def fetch_feed(name):
     url, headers, extensions = await pinned_public_request(FEEDS[name])
     headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
@@ -116,6 +144,8 @@ async def fetch_feed(name):
     decoded = body.decode("utf-8-sig")
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
+    if name == "FERC":
+        return parse_ferc(decoded, stamp, 2027, FEEDS[name])
     return parse_ics(decoded, name, stamp)
 
 
