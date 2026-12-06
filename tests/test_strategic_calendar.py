@@ -60,3 +60,19 @@ class StrategicCalendarTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(_fallback_market_session(datetime.fromisoformat(value).replace(tzinfo=eastern)), expected)
+
+
+    def test_exposure_aggregates_accounts_and_limits_sector(self):
+        rows = [
+            {"symbol":"MU","peak":"AI/I","quantity":100},
+            {"symbol":"MU","peak":"AI/I","quantity":0},
+            {"symbol":"OKLO","peak":"EFM/I","quantity":0},
+        ]
+        saved = [
+            {"title":"Macro release","date":"2026-12-09","category":"Macro","source":"https://example.org"},
+            {"title":"AI milestone","date":"2026-12-09","category":"AI/I","source":"https://example.org"},
+        ]
+        result = calendar(date(2026,12,6),rows,{},[],[],saved)
+        events = {e["title"]:e for e in result["events"]}
+        self.assertEqual(events["Macro release"]["exposure"],{"holdings":["MU"],"watchlist":["MU","OKLO"]})
+        self.assertEqual(events["AI milestone"]["exposure"],{"holdings":["MU"],"watchlist":["MU"]})
