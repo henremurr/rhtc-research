@@ -275,8 +275,8 @@ def parse_doe(body, stamp):
     return list(events.values())
 
 
-async def fetch_feed(name):
-    url, headers, extensions = await pinned_public_request(FEEDS[name])
+async def fetch_public_text(source):
+    url, headers, extensions = await pinned_public_request(source)
     headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
     async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False) as client:
         async with client.stream("GET",url,headers=headers,extensions=extensions) as response:
@@ -286,8 +286,11 @@ async def fetch_feed(name):
                 body.extend(chunk)
                 if len(body)>2_000_000:
                     raise ValueError("Calendar exceeds size limit")
+    return body.decode("utf-8-sig")
+
+async def fetch_feed(name):
+    decoded = await fetch_public_text(FEEDS[name])
     stamp = datetime.now(timezone.utc).isoformat()
-    decoded = body.decode("utf-8-sig")
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
     if name == "DOE":
@@ -338,6 +341,80 @@ async def synchronize(force=False):
             save(db, strategic_calendar.KEY, state)
         return {"feeds": state["feeds"], "as_of": stamp}
 
+
+def parse_fomc_statement(body, expected_date):
+    """Accept only a dated FOMC statement with an explicit target range."""
+    from html.parser import HTMLParser
+    from decimal import Decimal
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+        def handle_data(self, data):
+            self.parts.append(data.strip())
+    page = Page()
+    page.feed(body)
+    plain = " ".join(" ".join(page.parts).split())
+    day = datetime.fromisoformat(expected_date)
+    label = f"{day.strftime('%B')} {day.day}, {day.year}"
+    if label not in plain or "FOMC statement" not in plain:
+        raise ValueError("Statement identity or publication date not verified")
+    # Normalize the common Unicode vulgar fractions before extracting the range.
+    for fraction, value in (("¼",".25"),("½",".5"),("¾",".75")):
+        plain = re.sub(r"(\d)\s*"+fraction, lambda m: m.group(1)+value, plain)
+        plain = plain.replace(fraction, "0"+value)
+    pattern = r"target range for the federal funds rate (?:at|to|of)\s+(\d+(?:\.\d+)?)\s*(?:percent\s*)?(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*percent"
+    matches = {(Decimal(lo),Decimal(hi)) for lo,hi in re.findall(pattern,plain,re.I)}
+    if len(matches) != 1:
+        raise ValueError("Missing or ambiguous policy target range")
+    lo, hi = matches.pop()
+    if not Decimal(0) <= lo < hi <= Decimal(25):
+        raise ValueError("Invalid target range")
+    return {"target_lower_pct":float(lo),"target_upper_pct":float(hi)}
+
+async def synchronize_fomc_outcomes():
+    """Confirm only policy meetings backed by an exact-date official statement."""
+    from . import api, strategic_calendar
+    from .dashboard_review import load, save
+    from zoneinfo import ZoneInfo
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(ZoneInfo("America/New_York")).date()
+    with closing(api.connect_watchlist_db()) as db:
+        state = load(db, strategic_calendar.KEY, {})
+    if not isinstance(state, dict):
+        return 0
+    candidates = [e for e in state.get("events",[]) if e.get("feed") == "Federal Reserve FOMC"
+                  and e.get("title") == "FOMC policy decision" and e.get("status") not in {"confirmed","cancelled"}
+                  and (today-timedelta(days=365)).isoformat() <= e.get("date","") <= today.isoformat()
+                  and str(e.get("outcome_checked_at",""))[:10] != today.isoformat()]
+    count = 0
+    for event in sorted(candidates,key=lambda e:e["date"],reverse=True)[:3]:
+        source = "https://www.federalreserve.gov/newsevents/pressreleases/monetary"+event["date"].replace("-","")+"a.htm"
+        outcome = None
+        try:
+            outcome = parse_fomc_statement(await fetch_public_text(source),event["date"])
+        except (httpx.HTTPError, ValueError):
+            pass
+        with closing(api.connect_watchlist_db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            current = load(db,strategic_calendar.KEY,{})
+            if not isinstance(current,dict):
+                continue
+            for row in current.get("events",[]):
+                if (row.get("feed"),row.get("uid"),row.get("date")) != (event["feed"],event["uid"],event["date"]):
+                    continue
+                if row.get("status") in {"confirmed","cancelled"}:
+                    break
+                row["outcome_checked_at"] = now.isoformat()
+                if outcome:
+                    row.update(status="confirmed",outcome=outcome,outcome_source=source,
+                               outcome_verified_at=now.isoformat())
+                    count += 1
+                save(db,strategic_calendar.KEY,current)
+                break
+    return count
+
+
 async def synchronize_reactions():
     """Process only previously verified events; absence of credentials is not an error."""
     from . import api, strategic_calendar
@@ -363,6 +440,10 @@ async def scheduler():
             await synchronize()
         except Exception:
             logger.exception("Strategic calendar refresh failed")
+        try:
+            await synchronize_fomc_outcomes()
+        except Exception as exc:
+            logger.warning("FOMC outcome refresh failed: %s", type(exc).__name__)
         try:
             await synchronize_reactions()
         except Exception as exc:
