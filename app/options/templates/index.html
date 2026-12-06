@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=news-custom-topics-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=3">
-  <script src="/options/static/dashboard-review.js?v=9" defer></script>
+  <script src="/options/static/dashboard-review.js?v=10" defer></script>
   <style>
 #news-source-filter,#news-topic-filter{position:relative}
 #news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
@@ -105,7 +105,7 @@
           </div>
           <details id="review-finance-panel" class="review-fold"><summary>Portfolio and Financing</summary><div id="review-financing"></div></details>
           <details class="review-fold"><summary>Three Peaks Thesis Tracker</summary>
-            <details class="review-fold" id="review-catalysts"><summary>Strategic Catalyst Calendar</summary><div class="review-actions"><label>Period <select><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="366">1 year</option></select></label><label>Category <select><option>All</option><option>Macro</option><option>AI/I</option><option>EFM/I</option><option>DS/I</option><option>Portfolio</option></select></label></div><p class="review-status">Portfolio evidence and FOMC schedule snapshot. BLS and BEA refresh automatically every six hours or on request; other external sources are not yet synchronized.</p><button type="button" data-catalyst-refresh>Refresh economic calendars</button><p class="review-status" role="status" data-catalyst-status></p><div data-catalyst-list></div><details class="review-fold"><summary>Calendar sources and coverage</summary><div data-catalyst-sources></div></details></details>
+            <details class="review-fold" id="review-catalysts"><summary>Strategic Catalyst Calendar</summary><div class="review-actions"><label>Period <select><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="366">1 year</option></select></label><label>Category <select><option>All</option><option>Macro</option><option>AI/I</option><option>EFM/I</option><option>DS/I</option><option>Portfolio</option></select></label><label>Direction <select data-catalyst-direction><option value="future">Upcoming</option><option value="past">Historical</option></select></label></div><p class="review-status">Portfolio evidence and external calendar sources. Configured feeds refresh every six hours or on request. See source coverage for actual synchronization status.</p><button type="button" data-catalyst-refresh>Refresh calendars</button><p class="review-status" role="status" data-catalyst-status></p><div data-catalyst-list></div><details class="review-fold"><summary>Calendar sources and coverage</summary><div data-catalyst-sources></div></details></details>
             <section aria-labelledby="review-suggestions-title">
               <h3 id="review-suggestions-title">Suggested tracking</h3>
               <p id="review-suggestion-status" class="review-status" role="status"></p>
