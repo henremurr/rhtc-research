@@ -45,7 +45,7 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
         tickers[symbol] = {**prior, **row, "quantity": (prior.get("quantity") or 0) + (row.get("quantity") or 0)}
     def exposure(category, ticker):
         relevant = [ticker] if ticker else sorted(symbol for symbol, row in tickers.items()
-            if category == "Macro" or row.get("peak") == category)
+            if category in {"Macro", "Portfolio"} or row.get("peak") == category)
         return {"holdings": [symbol for symbol in relevant if (tickers.get(symbol, {}).get("quantity") or 0) > 0],
                 "watchlist": relevant}
 
@@ -94,7 +94,8 @@ def records(state):
     """Return persisted records and a clearly labeled initial FOMC snapshot."""
     from .strategic_calendar_feeds import fed_seed
     items = state.get("events", []) if isinstance(state, dict) else state
-    return [*fed_seed(), *items]
+    live_fomc = any(e.get("feed") == "Federal Reserve FOMC" for e in items)
+    return [*([] if live_fomc else fed_seed()), *items]
 
 
 def merge_feeds(state, results, stamp):
