@@ -5,6 +5,7 @@ import httpx
 from .public_http import pinned_public_request
 
 FEEDS = {
+    "Federal Reserve FOMC": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
 }
@@ -54,6 +55,52 @@ def parse_ics(body, name, stamp):
         raise ValueError("No qualifying events in calendar")
     return list(events.values())
 
+
+def parse_fomc(body, stamp):
+    """Read only dated meeting rows in the official yearly calendar sections."""
+    from html.parser import HTMLParser
+    from datetime import date
+    import calendar as months
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+        def handle_data(self, data):
+            if data.strip():
+                self.parts.append(data.strip())
+    page = Page()
+    page.feed(body)
+    plain = " ".join(page.parts)
+    headings = list(re.finditer(r"\b(20\d{2}) FOMC Meetings\b", plain))
+    now = date.fromisoformat(stamp[:10])
+    events = []
+    monthmap = {m.lower(): i for i, m in enumerate(months.month_name) if m}
+    monthmap.update({m.lower(): i for i, m in enumerate(months.month_abbr) if m})
+    names = "|".join(sorted(monthmap, key=len, reverse=True))
+    pattern = rf"\b({names})(?:\s*/\s*({names}))?\s+(\d{{1,2}})\s*[-–]\s*(\d{{1,2}})(\s*\*)?(?:\s*(Monetary Policy Strategy Meeting))?"
+    for i, heading in enumerate(headings):
+        year = int(heading.group(1))
+        if year not in {now.year-1, now.year, now.year+1}:
+            continue
+        section = plain[heading.end():headings[i+1].start() if i+1<len(headings) else len(plain)]
+        found = []
+        for m in re.finditer(pattern, section, re.I):
+            month = monthmap[(m.group(2) or m.group(1)).lower()]
+            day = date(year, month, int(m.group(4)))
+            strategy = bool(m.group(6))
+            found.append(dict(title="FOMC strategy meeting" if strategy else "FOMC policy decision",
+                              date=day.isoformat(), category="Macro", source=FED,
+                              status="tentative" if day > now else "reported",
+                              verified_at=stamp, feed="Federal Reserve FOMC",
+                              uid=f"fomc:{year}:{month}", projections=bool(m.group(5))))
+        if len(found) < 7 or len({e["uid"] for e in found}) != len(found):
+            raise ValueError("Incomplete or ambiguous FOMC year")
+        events.extend(found)
+    if not any(e["date"] >= now.isoformat() for e in events):
+        raise ValueError("No upcoming FOMC meetings")
+    return events
+
+
 async def fetch_feed(name):
     url, headers, extensions = await pinned_public_request(FEEDS[name])
     headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
@@ -65,7 +112,11 @@ async def fetch_feed(name):
                 body.extend(chunk)
                 if len(body)>2_000_000:
                     raise ValueError("Calendar exceeds size limit")
-    return parse_ics(body.decode("utf-8-sig"),name,datetime.now(timezone.utc).isoformat())
+    stamp = datetime.now(timezone.utc).isoformat()
+    decoded = body.decode("utf-8-sig")
+    if name == "Federal Reserve FOMC":
+        return parse_fomc(decoded, stamp)
+    return parse_ics(decoded, name, stamp)
 
 
 # Serialize refreshes inside the application process.
