@@ -7,6 +7,7 @@ from .public_http import pinned_public_request
 FEEDS = {
     "Federal Reserve FOMC": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
     "FERC": "https://ferc.gov/news-events/news/ferc-announces-2027-commission-meeting-schedule",
+    "NRC": "https://www.nrc.gov/public-meetings-hearings/commission-meeting-schedule",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
 }
@@ -129,6 +130,58 @@ def parse_ferc(body, stamp, year, source):
                  feed="FERC", uid=f"ferc:{year}:{names[m.lower()]}") for m,d in dates]
 
 
+
+def parse_nrc(body, stamp):
+    """Parse dated Commission meeting rows, never treating a briefing as an approval."""
+    from html.parser import HTMLParser
+    from hashlib import sha256
+    class Rows(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.rows = []
+            self.row = None
+            self.cell = None
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.row = []
+            elif tag in ("td", "th") and self.row is not None:
+                self.cell = []
+        def handle_data(self, data):
+            if self.cell is not None:
+                self.cell.append(data)
+        def handle_endtag(self, tag):
+            if tag in ("td", "th") and self.cell is not None:
+                self.row.append(" ".join(" ".join(self.cell).split()))
+                self.cell = None
+            elif tag == "tr" and self.row is not None:
+                self.rows.append(self.row)
+                self.row = None
+    page = Rows()
+    page.feed(body)
+    events = []
+    recognized = 0
+    for row in page.rows:
+        if len(row) < 2:
+            continue
+        match = re.search(r"\b([A-Z][a-z]+ \d{1,2},\s*20\d{2})\b", row[0])
+        if not match:
+            continue
+        day = datetime.strptime(match.group(1), "%B %d, %Y").date().isoformat()
+        recognized += 1
+        title = re.split(r"\(Public Meeting\)|\(Closed Meeting\)|Additional Information:|\(Contact:", row[1], maxsplit=1, flags=re.I)[0].strip()
+        if not re.search(r"reactor|licens|fuel cycle|uranium|nuclear fuel|construction permit|rulemaking", title, re.I):
+            continue
+        if re.search(r"all employees|personnel|internal administration", title, re.I):
+            continue
+        uid = sha256(" ".join(title.casefold().split()).encode()).hexdigest()
+        events.append(dict(title="NRC: "+title[:290],date=day,category="EFM/I",
+                           source=FEEDS["NRC"],status="tentative",verified_at=stamp,feed="NRC",uid=uid))
+    # Reject an unrecognized page; a valid schedule can contain no relevant meetings.
+    if not recognized and len(re.findall(r"There are no meetings scheduled for the week of",body,re.I)) < 6:
+        raise ValueError("NRC schedule not recognized")
+    return events
+
+
 async def fetch_feed(name):
     url, headers, extensions = await pinned_public_request(FEEDS[name])
     headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
@@ -144,6 +197,8 @@ async def fetch_feed(name):
     decoded = body.decode("utf-8-sig")
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
+    if name == "NRC":
+        return parse_nrc(decoded, stamp)
     if name == "FERC":
         return parse_ferc(decoded, stamp, 2027, FEEDS[name])
     return parse_ics(decoded, name, stamp)
