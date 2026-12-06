@@ -343,6 +343,15 @@
         const item = node('p', e.date + ' · ' + e.title + ' · ' + e.status + ' · ' + e.priority);
         if (e.source && (/^https:\/\//.test(e.source) || e.source.startsWith('/options/'))) item.append(' · ', link('Source', e.source));
         item.append(' · ', link('Analyze', askUrl(e.title, {ticker:e.ticker,period:false})));
+        if (e.exposure) {
+          const detail = node('details');
+          const held = e.exposure.holdings || [];
+          const watched = (e.exposure.watchlist || []).filter(symbol => !held.includes(symbol));
+          detail.append(node('summary', 'Exposure: ' + held.length + ' held · ' + watched.length + ' watchlist-only'));
+          if (held.length) detail.append(node('p', 'Holdings: ' + held.join(', ')));
+          if (watched.length) detail.append(node('p', 'Watchlist only: ' + watched.join(', ')));
+          item.append(detail);
+        }
         list.append(item);
       }
       if (!matching.length) list.append(node('p','No recorded events for these filters.','review-status'));
