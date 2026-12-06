@@ -128,3 +128,20 @@ class StrategicCalendarTests(unittest.TestCase):
         self.assertEqual(parse_nrc("<p>There are no meetings scheduled for the week of December 7.</p>" * 6,"2026-12-06"),[])
         with self.assertRaises(ValueError):
             parse_nrc("<html>Service unavailable</html>","2026-12-06")
+
+
+    def test_eia_explicit_schedule_and_holiday_adjustment(self):
+        from app.options.strategic_calendar_feeds import parse_eia
+        from calendar import month_name
+        body = "<table>" + "".join(
+            f"<tr><td>{month_name[m]} 2027</td><td>{m:02d}/{7 if m == 7 else 10:02d}/2027</td></tr>"
+            for m in range(1, 13)
+        ) + "</table>"
+        events = parse_eia(body, "2026-12-06")
+        self.assertEqual(len(events), 12)
+        self.assertEqual(events[6]["date"], "2027-07-07")
+        self.assertTrue(all(e["category"] == "EFM/I" for e in events))
+        with self.assertRaises(ValueError):
+            parse_eia(body.replace("12/10/2027", ""), "2026-12-06")
+        with self.assertRaises(ValueError):
+            parse_eia(body.replace("12/10/2027", "11/10/2027"), "2026-12-06")
