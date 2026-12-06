@@ -24,6 +24,7 @@ jobs:
         run: python -m unittest discover -s tests -p test_dashboard_security.py -v
       - name: Dashboard review and contextual research regression
         run: |
+          python -m unittest discover -s tests -p test_strategic_calendar.py -v
           python -m unittest discover -s tests -p test_dashboard_review.py -v
           python -m unittest discover -s tests -p test_ask_three_peaks.py -v
           node --check app/options/static/dashboard-review.js
