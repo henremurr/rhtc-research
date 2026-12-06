@@ -9,6 +9,7 @@ FEEDS = {
     "FERC": "https://ferc.gov/news-events/news/ferc-announces-2027-commission-meeting-schedule",
     "NRC": "https://www.nrc.gov/public-meetings-hearings/commission-meeting-schedule",
     "EIA": "https://www.eia.gov/outlooks/steo/release_schedule.php",
+    "DOE": "https://www.energy.gov/edf/edf-events",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
 }
@@ -217,6 +218,63 @@ def parse_eia(body, stamp):
     return list(events.values())
 
 
+
+def parse_doe(body, stamp):
+    """Extract explicit event titles and start dates from DOE EDF calendar links."""
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin, urlsplit
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+            self.href = None
+            self.label = []
+            self.links = []
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.href = dict(attrs).get("href")
+                self.label = []
+        def handle_data(self, data):
+            if data.strip():
+                self.parts.append(data.strip())
+                if self.href:
+                    self.label.append(data.strip())
+        def handle_endtag(self, tag):
+            if tag == "a" and self.href:
+                self.links.append((self.href, " ".join(self.label), " ".join(self.parts)))
+                self.href = None
+    page = Page()
+    page.feed(body)
+    plain = " ".join(page.parts)
+    if "EDF Events Calendar" not in plain:
+        raise ValueError("DOE EDF calendar not recognized")
+    events = {}
+    for href, label, preceding in page.links:
+        url = urljoin(FEEDS["DOE"], href)
+        p = urlsplit(url)
+        if p.scheme != "https" or p.hostname != "www.energy.gov" or not p.path.startswith("/edf/events/"):
+            continue
+        m = re.search(r"View Event Details(?: for (.+))?$", label, re.I)
+        if not m:
+            continue
+        starts = list(re.finditer(r"Starts\s+([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,\s*(20\d{2})\s*[-–]", preceding, re.I))
+        if not starts:
+            continue
+        d = starts[-1]
+        # Require the date to be adjacent to the event-details link.
+        if len(preceding) - d.end() > 180:
+            continue
+        title = (m.group(1) or "").strip()
+        if not title or not re.search(r"nuclear|reactor|uranium|critical mineral|fuel cycle|grid|energy storage|power infrastructure|energy financ", title, re.I):
+            continue
+        day = datetime.strptime(f"{d.group(1)} {d.group(2)} {d.group(3)}","%B %d %Y").date().isoformat()
+        events[p.path] = dict(title="DOE EDF: "+title[:280],date=day,category="EFM/I",source=url,
+                              status="scheduled",verified_at=stamp,feed="DOE",uid=p.path)
+    if not events:
+        raise ValueError("No qualifying DOE EDF events; preserve previous records")
+    return list(events.values())
+
+
 async def fetch_feed(name):
     url, headers, extensions = await pinned_public_request(FEEDS[name])
     headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
@@ -232,6 +290,8 @@ async def fetch_feed(name):
     decoded = body.decode("utf-8-sig")
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
+    if name == "DOE":
+        return parse_doe(decoded, stamp)
     if name == "EIA":
         return parse_eia(decoded, stamp)
     if name == "NRC":
