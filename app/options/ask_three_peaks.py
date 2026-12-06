@@ -273,7 +273,7 @@ def collect_evidence(question, history, dashboard_context=None):
     calendar_account = dashboard_context.account if dashboard_context else dashboard_review.ALL
     _, calendar_rows, _, calendar_rules, calendar_earnings = dashboard_review.read_review(calendar_account)
     with closing(api.connect_watchlist_db()) as db:
-        saved_catalysts = dashboard_review.load(db, strategic_calendar.KEY, [])
+        saved_catalysts = strategic_calendar.records(dashboard_review.load(db, strategic_calendar.KEY, []))
     catalysts = strategic_calendar.calendar(today, calendar_rows, calendar_earnings, facts["positions"], calendar_rules, saved_catalysts)
     upcoming = [event for event in catalysts["events"] if event["date"] >= today.isoformat()]
     upcoming.sort(key=lambda event: (bool(event["ticker"]) and event["ticker"] not in selected, event["date"]))
