@@ -33,3 +33,30 @@ class StrategicCalendarTests(unittest.TestCase):
         strategy = [e for e in seed if e["date"]=="2027-10-27"]
         self.assertEqual(len(strategy),1)
         self.assertEqual(strategy[0]["title"],"FOMC strategy meeting")
+
+
+    def test_overnight_boundaries_and_holidays(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.options.api import _fallback_market_session
+        eastern = ZoneInfo("America/New_York")
+        for value, expected in (
+            ("2026-12-06T20:59", "closed"),
+            ("2026-12-06T21:00", "overnight"),
+            ("2026-12-07T03:59", "overnight"),
+            ("2026-12-07T04:00", "premarket"),
+            ("2026-12-07T09:30", "open"),
+            ("2026-12-07T16:00", "postmarket"),
+            ("2026-12-07T20:00", "closed"),
+            ("2026-12-07T21:00", "overnight"),
+            ("2026-12-11T21:00", "closed"),
+            ("2026-12-12T03:00", "closed"),
+            ("2026-12-24T13:00", "postmarket"),
+            ("2026-12-24T17:00", "closed"),
+            ("2026-12-24T21:00", "closed"),
+            ("2026-12-25T03:00", "closed"),
+            ("2027-07-04T21:00", "closed"),
+            ("2027-07-05T21:00", "overnight"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(_fallback_market_session(datetime.fromisoformat(value).replace(tzinfo=eastern)), expected)
