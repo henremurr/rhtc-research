@@ -1,0 +1,27 @@
+# Strategic Catalyst Calendar
+
+Open **Dashboard Review → Strategic Catalyst Calendar** and select an account, category, and time window. The calendar uses the same account-scoped portfolio and tracker records as Dashboard Review. Public event and market observations are shared. Holdings, watchlist exposure, and displayed security reactions are scoped to the selected account. Calendar suggestions require explicit acceptance before they become tracking rules.
+
+## Sources and outcomes
+
+The source panel shows the last successful read for each feed. The scheduler checks hourly and refreshes schedules at six-hour intervals. The authenticated **Refresh calendars** button can request an earlier check, with at least five minutes between attempts for each source. A fetch or parse error keeps previously stored records and marks the feed stale or unavailable.
+
+- Macro schedule coverage includes FOMC, BLS and BEA. Outcomes come from date-verified Federal Reserve statements, the BLS archived CPI, PPI, Employment Situation and JOLTS releases, and BEA GDP and Personal Income and Outlays releases. The calendar schedule alone records an expected date. Published figures are specific to the cited release and can differ from revised time series.
+- AI/I includes the official NVIDIA GTC opening date. EFM/I includes EIA's Short-Term Energy Outlook and Weekly Petroleum Status Report, FERC commission meetings, NRC meetings, and relevant DOE events. EIA petroleum reporting uses the published weekly recurrence and explicit holiday overrides. DS/I includes NASA launch dates where NASA supplies an exact public date. A month, season, or year is too broad to calendar as a specific day.
+- Trading Economics can supply pre-release consensus for supported U.S. metrics when the server has `RHTC_ECONOMIC_CALENDAR_TE_CREDENTIALS` and access to `api.tradingeconomics.com`. The scheduler records the provider consensus and its observation time before the release. Only comparable measures are used to calculate a surprise. Historical events without a saved pre-release observation continue to show the verified actual where available.
+
+See the [economic outcome acquisition notes](strategic-calendar-economic-outcomes.md) for release definitions and consensus matching rules.
+
+## Market evidence
+
+Historical security reactions require a verified outcome with an eligible release date. The scheduler takes a bounded set of watchlist tickers and reads explicit adjusted daily closes. The dashboard reports changes from the last pre-release close to the 1st, 5th and 20th subsequent trading-session closes. SPY provides the trading-session alignment and benchmark. Excess return is in percentage points. Incomplete windows stay pending, and price changes measure association.
+
+Prediction evidence comes from completed local Polymarket and Kalshi snapshots. Candidates require a close match to a dated public catalyst. The dashboard retains each provider's timestamp, market deadline, and rules. The stricter cross-provider comparison checks normalized terms and deadlines. These observations support research and monitoring. Forward Intelligence and Ask Three Peaks keep them separate from verified outcomes and scoring inputs.
+
+## Development and operations
+
+Use Python 3.12 and install `requirements.txt` plus pytest. Run `python -m pytest -q tests`, `node --check app/options/static/dashboard-review.js`, and `python -m app.options.prediction_execution_audit`. The targeted CI workflow also runs the calendar and dashboard regression suites. The full suite exercises account scope, source failures and rescheduling, fresh prediction evidence, and protected routes. The earlier 13 full-suite failures were corrected in fixtures and expectations covering options, news deduplication, and the single-use X publishing approval flow.
+
+The calendar worker uses the application's persistent SQLite data directory. `RHTC_CALENDAR_SYNC=0` disables the calendar scheduler and `RHTC_CALENDAR_REACTIONS=0` disables only reaction processing. Live source access depends on the runtime's outbound policy. Reaction analytics need `query2.finance.yahoo.com`. Source and price failures leave records pending for a subsequent pass. Keep provider credentials in server-side environment settings.
+
+Railway deploys the production branch. After merging, check the Railway deployment record for the merge SHA and a successful deployment. Run or inspect **Production dashboard smoke** in GitHub Actions to verify the production health response, sign-in page, and rejection of unauthenticated dashboard review and refresh requests.

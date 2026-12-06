@@ -325,7 +325,7 @@ def financing(account, today, positions):
 
 @router.get("")
 def dashboard_review(response: Response, account: str = ALL):
-    from . import api, tracker_suggestions, strategic_calendar
+    from . import api, strategic_calendar, strategic_calendar_prediction, tracker_suggestions
 
     check_account(account)
     response.headers["Cache-Control"] = "private, no-store"
@@ -341,7 +341,8 @@ def dashboard_review(response: Response, account: str = ALL):
         calendar_state = load(db, strategic_calendar.KEY, {})
         catalysts = strategic_calendar.calendar(today, scope, earnings, positions, rules,
             strategic_calendar.records(calendar_state), calendar_state.get("feeds", {}) if isinstance(calendar_state, dict) else {})
-        generated.update(tracker_suggestions.calendar_proposals(catalysts["events"], today, account))
+        strategic_calendar_prediction.enrich(db, catalysts["events"], now)
+        generated.update(tracker_suggestions.calendar_proposals(catalysts["events"], today, account, rules=rules))
         suggestions = tracker_suggestions.inbox(db, generated, account, {row["symbol"] for row in scope}, rules, today)
     reviewed = parse_stamp(previous.get("at"))
     return {"accounts": ACCOUNTS, "reviewed_at": previous.get("at"), "as_of": now.isoformat(),

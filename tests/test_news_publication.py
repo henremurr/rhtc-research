@@ -555,7 +555,8 @@ if __name__ == "__main__":
 def test_deduplication_stream_reports_work_before_final_count():
     observed = Event()
 
-    def cleanup(report):
+    def cleanup(report, *, scan_only):
+        assert scan_only is False
         report("removing", 2, 0)
         assert observed.wait(timeout=5)
         return {"status": "complete", "removed": 2}

@@ -327,6 +327,70 @@
     updateRuleDetailsControl();
   });
 
+  function catalystOutcome(event) {
+    if (!event.outcome && !event.consensus) return null;
+    const detail = node('details');
+    detail.append(node('summary', event.outcome ? 'Reported outcome' : 'Pre-release consensus'));
+    if (event.reference_period) detail.append(node('p', 'Reference period: ' + event.reference_period));
+    const metrics = new Set([...Object.keys(event.outcome || {}), ...Object.keys(event.consensus || {})]);
+    for (const key of metrics) {
+      const actual = event.outcome?.[key];
+      const estimate = event.consensus?.[key];
+      const surprise = event.surprise?.[key];
+      const format = value => {
+        if (value == null) return 'Unavailable';
+        if (typeof value === 'object') return [value.value ?? value.difference, value.unit].filter(part => part != null).join(' ');
+        return String(value);
+      };
+      const metric = node('p', key.replaceAll('_', ' ') + ': ' + [
+        actual != null ? 'actual ' + format(actual) : null,
+        'consensus ' + format(estimate),
+        surprise != null ? 'surprise ' + format(surprise) : null,
+      ].filter(Boolean).join(' · '));
+      if (estimate?.source && /^https:\/\//.test(estimate.source)) metric.append(' · ', link('Consensus source', estimate.source));
+      if (estimate?.captured_at) metric.append(' · captured ' + stamp(estimate.captured_at));
+      detail.append(metric);
+    }
+    if (event.outcome_source && /^https:\/\//.test(event.outcome_source)) {
+      const source = node('p');
+      source.append(link('Official release', event.outcome_source));
+      if (event.outcome_verified_at) source.append(' · verified ' + stamp(event.outcome_verified_at));
+      detail.append(source);
+    }
+    return detail;
+  }
+
+  function catalystPrediction(intelligence) {
+    if (!intelligence?.markets?.length) return null;
+    const detail = node('details');
+    detail.append(node('summary', 'Prediction market leads (' + intelligence.markets.length + ')'));
+    if (intelligence.warning) detail.append(node('p', intelligence.warning, 'review-status'));
+    for (const market of intelligence.markets) {
+      const provider = market.provider === 'kalshi' ? 'Kalshi' : 'Polymarket';
+      const line = node('p', provider + ' · ' + market.title);
+      if (market.url && /^https:\/\//.test(market.url)) line.append(' · ', link('Market', market.url));
+      detail.append(line);
+      const probabilities = Object.entries(market.probabilities || {})
+        .filter(([, value]) => Number.isFinite(value))
+        .map(([label, value]) => label + ' ' + (value * 100).toFixed(1) + '%');
+      if (probabilities.length) detail.append(node('p', probabilities.join(' · ')));
+      const timing = [
+        market.observed_at ? 'Observed ' + stamp(market.observed_at) : null,
+        market.end_date ? 'Market deadline ' + market.end_date : null,
+        market.quality,
+      ].filter(Boolean);
+      if (timing.length) detail.append(node('p', timing.join(' · '), 'review-status'));
+      if (market.rules) detail.append(node('p', market.rules));
+    }
+    for (const comparison of intelligence.cross_provider_comparisons || []) {
+      const delta = comparison.kalshi_minus_polymarket_pp;
+      if (!Number.isFinite(delta)) continue;
+      detail.append(node('p', 'Kalshi minus Polymarket: ' + (delta > 0 ? '+' : '') + delta.toFixed(1)
+        + ' percentage points · ' + comparison.classification + ' · ' + comparison.match_basis));
+    }
+    return detail;
+  }
+
   function catalystSection(data) {
     const host = find('review-catalysts');
     if (!host || !data) return;
@@ -339,13 +403,21 @@
       const historical = direction && direction.value === 'past';
       end.setUTCDate(end.getUTCDate() + Number(period.value) * (historical ? -1 : 1));
       const until = end.toISOString().slice(0,10);
-      const matching = data.events.filter(e => (historical ? e.date >= until && e.date < data.as_of : e.date >= data.as_of && e.date <= until) && (category.value === 'All' || e.category === category.value));
+      const matching = data.events.filter(e => (historical
+        ? e.date >= until && (e.date < data.as_of || (e.date === data.as_of && e.status === 'confirmed'))
+        : e.date >= data.as_of && e.date <= until && e.status !== 'confirmed')
+        && (category.value === 'All' || e.category === category.value));
       if (historical) matching.reverse();
       list.replaceChildren();
       for (const e of matching) {
-        const item = node('p', e.date + ' · ' + e.title + ' · ' + e.status + ' · ' + e.priority);
+        const item = node('article', '', 'review-item');
+        item.append(node('p', e.date + ' · ' + e.title + ' · ' + e.status + ' · ' + e.priority));
         if (e.source && (/^https:\/\//.test(e.source) || e.source.startsWith('/options/'))) item.append(' · ', link('Source', e.source));
         item.append(' · ', link('Analyze', askUrl(e.title, {ticker:e.ticker,period:false})));
+        const outcome = catalystOutcome(e);
+        if (outcome) item.append(outcome);
+        const prediction = catalystPrediction(e.prediction_intelligence);
+        if (prediction) item.append(prediction);
         if (e.exposure) {
           const detail = node('details');
           const held = e.exposure.holdings || [];
@@ -366,10 +438,14 @@
           const detail = node('details');
           detail.append(node('summary', 'Security reactions (' + securityReactions.length + ')'));
           for (const [symbol, reaction] of securityReactions.sort(([a],[b]) => a.localeCompare(b))) {
-            detail.append(node('p', symbol + ' · baseline ' + (reaction.baseline_date || 'unavailable')));
+            detail.append(node('p', [symbol, 'baseline ' + (reaction.baseline_date || 'unavailable'),
+              reaction.adjustment_basis].filter(Boolean).join(' · ')));
             const values = ['1','5','20'].map(n => {
               const w = reaction.windows[n];
-              return n + 'D: ' + (w && Number.isFinite(w.return_pct) ? (w.return_pct > 0 ? '+' : '') + w.return_pct.toFixed(2) + '% (' + w.date + ')' : 'Pending');
+              if (!w || !Number.isFinite(w.return_pct)) return n + 'D: Pending';
+              const raw = n + 'D: ' + (w.return_pct > 0 ? '+' : '') + w.return_pct.toFixed(2) + '% (' + w.date + ')';
+              return Number.isFinite(w.excess_return_pp) ? raw + ', ' + (w.excess_return_pp > 0 ? '+' : '')
+                + w.excess_return_pp.toFixed(2) + ' pp vs. ' + reaction.benchmark : raw;
             });
             detail.append(node('p', values.join(' · '), 'review-status'));
           }
@@ -405,7 +481,7 @@
     const feedback = host.querySelector('[data-catalyst-status]');
     refreshButton.onclick = async () => {
       refreshButton.disabled = true;
-      feedback.textContent = 'Refreshing official economic calendars…';
+        feedback.textContent = 'Refreshing official calendars…';
       try {
         const result = await request(path + '/catalysts/refresh', {method:'POST'});
         feedback.textContent = Object.entries(result.feeds).map(([name, state]) => name + ': ' + state.status).join(' · ');

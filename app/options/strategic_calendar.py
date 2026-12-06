@@ -2,8 +2,13 @@
 
 Dates not supplied by a source are never inferred for corporate/regulatory events.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+from math import isfinite
+import re
+from zoneinfo import ZoneInfo
+
+import httpx
 
 SOURCES = (
     ("Macro", "Federal Reserve FOMC", "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"),
@@ -22,10 +27,11 @@ SOURCES = (
     ("EFM/I", "DOE", "https://www.energy.gov/"),
     ("EFM/I", "FERC", "https://www.ferc.gov/"),
     ("EFM/I", "EIA", "https://www.eia.gov/"),
+    ("EFM/I", "EIA petroleum release", "https://www.eia.gov/petroleum/supply/weekly/schedule.php"),
     ("EFM/I", "USGS", "https://www.usgs.gov/centers/national-minerals-information-center"),
     ("EFM/I", "PJM", "https://www.pjm.com/"),
     ("DS/I", "Defense contracts", "https://www.defense.gov/News/Contracts/"),
-    ("DS/I", "NASA", "https://www.nasa.gov/"),
+    ("DS/I", "NASA", "https://www.nasa.gov/event-type/launch-schedule/"),
     ("DS/I", "Space Force", "https://www.spaceforce.mil/"),
     ("DS/I", "FAA", "https://www.faa.gov/space"),
     ("DS/I", "FCC", "https://www.fcc.gov/"),
@@ -34,6 +40,19 @@ SOURCES = (
     ("Portfolio", "IRS", "https://www.irs.gov/"),
 )
 KEY = "strategic_catalysts_v1"
+OUTCOME_FIELDS = (
+    "outcome", "outcome_source", "outcome_verified_at", "outcome_checked_at",
+    "consensus", "consensus_checked_at", "surprise", "release_time_et", "reference_period",
+)
+REACTION_FIELDS = (
+    "reaction", "reaction_date", "reaction_date_source", "price_adjustment_verified",
+    "reaction_symbols", "reactions_by_symbol", "reaction_checked_at", "reaction_attempts",
+)
+RESEARCH_FIELDS = (*OUTCOME_FIELDS, *REACTION_FIELDS, "probability", "scenarios")
+REACTION_WINDOWS = (1, 5, 20)
+REACTION_BENCHMARK = "SPY"
+MARKET_ZONE = ZoneInfo("America/New_York")
+MARKET_SYMBOL = re.compile(r"[A-Z][A-Z0-9.\-]{0,9}")
 
 def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
     """Merge dated portfolio evidence and vetted persisted source records."""
@@ -80,12 +99,16 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
     for event in saved:
         if event.get("category") not in {"Macro","AI/I","EFM/I","DS/I","Portfolio"}:
             continue
+        covered = set(exposure(event["category"], event.get("ticker", ""))["watchlist"])
+        status = event.get("status", "tentative")
         add(event["title"], event["date"], event["category"], event["source"],
-            status=event.get("status","tentative"), ticker=event.get("ticker",""),
-            verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"), consensus=event.get("consensus"),
-            outcome=event.get("outcome"), outcome_source=event.get("outcome_source"), probability=event.get("probability"),
+            status=status, ticker=event.get("ticker",""),
+            verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"),
+            **{field: event.get(field) for field in OUTCOME_FIELDS},
+            probability=event.get("probability"), reaction_date=event.get("reaction_date"),
             scenarios=event.get("scenarios"), reaction=event.get("reaction"),
-            reactions_by_symbol={s: v for s, v in (event.get("reactions_by_symbol") or {}).items() if s in tickers},
+            reactions_by_symbol={s: v for s, v in (event.get("reactions_by_symbol") or {}).items() if s in covered}
+            if status == "confirmed" else {},
             schedule_history=event.get("schedule_history", []))
     return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
             "sources": [{"category":c,"name":n,"url":u,"coverage":(health or {}).get(n, {}).get("status", "snapshot" if n == "Federal Reserve FOMC" else "not synchronized"), "last_success":(health or {}).get(n, {}).get("last_success")} for c,n,u in SOURCES],
@@ -121,24 +144,14 @@ def merge_feeds(state, results, stamp):
                              if e.get("feed") == name and e.get("uid") == event.get("uid")), None)
             if previous:
                 event = dict(event)
-                for field in ("consensus", "outcome", "probability", "scenarios", "reaction", "reaction_date", "price_adjustment_verified", "outcome_source", "reaction_symbols", "reactions_by_symbol", "reaction_checked_at"):
-                    if field not in event and field in previous:
-                        event[field] = previous[field]
-                # A calendar listing is not an outcome source. Preserve separately
-                # verified occurrence evidence only when the scheduled date agrees.
-                if previous.get("date") == event.get("date"):
+                if previous.get("date") == event.get("date") and event.get("status") != "cancelled":
+                    for field in RESEARCH_FIELDS:
+                        if field not in event and field in previous:
+                            event[field] = previous[field]
+                    # Preserve independently sourced evidence through a schedule-only refresh.
                     if (previous.get("status") == "confirmed" and previous.get("outcome")
-                            and previous.get("outcome_source")
-                            and event.get("status") != "cancelled"):
+                            and previous.get("outcome_source")):
                         event["status"] = "confirmed"
-                else:
-                    # Outcome and price windows tied to the former date must be
-                    # reverified, rather than silently applied to a revised event.
-                    for field in ("outcome", "outcome_source", "reaction_date",
-                                  "price_adjustment_verified", "reaction_symbols",
-                                  "reaction", "reactions_by_symbol", "reaction_checked_at",
-                                  "consensus", "probability", "scenarios"):
-                        event.pop(field, None)
                 history = list(previous.get("schedule_history", []))
                 if previous.get("date") != event.get("date"):
                     history.append({"previous_date": previous.get("date"),
@@ -148,69 +161,148 @@ def merge_feeds(state, results, stamp):
             items.append(event)
         health[name] = {"status": "current", "last_attempt": stamp, "last_success": stamp,
                         "count": len(result)}
-    return {"events": items, "feeds": health}
+    return {**prior, "events": items, "feeds": health}
 
 
-def market_reaction(event_date, closes):
-    """Calculate unadjusted close-to-close reactions using observed trading sessions.
+def market_reaction(event_date, closes, benchmark_closes=None):
+    """Calculate close-to-close reactions using observed US equity trading sessions.
 
     closes is a sequence of (ISO session date, consistently adjusted close) pairs.
-    No calendar-day substitution or forward filling is permitted.
+    When supplied, benchmark closes define the window and allow market comparison.
     """
-    from math import isfinite
     event_day = date.fromisoformat(event_date)
+    sessions = historical_closes(closes)
+    benchmark = historical_closes(benchmark_closes) if benchmark_closes is not None else None
+    calendar_sessions = sessions if benchmark is None else benchmark
+    prior = sorted(d for d in calendar_sessions if d < event_day)
+    after = sorted(d for d in calendar_sessions if d >= event_day)
+    result = {"baseline_date": None, "baseline_close": None, "windows": {}}
+    if not prior or prior[-1] not in sessions:
+        return result
+    base = prior[-1]
+    result.update(baseline_date=base.isoformat(), baseline_close=sessions[base])
+    for length in REACTION_WINDOWS:
+        window = None
+        dates = after[:length]
+        if len(dates) == length and all(day in sessions for day in dates):
+            day = dates[-1]
+            pct = 100 * (sessions[day] / sessions[base] - 1)
+            window = {"date": day.isoformat(), "close": sessions[day], "return_pct": round(pct, 6)}
+            if benchmark is not None:
+                benchmark_pct = 100 * (benchmark[day] / benchmark[base] - 1)
+                window.update(benchmark_return_pct=round(benchmark_pct, 6),
+                              excess_return_pp=round(pct - benchmark_pct, 6))
+        result["windows"][str(length)] = window
+    return result
+
+
+def historical_closes(closes):
     sessions = {}
     for day, price in closes:
         day = date.fromisoformat(day)
+        if isinstance(price, bool):
+            raise ValueError("Invalid closing price")
         price = float(price)
-        if not isfinite(price) or price <= 0:
+        if not isfinite(price) or price <= 0 or day.weekday() >= 5:
             raise ValueError("Invalid closing price")
         if day in sessions and sessions[day] != price:
             raise ValueError("Conflicting closing prices")
         sessions[day] = price
-    prior = sorted(d for d in sessions if d < event_day)
-    after = sorted(d for d in sessions if d >= event_day)
-    result = {"baseline_date": None, "baseline_close": None, "windows": {}}
-    if not prior:
-        return result
-    base = prior[-1]
-    result.update(baseline_date=base.isoformat(), baseline_close=sessions[base])
-    for n in (1, 5, 20):
-        if len(after) >= n:
-            day = after[n-1]
-            result["windows"][str(n)] = {"date":day.isoformat(), "close":sessions[day],
-                "return_pct":round(100*(sessions[day]/sessions[base]-1), 6)}
-        else:
-            result["windows"][str(n)] = None
-    return result
+    return sessions
+
+
+class YahooAdjustedHistory:
+    """Use the existing market-data host and require its explicit adjusted close series."""
+
+    namespace = "yahoo-finance-adjusted-close-v1"
+    adjustment_basis = "Yahoo Finance adjusted close"
+
+    def __init__(self, transport=None):
+        self.client = httpx.AsyncClient(
+            base_url="https://query2.finance.yahoo.com", timeout=8,
+            headers={"User-Agent": "Mozilla/5.0"}, transport=transport,
+        )
+
+    async def __aenter__(self):
+        await self.client.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc):
+        return await self.client.__aexit__(*exc)
+
+    async def daily_history(self, symbol, start, end):
+        if not MARKET_SYMBOL.fullmatch(symbol) or not start <= end <= start + timedelta(days=90):
+            raise ValueError("Invalid historical price request")
+        period_start = datetime.combine(start, time.min, MARKET_ZONE)
+        period_end = datetime.combine(end + timedelta(days=1), time.min, MARKET_ZONE)
+        response = await self.client.get(f"/v8/finance/chart/{symbol}", params={
+            "period1": int(period_start.timestamp()), "period2": int(period_end.timestamp()),
+            "interval": "1d", "includeAdjustedClose": "true",
+        })
+        response.raise_for_status()
+        chart = response.json()["chart"]
+        if chart.get("error") or len(chart.get("result") or []) != 1:
+            raise ValueError("Invalid historical price response")
+        series = chart["result"][0]
+        meta = series["meta"]
+        if (meta.get("symbol") != symbol or meta.get("currency") != "USD"
+                or meta.get("exchangeTimezoneName") != MARKET_ZONE.key
+                or meta.get("instrumentType") not in {"EQUITY", "ETF"}):
+            raise ValueError("Unexpected historical series identity")
+        indicators = series["indicators"].get("adjclose") or []
+        timestamps = series.get("timestamp") or []
+        adjusted = indicators[0].get("adjclose") if len(indicators) == 1 else None
+        if not isinstance(adjusted, list) or len(timestamps) != len(adjusted):
+            raise ValueError("Explicit adjusted closes are unavailable")
+        closes = []
+        for timestamp, price in zip(timestamps, adjusted):
+            session = datetime.fromtimestamp(timestamp, MARKET_ZONE).date()
+            if not start <= session <= end:
+                raise ValueError("Unexpected historical price session")
+            if price is not None:
+                closes.append((session.isoformat(), price))
+        return [(day.isoformat(), price) for day, price in sorted(historical_closes(closes).items())]
 
 
 async def historical_reactions(provider, event, symbols, today, max_symbols=5):
     """Calculate per-symbol observations for explicitly verified past events.
 
-    The caller must supply the effective reaction session and independently
-    establish that the provider's closing prices are consistently adjusted.
+    The caller must supply an evidence-backed reaction date. An adjusted
+    provider is required unless prior verification explicitly covers the series.
     """
-    if event.get("status") != "confirmed" or not event.get("outcome"):
+    if event.get("status") != "confirmed" or not event.get("outcome") or not event.get("outcome_source"):
         return {}
-    if event.get("price_adjustment_verified") is not True:
+    adjustment = getattr(provider, "adjustment_basis", None)
+    if not adjustment and event.get("price_adjustment_verified") is not True:
         return {}
     effective = event.get("reaction_date")
     if not effective:
         return {}
-    day = date.fromisoformat(effective)
+    try:
+        day = date.fromisoformat(effective)
+    except (TypeError, ValueError):
+        return {}
     if day >= today:
         return {}
     end = min(today - timedelta(days=1), day + timedelta(days=45))
     start = day - timedelta(days=10)
     results = {}
-    for symbol in sorted(set(symbols))[:max(0, min(max_symbols, 10))]:
+    try:
+        benchmark = await provider.daily_history(REACTION_BENCHMARK, start, end) if adjustment else None
+        if adjustment and not benchmark:
+            return {}
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, OverflowError, OSError):
+        return {}
+    for symbol in list(dict.fromkeys(symbols))[:max(0, min(max_symbols, 10))]:
         try:
-            closes = await provider.daily_history(symbol, start, end)
-            result = market_reaction(effective, closes)
+            closes = (benchmark if benchmark is not None and symbol == REACTION_BENCHMARK
+                      else await provider.daily_history(symbol, start, end))
+            result = market_reaction(effective, closes, benchmark)
             if result["baseline_date"] and result["windows"].get("1"):
+                if adjustment:
+                    result.update(adjustment_basis=adjustment, benchmark=REACTION_BENCHMARK)
                 results[symbol] = result
-        except (ValueError, TypeError, KeyError):
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, OverflowError, OSError):
             continue
     return results
 
@@ -224,6 +316,7 @@ class CachedHistory:
         self.connect = connect
         self.namespace = namespace
         self.today = today
+        self.adjustment_basis = getattr(provider, "adjustment_basis", None)
 
     async def daily_history(self, symbol, start, end):
         from contextlib import closing
@@ -244,8 +337,21 @@ class CachedHistory:
         return closes
 
 
-async def refresh_verified_reactions(connect, provider, namespace, today, stamp, max_events=3):
-    """Persist only reactions for verified events and explicitly scoped symbols.
+def reaction_symbols(event, watchlist):
+    """Prioritize explicit symbols, then held names, for a bounded relevance search."""
+    if event.get("ticker"):
+        return [event["ticker"]] if any(row.get("symbol") == event["ticker"] for row in watchlist) else []
+    category = event.get("category")
+    held = {}
+    for row in watchlist:
+        symbol = row.get("symbol")
+        if symbol and (category == "Macro" or row.get("peak") == category):
+            held[symbol] = held.get(symbol, False) or (row.get("quantity") or 0) > 0
+    return sorted(held, key=lambda symbol: (not held[symbol], symbol))
+
+
+async def refresh_verified_reactions(connect, provider, namespace, today, stamp, max_events=3, *, watchlist=()):
+    """Persist market observations only for verified events and relevant securities.
 
     The provider and verification evidence are supplied by the caller. Scheduled
     events alone never qualify. Avoid holding a database lock during network I/O.
@@ -257,12 +363,13 @@ async def refresh_verified_reactions(connect, provider, namespace, today, stamp,
     if not isinstance(state, dict):
         return 0
     cached = CachedHistory(provider, connect, namespace, today)
+    watchlist = tuple(watchlist)
     candidates = []
     for event in state.get("events", []):
         if not (event.get("feed") and event.get("uid") and event.get("status") == "confirmed"
                 and event.get("outcome") and event.get("outcome_source")
-                and event.get("price_adjustment_verified") is True and event.get("reaction_date")
-                and event.get("reaction_symbols")):
+                and (cached.adjustment_basis or event.get("price_adjustment_verified") is True)
+                and event.get("reaction_date")):
             continue
         try:
             effective = date.fromisoformat(event["reaction_date"])
@@ -272,14 +379,20 @@ async def refresh_verified_reactions(connect, provider, namespace, today, stamp,
             continue
         if str(event.get("reaction_checked_at", ""))[:10] == today.isoformat():
             continue
-        previous = event.get("reactions_by_symbol", {})
-        if all(previous.get(s, {}).get("windows", {}).get("20") for s in event["reaction_symbols"]):
-            continue
-        candidates.append(event)
-    candidates.sort(key=lambda e: (e.get("reaction_checked_at") or "", e["reaction_date"]))
+        prior = event.get("reactions_by_symbol") or {}
+        attempts = event.get("reaction_attempts") or {}
+        relevant = event.get("reaction_symbols") or reaction_symbols(event, watchlist)
+        missing = [symbol for symbol in relevant if MARKET_SYMBOL.fullmatch(symbol)
+                   and not (prior.get(symbol, {}).get("windows", {}).get("20")
+                            and prior[symbol].get("adjustment_basis") == cached.adjustment_basis)]
+        missing.sort(key=lambda symbol: attempts.get(symbol, ""))
+        if missing:
+            candidates.append((event, missing[:5]))
+    candidates.sort(key=lambda item: (item[0].get("reaction_checked_at") or "",
+                                      -date.fromisoformat(item[0]["reaction_date"]).toordinal()))
     updated = 0
-    for event in candidates[:max(0, min(max_events, 3))]:
-        results = await historical_reactions(cached, event, event["reaction_symbols"], today)
+    for event, symbols in candidates[:max(0, min(max_events, 3))]:
+        results = await historical_reactions(cached, event, symbols, today)
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             current = load(db, KEY, {})
@@ -289,14 +402,16 @@ async def refresh_verified_reactions(connect, provider, namespace, today, stamp,
                 if (row.get("feed"), row.get("uid")) != (event["feed"], event["uid"]):
                     continue
                 guards = ("date", "status", "outcome", "outcome_source", "reaction_date",
-                          "price_adjustment_verified", "reaction_symbols")
+                          "price_adjustment_verified", "reaction_symbols", "ticker", "category")
                 if any(row.get(k) != event.get(k) for k in guards):
                     break
                 old = row.setdefault("reactions_by_symbol", {})
                 for symbol, result in results.items():
-                    if symbol not in old or sum(bool(v) for v in result["windows"].values()) >= sum(
-                            bool(v) for v in old[symbol].get("windows", {}).values()):
+                    if (symbol not in old or old[symbol].get("adjustment_basis") != cached.adjustment_basis
+                        or sum(bool(v) for v in result["windows"].values()) >= sum(
+                            bool(v) for v in old[symbol].get("windows", {}).values())):
                         old[symbol] = result
+                row.setdefault("reaction_attempts", {}).update(dict.fromkeys(symbols, stamp))
                 row["reaction_checked_at"] = stamp
                 save(db, KEY, current)
                 updated += 1

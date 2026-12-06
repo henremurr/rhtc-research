@@ -5102,7 +5102,7 @@ async def analyze_stock(data: StockAnalysisInput):
     prompt = (
         f"Analyze {symbol} for the RHTC Three Peaks research framework.\n"
         f"Quote and company metrics supplied by the dashboard: {quote_json}\n"
-        f"Supplementary prediction context: {json.dumps(prediction,ensure_ascii=False)}\n"
+        f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
         "Search the latest available company filings, earnings, guidance, and material news. If a metric is missing "
         "or appears stale or implausible, say so and do not invent a replacement."
     )
@@ -5302,7 +5302,7 @@ async def analyze_call_contract(data: SymbolAnalysisInput, *, record: bool = Tru
         f"Analyze ticker {symbol} (RHTC theme: {peak}).\n"
         f"Recorded accounts for this ticker (not verified balances): {[{k: r.get(k) for k in ('account', 'tax_status', 'funding_status', 'quantity')} for r in read_watchlist() if r.get('symbol') == symbol and (r.get('quantity') or 0) > 0]}\n"
         f"Current dashboard quote/options snapshot, if available: {screen_json}\n"
-        f"Supplementary prediction context: {json.dumps(prediction,ensure_ascii=False)}\n"
+        f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
         "Search current public information, including the next earnings date, recent filings, guidance, and company news."
     )
     try:

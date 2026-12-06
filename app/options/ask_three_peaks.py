@@ -58,6 +58,11 @@ Separate conflicting evidence, missing inputs and the next concrete evidence nee
 Cite source IDs for every material factual claim. Use identifiers exactly as provided. Do not cite
 prior answers as evidence. News reports of the same catalyst and exchange contracts with equivalent
 resolution rules are overlapping evidence. Market probabilities are dated expectations, never facts.
+Use the official calendar for the published schedule and the cited release for an observed outcome.
+A published date alone does not verify occurrence. Distinguish a recorded pre-release consensus from
+the observed result and note the reference period and units. Unless the evidence establishes causality,
+historical security returns describe a market window around the event and cannot be attributed to it.
+Treat linked prediction markets as overlapping expectations when the same contract appears elsewhere.
 Financing rates and limits in the saved plan are assumptions, not live balances, rates, cash or credit
 availability. Use simple interest only when labeled as an illustration. Never infer actual margin debt,
 costs paid or maintenance cushion from holdings or margin eligibility. Transaction totals describe
@@ -159,6 +164,32 @@ def evidence_in_period(stamp, context):
         return False
     day = value.astimezone(ZoneInfo("America/Los_Angeles")).date() if value.tzinfo else value.date()
     return (context.start or date.min) <= day <= (context.through or date.max)
+
+
+def scoped_catalysts(events, today, selected, peaks, held, holdings_only, context):
+    """Select dated records after the calendar has applied the account scope."""
+    start = context.start if context else None
+    end = context.through if context else None
+    upcoming, past = [], []
+    for event in events:
+        day = date.fromisoformat(event["date"])
+        if not (start or date.min) <= day <= (end or date.max):
+            continue
+        exposure = event["exposure"]
+        direct = event["ticker"] in selected
+        affected = set(exposure["watchlist"])
+        if holdings_only and not (affected & held):
+            continue
+        if selected and not (selected & affected):
+            continue
+        if peaks and event["peak"] not in peaks and not direct:
+            continue
+        (upcoming if day >= today else past).append(event)
+    upcoming.sort(key=lambda event: (event["ticker"] not in selected,
+                                     event["status"] == "cancelled", event["date"], event["title"]))
+    past.sort(key=lambda event: (event["ticker"] in selected,
+                                  bool(event.get("outcome_source")), event["date"], event["title"]), reverse=True)
+    return upcoming[:8], past[:6]
 
 
 def collect_evidence(question, history, dashboard_context=None):
@@ -264,35 +295,32 @@ def collect_evidence(question, history, dashboard_context=None):
                     url=f"/options/api/{route}/reports/{quote(symbol, safe='')}")
             if missing:
                 gaps.append(f"No saved {kind} found for {', '.join(sorted(missing))}.")
-        earnings_symbols = selected or held
+        scoped_symbols = {row["symbol"] for row in watchlist}
+        earnings_symbols = (selected or held) & scoped_symbols
         for row in [dict(r) for r in db.execute("SELECT * FROM ticker_earnings ORDER BY updated_at DESC")
                     if r["symbol"] in earnings_symbols][:12]:
             add("Earnings", f'{row["symbol"]} · earnings calendar', {"prior": row["prior_json"], "next": row["next_json"]},
                 date=row["updated_at"], url="/options/", limit=1200)
-    from . import strategic_calendar, dashboard_review
+    from . import strategic_calendar, dashboard_review, strategic_calendar_prediction
+    from .forward_intelligence import calendar_context_record
+
     calendar_account = dashboard_context.account if dashboard_context else dashboard_review.ALL
     _, calendar_rows, _, calendar_rules, calendar_earnings = dashboard_review.read_review(calendar_account)
     with closing(api.connect_watchlist_db()) as db:
         calendar_state = dashboard_review.load(db, strategic_calendar.KEY, {})
-    saved_catalysts = strategic_calendar.records(calendar_state)
-    health = calendar_state.get("feeds", {}) if isinstance(calendar_state, dict) else {}
-    catalysts = strategic_calendar.calendar(today, calendar_rows, calendar_earnings, facts["positions"], calendar_rules, saved_catalysts, health)
-    def relevant_catalyst(event):
-        if not selected:
-            return True
-        exposure = event.get("exposure") or {}
-        return event.get("category") == "Macro" or bool(selected.intersection(exposure.get("watchlist", [])))
-    def compact_catalyst(event):
-        # Avoid repeating entire account-wide exposure lists in model context.
-        return {key: value for key, value in event.items() if key not in {"exposure", "id"} and value is not None}
-    upcoming = [event for event in catalysts["events"] if event["date"] >= today.isoformat() and relevant_catalyst(event)]
-    upcoming.sort(key=lambda event: (event.get("ticker") not in selected, event["date"]))
-    past = [event for event in catalysts["events"] if event["date"] < today.isoformat() and relevant_catalyst(event)]
-    past.sort(key=lambda event: (event["date"], event["title"]), reverse=True)
-    if upcoming:
-        add("Strategic calendar", "Upcoming recorded strategic catalysts", [compact_catalyst(e) for e in upcoming[:20]], url="/options/", limit=6500)
-    if past:
-        add("Strategic calendar history", "Historical catalysts and recorded outcomes; scheduled events are not proof of occurrence", [compact_catalyst(e) for e in past[:12]], url="/options/", limit=4500)
+        saved_catalysts = strategic_calendar.records(calendar_state)
+        health = calendar_state.get("feeds", {}) if isinstance(calendar_state, dict) else {}
+        catalysts = strategic_calendar.calendar(today, calendar_rows, calendar_earnings, facts["positions"],
+                                                calendar_rules, saved_catalysts, health)
+        upcoming, past = scoped_catalysts(catalysts["events"], today, selected, peaks, held,
+                                         holdings_only, dashboard_context)
+        strategic_calendar_prediction.enrich(db, upcoming + past, now)
+    reaction_symbols = (selected or held or scoped_symbols) & scoped_symbols
+    for kind, events in (("Strategic calendar", upcoming), ("Strategic calendar history", past)):
+        for event in events:
+            record = calendar_context_record(event, reaction_symbols)
+            add(kind, event["title"], record, date=event["date"],
+                url=safe_url(event.get("outcome_source")) or safe_url(event["source"]), limit=2600)
     add("Calendar source coverage", "Source synchronization status; missing records are not evidence of absence",
         [{"name":s["name"], "coverage":s["coverage"], "last_success":s.get("last_success")} for s in catalysts["sources"]],
         url="/options/", limit=3500)

@@ -1,8 +1,16 @@
-"""Bounded, allowlisted economic calendar retrieval; no network during ordinary dashboard reads."""
-from datetime import datetime, timezone
+"""Bounded, allowlisted calendar retrieval and background refresh."""
+import asyncio
+import logging
+import os
 import re
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
 import httpx
-from .public_http import pinned_public_request
+
+from .strategic_calendar_sector_feeds import SECTOR_FEEDS, parse_sector_feed
 
 FEEDS = {
     "Federal Reserve FOMC": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
@@ -12,7 +20,9 @@ FEEDS = {
     "DOE": "https://www.energy.gov/edf/edf-events",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
+    **SECTOR_FEEDS,
 }
+OFFICIAL_HOSTS = frozenset(urlsplit(source).hostname for source in FEEDS.values())
 FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FED_REVISION = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm"
 
@@ -46,7 +56,7 @@ def parse_ics(body, name, stamp):
                 except ValueError:
                     entry = None
                     continue
-                if re.search(r"consumer price|producer price|employment situation|job openings|gross domestic product|personal income and outlays|productivity|employment cost|international trade|real earnings",title,re.I):
+                if re.search(r"consumer price|producer price|employment situation|job openings|gross domestic product|\bgdp\s*\((?:advance|second|third) estimate\)|personal income and outlays|productivity|employment cost|international trade|real earnings", title, re.I):
                     uid = entry.get("UID") or title + day
                     events[uid] = dict(title=title[:300],date=day,category="Macro",
                                        source=FEEDS[name],status="cancelled" if entry.get("STATUS")=="CANCELLED" else "tentative" if entry.get("STATUS")=="TENTATIVE" else "scheduled",
@@ -69,6 +79,12 @@ def parse_fomc(body, stamp):
         def __init__(self):
             super().__init__()
             self.parts = []
+        def handle_starttag(self, tag, attrs):
+            if tag == "div":
+                classes = dict(attrs).get("class", "").split()
+                for role in ("month", "date"):
+                    if f"fomc-meeting__{role}" in classes:
+                        self.parts.append(f"@meeting-{role}@")
         def handle_data(self, data):
             if data.strip():
                 self.parts.append(data.strip())
@@ -81,7 +97,8 @@ def parse_fomc(body, stamp):
     monthmap = {m.lower(): i for i, m in enumerate(months.month_name) if m}
     monthmap.update({m.lower(): i for i, m in enumerate(months.month_abbr) if m})
     names = "|".join(sorted(monthmap, key=len, reverse=True))
-    pattern = rf"\b({names})(?:\s*/\s*({names}))?\s+(\d{{1,2}})\s*[-–]\s*(\d{{1,2}})(\s*\*)?(?:\s*(Monetary Policy Strategy Meeting))?"
+    pattern = (rf"@meeting-month@\s+({names})(?:\s*/\s*({names}))?\s+@meeting-date@\s+"
+               r"(\d{1,2})\s*[-–]\s*(\d{1,2})(\s*\*)?(?:\s*(Monetary Policy Strategy Meeting))?")
     for i, heading in enumerate(headings):
         year = int(heading.group(1))
         if year not in {now.year-1, now.year, now.year+1}:
@@ -94,7 +111,7 @@ def parse_fomc(body, stamp):
             strategy = bool(m.group(6))
             found.append(dict(title="FOMC strategy meeting" if strategy else "FOMC policy decision",
                               date=day.isoformat(), category="Macro", source=FED,
-                              status="tentative" if day > now else "reported",
+                              status="tentative" if day > now else "scheduled",
                               verified_at=stamp, feed="Federal Reserve FOMC",
                               uid=f"fomc:{year}:{month}", projections=bool(m.group(5))))
         if len(found) < 7 or len({e["uid"] for e in found}) != len(found):
@@ -275,22 +292,28 @@ def parse_doe(body, stamp):
     return list(events.values())
 
 
-async def fetch_public_text(source):
-    url, headers, extensions = await pinned_public_request(source)
-    headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
-    async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False) as client:
-        async with client.stream("GET",url,headers=headers,extensions=extensions) as response:
+async def fetch_public_text(source, *, allowed_hosts=OFFICIAL_HOSTS):
+    parsed = urlsplit(source)
+    if (parsed.scheme != "https" or parsed.hostname not in allowed_hosts
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443)):
+        raise ValueError("Calendar source is outside the official HTTPS allowlist")
+    headers = {"User-Agent": "RHTC Strategic Calendar/1.0"}
+    async with asyncio.timeout(20), httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+        async with client.stream("GET", source, headers=headers) as response:
             response.raise_for_status()
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
                 if len(body)>2_000_000:
                     raise ValueError("Calendar exceeds size limit")
-    return body.decode("utf-8-sig")
+    return body.decode("utf-8-sig", errors="replace")
 
 async def fetch_feed(name):
     decoded = await fetch_public_text(FEEDS[name])
     stamp = datetime.now(timezone.utc).isoformat()
+    if name in SECTOR_FEEDS:
+        return parse_sector_feed(name, decoded, stamp)
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
     if name == "DOE":
@@ -303,13 +326,6 @@ async def fetch_feed(name):
         return parse_ferc(decoded, stamp, 2027, FEEDS[name])
     return parse_ics(decoded, name, stamp)
 
-
-# Serialize refreshes inside the application process.
-import asyncio
-import logging
-import os
-from contextlib import closing
-from datetime import timedelta
 
 _refresh_lock = asyncio.Lock()
 logger = logging.getLogger(__name__)
@@ -326,10 +342,11 @@ async def synchronize(force=False):
         for name in FEEDS:
             try:
                 last = datetime.fromisoformat(health[name]["last_attempt"])
-                fresh = now - last < timedelta(hours=6)
+                interval = timedelta(minutes=5) if force else timedelta(hours=6)
+                fresh = now - last < interval
             except (KeyError, ValueError, TypeError):
                 fresh = False
-            if force or not fresh:
+            if not fresh:
                 names.append(name)
         if not names:
             return {"feeds": health, "as_of": now.isoformat()}
@@ -363,7 +380,15 @@ def parse_fomc_statement(body, expected_date):
     for fraction, value in (("¼",".25"),("½",".5"),("¾",".75")):
         plain = re.sub(r"(\d)\s*"+fraction, lambda m: m.group(1)+value, plain)
         plain = plain.replace(fraction, "0"+value)
-    pattern = r"target range for the federal funds rate (?:at|to|of)\s+(\d+(?:\.\d+)?)\s*(?:percent\s*)?(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*percent"
+    def mixed_rate(match):
+        whole, numerator, denominator = map(Decimal, match.groups())
+        return str(whole + numerator / denominator)
+
+    plain = re.sub(r"(\d+)\s*[-–]\s*([1-3])\s*/\s*([24])\b", mixed_rate, plain)
+    pattern = (r"target range for the federal funds rate "
+               r"(?:by\s+(?:\d+(?:\.\d+)?|\d+/\d+)\s+percentage points?\s+)?"
+               r"(?:at|to|of)\s+(\d+(?:\.\d+)?)\s*(?:percent\s*)?"
+               r"(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*percent")
     matches = {(Decimal(lo),Decimal(hi)) for lo,hi in re.findall(pattern,plain,re.I)}
     if len(matches) != 1:
         raise ValueError("Missing or ambiguous policy target range")
@@ -376,24 +401,29 @@ async def synchronize_fomc_outcomes():
     """Confirm only policy meetings backed by an exact-date official statement."""
     from . import api, strategic_calendar
     from .dashboard_review import load, save
-    from zoneinfo import ZoneInfo
     now = datetime.now(timezone.utc)
-    today = now.astimezone(ZoneInfo("America/New_York")).date()
+    eastern = now.astimezone(ZoneInfo("America/New_York"))
+    today = eastern.date()
+    latest = today if eastern.hour >= 14 else today - timedelta(days=1)
     with closing(api.connect_watchlist_db()) as db:
         state = load(db, strategic_calendar.KEY, {})
     if not isinstance(state, dict):
         return 0
     candidates = [e for e in state.get("events",[]) if e.get("feed") == "Federal Reserve FOMC"
                   and e.get("title") == "FOMC policy decision" and e.get("status") not in {"confirmed","cancelled"}
-                  and (today-timedelta(days=365)).isoformat() <= e.get("date","") <= today.isoformat()
+                  and (today-timedelta(days=365)).isoformat() <= e.get("date","") <= latest.isoformat()
                   and str(e.get("outcome_checked_at",""))[:10] != today.isoformat()]
     count = 0
     for event in sorted(candidates,key=lambda e:e["date"],reverse=True)[:3]:
         source = "https://www.federalreserve.gov/newsevents/pressreleases/monetary"+event["date"].replace("-","")+"a.htm"
         outcome = None
+        released_during_session = False
         try:
-            outcome = parse_fomc_statement(await fetch_public_text(source),event["date"])
-        except (httpx.HTTPError, ValueError):
+            body = await fetch_public_text(source)
+            outcome = parse_fomc_statement(body, event["date"])
+            released_during_session = bool(re.search(
+                r"For release at\s+2:00\s+p\.m\.\s+(?:EST|EDT)\b", body, re.I))
+        except (httpx.HTTPError, ValueError, TimeoutError):
             pass
         with closing(api.connect_watchlist_db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -409,6 +439,14 @@ async def synchronize_fomc_outcomes():
                 if outcome:
                     row.update(status="confirmed",outcome=outcome,outcome_source=source,
                                outcome_verified_at=now.isoformat())
+                    if released_during_session:
+                        day = datetime.fromisoformat(row["date"])
+                        row["release_time_et"] = day.replace(hour=14, tzinfo=eastern.tzinfo).isoformat()
+                        # July 3, Thanksgiving Friday and Christmas Eve can have early closes.
+                        if (day.month, day.day) not in {(7, 3), (12, 24)} and not (
+                            day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
+                        ):
+                            row["reaction_date"] = row["date"]
                     count += 1
                 save(db,strategic_calendar.KEY,current)
                 break
@@ -416,36 +454,34 @@ async def synchronize_fomc_outcomes():
 
 
 async def synchronize_reactions():
-    """Process only previously verified events; absence of credentials is not an error."""
+    """Process only verified events and persist adjusted-session reaction windows."""
     from . import api, strategic_calendar
-    from zoneinfo import ZoneInfo
-    token = os.getenv("TRADIER_API_TOKEN", "").strip()
-    if not token or os.getenv("RHTC_CALENDAR_REACTIONS", "1") != "1":
+    if os.getenv("RHTC_CALENDAR_REACTIONS", "1") != "1":
         return 0
     now = datetime.now(timezone.utc)
-    provider = api.Tradier(token)
-    try:
+    async with strategic_calendar.YahooAdjustedHistory() as provider:
         return await asyncio.wait_for(strategic_calendar.refresh_verified_reactions(
-            api.connect_watchlist_db, provider, os.getenv("TRADIER_BASE_URL", "https://sandbox.tradier.com/v1").strip(),
-            now.astimezone(ZoneInfo("America/New_York")).date(), now.isoformat()), timeout=180)
-    finally:
-        await provider.client.aclose()
+            api.connect_watchlist_db, provider, provider.namespace,
+            now.astimezone(ZoneInfo("America/New_York")).date(), now.isoformat(),
+            watchlist=await asyncio.to_thread(api.read_watchlist)), timeout=180)
+
+
+async def synchronize_predictions():
+    from . import api, strategic_calendar_prediction
+
+    return await asyncio.to_thread(strategic_calendar_prediction.synchronize, api.connect_watchlist_db)
 
 async def scheduler():
+    from .strategic_calendar_outcomes import synchronize_economic_outcomes
+
     if os.getenv("RHTC_CALENDAR_SYNC", "1") != "1":
         return
     await asyncio.sleep(60)
     while True:
-        try:
-            await synchronize()
-        except Exception:
-            logger.exception("Strategic calendar refresh failed")
-        try:
-            await synchronize_fomc_outcomes()
-        except Exception as exc:
-            logger.warning("FOMC outcome refresh failed: %s", type(exc).__name__)
-        try:
-            await synchronize_reactions()
-        except Exception as exc:
-            logger.warning("Strategic calendar reaction refresh failed: %s", type(exc).__name__)
+        for job in (synchronize, synchronize_fomc_outcomes, synchronize_economic_outcomes,
+                    synchronize_reactions, synchronize_predictions):
+            try:
+                await job()
+            except Exception as exc:
+                logger.warning("Calendar job %s failed: %s", job.__name__, type(exc).__name__)
         await asyncio.sleep(3600)

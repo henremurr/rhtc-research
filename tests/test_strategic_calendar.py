@@ -81,7 +81,8 @@ class StrategicCalendarTests(unittest.TestCase):
     def test_live_fomc_calendar_and_snapshot_replacement(self):
         from app.options.strategic_calendar_feeds import parse_fomc
         body = "<h4>2027 FOMC Meetings</h4>" + "".join(
-            f"<div>{month}</div><div>{days}</div>" for month, days in (
+            f'<div class="fomc-meeting__month">{month}</div><div class="fomc-meeting__date">{days}</div>'
+            "<p>Press conference recap March 17-20</p>" for month, days in (
                 ("January","26-27"), ("March","16-17"), ("April","27-28"),
                 ("June","8-9"), ("July","27-28"), ("September","14-15"),
                 ("October","26-27 Monetary Policy Strategy Meeting"), ("November","16-17"),
@@ -260,6 +261,8 @@ class StrategicCalendarTests(unittest.TestCase):
         expected = {"target_lower_pct":3.5,"target_upper_pct":3.75}
         self.assertEqual(parse_fomc_statement(body,"2026-12-09"),expected)
         self.assertEqual(parse_fomc_statement(body.replace("3½ to 3¾","3.50–3.75"),"2026-12-09"),expected)
+        statement = body.replace("at 3½ to 3¾", "by 1/4 percentage point to 3-1/2 to 3-3/4")
+        self.assertEqual(parse_fomc_statement(statement, "2026-12-09"), expected)
         with self.assertRaises(ValueError):
             parse_fomc_statement(body,"2026-12-10")
         with self.assertRaises(ValueError):

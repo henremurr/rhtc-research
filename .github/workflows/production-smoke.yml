@@ -1,0 +1,25 @@
+name: Production dashboard smoke
+on:
+  workflow_dispatch:
+  deployment_status:
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    if: github.event_name == 'workflow_dispatch' || (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'caring-gentleness / production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify Railway dashboard and calendar authentication
+        env:
+          ORIGIN: https://dashboard.rhtc2025.com
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 "$ORIGIN/health" | jq -e '.status == "running"'
+          curl -fsS --max-time 15 "$ORIGIN/options/login" -o "$RUNNER_TEMP/rhtc-signin.html"
+          for path in /options/api/dashboard-review /options/api/dashboard-review/catalysts/refresh; do
+            method=GET
+            if [[ "$path" == */refresh ]]; then method=POST; fi
+            status=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X "$method" "$ORIGIN$path")
+            test "$status" = 401
+          done

@@ -9,6 +9,10 @@ CATALYST = re.compile(
     r"approval|financing|construction|commissioning|launch(?:es|ed)?|qualification|"
     r"shipment(?:s)?|production|deployment|guidance|backlog)\b", re.I
 )
+CALENDAR_CATALYST = re.compile(
+    r"\b(?:GTC|keynote|export controls?|rulemaking|spectrum auction|interconnection|capacity auction)\b", re.I
+)
+CALENDAR_SCHEDULED = frozenset({"scheduled", "tentative", "reported"})
 
 
 CATALYST_EVIDENCE = (
@@ -93,9 +97,14 @@ def inbox(db, generated, scope, symbols, rules, today):
             records[item_id] = {**item, "decision": "pending", "until": None}
             added = True
         elif (item["rule"]["capture"] or item.get("calendar")) and records[item_id]["decision"] in {"pending", "defer"}:
-            stored = records[item_id]["rule"]
+            record = records[item_id]
+            stored = record["rule"]
             if stored["due"] != item["rule"]["due"]:
                 stored["due"] = item["rule"]["due"]
+                added = True
+            if item.get("calendar_event") and record.get("calendar_event") != item["calendar_event"]:
+                record["calendar_event"] = item["calendar_event"]
+                stored["source"] = item["rule"]["source"]
                 added = True
     if added:
         save(db, key, records)
@@ -135,6 +144,17 @@ def resolve(db, item_id, decision, today):
             return item
         raise HTTPException(409, "This suggestion has already been reviewed.")
     if decision == "confirm":
+        calendar_event = item.get("calendar_event")
+        if calendar_event:
+            from .strategic_calendar import KEY, records as calendar_records
+
+            current = next((event for event in calendar_records(load(db, KEY, {}))
+                            if event.get("feed") == calendar_event["feed"]
+                            and event.get("uid") == calendar_event["source_uid"]), None)
+            if (not current or current.get("status") not in CALENDAR_SCHEDULED
+                    or current.get("date") != item["rule"]["due"]
+                    or not today.isoformat() <= current["date"] <= (today + timedelta(days=30)).isoformat()):
+                raise HTTPException(409, "The catalyst schedule changed. Refresh the dashboard before confirming.")
         rules = load(db, "dashboard_rules_v1", {})
         if item_id not in rules and len(rules) >= 100:
             raise HTTPException(409, "The thesis tracker allows up to 100 entries.")
@@ -149,6 +169,8 @@ def resolve(db, item_id, decision, today):
             rules[item_id] = {"id": item_id, **draft}
             if item.get("research"):
                 rules[item_id]["research"] = item["research"]
+            if calendar_event:
+                rules[item_id]["calendar_event"] = calendar_event
             save(db, "dashboard_rules_v1", rules)
     item["decision"] = decision
     item["until"] = (today + timedelta(days=7)).isoformat() if decision == "defer" else None
@@ -158,14 +180,14 @@ def resolve(db, item_id, decision, today):
 
 def add_from_research(db, data, watchlist, today):
     from fastapi import HTTPException
-    from .dashboard_review import ALL, PEAKS, Rule, load, safe_url, save
+    from .dashboard_review import ALL, PEAKS, Rule, load, safe_url, save, tracked_rows
 
     text = " ".join(data.text.split())
     if not text:
         raise HTTPException(422, "The research item is empty.")
     account = data.context.account if data.context else ALL
     key = sha256(f"research:{account}:{text.casefold()}".encode()).hexdigest()
-    by_ticker = {row["symbol"]: row["peak"] for row in watchlist}
+    by_ticker = {row["symbol"]: row["peak"] for row in tracked_rows(watchlist, account)}
     words = set(re.findall(r"(?<![\w.])[A-Z][A-Z0-9.\-]{0,9}\b", text))
     matches = words & by_ticker.keys()
     if not matches and data.context:
@@ -193,25 +215,38 @@ def add_from_research(db, data, watchlist, today):
     return {"id": key, "decision": records[key]["decision"]}
 
 
-def calendar_proposals(events, today, account):
-    """Suggest monitoring of near-term, consequential sourced catalysts, not automatic rules."""
-    from .dashboard_review import Rule, safe_url
+def calendar_proposals(events, today, account, *, rules=()):
+    """Draft reviews of near-term official events with holdings exposure."""
+    from .dashboard_review import ALL, Rule, safe_url
+
     items = {}
     for event in events:
         if event.get("category") not in {"AI/I", "EFM/I", "DS/I"}:
             continue
-        if event.get("status") not in {"scheduled", "tentative", "reported"}:
+        if event.get("status") not in CALENDAR_SCHEDULED:
             continue
-        source = event.get("source", "")
-        if not source.startswith("https://") or not safe_url(source):
+        source = safe_url(event.get("source"))
+        if not source.startswith("https://"):
             continue
-        due = date.fromisoformat(event["date"])
+        try:
+            due = date.fromisoformat(event.get("date", ""))
+        except (TypeError, ValueError):
+            continue
         if not today <= due <= today + timedelta(days=30):
             continue
-        if not event.get("exposure", {}).get("holdings") or not CATALYST.search(event["title"]):
+        title = event["title"]
+        if (not event.get("exposure", {}).get("holdings")
+                or not (CATALYST.search(title) or CALENDAR_CATALYST.search(title))):
             continue
-        key = sha256(f"calendar:{account}:{event.get('feed')}:{event.get('source_uid') or event['id']}".encode()).hexdigest()
-        rule = Rule(title=("Monitor " + event["title"])[:160], ticker=event.get("ticker") or "",
+        ticker = event.get("ticker") or ""
+        rule_title = ("Monitor " + title)[:160]
+        feed, source_uid = event.get("feed"), event.get("source_uid")
+        key = sha256(f"calendar:{account}:{feed}:{source_uid or event['id']}".encode()).hexdigest()
+        if any(rule["account"] in {ALL, account} and (
+                rule.get("id") == key or (rule["ticker"] == ticker and rule["title"] == rule_title)
+        ) for rule in rules):
+            continue
+        rule = Rule(title=rule_title, ticker=ticker,
                     account=account, peak=event["category"], due=due,
                     window="Published calendar date; subject to revision",
                     confirms="Primary source verifies the event occurred and identifies a consequential outcome.",
@@ -219,6 +254,10 @@ def calendar_proposals(events, today, account):
                     source=source).model_dump(mode="json")
         items[key] = {"id":key,"reason":"Upcoming sourced catalyst with potential holdings exposure; confirm before tracking.",
                       "rule":rule,"calendar":True}
+        if feed and source_uid:
+            items[key]["calendar_event"] = {"feed": feed, "source_uid": source_uid,
+                                             "status": event["status"], "source": source,
+                                             "verified_at": event.get("verified_at")}
         if len(items) >= 5:
             break
     return items
