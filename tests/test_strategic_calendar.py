@@ -111,3 +111,20 @@ class StrategicCalendarTests(unittest.TestCase):
         failed = merge_feeds(state, {"FERC":ValueError()}, "2026-12-07")
         self.assertEqual(failed["events"], state["events"])
         self.assertEqual(failed["feeds"]["FERC"]["status"],"stale")
+
+
+    def test_nrc_relevance_and_empty_calendar(self):
+        from app.options.strategic_calendar_feeds import parse_nrc
+        body = """<table>
+        <tr><td>Tuesday, December 8, 2026 9:30 a.m.</td><td>All Employees Meeting (Public Meeting)</td></tr>
+        <tr><td>Thursday, December 10, 2026 9:00 a.m.</td><td>Advanced Reactor Licensing Briefing (Public Meeting) Additional Information: test</td></tr>
+        </table>"""
+        events = parse_nrc(body,"2026-12-06")
+        self.assertEqual(len(events),1)
+        self.assertEqual(events[0]["date"],"2026-12-10")
+        self.assertEqual(events[0]["category"],"EFM/I")
+        self.assertEqual(events[0]["status"],"tentative")
+        self.assertEqual(events[0]["title"],"NRC: Advanced Reactor Licensing Briefing")
+        self.assertEqual(parse_nrc("<p>There are no meetings scheduled for the week of December 7.</p>" * 6,"2026-12-06"),[])
+        with self.assertRaises(ValueError):
+            parse_nrc("<html>Service unavailable</html>","2026-12-06")
