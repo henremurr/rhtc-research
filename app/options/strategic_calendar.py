@@ -133,3 +133,37 @@ def merge_feeds(state, results, stamp):
         health[name] = {"status": "current", "last_attempt": stamp, "last_success": stamp,
                         "count": len(result)}
     return {"events": items, "feeds": health}
+
+
+def market_reaction(event_date, closes):
+    """Calculate unadjusted close-to-close reactions using observed trading sessions.
+
+    closes is a sequence of (ISO session date, consistently adjusted close) pairs.
+    No calendar-day substitution or forward filling is permitted.
+    """
+    from math import isfinite
+    event_day = date.fromisoformat(event_date)
+    sessions = {}
+    for day, price in closes:
+        day = date.fromisoformat(day)
+        price = float(price)
+        if not isfinite(price) or price <= 0:
+            raise ValueError("Invalid closing price")
+        if day in sessions and sessions[day] != price:
+            raise ValueError("Conflicting closing prices")
+        sessions[day] = price
+    prior = sorted(d for d in sessions if d < event_day)
+    after = sorted(d for d in sessions if d >= event_day)
+    result = {"baseline_date": None, "baseline_close": None, "windows": {}}
+    if not prior:
+        return result
+    base = prior[-1]
+    result.update(baseline_date=base.isoformat(), baseline_close=sessions[base])
+    for n in (1, 5, 20):
+        if len(after) >= n:
+            day = after[n-1]
+            result["windows"][str(n)] = {"date":day.isoformat(), "close":sessions[day],
+                "return_pct":round(100*(sessions[day]/sessions[base]-1), 6)}
+        else:
+            result["windows"][str(n)] = None
+    return result
