@@ -273,13 +273,32 @@ def collect_evidence(question, history, dashboard_context=None):
     calendar_account = dashboard_context.account if dashboard_context else dashboard_review.ALL
     _, calendar_rows, _, calendar_rules, calendar_earnings = dashboard_review.read_review(calendar_account)
     with closing(api.connect_watchlist_db()) as db:
-        saved_catalysts = strategic_calendar.records(dashboard_review.load(db, strategic_calendar.KEY, []))
-    catalysts = strategic_calendar.calendar(today, calendar_rows, calendar_earnings, facts["positions"], calendar_rules, saved_catalysts)
-    upcoming = [event for event in catalysts["events"] if event["date"] >= today.isoformat()]
-    upcoming.sort(key=lambda event: (bool(event["ticker"]) and event["ticker"] not in selected, event["date"]))
+        calendar_state = dashboard_review.load(db, strategic_calendar.KEY, {})
+    saved_catalysts = strategic_calendar.records(calendar_state)
+    health = calendar_state.get("feeds", {}) if isinstance(calendar_state, dict) else {}
+    catalysts = strategic_calendar.calendar(today, calendar_rows, calendar_earnings, facts["positions"], calendar_rules, saved_catalysts, health)
+    def relevant_catalyst(event):
+        if not selected:
+            return True
+        exposure = event.get("exposure") or {}
+        return event.get("category") == "Macro" or bool(selected.intersection(exposure.get("watchlist", [])))
+    def compact_catalyst(event):
+        # Avoid repeating entire account-wide exposure lists in model context.
+        return {key: value for key, value in event.items() if key not in {"exposure", "id"} and value is not None}
+    upcoming = [event for event in catalysts["events"] if event["date"] >= today.isoformat() and relevant_catalyst(event)]
+    upcoming.sort(key=lambda event: (event.get("ticker") not in selected, event["date"]))
+    past = [event for event in catalysts["events"] if event["date"] < today.isoformat() and relevant_catalyst(event)]
+    past.sort(key=lambda event: (event["date"], event["title"]), reverse=True)
     if upcoming:
-        add("Strategic calendar", "Upcoming recorded strategic catalysts", upcoming[:30], url="/options/", limit=9000)
-    gaps.append("External strategic calendars are not yet synchronized; missing events are not evidence of absence.")
+        add("Strategic calendar", "Upcoming recorded strategic catalysts", [compact_catalyst(e) for e in upcoming[:20]], url="/options/", limit=6500)
+    if past:
+        add("Strategic calendar history", "Historical catalysts and recorded outcomes; scheduled events are not proof of occurrence", [compact_catalyst(e) for e in past[:12]], url="/options/", limit=4500)
+    add("Calendar source coverage", "Source synchronization status; missing records are not evidence of absence",
+        [{"name":s["name"], "coverage":s["coverage"], "last_success":s.get("last_success")} for s in catalysts["sources"]],
+        url="/options/", limit=3500)
+    incomplete = [s["name"] for s in catalysts["sources"] if s["coverage"] != "current"]
+    if incomplete:
+        gaps.append("Strategic calendar sources without current synchronization: " + ", ".join(incomplete) + ". Missing events are not evidence of absence.")
     fis_symbols = selected or held
     fis_records = {row["symbol"]: row["forward_intelligence"] for row in watchlist
                    if row["symbol"] in fis_symbols and row.get("forward_intelligence")}
