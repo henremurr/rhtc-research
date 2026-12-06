@@ -66,3 +66,52 @@ async def fetch_feed(name):
                 if len(body)>2_000_000:
                     raise ValueError("Calendar exceeds size limit")
     return parse_ics(body.decode("utf-8-sig"),name,datetime.now(timezone.utc).isoformat())
+
+
+# Serialize refreshes inside the application process.
+import asyncio
+import logging
+import os
+from contextlib import closing
+from datetime import timedelta
+
+_refresh_lock = asyncio.Lock()
+logger = logging.getLogger(__name__)
+
+async def synchronize(force=False):
+    from . import api, strategic_calendar
+    from .dashboard_review import load, save
+    async with _refresh_lock:
+        now = datetime.now(timezone.utc)
+        with closing(api.connect_watchlist_db()) as db:
+            state = load(db, strategic_calendar.KEY, {})
+        health = state.get("feeds", {}) if isinstance(state, dict) else {}
+        names = []
+        for name in FEEDS:
+            try:
+                last = datetime.fromisoformat(health[name]["last_attempt"])
+                fresh = now - last < timedelta(hours=6)
+            except (KeyError, ValueError, TypeError):
+                fresh = False
+            if force or not fresh:
+                names.append(name)
+        if not names:
+            return {"feeds": health, "as_of": now.isoformat()}
+        results = await asyncio.gather(*(fetch_feed(name) for name in names), return_exceptions=True)
+        stamp = datetime.now(timezone.utc).isoformat()
+        with closing(api.connect_watchlist_db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            state = strategic_calendar.merge_feeds(load(db, strategic_calendar.KEY, []), dict(zip(names, results)), stamp)
+            save(db, strategic_calendar.KEY, state)
+        return {"feeds": state["feeds"], "as_of": stamp}
+
+async def scheduler():
+    if os.getenv("RHTC_CALENDAR_SYNC", "1") != "1":
+        return
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await synchronize()
+        except Exception:
+            logger.exception("Strategic calendar refresh failed")
+        await asyncio.sleep(3600)
