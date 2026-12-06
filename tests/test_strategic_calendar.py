@@ -145,3 +145,21 @@ class StrategicCalendarTests(unittest.TestCase):
             parse_eia(body.replace("12/10/2027", ""), "2026-12-06")
         with self.assertRaises(ValueError):
             parse_eia(body.replace("12/10/2027", "11/10/2027"), "2026-12-06")
+
+
+    def test_doe_edf_event_filter_and_source_validation(self):
+        from app.options.strategic_calendar_feeds import parse_doe
+        body = """<h1>EDF Events Calendar</h1>
+        <p>Starts January 12, 2027 - 9 AM</p>
+        <a href="/edf/events/nuclear-financing">View Event Details for Nuclear Financing</a>
+        <p>Starts January 14, 2027 - 10 AM</p>
+        <a href="/edf/events/administration">View Event Details for Administration</a>
+        <p>Starts January 15, 2027 - 10 AM</p>
+        <a href="https://example.org/edf/events/reactor">View Event Details for Reactor Financing</a>"""
+        events = parse_doe(body, "2026-12-06")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["date"], "2027-01-12")
+        self.assertEqual(events[0]["category"], "EFM/I")
+        self.assertEqual(events[0]["source"], "https://www.energy.gov/edf/events/nuclear-financing")
+        with self.assertRaises(ValueError):
+            parse_doe("<html>Service unavailable</html>", "2026-12-06")
