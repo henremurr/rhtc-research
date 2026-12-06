@@ -94,6 +94,8 @@ async def apply_html_content_security_policy(request: Request, call_next):
 
 @app.on_event("startup")
 async def start_news_scheduler() -> None:
+    from app.options.strategic_calendar_feeds import scheduler as calendar_scheduler
+    app.state.calendar_scheduler = asyncio.create_task(calendar_scheduler())
     app.state.metrics_collector = asyncio.create_task(collector())
     app.state.news_scheduler = start_daily_news_scheduler()
     app.state.prediction_scheduler = asyncio.create_task(prediction_scheduler())
@@ -109,7 +111,7 @@ async def start_news_scheduler() -> None:
 
 @app.on_event("shutdown")
 async def stop_prediction_scheduler():
-    tasks = [getattr(app.state, name, None) for name in ("prediction_scheduler", "prediction_research_scheduler", "prediction_health_scheduler", "prediction_maintenance_scheduler", "prediction_catalog_scheduler", "kalshi_scheduler", "kalshi_metadata_scheduler", "kalshi_quote_scheduler")]
+    tasks = [getattr(app.state, name, None) for name in ("calendar_scheduler", "prediction_scheduler", "prediction_research_scheduler", "prediction_health_scheduler", "prediction_maintenance_scheduler", "prediction_catalog_scheduler", "kalshi_scheduler", "kalshi_metadata_scheduler", "kalshi_quote_scheduler")]
     tasks = [task for task in tasks if task]
     for task in tasks:
         task.cancel()
