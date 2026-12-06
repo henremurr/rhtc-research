@@ -327,6 +327,30 @@
     updateRuleDetailsControl();
   });
 
+  function catalystSection(data) {
+    const host = find('review-catalysts');
+    if (!host || !data) return;
+    const period = host.querySelector('select');
+    const category = host.querySelectorAll('select')[1];
+    const list = host.querySelector('[data-catalyst-list]');
+    const render = () => {
+      const end = new Date(data.as_of + 'T00:00:00Z');
+      end.setUTCDate(end.getUTCDate() + Number(period.value));
+      const until = end.toISOString().slice(0,10);
+      const matching = data.events.filter(e => e.date >= data.as_of && e.date <= until && (category.value === 'All' || e.category === category.value));
+      list.replaceChildren();
+      for (const e of matching) {
+        const item = node('p', e.date + ' · ' + e.title + ' · ' + e.status + ' · ' + e.priority);
+        if (e.source && (/^https:\/\//.test(e.source) || e.source.startsWith('/options/'))) item.append(' · ', link('Source', e.source));
+        item.append(' · ', link('Analyze', askUrl(e.title, {ticker:e.ticker,period:false})));
+        list.append(item);
+      }
+      if (!matching.length) list.append(node('p','No recorded events for these filters.','review-status'));
+    };
+    period.onchange = category.onchange = render;
+    render();
+  }
+
   function trackerSection(rules) {
     ruleList.replaceChildren();
     for (const rule of rules) {
@@ -394,6 +418,7 @@
       compactList('review-suggestions', data.suggestions, suggestionCard,
         'No new suggestions from saved research and open calls.');
       trackerSection(data.rules);
+      catalystSection(data.catalysts);
       mark.disabled = markPending;
       find('review-add-rule').disabled = false;
     } catch (error) {
