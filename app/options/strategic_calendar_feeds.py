@@ -8,6 +8,7 @@ FEEDS = {
     "Federal Reserve FOMC": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
     "FERC": "https://ferc.gov/news-events/news/ferc-announces-2027-commission-meeting-schedule",
     "NRC": "https://www.nrc.gov/public-meetings-hearings/commission-meeting-schedule",
+    "EIA": "https://www.eia.gov/outlooks/steo/release_schedule.php",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
 }
@@ -182,6 +183,40 @@ def parse_nrc(body, stamp):
     return events
 
 
+
+def parse_eia(body, stamp):
+    """Use explicit STEO issue/release date pairs, including holiday adjustments."""
+    from html.parser import HTMLParser
+    import calendar
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+        def handle_data(self, data):
+            self.parts.append(data.strip())
+    page = Page()
+    page.feed(body)
+    plain = " ".join(page.parts)
+    months = "|".join(calendar.month_name[1:])
+    pattern = rf"\b({months})\s+(20\d{{2}})\s+(\d{{2}}/\d{{2}}/20\d{{2}})\b"
+    events = {}
+    for m in re.finditer(pattern, plain):
+        day = datetime.strptime(m.group(3), "%m/%d/%Y").date()
+        issue = datetime.strptime(m.group(1)+" "+m.group(2), "%B %Y")
+        if (day.year, day.month) != (issue.year, issue.month):
+            raise ValueError("Inconsistent STEO issue date")
+        uid = f"steo:{day.year}:{day.month}"
+        event = dict(title="EIA Short-Term Energy Outlook",date=day.isoformat(),
+                     category="EFM/I",source=FEEDS["EIA"],status="scheduled",
+                     verified_at=stamp,feed="EIA",uid=uid)
+        if uid in events and events[uid] != event:
+            raise ValueError("Conflicting STEO dates")
+        events[uid] = event
+    if not any(e["date"] >= stamp[:10] for e in events.values()) or len(events) < 12:
+        raise ValueError("Incomplete STEO schedule")
+    return list(events.values())
+
+
 async def fetch_feed(name):
     url, headers, extensions = await pinned_public_request(FEEDS[name])
     headers["User-Agent"] = "RHTC Strategic Calendar/1.0"
@@ -197,6 +232,8 @@ async def fetch_feed(name):
     decoded = body.decode("utf-8-sig")
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
+    if name == "EIA":
+        return parse_eia(decoded, stamp)
     if name == "NRC":
         return parse_nrc(decoded, stamp)
     if name == "FERC":
