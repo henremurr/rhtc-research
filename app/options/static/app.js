@@ -3738,6 +3738,7 @@ async function refreshMarketSnapshot(){
     // Leave unavailable values visible while the next refresh retries.
   }
   const sessions = new Map([
+    ['overnight', ['overnight', 'Nasdaq / NYSE Arca overnight equity session; index quotes may be stale']],
     ['premarket', ['extended', 'Premarket']],
     ['open', ['open', 'Regular session open']],
     ['postmarket', ['extended', 'After hours']],
