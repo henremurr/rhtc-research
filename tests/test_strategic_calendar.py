@@ -249,3 +249,22 @@ class StrategicCalendarTests(unittest.TestCase):
                        {"category":"Macro"},{"title":"Routine administrative meeting"},
                        {"source":"/options/"}):
             self.assertEqual(calendar_proposals([{**base,**change}],today,ALL),{})
+
+
+    def test_fomc_statement_exact_date_and_target_range(self):
+        from app.options.strategic_calendar_feeds import parse_fomc_statement
+        body = """<h1>Federal Reserve issues FOMC statement</h1>
+        <p>December 9, 2026</p>
+        <p>The Committee decided to maintain the target range for the federal funds rate
+        at 3½ to 3¾ percent.</p>"""
+        expected = {"target_lower_pct":3.5,"target_upper_pct":3.75}
+        self.assertEqual(parse_fomc_statement(body,"2026-12-09"),expected)
+        self.assertEqual(parse_fomc_statement(body.replace("3½ to 3¾","3.50–3.75"),"2026-12-09"),expected)
+        with self.assertRaises(ValueError):
+            parse_fomc_statement(body,"2026-12-10")
+        with self.assertRaises(ValueError):
+            parse_fomc_statement(body.replace("FOMC statement","meeting minutes"),"2026-12-09")
+        with self.assertRaises(ValueError):
+            parse_fomc_statement(body.replace("3½ to 3¾","4 to 3"),"2026-12-09")
+        with self.assertRaises(ValueError):
+            parse_fomc_statement(body + "<p>target range for the federal funds rate at 4 to 4.25 percent</p>","2026-12-09")
