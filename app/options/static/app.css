@@ -2003,6 +2003,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 .market-snapshot[data-session="unavailable"] #market-session {color:inherit}
 .market-snapshot .market-dot {background:var(--muted)}
 .market-snapshot[data-session="open"] .market-dot {background:var(--green)}
+.market-snapshot[data-session="overnight"] .market-dot,
 .market-snapshot[data-session="premarket"] .market-dot,
 .market-snapshot[data-session="postmarket"] .market-dot {background:var(--gold)}
 
