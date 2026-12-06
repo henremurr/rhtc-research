@@ -35,7 +35,7 @@ SOURCES = (
 )
 KEY = "strategic_catalysts_v1"
 
-def calendar(today, rows, earnings, positions, rules, saved=()):
+def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
     """Merge dated portfolio evidence and vetted persisted source records."""
     events = {}
     tickers = {r["symbol"]: r for r in rows}
@@ -72,11 +72,11 @@ def calendar(today, rows, earnings, positions, rules, saved=()):
             continue
         add(event["title"], event["date"], event["category"], event["source"],
             status=event.get("status","tentative"), ticker=event.get("ticker",""),
-            verified_at=event.get("verified_at"), consensus=event.get("consensus"),
+            verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"), consensus=event.get("consensus"),
             outcome=event.get("outcome"), probability=event.get("probability"),
             scenarios=event.get("scenarios"), reaction=event.get("reaction"))
     return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
-            "sources": [{"category":c,"name":n,"url":u,"coverage":"not synchronized"} for c,n,u in SOURCES],
+            "sources": [{"category":c,"name":n,"url":u,"coverage":(health or {}).get(n, {}).get("status", "snapshot" if n == "Federal Reserve FOMC" else "not synchronized"), "last_success":(health or {}).get(n, {}).get("last_success")} for c,n,u in SOURCES],
             "as_of":today.isoformat()}
 
 
