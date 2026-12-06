@@ -197,3 +197,32 @@ async def historical_reactions(provider, event, symbols, today, max_symbols=5):
         except (ValueError, TypeError, KeyError):
             continue
     return results
+
+
+class CachedHistory:
+    """Bounded persistent exact-range cache; never cache empty provider responses."""
+    KEY = "strategic_history_cache_v1"
+
+    def __init__(self, provider, connect, namespace, today):
+        self.provider = provider
+        self.connect = connect
+        self.namespace = namespace
+        self.today = today
+
+    async def daily_history(self, symbol, start, end):
+        from contextlib import closing
+        from .dashboard_review import load, save
+        key = f"{self.namespace}:{symbol}:{start}:{end}"
+        with closing(self.connect()) as db:
+            cached = load(db, self.KEY, {}).get(key)
+        if cached and self.today - date.fromisoformat(cached["saved"]) < timedelta(days=7):
+            return cached["closes"]
+        closes = await self.provider.daily_history(symbol, start, end)
+        if closes:
+            with closing(self.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                records = load(db, self.KEY, {})
+                records[key] = {"saved": self.today.isoformat(), "closes": closes}
+                records = dict(sorted(records.items(), key=lambda item: item[1]["saved"], reverse=True)[:128])
+                save(db, self.KEY, records)
+        return closes
