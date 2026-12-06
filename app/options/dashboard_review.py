@@ -339,7 +339,9 @@ def dashboard_review(response: Response, account: str = ALL):
     generated = tracker_suggestions.proposals(positions, rules, evidence, today)
     with closing(api.connect_watchlist_db()) as db, db:
         suggestions = tracker_suggestions.inbox(db, generated, account, {row["symbol"] for row in scope}, rules, today)
-        catalysts = strategic_calendar.calendar(today, scope, earnings, positions, rules, strategic_calendar.records(load(db, strategic_calendar.KEY, [])))
+        calendar_state = load(db, strategic_calendar.KEY, {})
+        catalysts = strategic_calendar.calendar(today, scope, earnings, positions, rules,
+            strategic_calendar.records(calendar_state), calendar_state.get("feeds", {}) if isinstance(calendar_state, dict) else {})
     reviewed = parse_stamp(previous.get("at"))
     return {"accounts": ACCOUNTS, "reviewed_at": previous.get("at"), "as_of": now.isoformat(),
             "reviewed_date": reviewed.astimezone(PACIFIC).date().isoformat() if reviewed else None,
