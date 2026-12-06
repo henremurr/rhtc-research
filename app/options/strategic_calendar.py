@@ -85,6 +85,7 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
             verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"), consensus=event.get("consensus"),
             outcome=event.get("outcome"), probability=event.get("probability"),
             scenarios=event.get("scenarios"), reaction=event.get("reaction"),
+            reactions_by_symbol={s: v for s, v in (event.get("reactions_by_symbol") or {}).items() if s in tickers},
             schedule_history=event.get("schedule_history", []))
     return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
             "sources": [{"category":c,"name":n,"url":u,"coverage":(health or {}).get(n, {}).get("status", "snapshot" if n == "Federal Reserve FOMC" else "not synchronized"), "last_success":(health or {}).get(n, {}).get("last_success")} for c,n,u in SOURCES],
@@ -120,7 +121,7 @@ def merge_feeds(state, results, stamp):
                              if e.get("feed") == name and e.get("uid") == event.get("uid")), None)
             if previous:
                 event = dict(event)
-                for field in ("consensus", "outcome", "probability", "scenarios", "reaction"):
+                for field in ("consensus", "outcome", "probability", "scenarios", "reaction", "reaction_date", "price_adjustment_verified", "outcome_source", "reaction_symbols", "reactions_by_symbol", "reaction_checked_at"):
                     if field not in event and field in previous:
                         event[field] = previous[field]
                 history = list(previous.get("schedule_history", []))
@@ -226,3 +227,63 @@ class CachedHistory:
                 records = dict(sorted(records.items(), key=lambda item: item[1]["saved"], reverse=True)[:128])
                 save(db, self.KEY, records)
         return closes
+
+
+async def refresh_verified_reactions(connect, provider, namespace, today, stamp, max_events=3):
+    """Persist only reactions for verified events and explicitly scoped symbols.
+
+    The provider and verification evidence are supplied by the caller. Scheduled
+    events alone never qualify. Avoid holding a database lock during network I/O.
+    """
+    from contextlib import closing
+    from .dashboard_review import load, save
+    with closing(connect()) as db:
+        state = load(db, KEY, {})
+    if not isinstance(state, dict):
+        return 0
+    cached = CachedHistory(provider, connect, namespace, today)
+    candidates = []
+    for event in state.get("events", []):
+        if not (event.get("feed") and event.get("uid") and event.get("status") == "confirmed"
+                and event.get("outcome") and event.get("outcome_source")
+                and event.get("price_adjustment_verified") is True and event.get("reaction_date")
+                and event.get("reaction_symbols")):
+            continue
+        try:
+            effective = date.fromisoformat(event["reaction_date"])
+        except (ValueError, TypeError):
+            continue
+        if not today - timedelta(days=365) <= effective < today:
+            continue
+        if str(event.get("reaction_checked_at", ""))[:10] == today.isoformat():
+            continue
+        previous = event.get("reactions_by_symbol", {})
+        if all(previous.get(s, {}).get("windows", {}).get("20") for s in event["reaction_symbols"]):
+            continue
+        candidates.append(event)
+    candidates.sort(key=lambda e: (e.get("reaction_checked_at") or "", e["reaction_date"]))
+    updated = 0
+    for event in candidates[:max(0, min(max_events, 3))]:
+        results = await historical_reactions(cached, event, event["reaction_symbols"], today)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            current = load(db, KEY, {})
+            if not isinstance(current, dict):
+                continue
+            for row in current.get("events", []):
+                if (row.get("feed"), row.get("uid")) != (event["feed"], event["uid"]):
+                    continue
+                guards = ("date", "status", "outcome", "outcome_source", "reaction_date",
+                          "price_adjustment_verified", "reaction_symbols")
+                if any(row.get(k) != event.get(k) for k in guards):
+                    break
+                old = row.setdefault("reactions_by_symbol", {})
+                for symbol, result in results.items():
+                    if symbol not in old or sum(bool(v) for v in result["windows"].values()) >= sum(
+                            bool(v) for v in old[symbol].get("windows", {}).values()):
+                        old[symbol] = result
+                row["reaction_checked_at"] = stamp
+                save(db, KEY, current)
+                updated += 1
+                break
+    return updated
