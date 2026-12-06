@@ -347,6 +347,21 @@
       }
       if (!matching.length) list.append(node('p','No recorded events for these filters.','review-status'));
     };
+    const refreshButton = host.querySelector('[data-catalyst-refresh]');
+    const feedback = host.querySelector('[data-catalyst-status]');
+    refreshButton.onclick = async () => {
+      refreshButton.disabled = true;
+      feedback.textContent = 'Refreshing official economic calendars…';
+      try {
+        const result = await request(path + '/catalysts/refresh', {method:'POST'});
+        feedback.textContent = Object.entries(result.feeds).map(([name, state]) => name + ': ' + state.status).join(' · ');
+        await refresh();
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        refreshButton.disabled = false;
+      }
+    };
     period.onchange = category.onchange = render;
     render();
   }
