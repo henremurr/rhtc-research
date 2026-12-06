@@ -3418,7 +3418,29 @@ _NYSE_HOLIDAYS = {
 _NYSE_EARLY_CLOSES = frozenset("2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24".split())
 
 
+def _overnight_market_session(eastern_now: datetime) -> str | None:
+    # Overnight session belongs to the next regular trading date.
+    if eastern_now.date() < date(2026, 12, 6):
+        return None
+    hour = eastern_now.hour
+    if hour >= 21:
+        trading_day = eastern_now.date() + timedelta(days=1)
+    elif hour < 4:
+        trading_day = eastern_now.date()
+    else:
+        return None
+    holidays = _NYSE_HOLIDAYS.get(trading_day.year)
+    if holidays is None:
+        return None
+    if trading_day.weekday() >= 5 or trading_day.strftime("%m-%d") in holidays:
+        return "closed"
+    return "overnight"
+
+
 def _fallback_market_session(eastern_now: datetime) -> str | None:
+    overnight = _overnight_market_session(eastern_now)
+    if overnight is not None:
+        return overnight
     holidays = _NYSE_HOLIDAYS.get(eastern_now.year)
     if holidays is None:
         return None
@@ -3484,8 +3506,9 @@ async def market_snapshot() -> dict[str, Any]:
                 snapshot["session"] = session
         if isinstance(calendar_day, dict):
             snapshot["session"] = _calendar_market_session(calendar_day, eastern_now) or snapshot["session"]
-        if snapshot["session"] is None:
-            snapshot["session"] = _fallback_market_session(eastern_now)
+        calendar_session = _fallback_market_session(eastern_now)
+        if calendar_session is not None:
+            snapshot["session"] = calendar_session
         if isinstance(quote_data, dict):
             quotes = (quote_data.get("quotes") or {}).get("quote") or []
             for quote in quotes if isinstance(quotes, list) else [quotes]:
