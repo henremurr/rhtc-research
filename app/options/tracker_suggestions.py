@@ -92,7 +92,7 @@ def inbox(db, generated, scope, symbols, rules, today):
             # The evidence and proposed fields stay fixed while the draft is pending or deferred.
             records[item_id] = {**item, "decision": "pending", "until": None}
             added = True
-        elif item["rule"]["capture"] and records[item_id]["decision"] in {"pending", "defer"}:
+        elif (item["rule"]["capture"] or item.get("calendar")) and records[item_id]["decision"] in {"pending", "defer"}:
             stored = records[item_id]["rule"]
             if stored["due"] != item["rule"]["due"]:
                 stored["due"] = item["rule"]["due"]
@@ -102,7 +102,7 @@ def inbox(db, generated, scope, symbols, rules, today):
     visible = []
     for item in records.values():
         draft = item["rule"]
-        if draft["capture"] and item["id"] not in generated:
+        if (draft["capture"] or item.get("calendar")) and item["id"] not in generated:
             continue
         if scope != ALL and draft["account"] != scope and not (draft["account"] == ALL and draft["ticker"] in symbols):
             continue
@@ -191,3 +191,34 @@ def add_from_research(db, data, watchlist, today):
                         "decision": "pending", "until": None}
         save(db, "dashboard_suggestions_v1", records)
     return {"id": key, "decision": records[key]["decision"]}
+
+
+def calendar_proposals(events, today, account):
+    """Suggest monitoring of near-term, consequential sourced catalysts, not automatic rules."""
+    from .dashboard_review import Rule, safe_url
+    items = {}
+    for event in events:
+        if event.get("category") not in {"AI/I", "EFM/I", "DS/I"}:
+            continue
+        if event.get("status") not in {"scheduled", "tentative", "reported"}:
+            continue
+        source = event.get("source", "")
+        if not source.startswith("https://") or not safe_url(source):
+            continue
+        due = date.fromisoformat(event["date"])
+        if not today <= due <= today + timedelta(days=30):
+            continue
+        if not event.get("exposure", {}).get("holdings") or not CATALYST.search(event["title"]):
+            continue
+        key = sha256(f"calendar:{account}:{event.get('feed')}:{event.get('source_uid') or event['id']}".encode()).hexdigest()
+        rule = Rule(title=("Monitor " + event["title"])[:160], ticker=event.get("ticker") or "",
+                    account=account, peak=event["category"], due=due,
+                    window="Published calendar date; subject to revision",
+                    confirms="Primary source verifies the event occurred and identifies a consequential outcome.",
+                    weakens="Official notice changes the schedule, cancels the event, or reports no material outcome.",
+                    source=source).model_dump(mode="json")
+        items[key] = {"id":key,"reason":"Upcoming sourced catalyst with potential holdings exposure; confirm before tracking.",
+                      "rule":rule,"calendar":True}
+        if len(items) >= 5:
+            break
+    return items
