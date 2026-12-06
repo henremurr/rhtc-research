@@ -76,3 +76,20 @@ class StrategicCalendarTests(unittest.TestCase):
         events = {e["title"]:e for e in result["events"]}
         self.assertEqual(events["Macro release"]["exposure"],{"holdings":["MU"],"watchlist":["MU","OKLO"]})
         self.assertEqual(events["AI milestone"]["exposure"],{"holdings":["MU"],"watchlist":["MU"]})
+
+
+    def test_live_fomc_calendar_and_snapshot_replacement(self):
+        from app.options.strategic_calendar_feeds import parse_fomc
+        body = "<h4>2027 FOMC Meetings</h4>" + "".join(
+            f"<div>{month}</div><div>{days}</div>" for month, days in (
+                ("January","26-27"), ("March","16-17"), ("April","27-28"),
+                ("June","8-9"), ("July","27-28"), ("September","14-15"),
+                ("October","26-27 Monetary Policy Strategy Meeting"), ("November","16-17"),
+            ))
+        events = parse_fomc(body, "2026-12-06T00:00:00+00:00")
+        self.assertEqual(len(events), 8)
+        self.assertEqual(events[6]["title"], "FOMC strategy meeting")
+        self.assertEqual(events[6]["date"], "2027-10-27")
+        self.assertEqual(records({"events":events}), events)
+        with self.assertRaises(ValueError):
+            parse_fomc("<h4>2027 FOMC Meetings</h4>January 26-27", "2026-12-06")
