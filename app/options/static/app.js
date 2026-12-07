@@ -529,9 +529,68 @@ async function loadRows({ai=false,snapshot=false,reuse=false}={}){
 }
 function saveSnapshot(){if(!state.rows.length)return;const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');history.push({at:new Date().toISOString(),rows:state.rows.map(({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,quote_time,contract,share_price,quantity,call_score,stock_score,stock_rating_label})=>({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,contract,share_price,quantity,call_score,stock_score,stock_rating_label}))});localStorage.setItem('rhtc-option-history',JSON.stringify(history.slice(-12)))}
 async function loadSummary(load=rowsLoadSequence){let text=$('#ai-summary-text');if(!text)return;text.innerHTML='<span class="summary-loading">Reviewing the latest screen…</span>';try{const response=await fetch('/options/api/summary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:state.source,rows:state.rows})});const data=await response.json();if(load!==rowsLoadSequence)return;text.textContent=data.summary;$('#ai-summary-mode').textContent=data.mode==='openai'?'OPENAI SUMMARY':'RULE-BASED SUMMARY';}catch(e){if(load!==rowsLoadSequence)return;text.textContent='Summary is unavailable. The quote table remains available for review.'}}
+let expectedMoveView=0;
+let expectedMoveData=null;
+let expectedMoveDays=30;
+
+function renderExpectedMove(call){
+  const panel=$('#detail-expected-move');
+  const row=expectedMoveData?.ranges?.find(item=>item.days===expectedMoveDays);
+  const choices=[30,90,180].map(days=>'<button type="button" data-move-days="'+days+'" aria-pressed="'+(days===expectedMoveDays)+'">'+days+' days</button>').join('');
+  const header='<div class="expected-move-head"><h3>Options-implied range</h3><div role="group" aria-label="Time horizon">'+choices+'</div></div>';
+  if(!row){
+    const message=expectedMoveData===null?'Loading option quotes…':
+      expectedMoveData.source==='demo'?'Requires market option quotes.':
+      expectedMoveData.error?'Options data is temporarily unavailable.':'No recent near-the-money call and put quotes for this horizon.';
+    panel.innerHTML=header+'<p>'+message+'</p>';
+  }else{
+    const money=value=>'$'+fmt(value);
+    const strike=call&&!call.error&&Number(call.strike)>0?Number(call.strike):null;
+    const bid=call&&!call.error&&Number(call.bid)>0?Number(call.bid):null;
+    const min=Math.min(row.lower,strike??row.lower);
+    const max=Math.max(row.upper,strike??row.upper,min+0.01);
+    const position=value=>Math.min(100,Math.max(0,100*(value-min)/(max-min))).toFixed(2)+'%';
+    const marker=(name,value)=>'<i class="expected-move-'+name+'" style="left:'+position(value)+'"></i>';
+    const expiry=call?.expiry?' · expires '+safe(call.expiry):'';
+    const premium=bid===null?'Current bid unavailable':money(bid)+' bid per share · '+money(bid*100)+' per standard contract';
+    const cushion=bid===null?'':' · '+money(Math.max(0,row.spot-row.lower-bid))+' per share of modeled downside remains after the bid credit';
+    panel.innerHTML=header+
+      '<div class="expected-move-figures"><div><small>Lower</small><b>'+money(row.lower)+'</b></div><div><small>Stock reference</small><b>'+money(row.spot)+'</b></div><div><small>Upper</small><b>'+money(row.upper)+'</b></div></div>'+
+      '<div class="expected-move-track" aria-hidden="true"><i class="expected-move-band" style="left:'+position(row.lower)+';right:'+(100-parseFloat(position(row.upper)))+'%"></i>'+marker('spot',row.spot)+(strike===null?'':marker('strike',strike))+'</div>'+
+      '<p><b>±'+fmt(row.move_pct)+'%</b> over '+expectedMoveDays+' calendar days · one standard deviation</p>'+
+      (strike===null?'':'<p class="expected-move-call"><b>Selected call strike '+money(strike)+'</b>'+expiry+' · '+premium+cushion+'</p>')+
+      '<p class="expected-move-note">'+(expectedMoveData.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
+      'Uses '+fmt(row.iv_pct)+'% annualized implied volatility from the '+money(row.iv_strike)+' call and put expiring '+safe(row.expiry)+' ('+row.expiry_days+' days). '+
+      'One standard deviation corresponds to about 68% of outcomes under a normal-return model. Actual prices can move beyond the range.</p>';
+  }
+  for(const button of panel.querySelectorAll('[data-move-days]')){
+    button.addEventListener('click',()=>{
+      expectedMoveDays=Number(button.dataset.moveDays);
+      renderExpectedMove(window.stockQuoteContext?.call);
+      panel.querySelector('[aria-pressed="true"]').focus();
+    });
+  }
+}
+
+async function loadExpectedMove(symbol,view){
+  try{
+    const response=await fetch('/options/api/expected-move/'+encodeURIComponent(symbol));
+    if(!response.ok)throw Error('Expected move unavailable');
+    const data=await response.json();
+    if(view!==expectedMoveView)return;
+    expectedMoveData=data;
+  }catch{
+    if(view!==expectedMoveView)return;
+    expectedMoveData={ranges:[],error:true};
+  }
+  renderExpectedMove(window.stockQuoteContext?.call);
+}
+
 function renderChainPage(){
   const x=state.chainRows[state.chainIndex];
   if(!x)return;
+  if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
+  renderExpectedMove(x);
   $('#chain-page').textContent=DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
   $('#chain-prev').disabled=state.chainIndex===0;
   $('#chain-next').disabled=state.chainIndex===state.chainRows.length-1;
@@ -1449,6 +1508,9 @@ async function loadShortSales(symbol, cell){
 }
 
 async function viewChain(symbol){
+  const view=++expectedMoveView;
+  expectedMoveDays=30;
+  expectedMoveData=null;
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
   document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: state.accountFilter}}));
@@ -1457,6 +1519,8 @@ async function viewChain(symbol){
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
   $('#detail-option-source').innerHTML='';
   window.stockQuoteContext=null;
+  renderExpectedMove();
+  void loadExpectedMove(symbol,view);
   $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
   $('#stock-analyze-btn').disabled=true;$('#stock-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
@@ -1472,6 +1536,7 @@ async function viewChain(symbol){
       fetch('/options/api/chain/'+encodeURIComponent(symbol))
     ]);
     const quote=await responses[0].json(),chainData=await responses[1].json();
+    if(view!==expectedMoveView)return;
     if(!responses[0].ok)throw Error(quote.detail||'Stock quote unavailable.');
     window.stockQuoteContext={symbol,quote};
     $('#detail-stock-earnings').innerHTML=renderEarningsEvents(quote);
@@ -1533,6 +1598,7 @@ async function viewChain(symbol){
     const descriptionText=String(state.chainDescription||'').trim().toLocaleLowerCase();
     description.hidden=!descriptionText||titleText.includes(descriptionText);
   }catch(error){
+    if(view!==expectedMoveView)return;
     quoteBox.innerHTML='<p class="detail-quote-error">'+safe(error.message)+'</p>';
     $('#detail-subtitle').textContent='Quote details may be incomplete.';
     toast(symbol+': '+error.message);
