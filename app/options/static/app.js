@@ -555,7 +555,7 @@ function renderQuoteHoldings(symbol, account){
 function renderExpectedMove(call){
   const panel=$('#detail-expected-move');
   const row=expectedMoveData?.ranges?.find(item=>item.days===expectedMoveDays);
-  const choices=[30,90,180].map(days=>'<button type="button" data-move-days="'+days+'" aria-pressed="'+(days===expectedMoveDays)+'">'+days+' days</button>').join('');
+  const choices=[30,90,180,270,360].map(days=>'<button type="button" data-move-days="'+days+'" aria-pressed="'+(days===expectedMoveDays)+'">'+days+' days</button>').join('');
   const header='<div class="expected-move-head"><h3>Options-implied range</h3><div role="group" aria-label="Time horizon">'+choices+'</div></div>';
   if(!row){
     const message=expectedMoveData===null?'Loading option quotes…':

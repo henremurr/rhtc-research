@@ -19,7 +19,7 @@ class ExpectedMoveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(paired_iv(options[:1], 100, NOW, 30))
 
     async def test_uses_independent_paired_iv_for_each_horizon(self):
-        days = {30: .40, 90: .50, 180: .60}
+        days = {30: .40, 90: .50, 180: .60, 270: .65, 360: .70}
         dates = {(NOW.date() + timedelta(days=d)).isoformat(): iv for d, iv in days.items()}
 
         async def get(path, args):
@@ -38,9 +38,9 @@ class ExpectedMoveTest(unittest.IsolatedAsyncioTestCase):
             ]}}
 
         result = await expected_moves(SimpleNamespace(get=get), "TEST", NOW)
-        self.assertEqual([r["days"] for r in result], [30, 90, 180])
-        self.assertEqual([r["iv_pct"] for r in result], [40, 50, 60])
-        self.assertEqual([r["iv_strike"] for r in result], [101, 101, 101])
+        self.assertEqual([r["days"] for r in result], [30, 90, 180, 270, 360])
+        self.assertEqual([r["iv_pct"] for r in result], [40, 50, 60, 65, 70])
+        self.assertEqual([r["iv_strike"] for r in result], [101, 101, 101, 101, 101])
         self.assertEqual((result[0]["lower"], result[0]["upper"], result[0]["move_pct"]), (88.53, 111.47, 11.47))
 
     async def test_suppresses_ranges_for_stale_underlying(self):

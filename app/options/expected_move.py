@@ -5,7 +5,7 @@ from math import erf, isfinite, log, sqrt
 from zoneinfo import ZoneInfo
 import httpx
 
-HORIZONS = {30: 8, 90: 21, 180: 45}
+HORIZONS = {30: 8, 90: 21, 180: 45, 270: 45, 360: 60}
 EASTERN = ZoneInfo("America/New_York")
 
 
