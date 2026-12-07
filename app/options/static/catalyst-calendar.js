@@ -3,7 +3,8 @@
 window.createCatalystCalendar = (host, {node, button, link, stamp, request, path, askUrl, catalystDetails, refresh}) => {
   const get = selector => host.querySelector(selector);
   const all = selector => [...host.querySelectorAll(selector)];
-  const categories = {'Macro': 'macro', 'AI/I': 'ai', 'EFM/I': 'energy', 'DS/I': 'defense', 'Portfolio': 'portfolio'};
+  const categories = {'Macro': 'macro', 'AI/I': 'ai', 'EFM/I': 'energy', 'DS/I': 'defense',
+    'Holding': 'holding', 'Watchlist only': 'watchlist'};
   const dimensions = {category: 'Category', account: 'Account', ticker: 'Ticker', holdings: 'Holdings',
     watchlist: 'Watchlist', status: 'Event status', priority: 'Priority'};
   const filters = Object.fromEntries(Object.keys(dimensions).map(key => [key, new Set()]));
@@ -46,10 +47,6 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   for (const [category, color] of Object.entries(categories)) {
     get('[data-legend]').append(node('span', category, 'catalyst-label catalyst-' + color));
   }
-  get('[data-legend]').append(
-    node('span', 'Holding', 'catalyst-label catalyst-holding'),
-    node('span', 'Watchlist only', 'catalyst-label catalyst-watchlist'),
-  );
   for (const [key, label] of Object.entries(dimensions)) {
     const group = node('details');
     const summary = node('summary', label);
@@ -130,6 +127,11 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         const values = saved.filters?.[key];
         if (!Array.isArray(values)) continue;
         for (const value of values) {
+          if (key === 'category' && value === 'Portfolio') {
+            filters.category.add('Holding');
+            filters.category.add('Watchlist only');
+            continue;
+          }
           if (typeof value === 'string' && (key !== 'account' || accounts.includes(value))) filters[key].add(value);
         }
       }
@@ -170,6 +172,12 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   const holdings = event => event.exposure?.holdings || [];
   const watchlist = event => event.exposure?.watchlist || [];
 
+  function displayCategory(event) {
+    if (event.ticker) return holdings(event).includes(event.ticker) ? 'Holding' : 'Watchlist only';
+    if (event.category === 'Portfolio') return holdings(event).length ? 'Holding' : 'Watchlist only';
+    return event.category;
+  }
+
   function draw() {
     if (!base || !selected) {
       surface.replaceChildren(node('p', 'Loading calendar…', 'review-status'));
@@ -192,7 +200,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     get('[data-list-controls]').hidden = view !== 'list';
     const byDay = new Map();
     for (const {event, name} of rows) {
-      if (!includes('category', [event.category]) || !includes('ticker', [event.ticker, ...watchlist(event)])
+      if (!includes('category', [displayCategory(event)]) || !includes('ticker', [event.ticker, ...watchlist(event)])
           || !includes('holdings', holdings(event)) || !includes('watchlist', watchlist(event))
           || !includes('status', [event.status]) || !includes('priority', [event.priority])) continue;
       if (!byDay.has(event.date)) byDay.set(event.date, new Map());
@@ -263,11 +271,9 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
 
   function eventButton(variants) {
     const event = variants[0].event;
-    const position = event.ticker && (variants.some(({event}) => holdings(event).includes(event.ticker))
-      ? 'holding' : 'watchlist');
-    const label = position === 'holding' ? 'Holding' : position === 'watchlist' ? 'Watchlist only' : event.category;
+    const label = variants.some(({event}) => displayCategory(event) === 'Holding') ? 'Holding' : displayCategory(event);
     const control = button(event.title, () => openEvent(variants));
-    control.className = 'catalyst-event catalyst-' + (position || categories[event.category] || 'portfolio');
+    control.className = 'catalyst-event catalyst-' + categories[label];
     control.setAttribute('aria-label', label + ': ' + event.title);
     control.title = label + ': ' + event.title;
     return control;
@@ -281,7 +287,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     for (const {name} of variants) toggle.add(new Option(name, name));
     const show = ({event, name}) => {
       title.textContent = event.title;
-      body.replaceChildren(node('p', [longDay.format(parse(event.date)), event.category, event.status, event.priority, event.ticker]
+      body.replaceChildren(node('p', [longDay.format(parse(event.date)), displayCategory(event), event.status, event.priority, event.ticker]
         .filter(Boolean).join(' · ')));
       if (variants.length > 1) body.append(toggle);
       const source = node('p');
@@ -413,7 +419,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       draw();
       const sourcePanel = get('[data-catalyst-sources]');
       sourcePanel.replaceChildren(...data.sources.map(source => {
-        const item = node('p', source.category + ' · ' + source.name + ' · ' + source.coverage);
+        const item = node('p', (source.category === 'Portfolio' ? '' : source.category + ' · ') + source.name + ' · ' + source.coverage);
         if (source.last_success) item.append(' · ' + stamp(source.last_success));
         if (source.url?.startsWith('https://')) item.append(' · ', link('Official source', source.url));
         return item;
