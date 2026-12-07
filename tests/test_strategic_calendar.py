@@ -5,7 +5,7 @@ from app.options.strategic_calendar_feeds import parse_ics
 
 class StrategicCalendarTests(unittest.TestCase):
     def test_account_scope_and_duplicate_calls(self):
-        rows = [{"symbol":"MU","peak":"AI/I","quantity":100}]
+        rows = [{"symbol":"MU","peak":"AI/I","quantity":100,"account":"Fidelity IRA"}]
         positions = [{"ticker":"MU","saved_calls":[{"contracts":1,"expiry":"2026-12-18"},{"contracts":2,"expiry":"2026-12-18"}]}]
         result = calendar(date(2026,12,6), rows, {"MU":{"date":"2026-12-16"},"OKLO":{"date":"2026-12-17"}}, positions, [])
         self.assertEqual([e["title"] for e in result["events"]], ["MU earnings","MU covered-call expiration"])
@@ -64,9 +64,9 @@ class StrategicCalendarTests(unittest.TestCase):
 
     def test_exposure_aggregates_accounts_and_limits_sector(self):
         rows = [
-            {"symbol":"MU","peak":"AI/I","quantity":100},
+            {"symbol":"MU","peak":"AI/I","quantity":100,"account":"Fidelity IRA"},
             {"symbol":"MU","peak":"AI/I","quantity":0},
-            {"symbol":"OKLO","peak":"EFM/I","quantity":0},
+            {"symbol":"OKLO","peak":"EFM/I","quantity":100},
         ]
         saved = [
             {"title":"Macro release","date":"2026-12-09","category":"Macro","source":"https://example.org"},
