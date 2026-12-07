@@ -132,3 +132,10 @@
   }
   #review-catalysts .catalyst-cell > button { max-width: 100%; }
 }
+
+.review-trade-comparison { display: grid; gap: 8px; padding-block: 6px; }
+.review-trade-comparison input { max-width: 7rem; }
+.review-trade-results { overflow-wrap: anywhere; }
+.review-trade-results table { border-collapse: collapse; width: 100%; margin-block: 6px; table-layout: fixed; }
+.review-trade-results :is(th, td) { padding: 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.review-trade-results th:first-child { width: 48%; }

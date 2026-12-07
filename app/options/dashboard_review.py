@@ -1,5 +1,6 @@
 """Account-scoped review of saved Three Peaks research and decision triggers."""
 
+import asyncio
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -12,6 +13,7 @@ from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
@@ -265,7 +267,9 @@ def decision_queue(positions, rules, earnings, today):
                           "detail": f"{account} · {call['contracts']} contract(s) at {call['strike']} · "
                                     f"{(earning or {}).get('date', 'date unavailable')} earnings",
                           "due": call["expiry"], "priority": 5 if overlap else 3 if target else 1,
-                          "call": {**call, "strike": strike, "target": target, "account": account}})
+                          "call": {**call, "strike": strike, "target": target, "account": account,
+                                   "cost_per_share": row["cost_per_share"], "shares": row["shares"],
+                                   "committed_shares": row["saved_unexpired_call_share_equivalent"]}})
     return sorted(queue, key=lambda item: (-item["priority"], item["due"] or "9999", item["ticker"]))
 
 
@@ -493,7 +497,8 @@ async def brokerage_exposure(response: Response):
 
 @router.get("/call/{ticker}")
 async def call_quote(ticker: str, expiry: date, strike: float = Query(gt=0, lt=1_000_000),
-                     roll_expiry: date | None = None, roll_strike: float | None = Query(None, gt=0, lt=1_000_000)):
+                     roll_expiry: date | None = None, roll_strike: float | None = Query(None, gt=0, lt=1_000_000),
+                     alternatives: bool = False):
     from . import api
 
     today = datetime.now(PACIFIC).date()
@@ -505,28 +510,69 @@ async def call_quote(ticker: str, expiry: date, strike: float = Query(gt=0, lt=1
     if not token:
         raise HTTPException(503, "Tradier quotes are unavailable.")
     provider = api.Tradier(token)
+    def valid_price(value):
+        return value if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
+
+    async def chain(day):
+        data = await provider.get("/markets/options/chains", {"symbol": ticker, "expiration": day.isoformat()})
+        options = (data.get("options") or {}).get("option") or []
+        if isinstance(options, dict):
+            options = [options]
+        return [item for item in options if item.get("option_type") == "call" and item.get("contract_size") == 100]
+
+    def parsed_expiry(value):
+        try:
+            return date.fromisoformat(value)
+        except (ValueError, TypeError):
+            return expiry
+
+    async def find_replacements(close_ask):
+        data = await provider.get("/markets/options/expirations", {"symbol": ticker, "includeAllRoots": "false"})
+        dates = (data.get("expirations") or {}).get("date") or []
+        if isinstance(dates, str):
+            dates = [dates]
+        dates = sorted({parsed_expiry(day) for day in dates})
+        near = [day for day in dates if today + timedelta(days=5) <= day <= today + timedelta(days=35) and day != expiry][:3]
+        later = [day for day in dates if expiry < day <= expiry + timedelta(days=90) and day not in near][:2]
+        dates = sorted(near + later)
+        chains = await asyncio.gather(*(chain(day) for day in dates), return_exceptions=True)
+        replacements = []
+        for day, options in zip(dates, chains):
+            if isinstance(options, Exception):
+                continue
+            for option in options:
+                candidate_strike = valid_price(option.get("strike"))
+                bid = valid_price(option.get("bid"))
+                ask = valid_price(option.get("ask"))
+                if candidate_strike is None or candidate_strike < strike or bid is None or ask is None or bid > ask:
+                    continue
+                replacements.append({"expiry": day.isoformat(), "strike": candidate_strike, "bid": bid,
+                                     "bid_date": option.get("bid_date"), "net_per_share": round(bid - close_ask, 4)})
+        replacements.sort(key=lambda row: (
+            -row["net_per_share"] / (date.fromisoformat(row["expiry"]) - today).days,
+            row["expiry"], -row["strike"]))
+        return replacements[:5]
+
+    replacements = []
+    replacement_search_failed = False
     try:
         contracts = [(expiry, strike)]
         if roll_expiry is not None:
             contracts.append((roll_expiry, roll_strike))
         quotes = []
         for day, price in contracts:
-            data = await provider.get("/markets/options/chains", {"symbol": ticker, "expiration": day.isoformat()})
-            options = (data.get("options") or {}).get("option") or []
-            if isinstance(options, dict):
-                options = [options]
-            match = next((item for item in options if item.get("option_type") == "call"
-                          and item.get("strike") == price and item.get("contract_size") == 100), {})
-            quotes.append(match)
+            quotes.append(next((item for item in await chain(day) if item.get("strike") == price), {}))
         stock = await provider.get("/markets/quotes", {"symbols": ticker})
         underlying = (stock.get("quotes") or {}).get("quote") or {}
+        if alternatives and (close_ask := valid_price(quotes[0].get("ask"))) is not None:
+            try:
+                replacements = await find_replacements(close_ask)
+            except (ValueError, TypeError, AttributeError, httpx.HTTPError):
+                replacement_search_failed = True
     except Exception as exc:
         raise HTTPException(502, "Tradier could not return the requested quotes.") from exc
     finally:
         await provider.close()
-
-    def valid_price(value):
-        return value if isinstance(value, (int, float)) and math.isfinite(value) and value > 0 else None
 
     opened = quotes[0]
     ask = valid_price(opened.get("ask"))
@@ -534,5 +580,8 @@ async def call_quote(ticker: str, expiry: date, strike: float = Query(gt=0, lt=1
     if isinstance(underlying, list):
         underlying = next((item for item in underlying if item.get("symbol") == ticker), {})
     return {"ask": ask, "last": valid_price(underlying.get("last")),
+            "stock_bid": valid_price(underlying.get("bid")), "stock_bid_date": underlying.get("bid_date"),
+            "roll_bid_date": quotes[1].get("bid_date") if len(quotes) > 1 else None,
+            "alternatives": replacements, "replacement_search_failed": replacement_search_failed,
             "roll_bid": bid, "net_per_share": round(bid - ask, 4) if ask is not None and bid is not None else None,
             "as_of": opened.get("ask_date"), "source": api.data_source()}
