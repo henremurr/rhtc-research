@@ -37,6 +37,8 @@ class CalendarReactionMarksTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([event.get("reaction_mark", {}).get("direction") for event in events],
                          ["positive", "neutral", "negative", None, None])
         self.assertEqual(events[2]["reaction_mark"]["change_pct"], -2)
+        self.assertEqual(events[0]["reaction_mark"]["market_change_pct"], -2)
+        self.assertEqual(events[0]["reaction_mark"]["relative_change_pp"], 3)
         self.assertEqual(events[2]["reaction_mark"]["session"], "2026-12-04")
 
     async def test_missing_index_prices_do_not_create_a_neutral_mark(self):

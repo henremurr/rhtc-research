@@ -43,7 +43,12 @@ def enrich(calendar, saved, today):
             day, ticker = key
             entry = saved.get(f"{day}:{ticker}")
             if entry and entry.get("mark"):
-                event["reaction_mark"] = entry["mark"]
+                mark = dict(entry["mark"])
+                benchmark = (saved.get(f"{day}:", {}).get("mark") or {}) if ticker else {}
+                if benchmark and all(mark[field] == benchmark[field] for field in ("baseline", "session")):
+                    mark["market_change_pct"] = benchmark["change_pct"]
+                    mark["relative_change_pp"] = round(mark["change_pct"] - benchmark["change_pct"], 2)
+                event["reaction_mark"] = mark
 
 
 async def refresh_marks(connect, events, today, stock_history, index_history):
@@ -52,6 +57,7 @@ async def refresh_marks(connect, events, today, stock_history, index_history):
     with closing(connect()) as db:
         saved = load(db, KEY, {})
     candidates = {key for event in events if (key := reaction_key(event, today))}
+    candidates.update((day, "") for day, _ in tuple(candidates))
     def checked(key):
         day, ticker = key
         return saved.get(f"{day}:{ticker}", {}).get("checked", "")

@@ -347,6 +347,17 @@ def review_calendar(db, today, scope, earnings, positions, rules):
     result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
         strategic_calendar.records(state), state.get("feeds", {}) if isinstance(state, dict) else {})
     calendar_reaction_marks.enrich(result, load(db, calendar_reaction_marks.KEY, {}), today)
+    reported = {(event["ticker"], event["date"]): event for event in result["events"]
+                if event["date"] <= today.isoformat() and event["ticker"]
+                and event["category"] == "Portfolio" and event["title"] == f"{event['ticker']} earnings"}
+    if reported:
+        for row in db.execute("SELECT symbol, prior_json FROM ticker_earnings WHERE prior_json IS NOT NULL"):
+            try:
+                release = json.loads(row["prior_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(release, dict) and (event := reported.get((row["symbol"], str(release.get("date"))))):
+                event["earnings_context"] = release
     return result
 
 
