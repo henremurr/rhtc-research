@@ -451,7 +451,12 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     selected = withMonth(selected, selected.getUTCFullYear() + Number(control.dataset.year), selected.getUTCMonth());
     draw();
   };
-  get('[data-today]').onclick = () => { if (today) { selected = today; draw(); } };
+  for (const control of all('[data-today]')) control.onclick = () => {
+    if (!today) return;
+    selected = today;
+    view = 'month';
+    draw();
+  };
   month.onchange = year.onchange = () => {
     if (!selected || !year.checkValidity() || !Number.isInteger(year.valueAsNumber)) return;
     selected = withMonth(selected, year.valueAsNumber, Number(month.value));
