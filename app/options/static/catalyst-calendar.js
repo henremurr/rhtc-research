@@ -308,6 +308,28 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         (names[symbol] || symbol) + ' ' + (value > 0 ? '+' : '') + value.toFixed(2) + '%');
       if (components.length) section.append(node('p', components.join(' · '), 'review-status'));
     }
+    if (event.ticker && Number.isFinite(mark.market_change_pct) && Number.isFinite(mark.relative_change_pp)) {
+      const signed = value => (value > 0 ? '+' : '') + value.toFixed(2);
+      section.append(node('p', 'Broad market ' + signed(mark.market_change_pct) + '% over the same closes. '
+        + event.ticker + ' relative move ' + signed(mark.relative_change_pp) + ' percentage points.'));
+    }
+    const earnings = event.earnings_context;
+    if (earnings) {
+      const dollars = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+      const compact = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', notation: 'compact'});
+      const results = [
+        ['EPS', earnings.eps_actual, earnings.eps_estimate, dollars],
+        ['Revenue', earnings.revenue_actual, earnings.revenue_estimate, compact],
+      ].filter(([,actual]) => Number.isFinite(actual)).map(([label, actual, estimate, formatter]) =>
+        label + ' ' + formatter.format(actual) + (Number.isFinite(estimate)
+          ? ' vs. ' + formatter.format(estimate) + ' estimated' : ' reported'));
+      if (results.length) section.append(node('p', results.join(' · ')));
+      const afterClose = /^(amc|after[ -](market[ -])?close)$/i.test(earnings.hour || '');
+      if (afterClose && mark.session === event.date) {
+        section.append(node('p', 'Earnings were scheduled after the market close. This move ends at the close, before the scheduled release.', 'review-status'));
+      }
+    }
+    section.append(node('p', 'The dot records the price move over these closes. Several factors can contribute to that move.', 'review-status'));
     return section;
   }
 

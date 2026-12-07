@@ -1,4 +1,5 @@
 import os
+import json
 from contextlib import closing
 from datetime import datetime, timedelta
 from tempfile import TemporaryDirectory
@@ -71,6 +72,19 @@ class CalendarIntegrationTests(unittest.TestCase):
         after = dashboard_review.dashboard_review(Response(), "Fidelity IRA", positions_only=True)
         self.assertEqual(after["decisions"], [])
         self.assertFalse(any(event["title"] == "NVDA covered-call expiration" for event in after["catalysts"]["events"]))
+
+    def test_earnings_context_requires_a_matching_ticker_and_date(self):
+        day = (self.today - timedelta(days=1)).isoformat()
+        release = {"date": day, "eps_actual": 0.35, "eps_estimate": 0.3, "hour": "amc"}
+        with closing(api.connect_watchlist_db()) as db, db:
+            db.execute("INSERT INTO ticker_earnings(symbol,prior_json,next_json,updated_at) VALUES (?,?,?,?)",
+                       ("NVDA", json.dumps(release), json.dumps({"date": day}), day))
+            db.execute("INSERT INTO ticker_earnings(symbol,prior_json,next_json,updated_at) VALUES (?,?,?,?)",
+                       ("AVGO", json.dumps({**release, "date": self.today.isoformat()}), json.dumps({"date": day}), day))
+        result = dashboard_review.dashboard_review(Response(), calendar_only=True)["catalysts"]
+        events = {event["ticker"]: event for event in result["events"] if event["ticker"]}
+        self.assertEqual(events["NVDA"]["earnings_context"], release)
+        self.assertNotIn("earnings_context", events["AVGO"])
 
     def test_ask_respects_account_and_date_and_cites_the_outcome(self):
         outcome_url = "https://www.nvidia.com/en-us/events/"
