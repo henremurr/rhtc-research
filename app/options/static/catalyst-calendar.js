@@ -47,6 +47,12 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   for (const [category, color] of Object.entries(categories)) {
     get('[data-legend]').append(node('span', category, 'catalyst-label catalyst-' + color));
   }
+  const reactionLabels = {positive: 'Positive', negative: 'Negative', neutral: 'Neutral'};
+  for (const [direction, label] of Object.entries(reactionLabels)) {
+    const item = node('span', '', 'catalyst-reaction-legend');
+    item.append(node('i', '', 'catalyst-reaction catalyst-reaction-' + direction), label + ' reaction');
+    get('[data-legend]').append(item);
+  }
   for (const [key, label] of Object.entries(dimensions)) {
     const group = node('details');
     const summary = node('summary', label);
@@ -269,13 +275,31 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     }
   }
 
+  function eventTitle(event) {
+    const first = event.title.split(/[\s:·]+/, 1)[0];
+    return event.ticker && first !== event.ticker ? event.ticker + ' · ' + event.title : event.title;
+  }
+
+  function reactionText(mark) {
+    return reactionLabels[mark.direction] + ' reaction (' + (mark.change_pct > 0 ? '+' : '')
+      + mark.change_pct.toFixed(2) + '%)';
+  }
+
   function eventButton(variants) {
     const event = variants[0].event;
     const label = variants.some(({event}) => displayCategory(event) === 'Holding') ? 'Holding' : displayCategory(event);
-    const control = button(event.title, () => openEvent(variants));
+    const title = eventTitle(event);
+    const control = button(title, () => openEvent(variants));
     control.className = 'catalyst-event catalyst-' + categories[label];
-    control.setAttribute('aria-label', label + ': ' + event.title);
-    control.title = label + ': ' + event.title;
+    const mark = event.reaction_mark;
+    const marked = mark && reactionLabels[mark.direction];
+    if (marked) {
+      const dot = node('i', '', 'catalyst-reaction catalyst-reaction-' + mark.direction);
+      dot.setAttribute('aria-hidden', 'true');
+      control.prepend(dot);
+    }
+    control.title = label + ': ' + title + (marked ? ' · ' + reactionText(mark) : '');
+    control.setAttribute('aria-label', control.title);
     return control;
   }
 
@@ -286,9 +310,14 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     toggle.setAttribute('aria-label', 'Event account');
     for (const {name} of variants) toggle.add(new Option(name, name));
     const show = ({event, name}) => {
-      title.textContent = event.title;
+      title.textContent = eventTitle(event);
       body.replaceChildren(node('p', [longDay.format(parse(event.date)), displayCategory(event), event.status, event.priority, event.ticker]
         .filter(Boolean).join(' · ')));
+      const mark = event.reaction_mark;
+      if (mark && reactionLabels[mark.direction]) {
+        const basis = event.ticker ? event.ticker + ' closing price' : 'Average of S&P 500, Nasdaq Composite and NYSE Composite';
+        body.append(node('p', reactionText(mark) + ' · ' + basis + ' · ' + mark.baseline + ' to ' + mark.session));
+      }
       if (variants.length > 1) body.append(toggle);
       const source = node('p');
       if (/^https:\/\//.test(event.source || '') || /^\/options(?:\/|$)/.test(event.source || '')) {

@@ -133,3 +133,9 @@
 .review-trade-results table { border-collapse: collapse; width: 100%; margin-block: 6px; table-layout: fixed; }
 .review-trade-results :is(th, td) { padding: 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .review-trade-results th:first-child { width: 48%; }
+
+.catalyst-reaction { display: inline-block; width: .6em; height: .6em; margin-inline-end: .35em; border-radius: 50%; background: var(--reaction-color); vertical-align: .05em; }
+.catalyst-reaction-positive { --reaction-color: #4dd68c; }
+.catalyst-reaction-negative { --reaction-color: #f36e72; }
+.catalyst-reaction-neutral { --reaction-color: #fff; outline: 1px solid #777; }
+.catalyst-reaction-legend { white-space: nowrap; font-size: .85rem; }

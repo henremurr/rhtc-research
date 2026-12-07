@@ -341,11 +341,13 @@ def financing(account, today, positions, buying_power):
 
 
 def review_calendar(db, today, scope, earnings, positions, rules):
-    from . import strategic_calendar
+    from . import calendar_reaction_marks, strategic_calendar
 
     state = load(db, strategic_calendar.KEY, {})
-    return strategic_calendar.calendar(today, scope, earnings, positions, rules,
+    result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
         strategic_calendar.records(state), state.get("feeds", {}) if isinstance(state, dict) else {})
+    calendar_reaction_marks.enrich(result, load(db, calendar_reaction_marks.KEY, {}), today)
+    return result
 
 
 @router.get("")

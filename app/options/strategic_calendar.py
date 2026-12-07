@@ -57,6 +57,7 @@ REACTION_WINDOWS = (1, 5, 20)
 REACTION_BENCHMARK = "SPY"
 MARKET_ZONE = ZoneInfo("America/New_York")
 MARKET_SYMBOL = re.compile(r"[A-Z][A-Z0-9.\-]{0,9}")
+REACTION_INDICES = ("^GSPC", "^IXIC", "^NYA")
 
 def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
     """Merge dated portfolio evidence and vetted persisted source records."""
@@ -214,12 +215,13 @@ def historical_closes(closes):
 
 
 class YahooAdjustedHistory:
-    """Use the existing market-data host and require its explicit adjusted close series."""
+    """Read Yahoo Finance daily closes, with explicit adjusted prices by default."""
 
     namespace = "yahoo-finance-adjusted-close-v1"
     adjustment_basis = "Yahoo Finance adjusted close"
 
-    def __init__(self, transport=None):
+    def __init__(self, transport=None, *, adjusted=True):
+        self.adjusted = adjusted
         self.client = httpx.AsyncClient(
             base_url="https://query2.finance.yahoo.com", timeout=8,
             headers={"User-Agent": "Mozilla/5.0"}, transport=transport,
@@ -233,13 +235,14 @@ class YahooAdjustedHistory:
         return await self.client.__aexit__(*exc)
 
     async def daily_history(self, symbol, start, end):
-        if not MARKET_SYMBOL.fullmatch(symbol) or not start <= end <= start + timedelta(days=90):
+        is_index = not self.adjusted and symbol in REACTION_INDICES
+        if (not is_index and not MARKET_SYMBOL.fullmatch(symbol)) or not start <= end <= start + timedelta(days=90):
             raise ValueError("Invalid historical price request")
         period_start = datetime.combine(start, time.min, MARKET_ZONE)
         period_end = datetime.combine(end + timedelta(days=1), time.min, MARKET_ZONE)
         response = await self.client.get(f"/v8/finance/chart/{symbol}", params={
             "period1": int(period_start.timestamp()), "period2": int(period_end.timestamp()),
-            "interval": "1d", "includeAdjustedClose": "true",
+            "interval": "1d", "includeAdjustedClose": str(self.adjusted).lower(),
         })
         response.raise_for_status()
         chart = response.json()["chart"]
@@ -249,15 +252,16 @@ class YahooAdjustedHistory:
         meta = series["meta"]
         if (meta.get("symbol") != symbol or meta.get("currency") != "USD"
                 or meta.get("exchangeTimezoneName") != MARKET_ZONE.key
-                or meta.get("instrumentType") not in {"EQUITY", "ETF"}):
+                or meta.get("instrumentType") not in ({"INDEX"} if is_index else {"EQUITY", "ETF"})):
             raise ValueError("Unexpected historical series identity")
-        indicators = series["indicators"].get("adjclose") or []
+        group, field = ("adjclose", "adjclose") if self.adjusted else ("quote", "close")
+        indicators = series["indicators"].get(group) or []
         timestamps = series.get("timestamp") or []
-        adjusted = indicators[0].get("adjclose") if len(indicators) == 1 else None
-        if not isinstance(adjusted, list) or len(timestamps) != len(adjusted):
-            raise ValueError("Explicit adjusted closes are unavailable")
+        prices = indicators[0].get(field) if len(indicators) == 1 else None
+        if not isinstance(prices, list) or len(timestamps) != len(prices):
+            raise ValueError("Requested closes are unavailable")
         closes = []
-        for timestamp, price in zip(timestamps, adjusted):
+        for timestamp, price in zip(timestamps, prices):
             session = datetime.fromtimestamp(timestamp, MARKET_ZONE).date()
             if not start <= session <= end:
                 raise ValueError("Unexpected historical price session")
