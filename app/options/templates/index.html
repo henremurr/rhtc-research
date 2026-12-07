@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=holding-prices-1">
-  <link rel="stylesheet" href="/options/static/dashboard-review.css?v=6">
+  <link rel="stylesheet" href="/options/static/dashboard-review.css?v=7">
   <script src="/options/static/catalyst-calendar.js?v=3" defer></script>
-  <script src="/options/static/dashboard-review.js?v=14" defer></script>
+  <script src="/options/static/dashboard-review.js?v=15" defer></script>
   <style>
 #news-source-filter,#news-topic-filter{position:relative}
 #news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
@@ -140,10 +140,8 @@
               <div data-event-details></div>
             </dialog>
           </details>
-          <div class="review-grid">
-            <section class="review-panel"><h2>What Changed Since Last Review</h2><div id="review-changes"></div></section>
-            <section class="review-panel"><h2>Decisions and Triggers</h2><p id="review-positions-status" class="review-status" role="status"></p><div id="review-decisions"></div></section>
-          </div>
+          <details class="review-fold review-panel"><summary>What Changed Since Last Review</summary><div id="review-changes"></div></details>
+          <details class="review-fold review-panel"><summary>Decisions and Triggers</summary><p id="review-positions-status" class="review-status" role="status"></p><div id="review-decisions"></div></details>
           <details id="review-finance-panel" class="review-fold"><summary>Portfolio and Financing</summary><div id="review-financing"></div></details>
           <details class="review-fold"><summary>Three Peaks Thesis Tracker</summary>
             <section aria-labelledby="review-suggestions-title">
