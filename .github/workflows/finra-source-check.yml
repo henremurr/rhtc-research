@@ -14,3 +14,5 @@ jobs:
           printf '::notice::API %s\n' "$(head -c 1200 /tmp/finra-api-probe.txt | tr '\n' ' ')"
           curl -sS --max-time 10 -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"limit":3,"compareFilters":[{"compareType":"EQUAL","fieldName":"securitiesInformationProcessorSymbolIdentifier","fieldValue":"AAOI"},{"compareType":"EQUAL","fieldName":"tradeReportDate","fieldValue":"2026-12-04"}]}' 'https://api.finra.org/data/group/otcMarket/name/regShoDaily' -o /tmp/finra-api-post.txt
           printf '::notice::POST %s\n' "$(head -c 1200 /tmp/finra-api-post.txt | tr '\n' ' ')"
+          curl -fsS --max-time 10 'https://cdn.finra.org/equity/regsho/daily/CNMSshvol20261204.txt' -o /tmp/finra-file.txt
+          printf '::notice::CDN AAOI %s\n' "$(grep -F '|AAOI|' /tmp/finra-file.txt)"
