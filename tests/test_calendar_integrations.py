@@ -62,6 +62,16 @@ class CalendarIntegrationTests(unittest.TestCase):
             self.assertEqual(rule["account"], "Fidelity IRA")
             self.assertEqual(dashboard_review.load(db, "dashboard_rules_v1", {}), {})
 
+    def test_position_refresh_rebuilds_decisions_from_latest_saved_calls(self):
+        expiry = (self.today + timedelta(days=30)).isoformat()
+        self.rows[0].update(lt_call="120", lt_expy=expiry, lt_qty=1)
+        before = dashboard_review.dashboard_review(Response(), "Fidelity IRA", positions_only=True)
+        self.assertEqual([(item["ticker"], item["call"]["strike"]) for item in before["decisions"]], [("NVDA", 120)])
+        self.rows[0].update(lt_call="", lt_expy="", lt_qty=None)
+        after = dashboard_review.dashboard_review(Response(), "Fidelity IRA", positions_only=True)
+        self.assertEqual(after["decisions"], [])
+        self.assertFalse(any(event["title"] == "NVDA covered-call expiration" for event in after["catalysts"]["events"]))
+
     def test_ask_respects_account_and_date_and_cites_the_outcome(self):
         outcome_url = "https://www.nvidia.com/en-us/events/"
         past = self.event("official outcome", -2, status="confirmed",

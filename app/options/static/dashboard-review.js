@@ -26,6 +26,9 @@
   let markPending = false;
   let quoteChecks = new Map();
   let automatedChecks = 0;
+  let positionsRequest = 0;
+  let positionsCheckedAt = 0;
+  const positionsStatus = find('review-positions-status');
 
   function checkCall(item, replacement, fresh = false, alternatives = false) {
     const query = new URLSearchParams({expiry: item.due, strike: item.call.strike});
@@ -625,6 +628,44 @@
     updateRuleDetailsControl();
   }
 
+  function renderDecisions(decisions) {
+    quoteChecks = new Map();
+    automatedChecks = 0;
+    compactList('review-decisions', decisions, decisionItem, 'No tracked decisions or saved open calls for this account.');
+  }
+
+  function positionsChecked(asOf) {
+    positionsCheckedAt = Date.now();
+    positionsStatus.textContent = 'Holdings checked ' + stamp(asOf);
+  }
+
+  async function refreshPositions(force = false) {
+    if (document.hidden || find('options-view').hidden) return;
+    if (!review) {
+      if (force) await refresh();
+      return;
+    }
+    if (!force && Date.now() - positionsCheckedAt < 60000) return;
+    positionsCheckedAt = Date.now();
+    const current = ++positionsRequest;
+    const reviewSequence = sequence;
+    const scope = account.value;
+    const stillCurrent = () => current === positionsRequest && reviewSequence === sequence && review && account.value === scope;
+    try {
+      const data = await request(path + '?' + new URLSearchParams({account: scope, positions_only: 'true'}));
+      if (!stillCurrent()) return;
+      if (JSON.stringify(data.decisions) !== JSON.stringify(review.decisions)) renderDecisions(data.decisions);
+      if (force || JSON.stringify(data.catalysts) !== JSON.stringify(review.catalysts)) {
+        calendar.update(data.catalysts, scope, review.accounts);
+      } else calendar.recheckAccounts();
+      review.decisions = data.decisions;
+      review.catalysts = data.catalysts;
+      positionsChecked(data.as_of);
+    } catch (error) {
+      if (stillCurrent()) positionsStatus.textContent = 'Could not recheck holdings. ' + error.message;
+    }
+  }
+
   async function refresh() {
     const current = ++sequence;
     const scope = account.value;
@@ -632,6 +673,7 @@
     calendar.setScope(scope);
     mark.disabled = true;
     status.textContent = 'Loading review…';
+    positionsStatus.textContent = 'Checking holdings…';
     for (const id of ['review-changes', 'review-decisions', 'review-financing', 'review-rules', 'review-suggestions']) {
       find(id).replaceChildren();
     }
@@ -650,9 +692,8 @@
       status.textContent = [period, data.earnings_as_of ? 'Earnings saved ' + stamp(data.earnings_as_of) : 'No saved earnings',
         data.prediction_as_of ? 'Prediction data ' + stamp(data.prediction_as_of) : 'No fresh prediction scan'].join(' · ');
       compactList('review-changes', data.changes, changeItem, 'No qualifying changes in the saved evidence.');
-      quoteChecks = new Map();
-      automatedChecks = 0;
-      compactList('review-decisions', data.decisions, decisionItem, 'No tracked decisions or saved open calls for this account.');
+      renderDecisions(data.decisions);
+      positionsChecked(data.as_of);
       financeSection(data.financing);
       compactList('review-suggestions', data.suggestions, suggestionCard,
         'No new suggestions from saved research and open calls.');
@@ -661,7 +702,10 @@
       mark.disabled = markPending;
       find('review-add-rule').disabled = false;
     } catch (error) {
-      if (current === sequence) status.textContent = error.message;
+      if (current === sequence) {
+        status.textContent = error.message;
+        positionsStatus.textContent = 'Holdings check unavailable.';
+      }
     }
   }
 
@@ -719,6 +763,9 @@
   find('review-cancel-rule').addEventListener('click', () => { ruleForm.hidden = true; });
   find('review-refresh').addEventListener('click', refresh);
   account.addEventListener('change', refresh);
+  document.addEventListener('rhtc:watchlist-changed', () => refreshPositions(true));
+  document.addEventListener('visibilitychange', () => refreshPositions());
+  setInterval(refreshPositions, 60000);
   financePanel.addEventListener('toggle', loadExposure);
   document.addEventListener('rhtc:holding-opened', ({detail}) => {
     const scope = detail.account && detail.account !== 'all' ? detail.account : account.value;

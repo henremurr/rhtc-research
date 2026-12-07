@@ -138,20 +138,23 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     }
   }
 
-  function loadScopes() {
+  function loadScopes(recheck = false) {
     const loadGeneration = generation;
     for (const name of filters.account) {
-      if (cache.has(name) || pending.has(name) || !accounts.includes(name)) continue;
+      if ((!recheck && cache.has(name)) || pending.has(name) || !accounts.includes(name)) continue;
       const loading = request(path + '?' + new URLSearchParams({account: name, calendar_only: 'true'}));
       pending.set(name, loading);
+      let redraw = !cache.has(name);
       loading.then(result => {
-        if (generation === loadGeneration) cache.set(name, result.catalysts);
+        if (generation !== loadGeneration) return;
+        redraw ||= JSON.stringify(cache.get(name)) !== JSON.stringify(result.catalysts);
+        cache.set(name, result.catalysts);
       }).catch(error => {
         if (generation === loadGeneration && filters.account.has(name)) feedback.textContent = error.message;
       }).finally(() => {
         if (generation !== loadGeneration) return;
         pending.delete(name);
-        draw();
+        if (redraw) draw();
       });
     }
   }
@@ -253,7 +256,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       }
       if (!days.length) surface.append(node('p', 'No events for this period and filters.', 'review-status'));
     }
-    if ([...filters.account].some(name => pending.has(name))) {
+    if ([...filters.account].some(name => pending.has(name) && !cache.has(name))) {
       surface.append(node('p', 'Loading selected accounts…', 'review-status'));
     }
   }
@@ -380,6 +383,9 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   reveal();
 
   return {
+    recheckAccounts() {
+      if (host.open) loadScopes(true);
+    },
     setScope(name) {
       if (name === scope) return;
       scope = name;
