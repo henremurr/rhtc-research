@@ -738,6 +738,20 @@ class OptionsRoutesTest(unittest.TestCase):
             unauthorized = self.request("PUT", "/options/api/watchlist", json={"rows": []}, authenticated=False)
             self.assertEqual(unauthorized.status_code, 401)
 
+    def test_share_only_save_updates_existing_ticker_and_preserves_saved_calls(self):
+        brokerage = {"symbol": "PL", "peak": "DS/I", "account": "Fidelity Brokerage",
+                     "lt_call": "20", "lt_expy": "270115", "lt_qty": 1}
+        ira = {"symbol": "PL", "peak": "DS/I", "account": "Fidelity IRA", "quantity": 10}
+        self.assertEqual(self.request("PUT", "/options/api/watchlist", json={"rows": [brokerage, ira]}).status_code, 200)
+        path = "/options/api/watchlist/PL/entry?account=Fidelity%20Brokerage"
+        self.assertEqual(self.request("PATCH", path, json={"quantity": 1}, authenticated=False).status_code, 401)
+        saved = self.request("PATCH", path, json={"share_price": 15.42, "quantity": 600})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        rows = self.request("GET", "/options/api/watchlist").json()["rows"]
+        self.assertEqual([(row["quantity"], row["share_price"]) for row in rows], [(600, 15.42), (10, None)])
+        self.assertEqual({key: rows[0][key] for key in brokerage}, brokerage)
+        self.assertEqual(rows[1]["lt_call"], "")
+
     def test_empty_shared_watchlist_stays_empty(self):
         with patch.dict(os.environ, {"RHTC_WATCHLIST_ADMIN_TOKEN": ""}, clear=False):
             response = self.request("PUT", "/options/api/watchlist", json={"rows": []})

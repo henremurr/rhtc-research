@@ -3524,25 +3524,35 @@ async function addSymbol(){
   if(!validTicker(symbol)){setSymbolError('Enter a valid ticker (letters, numbers, dots, or dashes).');return}
   const call=readCallInputs(document,'#new-lt-');
   if(Number.isNaN(call.lt_qty)){setSymbolError('LT-Qty must be a non-negative whole number.');return}
+  const holding={symbol,account,peak:$('#new-peak').value,share_price:optionalNumber($('#new-share-price')),quantity:optionalNumber($('#new-quantity')),pg:$('#new-pg').value.trim()};
+  if([holding.share_price,holding.quantity].some(value=>value!==null&&(!Number.isFinite(value)||value<0))){
+    setSymbolError('Enter a non-negative share price and quantity, or leave them blank.');
+    return;
+  }
   const existing=state.watchlist.find(row=>symbolAccountKey(row.symbol,row.account)===symbolAccountKey(symbol,account));
   if(existing){
-    if(!call.lt_call||!call.lt_expy){setSymbolError('Enter a strike and expiration to add a call to this holding.');return}
-    setSymbolError('Saving covered call…');
+    const addingCall=hasCallDetails(call);
+    if(addingCall&&(!call.lt_call||!call.lt_expy)){setSymbolError('Enter both strike and expiration, or leave the call fields blank.');return}
+    const action=addingCall?'calls':'entry';
+    setSymbolError(addingCall?'Saving covered call…':'Saving holding…');
     try{
-      const response=await fetch(`/options/api/watchlist/${encodeURIComponent(symbol)}/calls?${new URLSearchParams({account:account||''})}`,{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(call)
+      const response=await fetch(`/options/api/watchlist/${encodeURIComponent(symbol)}/${action}?${new URLSearchParams({account:account||''})}`,{
+        method:addingCall?'POST':'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(addingCall?call:holding)
       });
       const data=await response.json();
-      if(!response.ok)throw Error(data.detail||'Could not save the covered call.');
+      if(!response.ok)throw Error(data.detail||'Could not save the '+(addingCall?'covered call.':'holding.'));
       state.watchlist=data.rows;
       updateWatchlistCounts();
       renderSymbolList();
+      renderRows();
+      recentScreens.clear();
+      loadRows({ai:false,snapshot:false});
       clearNewSymbolForm();
-      setSymbolError('Covered call saved.');
+      setSymbolError(addingCall?'Covered call saved.':'Holding saved.');
     }catch(error){setSymbolError(error.message)}
     return;
   }
-  const added={symbol,account,peak:$('#new-peak').value,share_price:optionalNumber($('#new-share-price')),quantity:optionalNumber($('#new-quantity')),pg:$('#new-pg').value.trim(),...call};
+  const added={...holding,...call};
   if(await saveSymbolList([added,...state.watchlist])){
     clearNewSymbolForm();
     setSymbolError('Saved for every browser.');
