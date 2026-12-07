@@ -111,7 +111,7 @@ def inbox(db, generated, scope, symbols, rules, today):
     visible = []
     for item in records.values():
         draft = item["rule"]
-        if (draft["capture"] or item.get("calendar")) and item["id"] not in generated:
+        if (draft["capture"] or item.get("calendar")) and not item.get("manual_calendar") and item["id"] not in generated:
             continue
         if scope != ALL and draft["account"] != scope and not (draft["account"] == ALL and draft["ticker"] in symbols):
             continue
@@ -215,6 +215,33 @@ def add_from_research(db, data, watchlist, today):
     return {"id": key, "decision": records[key]["decision"]}
 
 
+def calendar_key(event, account):
+    source = event.get("source_uid") or event["id"]
+    return sha256(f"calendar:{account}:{event.get('feed')}:{source}".encode()).hexdigest()
+
+
+def add_calendar_suggestion(db, event, account):
+    from .dashboard_review import Rule, load, safe_url, save
+
+    key = calendar_key(event, account)
+    source = safe_url(event.get("source"))
+    title = event["title"]
+    rule = Rule(account=account, ticker=event["ticker"], peak=event["peak"],
+                title=("Monitor " + title)[:160], due=event["date"],
+                source=source or "", window="Calendar date; subject to revision",
+                confirms="Review the authoritative source for a material outcome.",
+                weakens="The schedule changes or the event becomes irrelevant.").model_dump(mode="json")
+    db.execute("BEGIN IMMEDIATE")
+    records = load(db, "dashboard_suggestions_v1", {})
+    item = records.setdefault(key, {"id": key, "rule": rule, "decision": "pending", "until": None})
+    if item["decision"] in {"pending", "defer"}:
+        item.update(manual_calendar=True, reason="Added from Strategic Catalyst Calendar")
+        item["research"] = {"text": title, "tickers": [event["ticker"]] if event["ticker"] else [],
+                            "sources": [{"title": title, "url": source}] if source else []}
+        save(db, "dashboard_suggestions_v1", records)
+    return {"id": key, "decision": item["decision"]}
+
+
 def calendar_proposals(events, today, account, *, rules=()):
     """Draft reviews of near-term official events with holdings exposure."""
     from .dashboard_review import ALL, Rule, safe_url
@@ -241,7 +268,7 @@ def calendar_proposals(events, today, account, *, rules=()):
         ticker = event.get("ticker") or ""
         rule_title = ("Monitor " + title)[:160]
         feed, source_uid = event.get("feed"), event.get("source_uid")
-        key = sha256(f"calendar:{account}:{feed}:{source_uid or event['id']}".encode()).hexdigest()
+        key = calendar_key(event, account)
         if any(rule["account"] in {ALL, account} and (
                 rule.get("id") == key or (rule["ticker"] == ticker and rule["title"] == rule_title)
         ) for rule in rules):

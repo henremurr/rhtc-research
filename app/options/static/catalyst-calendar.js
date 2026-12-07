@@ -1,0 +1,410 @@
+'use strict';
+
+window.createCatalystCalendar = (host, {node, button, link, stamp, request, path, askUrl, catalystDetails, refresh}) => {
+  const get = selector => host.querySelector(selector);
+  const all = selector => [...host.querySelectorAll(selector)];
+  const categories = {'Macro': 'macro', 'AI/I': 'ai', 'EFM/I': 'energy', 'DS/I': 'defense', 'Portfolio': 'portfolio'};
+  const dimensions = {category: 'Category', account: 'Account', ticker: 'Ticker', holdings: 'Holdings',
+    watchlist: 'Watchlist', status: 'Event status', priority: 'Priority'};
+  const filters = Object.fromEntries(Object.keys(dimensions).map(key => [key, new Set()]));
+  const groups = {};
+  const cache = new Map();
+  const pending = new Map();
+  const surface = get('[data-catalyst-list]');
+  const heading = get('[data-calendar-heading]');
+  const feedback = get('[data-catalyst-status]');
+  const dialog = get('dialog');
+  const month = get('[data-month]');
+  const year = get('[data-calendar-year]');
+  const listPeriod = get('[data-list-period]');
+  const direction = get('[data-catalyst-direction]');
+  const fmt = options => new Intl.DateTimeFormat('en-US', {...options, timeZone: 'UTC'});
+  const monthName = fmt({month: 'long'});
+  const monthYear = fmt({month: 'long', year: 'numeric'});
+  const shortDay = fmt({month: 'short', day: 'numeric'});
+  const longDay = fmt({weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
+  const parse = day => new Date(day + 'T00:00:00Z');
+  const iso = day => day.toISOString().slice(0, 10);
+  const addDays = (day, amount) => new Date(day.getTime() + amount * 86400000);
+  const weekStart = day => addDays(day, -day.getUTCDay());
+  const withMonth = (day, y, m) => {
+    const first = new Date(Date.UTC(y, m, 1));
+    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0));
+    return addDays(first, Math.min(day.getUTCDate(), last.getUTCDate()) - 1);
+  };
+  const unique = values => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  let view = 'month';
+  let selected;
+  let today;
+  let scope = '';
+  let accounts = [];
+  let base;
+  let generation = 0;
+  const storageKey = 'rhtc-catalyst-calendar';
+
+  for (let m = 0; m < 12; m++) month.add(new Option(monthName.format(new Date(Date.UTC(2020, m, 1))), m));
+  for (const [category, color] of Object.entries(categories)) {
+    get('[data-legend]').append(node('span', category, 'catalyst-label catalyst-' + color));
+  }
+  for (const [key, label] of Object.entries(dimensions)) {
+    const group = node('details');
+    const summary = node('summary', label);
+    const options = node('div', '', 'catalyst-filter-options');
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Find ' + label.toLowerCase();
+    search.setAttribute('aria-label', search.placeholder);
+    search.hidden = !['ticker', 'holdings', 'watchlist'].includes(key);
+    search.addEventListener('input', () => {
+      for (const option of options.children) {
+        option.hidden = !option.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+      }
+    });
+    options.addEventListener('change', ({target}) => {
+      if (target.checked) filters[key].add(target.value);
+      else filters[key].delete(target.value);
+      if (key === 'account') {
+        if (dialog.open) dialog.close();
+        loadScopes();
+      }
+      draw();
+    });
+    group.append(summary, search, options);
+    get('[data-filters]').append(group);
+    groups[key] = {summary, options, search, values: []};
+  }
+
+  function setChoices(key, values) {
+    const group = groups[key];
+    if (JSON.stringify(values) !== JSON.stringify(group.values)) {
+      group.values = values;
+      group.options.replaceChildren(...values.map(value => {
+        const item = node('label');
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.value = value;
+        item.hidden = !value.toLowerCase().includes(group.search.value.trim().toLowerCase());
+        item.append(check, value);
+        return item;
+      }));
+    }
+    for (const option of group.options.children) {
+      option.firstChild.checked = filters[key].has(option.firstChild.value);
+    }
+    const count = filters[key].size;
+    group.summary.textContent = dimensions[key] + (count ? ' (' + count + ')' : '');
+  }
+
+  function move(amount) {
+    if (!selected) return;
+    if (view === 'day' || view === 'week') selected = addDays(selected, amount * (view === 'week' ? 7 : 1));
+    else if (view === 'list') selected = addDays(selected, amount * Number(listPeriod.value));
+    else selected = withMonth(selected, selected.getUTCFullYear(), selected.getUTCMonth() + amount);
+    draw();
+  }
+
+  function saveNavigation() {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        date: iso(selected), view, scope, period: listPeriod.value, direction: direction.value,
+        filters: Object.fromEntries(Object.entries(filters).map(([key, selection]) => [key, [...selection]])),
+      }));
+    } catch {
+      // The calendar remains usable when browser storage is unavailable.
+    }
+  }
+
+  function restoreNavigation() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey));
+      if (!saved || saved.scope !== scope) return;
+      if (['month', 'week', 'day', 'list'].includes(saved.view)) view = saved.view;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(saved.date) && Number.isFinite(+parse(saved.date))) selected = parse(saved.date);
+      if (['7', '30', '90', '366'].includes(saved.period)) listPeriod.value = saved.period;
+      if (saved.direction === 'past') direction.value = 'past';
+      for (const key of Object.keys(filters)) {
+        const values = saved.filters?.[key];
+        if (!Array.isArray(values)) continue;
+        for (const value of values) {
+          if (typeof value === 'string' && (key !== 'account' || accounts.includes(value))) filters[key].add(value);
+        }
+      }
+    } catch {
+      // A missing or invalid preference leaves the defaults in place.
+    }
+  }
+
+  function loadScopes() {
+    const loadGeneration = generation;
+    for (const name of filters.account) {
+      if (cache.has(name) || pending.has(name) || !accounts.includes(name)) continue;
+      const loading = request(path + '?' + new URLSearchParams({account: name, calendar_only: 'true'}));
+      pending.set(name, loading);
+      loading.then(result => {
+        if (generation === loadGeneration) cache.set(name, result.catalysts);
+      }).catch(error => {
+        if (generation === loadGeneration && filters.account.has(name)) feedback.textContent = error.message;
+      }).finally(() => {
+        if (generation !== loadGeneration) return;
+        pending.delete(name);
+        draw();
+      });
+    }
+  }
+
+  function scopedEvents() {
+    const names = scope === 'All Accounts' && filters.account.size ? [...filters.account] : [scope];
+    return names.flatMap(name => (cache.get(name)?.events || [])
+      .filter(event => !filters.account.size || event.ticker || !event.feed || event.exposure?.watchlist?.length)
+      .map(event => ({event, name})));
+  }
+
+  const includes = (key, values) => !filters[key].size || values.some(value => filters[key].has(value));
+  const holdings = event => event.exposure?.holdings || [];
+  const watchlist = event => event.exposure?.watchlist || [];
+
+  function draw() {
+    if (!base || !selected) {
+      surface.replaceChildren(node('p', 'Loading calendar…', 'review-status'));
+      return;
+    }
+    saveNavigation();
+    const rows = scopedEvents();
+    const events = rows.map(row => row.event);
+    setChoices('account', scope === 'All Accounts' ? accounts.filter(name => name !== scope) : [scope]);
+    setChoices('category', Object.keys(categories));
+    setChoices('ticker', unique([...filters.ticker, ...events.flatMap(e => [e.ticker, ...watchlist(e)])]));
+    setChoices('holdings', unique([...filters.holdings, ...events.flatMap(holdings)]));
+    setChoices('watchlist', unique([...filters.watchlist, ...events.flatMap(watchlist)]));
+    setChoices('status', unique([...filters.status, ...events.map(e => e.status)]));
+    setChoices('priority', unique([...filters.priority, ...events.map(e => e.priority)]));
+    get('[data-filter-count]').textContent = Object.values(filters).reduce((sum, set) => sum + set.size, 0) || '';
+    month.value = selected.getUTCMonth();
+    year.value = selected.getUTCFullYear();
+    for (const control of all('[data-view]')) control.setAttribute('aria-pressed', control.dataset.view === view);
+    get('[data-list-controls]').hidden = view !== 'list';
+    const byDay = new Map();
+    for (const {event, name} of rows) {
+      if (!includes('category', [event.category]) || !includes('ticker', [event.ticker, ...watchlist(event)])
+          || !includes('holdings', holdings(event)) || !includes('watchlist', watchlist(event))
+          || !includes('status', [event.status]) || !includes('priority', [event.priority])) continue;
+      if (!byDay.has(event.date)) byDay.set(event.date, new Map());
+      const day = byDay.get(event.date);
+      if (!day.has(event.id)) day.set(event.id, []);
+      day.get(event.id).push({event, name});
+    }
+    surface.replaceChildren();
+    surface.dataset.layout = view;
+    if (view === 'month' || view === 'week') {
+      const first = view === 'month' ? parse(iso(selected).slice(0, 7) + '-01') : selected;
+      const start = weekStart(first);
+      const weeks = view === 'month'
+        ? Math.ceil((first.getUTCDay() + new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()) / 7) : 1;
+      heading.textContent = view === 'month' ? monthYear.format(selected)
+        : shortDay.format(start) + ' – ' + shortDay.format(addDays(start, 6)) + ', ' + addDays(start, 6).getUTCFullYear();
+      const grid = node('div', '', 'catalyst-grid');
+      for (const day of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) grid.append(node('div', day, 'catalyst-weekday'));
+      for (let i = 0; i < weeks * 7; i++) {
+        const day = addDays(start, i);
+        const cell = node('section', '', 'catalyst-cell');
+        cell.setAttribute('aria-label', longDay.format(day));
+        cell.classList.toggle('catalyst-outside', view === 'month' && day.getUTCMonth() !== selected.getUTCMonth());
+        cell.classList.toggle('catalyst-today', iso(day) === iso(today));
+        const dateButton = button(String(day.getUTCDate()), () => {
+          selected = day;
+          view = 'day';
+          draw();
+          heading.focus();
+        });
+        dateButton.className = 'catalyst-date';
+        dateButton.setAttribute('aria-label', 'Open ' + longDay.format(day));
+        if (iso(day) === iso(today)) dateButton.setAttribute('aria-current', 'date');
+        cell.append(dateButton);
+        const events = [...(byDay.get(iso(day))?.values() || [])];
+        const limit = view === 'month' ? 3 : events.length;
+        for (const variants of events.slice(0, limit)) cell.append(eventButton(variants));
+        if (events.length > limit) cell.append(button('+' + (events.length - limit), () => {
+          selected = day;
+          view = 'day';
+          draw();
+          heading.focus();
+        }));
+        grid.append(cell);
+      }
+      surface.append(grid);
+    } else {
+      const past = view === 'list' && direction.value === 'past';
+      const end = view === 'list' ? addDays(selected, (past ? -1 : 1) * (Number(listPeriod.value) - 1)) : selected;
+      const start = iso(past ? end : selected);
+      const finish = iso(past ? selected : end);
+      heading.textContent = view === 'day' ? longDay.format(selected)
+        : shortDay.format(past ? end : selected) + ' – ' + shortDay.format(past ? selected : end) + ', ' + (past ? selected : end).getUTCFullYear();
+      const days = [...byDay.keys()].filter(day => day >= start && day <= finish).sort();
+      if (past) days.reverse();
+      for (const day of days) {
+        const group = node('section', '', 'catalyst-agenda');
+        if (view === 'list') group.append(node('h4', longDay.format(parse(day))));
+        for (const variants of byDay.get(day).values()) group.append(eventButton(variants));
+        surface.append(group);
+      }
+      if (!days.length) surface.append(node('p', 'No events for this period and filters.', 'review-status'));
+    }
+    if ([...filters.account].some(name => pending.has(name))) {
+      surface.append(node('p', 'Loading selected accounts…', 'review-status'));
+    }
+  }
+
+  function eventButton(variants) {
+    const event = variants[0].event;
+    const control = button(event.title, () => openEvent(variants));
+    control.className = 'catalyst-event catalyst-' + (categories[event.category] || 'portfolio');
+    control.setAttribute('aria-label', event.category + ': ' + event.title);
+    control.title = event.title;
+    return control;
+  }
+
+  function openEvent(variants) {
+    const body = get('[data-event-details]');
+    const title = get('#catalyst-event-title');
+    const toggle = document.createElement('select');
+    toggle.setAttribute('aria-label', 'Event account');
+    for (const {name} of variants) toggle.add(new Option(name, name));
+    const show = ({event, name}) => {
+      title.textContent = event.title;
+      body.replaceChildren(node('p', [longDay.format(parse(event.date)), event.category, event.status, event.priority, event.ticker]
+        .filter(Boolean).join(' · ')));
+      if (variants.length > 1) body.append(toggle);
+      const source = node('p');
+      if (/^https:\/\//.test(event.source || '') || /^\/options(?:\/|$)/.test(event.source || '')) {
+        source.append(link(event.source.startsWith('https://') ? 'Authoritative schedule source' : 'Dashboard record', event.source));
+      }
+      if (event.feed) source.append(' · ' + event.feed);
+      if (event.verified_at) source.append(' · Verified ' + (stamp(event.verified_at) || event.verified_at));
+      if (event.release_time_et) source.append(' · Release: ' + event.release_time_et);
+      if (source.textContent) body.append(source);
+      const actions = node('div', '', 'review-actions');
+      actions.append(link('Ask Three Peaks', askUrl(event.title + ' (' + event.date + ')',
+        {ticker: event.ticker, scope: name, period: false, day: event.date})));
+      const result = node('p', '', 'review-status');
+      result.setAttribute('role', 'status');
+      const track = button('Add to Suggested Tracking', async () => {
+        track.disabled = true;
+        try {
+          const response = await request(path + '/suggestions', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: event.title,
+              catalyst_id: event.id, context: {account: name}})});
+          if (response.decision === 'pending') {
+            const showTracking = link('View Suggested Tracking', '#review-suggestions');
+            showTracking.addEventListener('click', () => {
+              dialog.close();
+              document.dispatchEvent(new Event('rhtc:show-suggestions'));
+            });
+            result.replaceChildren('Added to Suggested Tracking. ', showTracking);
+          } else result.textContent = 'This suggestion has already been reviewed.';
+        } catch (error) {
+          result.textContent = error.message;
+          track.disabled = false;
+        }
+      });
+      actions.append(track);
+      body.append(actions, result);
+      catalystDetails(body, event);
+      for (const details of body.querySelectorAll('details')) details.open = true;
+    };
+    toggle.onchange = () => show(variants[toggle.selectedIndex]);
+    show(variants[0]);
+    dialog.showModal();
+  }
+
+  heading.tabIndex = -1;
+  for (const control of all('[data-view]')) control.onclick = () => { view = control.dataset.view; draw(); };
+  for (const control of all('[data-period]')) control.onclick = () => move(Number(control.dataset.period));
+  for (const control of all('[data-year]')) control.onclick = () => {
+    if (!selected) return;
+    selected = withMonth(selected, selected.getUTCFullYear() + Number(control.dataset.year), selected.getUTCMonth());
+    draw();
+  };
+  get('[data-today]').onclick = () => { if (today) { selected = today; draw(); } };
+  month.onchange = year.onchange = () => {
+    if (!selected || !year.checkValidity() || !Number.isInteger(year.valueAsNumber)) return;
+    selected = withMonth(selected, year.valueAsNumber, Number(month.value));
+    draw();
+  };
+  listPeriod.onchange = direction.onchange = draw;
+  get('[data-clear-filters]').onclick = () => {
+    for (const set of Object.values(filters)) set.clear();
+    draw();
+  };
+  let touch;
+  surface.addEventListener('touchstart', event => {
+    touch = event.touches.length === 1 ? event.touches[0] : null;
+  }, {passive: true});
+  surface.addEventListener('touchcancel', () => { touch = null; });
+  surface.addEventListener('touchend', event => {
+    if (!touch || event.touches.length) { touch = null; return; }
+    const deltaX = event.changedTouches[0].clientX - touch.clientX;
+    const deltaY = event.changedTouches[0].clientY - touch.clientY;
+    touch = null;
+    if (Math.abs(deltaX) < 55 || Math.abs(deltaX) < 1.5 * Math.abs(deltaY)) return;
+    if (event.cancelable) event.preventDefault();
+    move(deltaX < 0 ? 1 : -1);
+  }, {passive: false});
+  const refreshButton = get('[data-catalyst-refresh]');
+  refreshButton.onclick = async () => {
+    refreshButton.disabled = true;
+    feedback.textContent = 'Refreshing official calendars…';
+    try {
+      await request(path + '/catalysts/refresh', {method: 'POST'});
+      await refresh();
+      feedback.textContent = 'Calendar sources refreshed. See coverage for each source.';
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      refreshButton.disabled = false;
+    }
+  };
+
+  function reveal() {
+    if (location.hash !== '#review-catalysts') return;
+    host.open = true;
+    requestAnimationFrame(() => host.scrollIntoView({block: 'start'}));
+  }
+  window.addEventListener('hashchange', reveal);
+  reveal();
+
+  return {
+    setScope(name) {
+      if (name === scope) return;
+      scope = name;
+      generation++;
+      base = undefined;
+      cache.clear();
+      pending.clear();
+      filters.account.clear();
+      for (const key of ['ticker', 'holdings', 'watchlist']) filters[key].clear();
+      if (dialog.open) dialog.close();
+      draw();
+    },
+    update(data, name, availableAccounts) {
+      if (!data || name !== scope) return;
+      generation++;
+      pending.clear();
+      cache.clear();
+      cache.set(name, data);
+      accounts = availableAccounts;
+      today = parse(data.as_of);
+      if (!selected) restoreNavigation();
+      selected ||= today;
+      base = data;
+      loadScopes();
+      draw();
+      const sourcePanel = get('[data-catalyst-sources]');
+      sourcePanel.replaceChildren(...data.sources.map(source => {
+        const item = node('p', source.category + ' · ' + source.name + ' · ' + source.coverage);
+        if (source.last_success) item.append(' · ' + stamp(source.last_success));
+        if (source.url?.startsWith('https://')) item.append(' · ', link('Official source', source.url));
+        return item;
+      }));
+    },
+  };
+};

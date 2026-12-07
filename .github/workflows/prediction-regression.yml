@@ -28,6 +28,7 @@ jobs:
           python -m unittest discover -s tests -p test_dashboard_review.py -v
           python -m unittest discover -s tests -p test_ask_three_peaks.py -v
           node --check app/options/static/dashboard-review.js
+          node --check app/options/static/catalyst-calendar.js
           node --check app/options/static/ask_three_peaks.js
       - name: News source manager regression
         run: python -m unittest discover -s tests -p test_news_sources.py -v

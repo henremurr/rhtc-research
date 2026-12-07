@@ -1,6 +1,8 @@
 # Strategic Catalyst Calendar
 
-Open **Dashboard Review → Strategic Catalyst Calendar** and select an account, category, and time window. The calendar uses the same account-scoped portfolio and tracker records as Dashboard Review. Public event and market observations are shared. Holdings, watchlist exposure, and displayed security reactions are scoped to the selected account. Calendar suggestions require explicit acceptance before they become tracking rules.
+Open **Strategic Catalyst Calendar** below the review account selector, or use `/options/#review-catalysts` to open it directly. Month is the default on the first visit. Switch to Week, Day, or List at any time. The month and year fields jump directly to a date range, and Today returns to the latest review date. On touch screens, swipe the calendar left or right to move between periods. This tab remembers the view, date and filters.
+
+Filters accept multiple selections within a group and combine across groups. With **All Accounts** selected in Dashboard Review, choose one or more accounts in the calendar filters. When an event matches multiple accounts, its details let you switch between their exposures. Public event and market observations are shared. Holdings, watchlist exposure, and displayed security reactions are scoped to the selected account. **Add to Suggested Tracking** saves a draft for that account. Accept the draft in Suggested Tracking to create a rule.
 
 ## Sources and outcomes
 
