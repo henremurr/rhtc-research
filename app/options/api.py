@@ -3625,6 +3625,16 @@ async def stock_quote(symbol: str):
         await provider.close()
 
 
+@app.get("/api/short-sales/{symbol}")
+async def stock_short_sales(symbol: str):
+    from .short_sales import short_sales_for_symbol
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    return {"short_sales": await short_sales_for_symbol(symbol)}
+
+
 @app.get("/api/company-profile/{symbol}")
 async def stock_company_profile(symbol: str):
     symbol = symbol.strip().upper()
