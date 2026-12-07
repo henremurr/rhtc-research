@@ -561,6 +561,7 @@ function renderExpectedMove(call){
       (strike===null?'':'<p class="expected-move-call"><b>Selected call strike '+money(strike)+'</b>'+expiry+' · '+premium+cushion+'</p>')+
       '<p class="expected-move-note">'+(expectedMoveData.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
       'Uses '+fmt(row.iv_pct)+'% annualized implied volatility from the '+money(row.iv_strike)+' call and put expiring '+safe(row.expiry)+' ('+row.expiry_days+' days). '+
+      (row.method==='paired_mids'?'Volatility estimated from bid/ask midpoints. ':'')+
       'One standard deviation corresponds to about 68% of outcomes under a normal-return model. Actual prices can move beyond the range.</p>';
   }
   for(const button of panel.querySelectorAll('[data-move-days]')){

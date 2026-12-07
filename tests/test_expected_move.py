@@ -2,13 +2,22 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 
-from app.options.expected_move import expected_moves
+from app.options.expected_move import expected_moves, paired_iv
 
 NOW = datetime(2026, 12, 7, 18, tzinfo=timezone.utc)
 STAMP = int(NOW.timestamp() * 1000)
 
 
 class ExpectedMoveTest(unittest.IsolatedAsyncioTestCase):
+    def test_uses_paired_quotes_when_provider_iv_is_missing(self):
+        options = [{"option_type": kind, "strike": 100, "contract_size": 100,
+                    "bid": 4.50, "ask": 4.65, "bid_date": STAMP, "ask_date": STAMP}
+                   for kind in ("call", "put")]
+        strike, iv, method = paired_iv(options, 100, NOW, 30)
+        self.assertEqual((strike, method), (100, "paired_mids"))
+        self.assertAlmostEqual(iv, 0.40, places=2)
+        self.assertIsNone(paired_iv(options[:1], 100, NOW, 30))
+
     async def test_uses_independent_paired_iv_for_each_horizon(self):
         days = {30: .40, 90: .50, 180: .60}
         dates = {(NOW.date() + timedelta(days=d)).isoformat(): iv for d, iv in days.items()}
