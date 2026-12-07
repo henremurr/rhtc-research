@@ -285,6 +285,32 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       + mark.change_pct.toFixed(2) + '%)';
   }
 
+  function reactionDot(direction) {
+    const dot = node('span', '', 'catalyst-reaction catalyst-reaction-' + direction);
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  }
+
+  function reactionDetails(event) {
+    const mark = event.reaction_mark;
+    const colors = {positive: 'Green', negative: 'Red', neutral: 'White'};
+    const subject = event.ticker ? event.ticker + ' closing price' : 'equal-weighted market index average';
+    const movement = mark.direction === 'neutral' ? 'was flat to two decimal places'
+      : (mark.direction === 'positive' ? 'rose ' : 'fell ') + Math.abs(mark.change_pct).toFixed(2) + '%';
+    const section = node('div', '', 'catalyst-reaction-detail');
+    const title = node('p');
+    title.append(reactionDot(mark.direction), node('strong', reactionText(mark)));
+    section.append(title, node('p', colors[mark.direction] + ' because the ' + subject + ' ' + movement
+      + ' from the ' + mark.baseline + ' close to the ' + mark.session + ' close.'));
+    if (!event.ticker) {
+      const names = {'^GSPC': 'S&P 500', '^IXIC': 'Nasdaq Composite', '^NYA': 'NYSE Composite'};
+      const components = Object.entries(mark.components || {}).map(([symbol, value]) =>
+        (names[symbol] || symbol) + ' ' + (value > 0 ? '+' : '') + value.toFixed(2) + '%');
+      if (components.length) section.append(node('p', components.join(' · '), 'review-status'));
+    }
+    return section;
+  }
+
   function eventButton(variants) {
     const event = variants[0].event;
     const label = variants.some(({event}) => displayCategory(event) === 'Holding') ? 'Holding' : displayCategory(event);
@@ -293,11 +319,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     control.className = 'catalyst-event catalyst-' + categories[label];
     const mark = event.reaction_mark;
     const marked = mark && reactionLabels[mark.direction];
-    if (marked) {
-      const dot = node('i', '', 'catalyst-reaction catalyst-reaction-' + mark.direction);
-      dot.setAttribute('aria-hidden', 'true');
-      control.prepend(dot);
-    }
+    if (marked) control.prepend(reactionDot(mark.direction));
     control.title = label + ': ' + title + (marked ? ' · ' + reactionText(mark) : '');
     control.setAttribute('aria-label', control.title);
     return control;
@@ -315,8 +337,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         .filter(Boolean).join(' · ')));
       const mark = event.reaction_mark;
       if (mark && reactionLabels[mark.direction]) {
-        const basis = event.ticker ? event.ticker + ' closing price' : 'Average of S&P 500, Nasdaq Composite and NYSE Composite';
-        body.append(node('p', reactionText(mark) + ' · ' + basis + ' · ' + mark.baseline + ' to ' + mark.session));
+        body.append(reactionDetails(event));
       }
       if (variants.length > 1) body.append(toggle);
       const source = node('p');
