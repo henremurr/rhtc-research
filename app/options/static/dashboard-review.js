@@ -346,6 +346,10 @@
     }
   }
 
+  function buyingPowerText(value) {
+    return value == null ? 'Buying power unavailable' : 'Buying power ' + currency.format(value) + ' (recorded CASH)';
+  }
+
   function financeSection(finance) {
     const container = find('review-financing');
     container.replaceChildren(node('p', finance.since + ' to ' + finance.through + ' · Imported records', 'review-status'));
@@ -361,13 +365,16 @@
     }
     for (const item of finance.accounts) {
       const row = node('article', '', 'review-item');
-      row.append(node('strong', item.account), node('p', [
+      const buyingPower = node('span', buyingPowerText(item.buying_power));
+      buyingPower.dataset.buyingPowerAccount = item.account;
+      const details = node('p', [
         'Realized option P/L ' + money(item.option_income),
         'Posted margin interest ' + money(item.margin_cost),
         'After posted margin interest ' + money(item.net),
         'Imported cash ' + money(item.cash) + (item.cash_date ? ' (' + item.cash_date + ')' : ''),
-        'Buying power unavailable'
-      ].join(' · '), 'review-details'));
+      ].join(' · '), 'review-details');
+      details.append(' · ', buyingPower);
+      row.append(node('strong', item.account), details);
       if (item.through) row.append(node('p', 'Transactions through ' + item.through, 'review-status'));
       container.append(row);
     }
@@ -660,6 +667,9 @@
       } else calendar.recheckAccounts();
       review.decisions = data.decisions;
       review.catalysts = data.catalysts;
+      for (const line of find('review-financing').querySelectorAll('[data-buying-power-account]')) {
+        line.textContent = buyingPowerText(data.buying_power?.[line.dataset.buyingPowerAccount]);
+      }
       positionsChecked(data.as_of);
     } catch (error) {
       if (stillCurrent()) positionsStatus.textContent = 'Could not recheck holdings. ' + error.message;

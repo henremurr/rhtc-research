@@ -106,6 +106,22 @@ class DashboardReviewTests(unittest.TestCase):
         evidence, _ = collect_evidence("What changed?", [], DashboardContext(account="Fidelity IRA", tickers=["MU"]))
         self.assertFalse(any("OKLO" in row["detail"] for row in evidence if row["kind"] == "Holdings"))
 
+    def test_buying_power_uses_cash_quantity_times_recorded_price_per_account(self):
+        with closing(api.connect_watchlist_db()) as db, db:
+            db.executemany(
+                "INSERT INTO symbols(position,symbol,peak,quantity,share_price,account) VALUES (?,'CASH','Other',?,?,?)",
+                [(3, 250, 1.01, "Fidelity Brokerage"), (4, 0, 1, "Fidelity IRA"),
+                 (5, 400, None, "Vanguard 401k"), (6, 150, 1, None)],
+            )
+        finance = self.get_review("All Accounts")["financing"]
+        by_account = {row["account"]: row["buying_power"] for row in finance["accounts"]}
+        self.assertEqual(by_account["Fidelity Brokerage"], 252.50)
+        self.assertEqual(by_account["Fidelity IRA"], 0)
+        self.assertIsNone(by_account["Vanguard 401k"])
+        self.assertEqual(finance["brokerage_cost_basis"], 4000)
+        refreshed = self.client.get(PATH, params={"account": "Fidelity IRA", "positions_only": "true"})
+        self.assertEqual(refreshed.json()["buying_power"], {"Fidelity IRA": 0})
+
     def test_call_quote_uses_exact_contract_and_bid_minus_ask(self):
         replacement = self.expiry + timedelta(days=7)
         provider = AsyncMock()
