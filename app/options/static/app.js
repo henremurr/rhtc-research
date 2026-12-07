@@ -3484,7 +3484,7 @@ function setMainExpirationSet(next){
   loadRows({reuse:true});
 }
 async function saveServerWatchlist(rows){if(!state.editingEnabled)throw Error('Shared editing is not enabled yet. Configure the Railway Volume shown above.');const response=await fetch('/options/api/watchlist',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});if(!response.ok){let detail='Could not save the shared symbol list.';try{detail=(await response.json()).detail||detail}catch(e){}throw Error(detail)}return (await response.json()).rows}
-async function saveSymbolList(rows){setSymbolError('Saving to the shared RHTC list…');try{state.watchlist=await saveServerWatchlist(rows);state.migrationOpen=false;state.legacyWatchlist=null;localStorage.removeItem(WATCHLIST_KEY);updateWatchlistCounts();updateStorageNote();renderSymbolList();renderRows();setSymbolError('Saved for every browser.');recentScreens.clear();loadRows({ai:false,snapshot:false});return true}catch(e){setSymbolError(e.message);return false}}
+async function saveSymbolList(rows){setSymbolError('Saving to the shared RHTC list…');try{state.watchlist=await saveServerWatchlist(rows);document.dispatchEvent(new Event('rhtc:watchlist-changed'));state.migrationOpen=false;state.legacyWatchlist=null;localStorage.removeItem(WATCHLIST_KEY);updateWatchlistCounts();updateStorageNote();renderSymbolList();renderRows();setSymbolError('Saved for every browser.');recentScreens.clear();loadRows({ai:false,snapshot:false});return true}catch(e){setSymbolError(e.message);return false}}
 async function deleteWatchlistEntry(symbol,account){
   const label=account ? `${symbol} from ${account}` : `${symbol} (No account)`;
   setSymbolError(`Removing ${label}…`);
@@ -3495,6 +3495,7 @@ async function deleteWatchlistEntry(symbol,account){
     if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:`Could not remove ${label}.`);
     const key=symbolAccountKey(symbol,account);
     state.watchlist=state.watchlist.filter(item=>symbolAccountKey(item.symbol,item.account)!==key);
+    document.dispatchEvent(new Event('rhtc:watchlist-changed'));
     if(!state.watchlist.some(item=>item.symbol===symbol)){
       state.rows=state.rows.filter(item=>item.symbol!==symbol);
     }
@@ -3542,6 +3543,7 @@ async function addSymbol(){
       const data=await response.json();
       if(!response.ok)throw Error(data.detail||'Could not save the '+(addingCall?'covered call.':'holding.'));
       state.watchlist=data.rows;
+      document.dispatchEvent(new Event('rhtc:watchlist-changed'));
       updateWatchlistCounts();
       renderSymbolList();
       renderRows();

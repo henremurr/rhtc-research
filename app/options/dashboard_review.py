@@ -336,7 +336,8 @@ def review_calendar(db, today, scope, earnings, positions, rules):
 
 
 @router.get("")
-def dashboard_review(response: Response, account: str = ALL, calendar_only: bool = False):
+def dashboard_review(response: Response, account: str = ALL, calendar_only: bool = False,
+                     positions_only: bool = False):
     from . import api, strategic_calendar_prediction, tracker_suggestions
 
     check_account(account)
@@ -345,11 +346,15 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
     today = now.astimezone(PACIFIC).date()
     rows, scope, previous, rules, earnings = read_review(account)
     positions = portfolio_facts(scope, {}, today.isoformat())["positions"]
-    if calendar_only:
+    if calendar_only or positions_only:
         with closing(api.connect_watchlist_db()) as db:
             catalysts = review_calendar(db, today, scope, earnings, positions, rules)
             strategic_calendar_prediction.enrich(db, catalysts["events"], now)
-        return {"catalysts": catalysts}
+        result = {"catalysts": catalysts}
+        if positions_only:
+            result["decisions"] = decision_queue(positions, rules, earnings, today)
+            result["as_of"] = now.isoformat()
+        return result
     state = snapshot(scope, earnings, rules)
     changes, prediction_as_of = change_list(rows, scope, previous, state, earnings, rules, account, now)
     evidence = [source for change in changes for source in (change, *change.get("related", []))]

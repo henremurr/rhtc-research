@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=holding-prices-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=6">
-  <script src="/options/static/catalyst-calendar.js?v=2" defer></script>
-  <script src="/options/static/dashboard-review.js?v=13" defer></script>
+  <script src="/options/static/catalyst-calendar.js?v=3" defer></script>
+  <script src="/options/static/dashboard-review.js?v=14" defer></script>
   <style>
 #news-source-filter,#news-topic-filter{position:relative}
 #news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
@@ -142,7 +142,7 @@
           </details>
           <div class="review-grid">
             <section class="review-panel"><h2>What Changed Since Last Review</h2><div id="review-changes"></div></section>
-            <section class="review-panel"><h2>Decisions and Triggers</h2><div id="review-decisions"></div></section>
+            <section class="review-panel"><h2>Decisions and Triggers</h2><p id="review-positions-status" class="review-status" role="status"></p><div id="review-decisions"></div></section>
           </div>
           <details id="review-finance-panel" class="review-fold"><summary>Portfolio and Financing</summary><div id="review-financing"></div></details>
           <details class="review-fold"><summary>Three Peaks Thesis Tracker</summary>
@@ -352,7 +352,7 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
-<script src="/options/static/app.js?v=watchlist-share-save-1"></script>
+<script src="/options/static/app.js?v=watchlist-review-refresh-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
