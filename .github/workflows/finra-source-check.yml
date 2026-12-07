@@ -10,14 +10,7 @@ jobs:
     steps:
       - name: Check public upstream files
         run: |
-          for n in {1..8}; do
-            day=$(date -u -d "$n days ago" +%Y%m%d)
-            result=$(curl -LsS --max-time 8 -o /tmp/finra-probe.txt -w "%{http_code} %{size_download} %{url_effective}" "https://cdn.finra.org/equity/regsho/daily/CNMSshvol${day}.txt" || true)
-            header=$(head -1 /tmp/finra-probe.txt | cut -c1-100)
-            printf '::notice::%s %s %s\n' "$day" "$result" "$header"
-          done
-          for host in api.finra.org api.finra.org; do
-            result=$(curl -LsS --max-time 8 -o /tmp/finra-api-probe.txt -w "%{http_code}" "https://$host/data/group/otcMarket/name/regShoDaily?limit=1" || true)
-            printf '::notice::%s API %s\n' "$host" "$result"
-            break
-          done
+          curl -sS --max-time 10 -H 'Accept: application/json' 'https://api.finra.org/data/group/otcMarket/name/regShoDaily?limit=1' -o /tmp/finra-api-probe.txt
+          printf '::notice::API %s\n' "$(head -c 1200 /tmp/finra-api-probe.txt | tr '\n' ' ')"
+          curl -sS --max-time 10 -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"limit":3,"compareFilters":[{"compareType":"EQUAL","fieldName":"securitiesInformationProcessorSymbolIdentifier","fieldValue":"AAOI"},{"compareType":"EQUAL","fieldName":"tradeReportDate","fieldValue":"2026-12-04"}]}' 'https://api.finra.org/data/group/otcMarket/name/regShoDaily' -o /tmp/finra-api-post.txt
+          printf '::notice::POST %s\n' "$(head -c 1200 /tmp/finra-api-post.txt | tr '\n' ' ')"
