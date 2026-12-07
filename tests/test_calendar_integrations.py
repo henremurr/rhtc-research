@@ -7,7 +7,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from app.options import api, dashboard_review, forward_intelligence, strategic_calendar, tracker_suggestions
 from app.options.ask_three_peaks import DashboardContext, collect_evidence
@@ -38,6 +38,29 @@ class CalendarIntegrationTests(unittest.TestCase):
     def save_events(self, *events):
         with closing(api.connect_watchlist_db()) as db, db:
             dashboard_review.save(db, strategic_calendar.KEY, {"events": events, "feeds": {}})
+
+    def test_interactive_calendar_filters_and_tracking_use_the_selected_account(self):
+        self.save_events(self.event("IRA catalyst", 3, ticker="NVDA"),
+                         self.event("Brokerage catalyst", 4, ticker="AVGO"))
+        response = Response()
+        events = dashboard_review.dashboard_review(response, "Fidelity IRA", calendar_only=True)["catalysts"]["events"]
+        event = next(event for event in events if event["title"] == "IRA catalyst")
+        self.assertNotIn("Brokerage catalyst", {event["title"] for event in events})
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        data = dashboard_review.WatchSuggestion(text="Untrusted display title", catalyst_id=event["id"],
+                                                  context=DashboardContext(account="Fidelity Brokerage"))
+        with self.assertRaises(HTTPException) as invalid:
+            dashboard_review.add_watch_suggestion(data)
+        self.assertEqual(invalid.exception.status_code, 404)
+        data.context = DashboardContext(account="Fidelity IRA")
+        first = dashboard_review.add_watch_suggestion(data)
+        self.assertEqual(first, dashboard_review.add_watch_suggestion(data))
+        with closing(api.connect_watchlist_db()) as db:
+            rule = dashboard_review.load(db, "dashboard_suggestions_v1", {})[first["id"]]["rule"]
+            self.assertEqual(rule["title"], "Monitor IRA catalyst")
+            self.assertEqual(rule["due"], event["date"])
+            self.assertEqual(rule["account"], "Fidelity IRA")
+            self.assertEqual(dashboard_review.load(db, "dashboard_rules_v1", {}), {})
 
     def test_ask_respects_account_and_date_and_cites_the_outcome(self):
         outcome_url = "https://www.nvidia.com/en-us/events/"

@@ -323,24 +323,35 @@ def financing(account, today, positions):
     return result
 
 
+def review_calendar(db, today, scope, earnings, positions, rules):
+    from . import strategic_calendar
+
+    state = load(db, strategic_calendar.KEY, {})
+    return strategic_calendar.calendar(today, scope, earnings, positions, rules,
+        strategic_calendar.records(state), state.get("feeds", {}) if isinstance(state, dict) else {})
+
+
 @router.get("")
-def dashboard_review(response: Response, account: str = ALL):
-    from . import api, strategic_calendar, strategic_calendar_prediction, tracker_suggestions
+def dashboard_review(response: Response, account: str = ALL, calendar_only: bool = False):
+    from . import api, strategic_calendar_prediction, tracker_suggestions
 
     check_account(account)
     response.headers["Cache-Control"] = "private, no-store"
     now = datetime.now(timezone.utc)
     today = now.astimezone(PACIFIC).date()
     rows, scope, previous, rules, earnings = read_review(account)
+    positions = portfolio_facts(scope, {}, today.isoformat())["positions"]
+    if calendar_only:
+        with closing(api.connect_watchlist_db()) as db:
+            catalysts = review_calendar(db, today, scope, earnings, positions, rules)
+            strategic_calendar_prediction.enrich(db, catalysts["events"], now)
+        return {"catalysts": catalysts}
     state = snapshot(scope, earnings, rules)
     changes, prediction_as_of = change_list(rows, scope, previous, state, earnings, rules, account, now)
-    positions = portfolio_facts(scope, {}, today.isoformat())["positions"]
     evidence = [source for change in changes for source in (change, *change.get("related", []))]
     generated = tracker_suggestions.proposals(positions, rules, evidence, today)
     with closing(api.connect_watchlist_db()) as db, db:
-        calendar_state = load(db, strategic_calendar.KEY, {})
-        catalysts = strategic_calendar.calendar(today, scope, earnings, positions, rules,
-            strategic_calendar.records(calendar_state), calendar_state.get("feeds", {}) if isinstance(calendar_state, dict) else {})
+        catalysts = review_calendar(db, today, scope, earnings, positions, rules)
         strategic_calendar_prediction.enrich(db, catalysts["events"], now)
         generated.update(tracker_suggestions.calendar_proposals(catalysts["events"], today, account, rules=rules))
         suggestions = tracker_suggestions.inbox(db, generated, account, {row["symbol"] for row in scope}, rules, today)
@@ -389,16 +400,27 @@ class WatchSuggestion(BaseModel):
     text: str = Field(min_length=1, max_length=12000)
     context: DashboardContext | None = None
     sources: list[WatchSource] = Field(default_factory=list, max_length=32)
+    catalyst_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 @router.post("/suggestions")
 def add_watch_suggestion(data: WatchSuggestion):
     from . import api, tracker_suggestions
 
+    today = datetime.now(PACIFIC).date()
+    if data.catalyst_id:
+        account = data.context.account if data.context else ALL
+        _, scope, _, rules, earnings = read_review(account)
+        positions = portfolio_facts(scope, {}, today.isoformat())["positions"]
+        with closing(api.connect_watchlist_db()) as db, db:
+            events = review_calendar(db, today, scope, earnings, positions, rules)["events"]
+            event = next((event for event in events if event["id"] == data.catalyst_id), None)
+            if not event:
+                raise HTTPException(404, "This catalyst is unavailable for this account.")
+            return tracker_suggestions.add_calendar_suggestion(db, event, account)
+
     with closing(api.connect_watchlist_db()) as db, db:
-        return tracker_suggestions.add_from_research(
-            db, data, api.read_watchlist(), datetime.now(PACIFIC).date()
-        )
+        return tracker_suggestions.add_from_research(db, data, api.read_watchlist(), today)
 
 
 class SuggestionDecision(BaseModel):
