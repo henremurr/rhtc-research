@@ -11,6 +11,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   const groups = {};
   const cache = new Map();
   const pending = new Map();
+  const reactionExplanations = new Map();
   const surface = get('[data-catalyst-list]');
   const heading = get('[data-calendar-heading]');
   const feedback = get('[data-catalyst-status]');
@@ -291,7 +292,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     return dot;
   }
 
-  function reactionDetails(event) {
+  function reactionDetails(event, account) {
     const mark = event.reaction_mark;
     const colors = {positive: 'Green', negative: 'Red', neutral: 'White'};
     const subject = event.ticker ? event.ticker + ' closing price' : 'equal-weighted market index average';
@@ -330,6 +331,44 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       }
     }
     section.append(node('p', 'The dot records the price move over these closes. Several factors can contribute to that move.', 'review-status'));
+    const result = node('div');
+    result.setAttribute('aria-live', 'polite');
+    const params = new URLSearchParams({account, event_id: event.id});
+    const key = JSON.stringify([account, event.id, mark, earnings]);
+    const render = explanation => {
+      result.replaceChildren(node('p', explanation.summary), node('p',
+        'News searched from ' + explanation.start + ' through ' + explanation.end + '.', 'review-status'));
+      if (explanation.sources.length) {
+        const list = node('ul');
+        for (const source of explanation.sources) {
+          const item = node('li');
+          item.append(link(source.title, source.url), ' · ' + source.date);
+          list.append(item);
+        }
+        result.append(list);
+      }
+    };
+    const control = button('Explain reaction', async () => {
+      control.disabled = true;
+      result.textContent = 'Searching dated news…';
+      try {
+        const explanation = await request(path + '/catalysts/reaction-explanation?' + params, {method: 'POST'});
+        if (reactionExplanations.size >= 50) reactionExplanations.delete(reactionExplanations.keys().next().value);
+        reactionExplanations.set(key, explanation);
+        render(explanation);
+        control.hidden = true;
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        control.disabled = false;
+      }
+    });
+    if (reactionExplanations.has(key)) {
+      render(reactionExplanations.get(key));
+    } else {
+      section.append(control);
+    }
+    section.append(result);
     return section;
   }
 
@@ -359,7 +398,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         .filter(Boolean).join(' · ')));
       const mark = event.reaction_mark;
       if (mark && reactionLabels[mark.direction]) {
-        body.append(reactionDetails(event));
+        body.append(reactionDetails(event, name));
       }
       if (variants.length > 1) body.append(toggle);
       const source = node('p');

@@ -401,6 +401,44 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
             "financing": financing(account, today, positions, cash_buying_power(scope))}
 
 
+def historical_catalyst(account, event_id, today):
+    from . import api
+
+    _, scope, _, rules, earnings = read_review(account)
+    positions = portfolio_facts(scope, {}, today.isoformat())["positions"]
+    with closing(api.connect_watchlist_db()) as db:
+        calendar = review_calendar(db, today, scope, earnings, positions, rules)
+    return next((event for event in calendar["events"]
+                 if event["id"] == event_id and event["date"] < today.isoformat()
+                 and event.get("reaction_mark")), None)
+
+
+@router.post("/catalysts/reaction-explanation")
+async def reaction_explanation(response: Response, event_id: str = Query(pattern=r"^[0-9a-f]{64}$"),
+                               account: str = ALL):
+    from openai import OpenAIError
+
+    from .calendar_reaction_explanation import explain
+    from .security_state import charge_limit
+
+    check_account(account)
+    response.headers["Cache-Control"] = "private, no-store"
+    today = datetime.now(PACIFIC).date()
+    event = await asyncio.to_thread(historical_catalyst, account, event_id, today)
+    if event is None:
+        raise HTTPException(404, "No saved historical reaction for this event.")
+    search_key = os.getenv("PERPLEXITY_API_KEY", "").strip()
+    analysis_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not search_key or not analysis_key:
+        raise HTTPException(503, "Reaction news search is unavailable.")
+    if not await asyncio.to_thread(charge_limit, "calendar-reaction-explanation", 1, 15, 600):
+        raise HTTPException(429, "Reaction news search limit reached. Try again in a few minutes.")
+    try:
+        return await explain(event, today, search_key, analysis_key)
+    except (httpx.HTTPError, OpenAIError, ValueError, KeyError, TypeError):
+        raise HTTPException(503, "Reaction news search could not finish. Try again shortly.") from None
+
+
 @router.post("/catalysts/refresh")
 async def refresh_catalysts():
     from .strategic_calendar_feeds import synchronize

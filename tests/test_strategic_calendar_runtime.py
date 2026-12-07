@@ -41,6 +41,7 @@ class CalendarRouteTest(unittest.TestCase):
             for method, path in (
                 ("GET", "/options/api/dashboard-review"),
                 ("POST", "/options/api/dashboard-review/catalysts/refresh"),
+                ("POST", "/options/api/dashboard-review/catalysts/reaction-explanation"),
             ):
                 with self.subTest(path=path):
                     self.assertEqual(client.request(method, path).status_code, 401)
