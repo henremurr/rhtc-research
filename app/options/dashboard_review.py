@@ -273,7 +273,19 @@ def decision_queue(positions, rules, earnings, today):
     return sorted(queue, key=lambda item: (-item["priority"], item["due"] or "9999", item["ticker"]))
 
 
-def financing(account, today, positions):
+def cash_buying_power(rows):
+    totals = {}
+    for row in rows:
+        name = label(row.get("account"))
+        if row["symbol"] != "CASH" or name not in ACCOUNT_TYPES:
+            continue
+        quantity, amount = row.get("quantity"), row.get("share_price")
+        if quantity is not None and amount is not None:
+            totals[name] = totals.get(name, Decimal(0)) + Decimal(str(quantity)) * Decimal(str(amount))
+    return {name: float(total) for name, total in totals.items()}
+
+
+def financing(account, today, positions, buying_power):
     from . import api
 
     since = today.replace(month=1, day=1).isoformat()
@@ -281,7 +293,8 @@ def financing(account, today, positions):
     result = {"since": since, "through": through, "accounts": [],
               "brokerage_cost_basis": sum(
                   row["shares"] * row["cost_per_share"] for row in positions
-                  if label(row["account"]) == "Fidelity Brokerage" and row["shares"] and row["cost_per_share"] is not None
+                  if row["ticker"] != "CASH" and label(row["account"]) == "Fidelity Brokerage"
+                  and row["shares"] and row["cost_per_share"] is not None
               ) or None}
     with closing(api.connect_watchlist_db()) as db:
         has_transactions = db.execute("SELECT 1 FROM sqlite_master WHERE name='trading_transactions'").fetchone()
@@ -321,7 +334,7 @@ def financing(account, today, positions):
             cash = max(balances, default=("", None)) if len(balances) <= 1 else ("", None)
             result["accounts"].append({"account": name, "through": coverage, "option_income": income,
                                        "margin_cost": cost, "cash": float(cash[1]) if cash[1] is not None else None,
-                                       "cash_date": cash[0],
+                                       "cash_date": cash[0], "buying_power": buying_power.get(name),
                                        "net": None if income is None or (name == "Fidelity Brokerage" and cost is None)
                                        else round(income - (cost or 0), 2)})
     return result
@@ -354,6 +367,7 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
         if positions_only:
             result["decisions"] = decision_queue(positions, rules, earnings, today)
             result["as_of"] = now.isoformat()
+            result["buying_power"] = cash_buying_power(scope)
         return result
     state = snapshot(scope, earnings, rules)
     changes, prediction_as_of = change_list(rows, scope, previous, state, earnings, rules, account, now)
@@ -370,7 +384,8 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
             "initial_from": (today - timedelta(days=7)).isoformat(),
             "revision": fingerprint(state), "changes": changes, "suggestions": suggestions, "rules": rules, "decisions": decision_queue(positions, rules, earnings, today),
             "earnings_as_of": max((event["as_of"] for event in earnings.values()), default=None),
-            "prediction_as_of": prediction_as_of, "catalysts": catalysts, "financing": financing(account, today, positions)}
+            "prediction_as_of": prediction_as_of, "catalysts": catalysts,
+            "financing": financing(account, today, positions, cash_buying_power(scope))}
 
 
 @router.post("/catalysts/refresh")
@@ -490,7 +505,8 @@ async def brokerage_exposure(response: Response):
 
     response.headers["Cache-Control"] = "private, no-store"
     rows = await run_in_threadpool(api.read_watchlist)
-    holdings = [row for row in tracked_rows(rows, "Fidelity Brokerage") if (row.get("quantity") or 0) > 0]
+    holdings = [row for row in tracked_rows(rows, "Fidelity Brokerage")
+                if row["symbol"] != "CASH" and (row.get("quantity") or 0) > 0]
     prices = await api.long_game_quotes(holdings)
     value = sum(row["quantity"] * prices[row["symbol"]]["last"] for row in holdings if row["symbol"] in prices)
     timestamps = [quote["trade_timestamp_ms"] for quote in prices.values()
