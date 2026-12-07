@@ -2162,3 +2162,13 @@ body.news-mode .checked-call-toolbar { display: none; }
 .expected-move-strike { background: var(--gold); }
 .expected-move-call b { color: var(--gold-dark); }
 .expected-move-note { color: var(--muted); font-size: .8rem; }
+
+.quote-holding-prices { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.quote-holding-prices h3 { margin: 0 0 6px; }
+.quote-holding-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.quote-holding-row span { display: block; color: var(--muted); font-size: .8rem; }
+.quote-holding-row ul { list-style: none; padding: 0; margin: 0; }
+@media(max-width:460px) {
+  .quote-holding-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quote-holding-row > div:first-child { grid-column: 1 / -1; }
+}

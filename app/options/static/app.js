@@ -533,6 +533,25 @@ let expectedMoveView=0;
 let expectedMoveData=null;
 let expectedMoveDays=30;
 
+function renderQuoteHoldings(symbol, account){
+  const panel=$('#detail-holding-prices');
+  const rows=state.watchlist.filter(row=>row.symbol===symbol&&Number(row.quantity)>0&&matchesScreenerAccount(row,account));
+  panel.hidden=!rows.length;
+  const price=value=>Number.isFinite(Number(value))&&Number(value)>0?'$'+fmt(Number(value)):'Unavailable';
+  const expiry=value=>{
+    const text=String(value||'');
+    return /^\d{6}$/.test(text)?'20'+text.slice(0,2)+'-'+text.slice(2,4)+'-'+text.slice(4):text;
+  };
+  panel.innerHTML=rows.length?'<h3>Your holdings</h3>'+rows.map(row=>{
+    const strikes=holdingCalls(row).filter(call=>price(call.lt_call)!=='Unavailable').map(call=>
+      '<li><b>'+price(call.lt_call)+'</b>'+(call.lt_expy?' · '+safe(expiry(call.lt_expy)):'')+'</li>');
+    return '<div class="quote-holding-row"><div><strong>'+safe(row.account||'No account')+'</strong><span>'+
+      safe(Number(row.quantity).toLocaleString('en-US'))+' shares</span></div><div><span>Recorded share price</span><b>'+
+      price(row.share_price)+'</b></div><div><span>Saved call strikes</span>'+
+      (strikes.length?'<ul>'+strikes.join('')+'</ul>':'<b>Unavailable</b>')+'</div></div>';
+  }).join(''):'';
+}
+
 function renderExpectedMove(call){
   const panel=$('#detail-expected-move');
   const row=expectedMoveData?.ranges?.find(item=>item.days===expectedMoveDays);
@@ -1512,6 +1531,7 @@ async function viewChain(symbol){
   const view=++expectedMoveView;
   expectedMoveDays=30;
   expectedMoveData=null;
+  renderQuoteHoldings(symbol,state.accountFilter);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
   document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: state.accountFilter}}));
