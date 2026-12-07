@@ -104,7 +104,9 @@
 .catalyst-ai { --catalyst-color: #458ded; }
 .catalyst-energy { --catalyst-color: #32a467; }
 .catalyst-defense { --catalyst-color: #e95454; }
-.catalyst-portfolio { --catalyst-color: #d6a940; }
+.catalyst-portfolio { --catalyst-color: #a88661; }
+.catalyst-holding { --catalyst-color: #d6a940; }
+.catalyst-watchlist { --catalyst-color: #40b9c6; }
 .catalyst-surface { touch-action: pan-y pinch-zoom; margin-bottom: 10px; }
 .catalyst-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-block-start: 1px solid var(--line); border-inline-start: 1px solid var(--line); }
 .catalyst-cell, .catalyst-weekday { min-width: 0; border-inline-end: 1px solid var(--line); border-block-end: 1px solid var(--line); padding: 3px; }

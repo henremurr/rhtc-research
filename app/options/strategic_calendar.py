@@ -4,13 +4,14 @@ Dates not supplied by a source are never inferred for corporate/regulatory event
 """
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
-
-from .strategic_calendar_sector_feeds import SECTOR_FEEDS
 from math import isfinite
 import re
 from zoneinfo import ZoneInfo
 
 import httpx
+
+from .account_policy import ACCOUNT_TYPES, account_name
+from .strategic_calendar_sector_feeds import SECTOR_FEEDS
 
 SOURCES = (
     ("Macro", "Federal Reserve FOMC", "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"),
@@ -60,15 +61,13 @@ MARKET_SYMBOL = re.compile(r"[A-Z][A-Z0-9.\-]{0,9}")
 def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
     """Merge dated portfolio evidence and vetted persisted source records."""
     events = {}
-    tickers = {}
-    for row in rows:
-        symbol = row["symbol"]
-        prior = tickers.get(symbol, {})
-        tickers[symbol] = {**prior, **row, "quantity": (prior.get("quantity") or 0) + (row.get("quantity") or 0)}
+    tickers = {row["symbol"]: row for row in rows}
+    held = {row["symbol"] for row in rows
+            if account_name(row.get("account")) in ACCOUNT_TYPES and (row.get("quantity") or 0) > 0}
     def exposure(category, ticker):
         relevant = [ticker] if ticker else sorted(symbol for symbol, row in tickers.items()
             if category in {"Macro", "Portfolio"} or row.get("peak") == category)
-        return {"holdings": [symbol for symbol in relevant if (tickers.get(symbol, {}).get("quantity") or 0) > 0],
+        return {"holdings": [symbol for symbol in relevant if symbol in held],
                 "watchlist": relevant}
 
     def add(title, day, category, source, status="reported", ticker="", **extra):
@@ -85,7 +84,7 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
         events[key] = dict(id=key, title=title, date=d.isoformat(), category=category,
                            source=source, status=status, ticker=ticker,
                            peak=row.get("peak") or (category if category in {"AI/I","EFM/I","DS/I"} else "Cross-Peak"),
-                           priority="Critical" if category == "Macro" or ticker and (row.get("quantity") or 0)>0 else "High",
+                           priority="Critical" if category == "Macro" or ticker in held else "High",
                            exposure=exposure(category, ticker), **extra)
     for ticker, event in earnings.items():
         add(f"{ticker} earnings", event.get("date"), "Portfolio", "/options/", ticker=ticker,

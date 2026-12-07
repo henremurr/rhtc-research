@@ -46,6 +46,10 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   for (const [category, color] of Object.entries(categories)) {
     get('[data-legend]').append(node('span', category, 'catalyst-label catalyst-' + color));
   }
+  get('[data-legend]').append(
+    node('span', 'Holding', 'catalyst-label catalyst-holding'),
+    node('span', 'Watchlist only', 'catalyst-label catalyst-watchlist'),
+  );
   for (const [key, label] of Object.entries(dimensions)) {
     const group = node('details');
     const summary = node('summary', label);
@@ -256,10 +260,13 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
 
   function eventButton(variants) {
     const event = variants[0].event;
+    const position = event.ticker && (variants.some(({event}) => holdings(event).includes(event.ticker))
+      ? 'holding' : 'watchlist');
+    const label = position === 'holding' ? 'Holding' : position === 'watchlist' ? 'Watchlist only' : event.category;
     const control = button(event.title, () => openEvent(variants));
-    control.className = 'catalyst-event catalyst-' + (categories[event.category] || 'portfolio');
-    control.setAttribute('aria-label', event.category + ': ' + event.title);
-    control.title = event.title;
+    control.className = 'catalyst-event catalyst-' + (position || categories[event.category] || 'portfolio');
+    control.setAttribute('aria-label', label + ': ' + event.title);
+    control.title = label + ': ' + event.title;
     return control;
   }
 
