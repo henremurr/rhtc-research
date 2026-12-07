@@ -1435,16 +1435,16 @@ async function loadShortSales(symbol, cell){
   try{
     const response=await fetch('/options/api/short-sales/'+encodeURIComponent(symbol));
     if(!response.ok)throw Error('Short-sales data unavailable');
-    const result=(await response.json()).short_sales;
+    const payload=await response.json(),result=payload.short_sales;
     if(!result){
-      note.textContent='FINRA data unavailable';
+      note.textContent=payload.status==='symbol_missing'?'No volume reported for this ticker':'FINRA feed unavailable';
       return;
     }
     value.textContent=fmt(result.short_volume_pct,2)+'%';
     note.textContent=Number(result.short_volume).toLocaleString('en-US')+' shares · '+result.date;
     cell.title=Number(result.short_volume).toLocaleString('en-US')+' short shares out of '+Number(result.total_volume).toLocaleString('en-US')+' total shares reported to FINRA.';
   }catch{
-    note.textContent='FINRA data unavailable';
+    note.textContent='Short-sales data unavailable';
   }
 }
 
@@ -1512,8 +1512,8 @@ async function viewChain(symbol){
       quoteCell('Insider sentiment (MSPR)',quote.insider_sentiment_mspr,'mspr',quote.insider_sentiment_month?'MSPR range: −100 (net selling) to +100 (net buying). Latest month: '+quote.insider_sentiment_month+'.':'MSPR range: −100 (net selling) to +100 (net buying).')
     ].join('')+'</div>';
     const shortSales=document.createElement('div');
-    shortSales.className='detail-quote-stat';
-    shortSales.innerHTML='<span>Short sales</span><b>—</b><small>Loading FINRA data…</small><a href="https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data" target="_blank" rel="noopener noreferrer">FINRA off-exchange volume</a>';
+    shortSales.className='detail-quote-stat detail-short-sales';
+    shortSales.innerHTML='<span>Short sales</span><b>—</b><small>Loading FINRA data…</small><a href="https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data" target="_blank" rel="noopener noreferrer">FINRA volume data</a>';
     quoteBox.querySelector('.detail-quote-stats').append(shortSales);
     void loadShortSales(symbol,shortSales);
     $('#detail-option-source').innerHTML='<p class="detail-quote-source">'+sourceLabel+' · Quote time: '+safe(quoteTime)+'</p>';

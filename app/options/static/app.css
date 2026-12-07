@@ -2136,3 +2136,13 @@ body.news-mode .checked-call-toolbar { display: none; }
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
+
+.detail-short-sales :is(small, a) {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.detail-short-sales a { color: var(--gold); }
