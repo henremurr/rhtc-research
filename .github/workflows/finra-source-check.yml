@@ -1,0 +1,20 @@
+name: FINRA source check
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check public upstream files
+        run: |
+          date -u
+          for n in {1..8}; do
+            day=$(date -u -d "$n days ago" +%Y%m%d)
+            curl -sS --max-time 7 -o /tmp/finra-probe.txt -w "$day %{http_code} %{size_download}\n" "https://cdn.finra.org/equity/regsho/daily/CNMSshvol${day}.txt" || true
+            head -c 150 /tmp/finra-probe.txt || true
+            printf '\n'
+          done
+          curl -LsS --max-time 10 'https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data/daily-short-sale-volume-files' | grep -Eo 'https?[^"]+CNMSshvol[^"]+\.txt' | head -5 || true
