@@ -27,8 +27,9 @@
   let quoteChecks = new Map();
   let automatedChecks = 0;
 
-  function checkCall(item, replacement, fresh = false) {
+  function checkCall(item, replacement, fresh = false, alternatives = false) {
     const query = new URLSearchParams({expiry: item.due, strike: item.call.strike});
+    if (alternatives) query.set('alternatives', 'true');
     if (replacement) {
       query.set('roll_expiry', replacement.expiry);
       query.set('roll_strike', replacement.strike);
@@ -119,6 +120,123 @@
     return row;
   }
 
+  function tradeComparison(item) {
+    const panel = node('section', '', 'review-trade-comparison');
+    const controls = node('div', '', 'review-actions');
+    const goalLabel = node('label', 'Goal ');
+    const goal = document.createElement('select');
+    goal.add(new Option('Weekly income', 'income'));
+    goal.add(new Option('Reduce downside', 'downside'));
+    goalLabel.append(goal);
+    const minimumLabel = node('label', 'Minimum weekly credit ($) ');
+    const minimum = document.createElement('input');
+    minimum.type = 'number';
+    minimum.min = '0';
+    minimum.step = '0.01';
+    minimum.value = '0';
+    minimumLabel.append(minimum);
+    const feedback = node('p', '', 'review-status');
+    feedback.setAttribute('role', 'status');
+    const comparison = node('div', '', 'review-trade-results');
+    let quote;
+    const shares = item.call.contracts * 100;
+    const covered = item.call.shares >= Math.max(shares, item.call.committed_shares ?? shares);
+    const quoteTime = raw => {
+      const numeric = typeof raw === 'number' || /^\d+$/.test(raw ?? '') ? Number(raw) : NaN;
+      return Number.isFinite(numeric) ? numeric * (numeric < 1e12 ? 1000 : 1) : Date.parse(raw);
+    };
+    const recent = raw => {
+      const age = Date.now() - quoteTime(raw);
+      return age >= -300000 && age <= 4 * 86400000;
+    };
+    const money = value => Number.isFinite(value) ? currency.format(value) : 'Unavailable';
+    const dated = expiry => {
+      const today = review?.catalysts?.as_of ?? new Date().toISOString().slice(0, 10);
+      return Math.max(1, (Date.parse(expiry) - Date.parse(today)) / 86400000);
+    };
+    const load = async () => {
+      reload.disabled = true;
+      quote = undefined;
+      comparison.replaceChildren();
+      feedback.textContent = 'Checking the saved call and available replacements…';
+      try {
+        quote = await checkCall(item, null, true, true);
+        render();
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        reload.disabled = false;
+      }
+    };
+    const reload = button('Refresh trade quotes', load);
+    controls.append(goalLabel, minimumLabel, reload);
+    panel.append(controls, feedback, comparison);
+
+    function render() {
+      minimumLabel.hidden = goal.value !== 'income';
+      if (!quote) return;
+      const close = quote.ask == null ? null : quote.ask * shares;
+      const exit = close == null || quote.stock_bid == null || !covered ? null : quote.stock_bid * shares - close;
+      const premium = item.call.saved_premium;
+      const basis = item.call.cost_per_share;
+      const exitProfit = exit != null && premium != null && basis != null ? exit + premium - basis * shares : null;
+      const stock = quote.stock_bid ?? quote.last;
+      const mark = close == null || stock == null ? null : stock * shares - close;
+      const scenario = (strike, cash, factor) => mark == null || cash == null ? null
+        : Math.min(stock * factor, strike ?? Infinity) * shares + cash - mark;
+      const rolled = (quote.alternatives ?? []).map(roll => ({...roll, credit: roll.net_per_share * shares,
+        weeklyCredit: roll.net_per_share * shares * 7 / dated(roll.expiry)}));
+      const best = rolled.find(roll => covered && roll.credit > 0 && recent(roll.bid_date)
+        && roll.weeklyCredit >= (minimum.valueAsNumber || 0));
+      const askCurrent = close != null && recent(quote.as_of);
+      let recommendation;
+      if (!askCurrent) recommendation = 'No recommendation. A recent closing ask is unavailable.';
+      else if (!covered) recommendation = 'Verify share coverage in your brokerage account before comparing trades.';
+      else if (goal.value === 'downside') {
+        recommendation = exit != null && recent(quote.stock_bid_date)
+          ? 'Best fit for reducing downside: buy back the call and sell the ' + shares + ' covered shares.'
+          : 'No recommendation. A recent stock bid is needed to estimate the exit.';
+      } else if (best) {
+        recommendation = 'Best weekly-income candidate screened: roll to the ' + currency.format(best.strike)
+          + ' call expiring ' + best.expiry + '. Estimated one-time credit ' + money(best.credit)
+          + ', or ' + money(best.weeklyCredit) + ' per week until expiry.';
+      } else recommendation = quote.replacement_search_failed
+        ? 'Replacement chains unavailable. Keep the current call under review until quotes can be compared.'
+        : 'Keep the current call for now. The screened replacements supplied no verified credit meeting your target.';
+      feedback.textContent = [quote.source === 'tradier_sandbox' ? 'Tradier sandbox · delayed' : 'Tradier quotes',
+        quote.as_of ? 'Closing ask ' + stamp(quoteTime(quote.as_of)) : 'Quote time unavailable'].join(' · ');
+      const table = node('table');
+      table.setAttribute('aria-label', 'Covered call trade outcomes');
+      const header = table.createTHead().insertRow();
+      for (const label of ['Trade', 'Cash now', 'Stock −20%', 'Stock +20%']) {
+        const cell = node('th', label);
+        cell.scope = 'col';
+        header.append(cell);
+      }
+      const body = table.createTBody();
+      const add = (name, cash, strike, closed = false) => {
+        const row = body.insertRow();
+        const outcome = factor => money(closed ? cash == null ? null : 0 : scenario(strike, cash, factor));
+        row.append(node('td', name), node('td', money(cash)), node('td', outcome(0.8)), node('td', outcome(1.2)));
+      };
+      add('Keep covered call', 0, item.call.strike);
+      add('Buy back call, keep shares', close == null ? null : -close, null);
+      add('Buy back call and sell ' + shares + ' shares', exit, null, true);
+      for (const roll of rolled) {
+        add('Roll to ' + money(roll.strike) + ' · ' + roll.expiry + ' · ' + money(roll.weeklyCredit) + '/week',
+          roll.credit, roll.strike);
+      }
+      comparison.replaceChildren(node('strong', recommendation), table);
+      if (exitProfit != null) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
+        + ' using the recorded share basis and original premium.'));
+      if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
+      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. The scenarios show the change from today’s estimated value at each call’s own expiry, assuming no early assignment. The exit row assumes both trades fill.', 'review-status'));
+    }
+    goal.addEventListener('change', render);
+    minimum.addEventListener('input', render);
+    return {panel, load};
+  }
+
   function callForm(item) {
     const form = node('form', '', 'review-call-form');
     const makeInput = (title, type) => {
@@ -133,7 +251,7 @@
     const strike = makeInput('Replacement strike', 'number');
     strike.min = '0.001';
     strike.step = '0.001';
-    const check = node('button', 'Check quote');
+    const check = node('button', 'Check custom roll');
     const result = node('p', item.call.target ? 'Capture target ' + item.call.target + '%' : '', 'review-status');
     result.setAttribute('role', 'status');
     form.append(check);
@@ -169,7 +287,16 @@
       }
     });
     const details = node('details', '', 'review-details');
-    details.append(node('summary', 'Capture, assignment and roll'), form, result);
+    const trades = tradeComparison(item);
+    const manual = node('details');
+    manual.append(node('summary', 'Price a custom roll'), form, result);
+    details.append(node('summary', 'Compare trades and outcomes'), trades.panel, manual);
+    details.addEventListener('toggle', () => {
+      if (details.open && !details.dataset.loaded) {
+        details.dataset.loaded = 'true';
+        trades.load();
+      }
+    });
     return details;
   }
 

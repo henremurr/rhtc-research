@@ -124,6 +124,33 @@ class DashboardReviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["net_per_share"], 0.75)
 
+    def test_call_comparison_selects_shorter_expiry_and_keeps_the_strike_floor(self):
+        today = datetime.now(PACIFIC).date()
+        expiry = today + timedelta(days=60)
+        weekly = today + timedelta(days=7)
+        later = expiry + timedelta(days=21)
+        provider = AsyncMock()
+        provider.get.side_effect = [
+            {"options": {"option": {"option_type": "call", "strike": 50, "contract_size": 100, "ask": 0.5}}},
+            {"quotes": {"quote": {"last": 51, "bid": 50.9, "bid_date": 1796700000000}}},
+            {"expirations": {"date": [str(expiry), str(weekly), str(later)]}},
+            {"options": {"option": [
+                {"option_type": "call", "strike": 45, "contract_size": 100, "bid": 2, "ask": 2.1},
+                {"option_type": "call", "strike": 50, "contract_size": 100, "bid": 0.7, "ask": 0.8},
+                {"option_type": "call", "strike": 55, "contract_size": 100, "bid": 2, "ask": 1},
+            ]}},
+            {"options": {"option": {"option_type": "call", "strike": 55, "contract_size": 100, "bid": 1.6, "ask": 1.7}}},
+        ]
+        with patch("app.options.api.Tradier", return_value=provider), patch.dict("os.environ", {"TRADIER_API_TOKEN": "fixture"}):
+            response = self.client.get(PATH + "/call/OKLO", params={
+                "expiry": expiry, "strike": 50, "alternatives": "true"
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["stock_bid"], 50.9)
+        self.assertEqual([(row["expiry"], row["strike"], row["net_per_share"]) for row in data["alternatives"]],
+                         [(str(weekly), 50, 0.2), (str(later), 55, 1.1)])
+
     def test_suggestions_can_be_deferred_denied_or_confirmed(self):
         from app.options.dashboard_review import load, save
 
