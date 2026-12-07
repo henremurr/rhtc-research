@@ -778,6 +778,15 @@
   }
 
   document.addEventListener('rhtc:show-suggestions', showSuggestions);
+  function revealReviewPanel() {
+    const id = location.hash.slice(1);
+    if (id !== 'review-changes' && id !== 'review-decisions') return;
+    const panel = find(id).closest('details');
+    panel.open = true;
+    requestAnimationFrame(() => panel.scrollIntoView({block: 'start'}));
+  }
+  window.addEventListener('hashchange', revealReviewPanel);
+  revealReviewPanel();
   if (new URLSearchParams(location.search).get('view') !== 'news') {
     if (location.hash === '#review-suggestions') {
       showSuggestions();
