@@ -2,8 +2,10 @@
 import asyncio
 import csv
 import io
+import logging
 import time
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -14,6 +16,7 @@ EASTERN = ZoneInfo("America/New_York")
 _lock = asyncio.Lock()
 _cached_until = 0.0
 _snapshot = None
+logger = logging.getLogger(__name__)
 
 
 def parse_daily_file(body, day):
@@ -28,11 +31,11 @@ def parse_daily_file(body, day):
         if not symbol or row["Date"] != expected:
             continue
         try:
-            short = int(row["ShortVolume"])
-            total = int(row["TotalVolume"])
-        except (TypeError, ValueError):
+            short = Decimal(row["ShortVolume"])
+            total = Decimal(row["TotalVolume"])
+        except (TypeError, InvalidOperation):
             continue
-        if 0 <= short <= total and total > 0:
+        if short.is_finite() and total.is_finite() and 0 <= short <= total and total > 0:
             rows[symbol] = (short, total)
     if not rows:
         raise ValueError("FINRA file had no valid trade rows")
@@ -67,15 +70,17 @@ async def short_sales_for_symbol(symbol):
                 async with asyncio.timeout(8), httpx.AsyncClient(timeout=4, follow_redirects=False) as client:
                     now = datetime.now(EASTERN)
                     latest = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
-                    _snapshot = await fetch_latest(client, latest)
-            except (TimeoutError, httpx.HTTPError, ValueError):
-                _snapshot = None
+                    snapshot = await fetch_latest(client, latest)
+                    if snapshot:
+                        _snapshot = snapshot
+            except (TimeoutError, httpx.HTTPError, ValueError) as error:
+                logger.warning("FINRA daily file unavailable (%s)", type(error).__name__)
             _cached_until = time.monotonic() + (900 if _snapshot else 60)
-    if _snapshot is None:
-        return None
+    if _snapshot is None or _snapshot[0] < datetime.now(EASTERN).date() - timedelta(days=7):
+        return None, "feed_unavailable"
     day, rows = _snapshot
     if symbol not in rows:
-        return None
+        return None, "symbol_missing"
     short, total = rows[symbol]
-    return {"date": day.isoformat(), "short_volume": short, "total_volume": total,
-            "short_volume_pct": round(100 * short / total, 2), "source_url": SOURCE}
+    return {"date": day.isoformat(), "short_volume": float(short), "total_volume": float(total),
+            "short_volume_pct": float(round(100 * short / total, 2)), "source_url": SOURCE}, "available"

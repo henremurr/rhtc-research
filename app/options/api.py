@@ -3632,7 +3632,8 @@ async def stock_short_sales(symbol: str):
     symbol = symbol.upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
         raise HTTPException(404, "Invalid ticker symbol")
-    return {"short_sales": await short_sales_for_symbol(symbol)}
+    data, status = await short_sales_for_symbol(symbol)
+    return {"short_sales": data, "status": status}
 
 
 @app.get("/api/company-profile/{symbol}")

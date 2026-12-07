@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 import unittest
 
 import httpx
@@ -14,6 +15,11 @@ class ShortSalesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parse_daily_file(BODY, date(2026, 12, 4)), {"AAOI": (250, 1000)})
         with self.assertRaises(ValueError):
             parse_daily_file("<html>Unavailable</html>", date(2026, 12, 4))
+
+    def test_accepts_fractional_shares_from_the_published_file(self):
+        row = "20261204|AAOI|1720527.519541|259970.644830|4157261.107446|B,Q,N\n"
+        rows = parse_daily_file(HEADER + row, date(2026, 12, 4))
+        self.assertEqual(rows["AAOI"], (Decimal("1720527.519541"), Decimal("4157261.107446")))
 
     async def test_uses_previous_file_when_latest_session_is_unpublished(self):
         requested = []
