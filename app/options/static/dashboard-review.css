@@ -139,3 +139,6 @@
 .catalyst-reaction-negative { --reaction-color: #f36e72; }
 .catalyst-reaction-neutral { --reaction-color: #fff; outline: 1px solid #777; }
 .catalyst-reaction-legend { white-space: nowrap; font-size: .85rem; }
+#review-catalysts .catalyst-event .catalyst-reaction { width: .75em; height: .75em; }
+.catalyst-reaction-detail { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.catalyst-reaction-detail .catalyst-reaction { width: .8em; height: .8em; }
