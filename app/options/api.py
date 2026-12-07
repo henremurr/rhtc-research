@@ -3681,6 +3681,27 @@ async def chain(symbol: str):
         await provider.close()
 
 
+@app.get("/api/expected-move/{symbol}")
+async def stock_expected_move(symbol: str):
+    from .expected_move import expected_moves
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    token = os.getenv("TRADIER_API_TOKEN")
+    if not token:
+        return {"ranges": [], "source": "demo"}
+    provider = Tradier(token)
+    try:
+        async with asyncio.timeout(12):
+            ranges = await expected_moves(provider, symbol, datetime.now(timezone.utc))
+    except (ValueError, TimeoutError, httpx.HTTPError) as error:
+        raise HTTPException(502, "Options estimates are unavailable.") from error
+    finally:
+        await provider.close()
+    return {"ranges": ranges, "source": data_source()}
+
+
 @app.get("/api/target-path/{symbol}")
 async def target_path(symbol: str, target: float = Query(gt=0, lt=10_000_000)):
     symbol = symbol.strip().upper()
