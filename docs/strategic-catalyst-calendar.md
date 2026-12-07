@@ -16,6 +16,8 @@ See the [economic outcome acquisition notes](strategic-calendar-economic-outcome
 
 ## Market evidence
 
+Historical cards show green, red, or white dots for positive, negative, or flat close-to-close moves. The comparison uses the previous trading close and the first trading close on or after the event date. Ticker events use stock closes. Events without a ticker use the equally weighted average of the S&P 500, Nasdaq Composite, and NYSE Composite. Future events and dates with missing prices remain unmarked.
+
 Historical security reactions require a verified outcome with an eligible release date. The scheduler takes a bounded set of watchlist tickers and reads explicit adjusted daily closes. The dashboard reports changes from the last pre-release close to the 1st, 5th and 20th subsequent trading-session closes. SPY provides the trading-session alignment and benchmark. Excess return is in percentage points. Incomplete windows stay pending, and price changes measure association.
 
 Prediction evidence comes from completed local Polymarket and Kalshi snapshots. Candidates require a close match to a dated public catalyst. The dashboard retains each provider's timestamp, market deadline, and rules. The stricter cross-provider comparison checks normalized terms and deadlines. These observations support research and monitoring. Forward Intelligence and Ask Three Peaks keep them separate from verified outcomes and scoring inputs.

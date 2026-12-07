@@ -472,13 +472,14 @@ async def synchronize_predictions():
     return await asyncio.to_thread(strategic_calendar_prediction.synchronize, api.connect_watchlist_db)
 
 async def scheduler():
+    from .calendar_reaction_marks import synchronize_marks
     from .strategic_calendar_outcomes import synchronize_economic_outcomes
 
     if os.getenv("RHTC_CALENDAR_SYNC", "1") != "1":
         return
     await asyncio.sleep(60)
     while True:
-        for job in (synchronize, synchronize_fomc_outcomes, synchronize_economic_outcomes,
+        for job in (synchronize, synchronize_marks, synchronize_fomc_outcomes, synchronize_economic_outcomes,
                     synchronize_reactions, synchronize_predictions):
             try:
                 await job()
