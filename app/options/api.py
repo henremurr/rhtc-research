@@ -1899,6 +1899,30 @@ async def append_watchlist_call(symbol: str, data: dict[str, Any], account: str 
     return {"rows": saved_rows, "count": len(saved_rows)}
 
 
+@app.patch("/api/watchlist/{symbol}/entry")
+async def update_watchlist_holding(symbol: str, data: dict[str, Any], account: str = Query(...)):
+    require_watchlist_storage()
+    symbol = symbol.strip().upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol) or account not in VALID_ACCOUNTS:
+        raise HTTPException(400, "Use a valid ticker and account.")
+    share_price = optional_nonnegative_number(data, "share_price")
+    quantity = optional_nonnegative_number(data, "quantity")
+    peak = data.get("peak") or None
+    pg = str(data.get("pg") or "").strip() or None
+    if (peak is not None and (not isinstance(peak, str) or peak not in VALID_PEAKS)) or (pg and len(pg) > 3):
+        raise HTTPException(400, "Choose a valid Three Peaks category and use at most 3 characters for PG.")
+    with closing(connect_watchlist_db()) as connection, connection:
+        updated = connection.execute(
+            "UPDATE symbols SET share_price = COALESCE(?, share_price), quantity = COALESCE(?, quantity), "
+            "peak = COALESCE(?, peak), pg = COALESCE(?, pg) WHERE symbol = ? AND COALESCE(account, '') = ?",
+            (share_price, quantity, peak, pg, symbol, account),
+        )
+        if not updated.rowcount:
+            raise HTTPException(404, "Watchlist entry not found for this account.")
+    rows = read_watchlist()
+    return {"rows": rows, "count": len(rows)}
+
+
 @app.delete("/api/watchlist/{symbol}/entry")
 async def delete_watchlist_entry(symbol: str, account: str = Query(...)):
     require_watchlist_storage()
