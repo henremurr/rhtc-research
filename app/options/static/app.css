@@ -405,11 +405,14 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   flex: 1 1 0;
   border-top: 1px solid var(--gold);
 }
-.ask-masthead .ask-masthead-link {
+.workspace-toolbar-heading .masthead-button {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
-  padding-inline: 12px;
+  padding: 7px 12px;
+  font: 500 9px var(--mono);
+  letter-spacing: .5px;
+  cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -1150,7 +1153,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 
 
-body.news-mode .workspace-toolbar :is(.ask-masthead, .manage-symbols-btn) {
+body.news-mode .workspace-toolbar :is(.ask-masthead, #manage-symbols) {
   display: none;
 }
 
@@ -2065,14 +2068,14 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 @media(min-width:901px) {
   .topbar > .top-actions {flex:1 1 auto;gap:clamp(9px,1.5vw,20px);justify-content:flex-end}
-  .workspace-toolbar-heading > .logout-btn { grid-column: 2; justify-self: center; }
+  .workspace-toolbar-heading > #dashboard-logout { grid-column: 2; justify-self: center; }
   .workspace-toolbar-heading > .dashboard-navigation { grid-column: 3; }
 }
 @media(max-width:900px) {
   .topbar {height:auto;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
   .topbar > .top-actions {width:100%;flex-wrap:wrap;gap:8px;justify-content:flex-end}
   .top-actions > .market-snapshot {margin-inline-start:auto}
-  .workspace-toolbar-heading > .logout-btn {margin-inline:auto}
+  .workspace-toolbar-heading > #dashboard-logout {margin-inline:auto}
 }
 .market-snapshot #market-clock,.market-snapshot #market-session {white-space:nowrap}
 .market-snapshot #market-session {color:var(--gold)}
