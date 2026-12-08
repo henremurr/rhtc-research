@@ -2190,3 +2190,12 @@ body.news-mode .checked-call-toolbar { display: none; }
   .quote-holding-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quote-holding-row > div:first-child { grid-column: 1 / -1; }
 }
+
+.screener-refresh-warning:not([hidden]) {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
