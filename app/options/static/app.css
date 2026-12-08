@@ -359,8 +359,10 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 :is(.header-mountains, .mobile-mountains)::before {
   /* Reveal the original sun and rays behind the ridgeline. */
-  mask-image: radial-gradient(ellipse 20% 34% at 59% 37%, #000 14%, rgb(0 0 0 / .75) 47%, transparent 100%);
-  clip-path: polygon(39% 0, 63% 0, 68% 11%, 74% 25%, 79% 35%, 80% 65%, 39% 71%);
+  mask-image:
+    radial-gradient(ellipse 20% 34% at 59% 37%, #000 14%, rgb(0 0 0 / .75) 47%, transparent 100%),
+    linear-gradient(205deg, transparent 23%, rgb(0 0 0 / .16) 27%, #000 39%);
+  mask-composite: intersect;
   opacity: .72;
 }
 :is(.header-mountains, .mobile-mountains)::after {
@@ -408,6 +410,10 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   }
 }
 @media (min-width:901px) {
+  :root .topbar:has(.header-mountains) {
+    background: transparent;
+    border-bottom-color: transparent;
+  }
   .header-mountains {
     display: block;
     flex: 1 1 0;
