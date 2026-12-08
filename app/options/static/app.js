@@ -593,7 +593,7 @@ async function loadRows({snapshot=false,reuse=false}={}){
 function saveSnapshot(){if(!state.rows.length)return;const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');history.push({at:new Date().toISOString(),rows:state.rows.map(({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,quote_time,contract,share_price,quantity,call_score,stock_score,stock_rating_label})=>({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,contract,share_price,quantity,call_score,stock_score,stock_rating_label}))});localStorage.setItem('rhtc-option-history',JSON.stringify(history.slice(-12)))}
 let expectedMoveView=0;
 let expectedMoveData=null;
-let expectedMoveDays=30;
+let expiryMove=null;
 
 function renderQuoteHoldings(symbol, account){
   const panel=$('#detail-holding-prices');
@@ -702,7 +702,9 @@ function setupHoldingCallPicker(symbol,quote,account,view){
       }
       const {call,...economics}=best;
       const recommendation={...economics,account:holding.account};
-      renderChainPage({...call,source:data.source,holding_recommendation:recommendation});
+      const expirations=calls.map(({expiry})=>expiry).sort();
+      const expirationWindow={first:expirations[0],last:expirations.at(-1)};
+      renderChainPage({...call,source:data.source,holding_recommendation:recommendation,expirationWindow});
       status.textContent=(data.source==='tradier_sandbox'?'Delayed quotes · ':'')+
         '$'+fmt(call.strike)+' call · '+call.expiry+' · '+best.contracts+' contract(s) · '+
         (best.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(best.forecast_share_price)+
@@ -720,14 +722,24 @@ function setupHoldingCallPicker(symbol,quote,account,view){
 
 function renderExpectedMove(call){
   const panel=$('#detail-expected-move');
-  const row=expectedMoveData?.ranges?.find(item=>item.days===expectedMoveDays);
-  const choices=[30,90,180,270,360].map(days=>'<button type="button" data-move-days="'+days+'" aria-pressed="'+(days===expectedMoveDays)+'">'+days+' days</button>').join('');
-  const header='<div class="expected-move-head"><h3>Options-implied range</h3><div role="group" aria-label="Time horizon">'+choices+'</div></div>';
+  const selectedExpiry=call?.holding_recommendation?call.expiry:null;
+  const data=selectedExpiry&&expiryMove?.expiry===selectedExpiry?expiryMove.data:selectedExpiry?null:expectedMoveData;
+  const row=selectedExpiry?data?.ranges?.find(item=>item.expiry===selectedExpiry):data?.ranges?.find(item=>item.days===30);
+  const header='<div class="expected-move-head"><h3>Options-implied range</h3></div>';
+  let timeline='';
+  if(selectedExpiry&&call.expirationWindow){
+    const {first,last}=call.expirationWindow;
+    const span=Date.parse(last)-Date.parse(first);
+    const position=span>0?100*(Date.parse(selectedExpiry)-Date.parse(first))/span:50;
+    timeline='<div class="expiration-timeline"><b>Selected expiry '+safe(selectedExpiry)+' · '+Number(call.dte)+' days out</b>'+
+      '<div class="expected-move-track" aria-hidden="true"><i class="expected-move-strike" style="left:'+position.toFixed(2)+'%"></i></div>'+
+      '<div class="expiration-timeline-dates"><span>Earliest '+safe(first)+'</span><span>Latest '+safe(last)+'</span></div></div>';
+  }
   if(!row){
-    const message=expectedMoveData===null?'Loading option quotes…':
-      expectedMoveData.source==='demo'?'Requires market option quotes.':
-      expectedMoveData.error?'Options data is temporarily unavailable.':'No recent near-the-money call and put quotes for this horizon.';
-    panel.innerHTML=header+'<p>'+message+'</p>';
+    const message=!data?'Loading option quotes…':
+      data.source==='demo'?'Requires market option quotes.':
+      data.error?'Options data is temporarily unavailable.':selectedExpiry?'No recent near-the-money call and put quotes for '+safe(selectedExpiry)+'.':'No recent near-the-money call and put quotes for this horizon.';
+    panel.innerHTML=header+timeline+'<p>'+message+'</p>';
   }else{
     const money=value=>'$'+fmt(value);
     const strike=call&&!call.error&&Number(call.strike)>0?Number(call.strike):null;
@@ -738,24 +750,18 @@ function renderExpectedMove(call){
     const marker=(name,value)=>'<i class="expected-move-'+name+'" style="left:'+position(value)+'"></i>';
     const expiry=call?.expiry?' · expires '+safe(call.expiry):'';
     const premium=bid===null?'Current bid unavailable':money(bid)+' bid per share · '+money(bid*100)+' per standard contract';
-    const cushion=bid===null?'':' · '+money(Math.max(0,row.spot-row.lower-bid))+' per share of modeled downside remains after the bid credit';
-    panel.innerHTML=header+
+    const cushion=bid===null||row.expiry!==call?.expiry||row.days!==row.expiry_days?'':' · '+money(Math.max(0,row.spot-row.lower-bid))+' per share of modeled downside remains after the bid credit';
+    panel.innerHTML=header+timeline+
       '<div class="expected-move-figures"><div><small>Lower</small><b>'+money(row.lower)+'</b></div><div><small>Stock reference</small><b>'+money(row.spot)+'</b></div><div><small>Upper</small><b>'+money(row.upper)+'</b></div></div>'+
       '<div class="expected-move-track" aria-hidden="true"><i class="expected-move-band" style="left:'+position(row.lower)+';right:'+(100-parseFloat(position(row.upper)))+'%"></i>'+marker('spot',row.spot)+(strike===null?'':marker('strike',strike))+'</div>'+
-      '<p><b>±'+fmt(row.move_pct)+'%</b> over '+expectedMoveDays+' calendar days · one standard deviation</p>'+
+      '<p><b>±'+fmt(row.move_pct)+'%</b> over '+row.days+' calendar days · one standard deviation</p>'+
       (strike===null?'':'<p class="expected-move-call"><b>Selected call strike '+money(strike)+'</b>'+expiry+' · '+premium+cushion+'</p>')+
-      '<p class="expected-move-note">'+(expectedMoveData.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
+      '<p class="expected-move-note">'+(data.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
       'Uses '+fmt(row.iv_pct)+'% annualized implied volatility from the '+money(row.iv_strike)+' call and put expiring '+safe(row.expiry)+' ('+row.expiry_days+' days). '+
       (row.method==='paired_mids'?'Volatility estimated from bid/ask midpoints. ':'')+
       'One standard deviation corresponds to about 68% of outcomes under a normal-return model. Actual prices can move beyond the range.</p>';
   }
-  for(const button of panel.querySelectorAll('[data-move-days]')){
-    button.addEventListener('click',()=>{
-      expectedMoveDays=Number(button.dataset.moveDays);
-      renderExpectedMove(window.stockQuoteContext?.call);
-      panel.querySelector('[aria-pressed="true"]').focus();
-    });
-  }
+
 }
 
 async function loadExpectedMove(symbol,view){
@@ -772,10 +778,30 @@ async function loadExpectedMove(symbol,view){
   renderExpectedMove(window.stockQuoteContext?.call);
 }
 
+async function loadExpiryMove(symbol,expiry,view){
+  const request={expiry,data:null};
+  expiryMove=request;
+  try{
+    const response=await fetch('/options/api/expected-move/'+encodeURIComponent(symbol)+'?expiry='+encodeURIComponent(expiry));
+    if(!response.ok)throw Error('Expiration range unavailable');
+    request.data=await response.json();
+  }catch{
+    request.data={error:true};
+  }
+  if(view===expectedMoveView&&expiryMove===request&&window.stockQuoteContext?.call?.expiry===expiry){
+    renderExpectedMove(window.stockQuoteContext?.call);
+  }
+}
+
 function renderChainPage(recommendedCall){
   const x=recommendedCall||state.chainRows[state.chainIndex];
   if(!x)return;
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
+  if(recommendedCall){
+    if(expiryMove?.expiry!==x.expiry||expiryMove.data?.error){
+      void loadExpiryMove(window.stockQuoteContext.symbol,x.expiry,expectedMoveView);
+    }
+  }
   renderExpectedMove(x);
   void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
   $('#chain-page').textContent=recommendedCall?'Recommended call':DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
@@ -1902,8 +1928,8 @@ function showStockMarketContext(symbol,grid){
 async function viewChain(symbol){
   const view=++expectedMoveView;
   $('#holding-call-picker').hidden=true;
-  expectedMoveDays=30;
   expectedMoveData=null;
+  expiryMove=null;
   renderQuoteHoldings(symbol,state.accountFilter);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';

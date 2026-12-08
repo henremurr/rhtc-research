@@ -3782,7 +3782,7 @@ async def chain(symbol: str, all_calls: bool = False):
 
 
 @app.get("/api/expected-move/{symbol}")
-async def stock_expected_move(symbol: str):
+async def stock_expected_move(symbol: str, expiry: date | None = None):
     from .expected_move import expected_moves
 
     symbol = symbol.upper()
@@ -3794,7 +3794,7 @@ async def stock_expected_move(symbol: str):
     provider = Tradier(token)
     try:
         async with asyncio.timeout(12):
-            ranges = await expected_moves(provider, symbol, datetime.now(timezone.utc))
+            ranges = await expected_moves(provider, symbol, datetime.now(timezone.utc), expiry)
     except (ValueError, TimeoutError, httpx.HTTPError) as error:
         raise HTTPException(502, "Options estimates are unavailable.") from error
     finally:

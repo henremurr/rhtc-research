@@ -22,6 +22,9 @@ class ExpectedMoveTest(unittest.IsolatedAsyncioTestCase):
         days = {30: .40, 90: .50, 180: .60, 270: .65, 360: .70}
         dates = {(NOW.date() + timedelta(days=d)).isoformat(): iv for d, iv in days.items()}
 
+        selected = NOW.date() + timedelta(days=409)
+        dates[selected.isoformat()] = .80
+
         async def get(path, args):
             if path.endswith("/quotes"):
                 return {"quotes": {"quote": {"last": 100, "trade_date": STAMP}}}
@@ -42,6 +45,11 @@ class ExpectedMoveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["iv_pct"] for r in result], [40, 50, 60, 65, 70])
         self.assertEqual([r["iv_strike"] for r in result], [101, 101, 101, 101, 101])
         self.assertEqual((result[0]["lower"], result[0]["upper"], result[0]["move_pct"]), (88.53, 111.47, 11.47))
+        exact = await expected_moves(SimpleNamespace(get=get), "TEST", NOW, selected)
+        self.assertEqual([(row["days"], row["expiry"], row["iv_pct"]) for row in exact],
+                         [(409, selected.isoformat(), 80)])
+        self.assertEqual(await expected_moves(SimpleNamespace(get=get), "TEST", NOW, selected + timedelta(days=1)), [])
+
 
     async def test_suppresses_ranges_for_stale_underlying(self):
         async def get(path, args):
