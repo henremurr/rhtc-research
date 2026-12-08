@@ -78,7 +78,7 @@ def paired_iv(contracts, spot, now, dte):
     return None
 
 
-async def expected_moves(provider, symbol, now):
+async def expected_moves(provider, symbol, now, expiry=None):
     quotes, expirations = await asyncio.gather(
         provider.get("/markets/quotes", {"symbols": symbol}),
         provider.get("/markets/options/expirations", {"symbol": symbol, "includeAllRoots": "false"}),
@@ -104,6 +104,10 @@ async def expected_moves(provider, symbol, now):
         [entry for entry in available if abs(entry[0] - horizon) <= window],
         key=lambda entry: (abs(entry[0] - horizon), -entry[0]),
     )[:2] for horizon, window in HORIZONS.items()}
+    if expiry is not None:
+        days = (expiry - today).days
+        entry = (days, expiry.isoformat())
+        candidates = {days: [entry]} if days > 0 and entry in available else {}
     slots = asyncio.Semaphore(3)
 
     async def estimate(horizon, choices):

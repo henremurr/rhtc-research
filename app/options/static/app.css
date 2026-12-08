@@ -2409,3 +2409,16 @@ body.news-mode .checked-call-toolbar { display: none; }
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+
+.expiration-timeline {
+  margin-block: 10px 16px;
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--line);
+}
+.expiration-timeline-dates {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+}
