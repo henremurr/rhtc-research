@@ -1,9 +1,12 @@
 """Exchange-reported short interest distributed by FINRA by settlement date."""
 
 import asyncio
+from calendar import monthrange
 from collections import OrderedDict
+import csv
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from io import StringIO
 import json
 import logging
 import re
@@ -12,19 +15,23 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-DATASET = "https://api.finra.org/data/group/otcMarket/name/equityShortInterest"
+DATASET = "https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest"
+CDN = "https://cdn.finra.org/equity/otcmarket/biweekly"
 SOURCE = "https://www.finra.org/finra-data/browse-catalog/equity-short-interest"
 EASTERN = ZoneInfo("America/New_York")
 SYMBOL = re.compile(r"[A-Z][A-Z0-9.-]{0,9}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MAX_AGE = timedelta(days=45)
 FIELDS = (
-    "issueSymbolIdentifier", "settlementDate", "currentShortPositionQuantity",
+    "symbolCode", "settlementDate", "currentShortPositionQuantity",
     "daysToCoverQuantity", "averageDailyVolumeQuantity",
 )
 _CACHE = OrderedDict()
 _CACHE_LIMIT = 256
 _REQUESTS = asyncio.Semaphore(4)
+_FILE_LOCK = asyncio.Lock()
+_file_snapshot = None
+_file_refresh_after = 0.0
 logger = logging.getLogger(__name__)
 
 
@@ -48,13 +55,28 @@ def _shares(value):
     return int(number) if number is not None and number == number.to_integral_value() else None
 
 
+def _report(row, settlement):
+    shares = _shares(row.get("currentShortPositionQuantity"))
+    if shares is None:
+        return None
+    cover = _nonnegative(row.get("daysToCoverQuantity"))
+    return {
+        "settlement_date": settlement.isoformat(),
+        "short_interest_shares": shares,
+        "days_to_cover": float(cover) if cover is not None else None,
+        "average_daily_volume_shares": _shares(row.get("averageDailyVolumeQuantity")),
+        "source": "FINRA Equity Short Interest",
+        "source_url": SOURCE,
+    }
+
+
 def parse_equity_short_interest(rows, symbol, today):
     """Select the most recent usable report for the requested issue."""
     if not isinstance(rows, list):
         raise ValueError("Unexpected FINRA equity short interest response")
     reports = {}
     for row in rows:
-        if not isinstance(row, dict) or row.get("issueSymbolIdentifier") != symbol:
+        if not isinstance(row, dict) or row.get("symbolCode") != symbol:
             continue
         raw_date = row.get("settlementDate")
         if not isinstance(raw_date, str) or not DATE.fullmatch(raw_date):
@@ -65,43 +87,112 @@ def parse_equity_short_interest(rows, symbol, today):
             continue
         if not today - MAX_AGE <= settlement <= today:
             continue
-        shares = _shares(row.get("currentShortPositionQuantity"))
-        if shares is None:
+        report = _report(row, settlement)
+        if report is None:
             continue
-        cover = _nonnegative(row.get("daysToCoverQuantity"))
-        report = {
-            "settlement_date": settlement.isoformat(),
-            "short_interest_shares": shares,
-            "days_to_cover": float(cover) if cover is not None else None,
-            "average_daily_volume_shares": _shares(row.get("averageDailyVolumeQuantity")),
-            "source": "FINRA Equity Short Interest",
-            "source_url": SOURCE,
-        }
         if settlement in reports and reports[settlement] != report:
             raise ValueError("Conflicting FINRA settlement-date short interest reports")
         reports[settlement] = report
     return reports[max(reports)] if reports else None
 
 
+async def _response_body(response, max_size):
+    response.raise_for_status()
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > max_size:
+            raise ValueError("FINRA short interest response exceeded size limit")
+    return body
+
+
 async def _fetch(client, symbol, today):
+    # The date filter bounds the response to a few semi-monthly observations.
+    # Select the latest settlement locally after validating the requested symbol.
     query = {
         "fields": list(FIELDS),
-        "compareFilters": [{
-            "compareType": "EQUAL",
-            "fieldName": "issueSymbolIdentifier",
-            "fieldValue": symbol,
+        "domainFilters": [{"fieldName": "symbolCode", "values": [symbol]}],
+        "dateRangeFilters": [{
+            "fieldName": "settlementDate",
+            "startDate": (today - MAX_AGE).isoformat(),
+            "endDate": today.isoformat(),
         }],
-        "sortFields": ["-settlementDate"],
         "limit": 10,
     }
     async with client.stream("POST", DATASET, json=query, headers={"Accept": "application/json"}) as response:
-        response.raise_for_status()
-        body = bytearray()
-        async for chunk in response.aiter_bytes():
-            body.extend(chunk)
-            if len(body) > 65_536:
-                raise ValueError("FINRA short interest response exceeded size limit")
-    return parse_equity_short_interest(json.loads(body), symbol, today)
+        body = await _response_body(response, 65_536)
+    return parse_equity_short_interest(json.loads(body) if body.strip() else [], symbol, today)
+
+
+def _settlement_candidates(today):
+    """Probe likely midmonth and month-end dates in newest-first order."""
+    month = today.replace(day=1)
+    days = set()
+    for _ in range(3):
+        for anchor in (15, monthrange(month.year, month.month)[1]):
+            day = month.replace(day=anchor)
+            weekdays = 0
+            while weekdays < 3:
+                if day.weekday() < 5:
+                    weekdays += 1
+                    if today - MAX_AGE <= day <= today:
+                        days.add(day)
+                day -= timedelta(days=1)
+        month = (month - timedelta(days=1)).replace(day=1)
+    return sorted(days, reverse=True)
+
+
+def _parse_snapshot(body, settlement):
+    reader = csv.DictReader(StringIO(body), delimiter="|")
+    if not set(FIELDS) <= set(reader.fieldnames or []):
+        raise ValueError("Unexpected FINRA short interest file header")
+    records, ambiguous = {}, set()
+    expected = settlement.isoformat()
+    for row in reader:
+        symbol = row.get("symbolCode")
+        if not symbol or not SYMBOL.fullmatch(symbol) or row.get("settlementDate") != expected:
+            continue
+        report = _report(row, settlement)
+        if report is not None:
+            if symbol in records and records[symbol] != report:
+                ambiguous.add(symbol)
+            records[symbol] = report
+    for symbol in ambiguous:
+        records.pop(symbol)
+    if not records:
+        raise ValueError("FINRA published no usable short interest rows for this settlement date")
+    return records
+
+
+async def _fetch_snapshot(client, today):
+    for settlement in _settlement_candidates(today):
+        url = f"{CDN}/shrt{settlement:%Y%m%d}.csv"
+        async with client.stream("GET", url) as response:
+            if response.status_code in {403, 404}:
+                # The public CDN can return either response for an unpublished date.
+                continue
+            body = await _response_body(response, 6_000_000)
+        return settlement, await asyncio.to_thread(_parse_snapshot, body.decode("utf-8-sig"), settlement)
+    return None
+
+
+async def _snapshot_report(client, symbol, today):
+    global _file_snapshot, _file_refresh_after
+
+    async with _FILE_LOCK:
+        if time.monotonic() >= _file_refresh_after:
+            snapshot = None
+            try:
+                async with asyncio.timeout(6):
+                    snapshot = await _fetch_snapshot(client, today)
+            except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                logger.warning("FINRA published short interest file unavailable (%s)", type(error).__name__)
+            if snapshot is not None:
+                _file_snapshot = snapshot
+            _file_refresh_after = time.monotonic() + (3600 if snapshot is not None else 120)
+        if _file_snapshot is not None and today - MAX_AGE <= _file_snapshot[0] <= today:
+            return _file_snapshot[1].get(symbol)
+    return None
 
 
 async def short_interest(symbol):
@@ -112,12 +203,16 @@ async def short_interest(symbol):
     if cached is not None and cached[0] > time.monotonic():
         _CACHE.move_to_end(symbol)
         return cached[1].copy() if cached[1] is not None else None
-    try:
-        async with asyncio.timeout(5), _REQUESTS, httpx.AsyncClient(timeout=4, follow_redirects=False) as client:
-            result = await _fetch(client, symbol, datetime.now(EASTERN).date())
-    except (httpx.HTTPError, TimeoutError, ValueError) as error:
-        logger.warning("FINRA equity short interest unavailable (%s)", type(error).__name__)
+    today = datetime.now(EASTERN).date()
+    async with httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
         result = None
+        try:
+            async with asyncio.timeout(4), _REQUESTS:
+                result = await _fetch(client, symbol, today)
+        except (httpx.HTTPError, TimeoutError, ValueError) as error:
+            logger.warning("FINRA short interest query unavailable (%s)", type(error).__name__)
+        if result is None:
+            result = await _snapshot_report(client, symbol, today)
     _CACHE[symbol] = (time.monotonic() + (3600 if result else 60), result)
     _CACHE.move_to_end(symbol)
     while len(_CACHE) > _CACHE_LIMIT:
