@@ -5,7 +5,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   const all = selector => [...host.querySelectorAll(selector)];
   const categories = {'Macro': 'macro', 'AI/I': 'ai', 'EFM/I': 'energy', 'DS/I': 'defense',
     'Holding': 'holding', 'Watchlist only': 'watchlist'};
-  const dimensions = {category: 'Category', account: 'Account', ticker: 'Ticker', holdings: 'Holdings',
+  const dimensions = {category: 'Category', account: 'Account', holdings: 'Holdings',
     watchlist: 'Watchlist', status: 'Event status', priority: 'Priority'};
   const filters = Object.fromEntries(Object.keys(dimensions).map(key => [key, new Set()]));
   const groups = {};
@@ -62,7 +62,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     search.type = 'search';
     search.placeholder = 'Find ' + label.toLowerCase();
     search.setAttribute('aria-label', search.placeholder);
-    search.hidden = !['ticker', 'holdings', 'watchlist'].includes(key);
+    search.hidden = !['holdings', 'watchlist'].includes(key);
     search.addEventListener('input', () => {
       for (const option of options.children) {
         option.hidden = !option.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
@@ -195,7 +195,6 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     const events = rows.map(row => row.event);
     setChoices('account', scope === 'All Accounts' ? accounts.filter(name => name !== scope) : [scope]);
     setChoices('category', Object.keys(categories));
-    setChoices('ticker', unique([...filters.ticker, ...events.flatMap(e => [e.ticker, ...watchlist(e)])]));
     setChoices('holdings', unique([...filters.holdings, ...events.flatMap(holdings)]));
     setChoices('watchlist', unique([...filters.watchlist, ...events.flatMap(watchlist)]));
     setChoices('status', unique([...filters.status, ...events.map(e => e.status)]));
@@ -207,7 +206,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     get('[data-list-controls]').hidden = view !== 'list';
     const byDay = new Map();
     for (const {event, name} of rows) {
-      if (!includes('category', [displayCategory(event)]) || !includes('ticker', [event.ticker, ...watchlist(event)])
+      if (!includes('category', [displayCategory(event)])
           || !includes('holdings', holdings(event)) || !includes('watchlist', watchlist(event))
           || !includes('status', [event.status]) || !includes('priority', [event.priority])) continue;
       if (!byDay.has(event.date)) byDay.set(event.date, new Map());
@@ -520,7 +519,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       cache.clear();
       pending.clear();
       filters.account.clear();
-      for (const key of ['ticker', 'holdings', 'watchlist']) filters[key].clear();
+      for (const key of ['holdings', 'watchlist']) filters[key].clear();
       if (dialog.open) dialog.close();
       draw();
     },
