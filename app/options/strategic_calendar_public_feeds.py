@@ -7,6 +7,8 @@ import json
 import re
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from .strategic_calendar import ScheduleFormatError
+
 
 _FEDERAL_REGISTER_FIELDS = (
     "document_number", "html_url", "title", "type", "agencies", "significant",
@@ -78,9 +80,9 @@ def _parse_register(body, stamp):
     document = json.loads(body)
     rows = document.get("results")
     if not isinstance(rows, list) or (not rows and document.get("count") != 0):
-        raise ValueError("Federal Register API results missing")
+        raise ScheduleFormatError("Federal Register API results missing")
     if rows and not any(isinstance(row, dict) and row.get("document_number") for row in rows):
-        raise ValueError("Federal Register document identifiers missing")
+        raise ScheduleFormatError("Federal Register document identifiers missing")
     result = {}
     for row in rows:
         if not isinstance(row, dict) or row.get("significant") is not True:
@@ -133,7 +135,7 @@ def _parse_bis(body, stamp):
     if not isinstance(rows, list) or not rows or not any(
         isinstance(row, dict) and row.get("frnTitle") and row.get("frnUrl") for row in rows
     ):
-        raise ValueError("BIS embedded notice list missing")
+        raise ScheduleFormatError("BIS embedded notice list missing")
     result = {}
     for row in rows:
         title = row.get("frnTitle") or ""
@@ -210,7 +212,7 @@ def _parse_sec(body, stamp):
         uid = urlsplit(source).path
         result[uid] = _event("SEC", "Portfolio", uid, f"SEC: {title}", day, stamp, source)
     if not result:
-        raise ValueError("SEC meetings collection missing dated entries")
+        raise ScheduleFormatError("SEC meetings collection missing dated entries")
     return list(result.values())
 
 
@@ -272,7 +274,7 @@ def _parse_nyse(body, stamp):
                     uid = f"closure:{year}:{title.casefold()}"
                     holidays[uid] = _event("NYSE", "Portfolio", uid, f"NYSE market closed: {title}", day, stamp)
     if not holidays:
-        raise ValueError("NYSE annual holiday table missing")
+        raise ScheduleFormatError("NYSE annual holiday table missing")
     # Official footnotes list date and year explicitly. Never extrapolate
     # early closing times from recurring holiday conventions.
     text = " ".join(" ".join(page.text).split())
@@ -309,7 +311,7 @@ def _parse_irs(body, stamp):
             result[uid] = _event("IRS", "Portfolio", uid, "IRS individual federal income tax filing deadline",
                                  day, stamp)
     if not result:
-        raise ValueError("IRS explicit national filing deadline missing")
+        raise ScheduleFormatError("IRS explicit national filing deadline missing")
     return list(result.values())
 
 

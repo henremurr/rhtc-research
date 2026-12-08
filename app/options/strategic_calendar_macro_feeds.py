@@ -6,6 +6,8 @@ from html.parser import HTMLParser
 import json
 import re
 
+from .strategic_calendar import ScheduleFormatError
+
 
 TREASURY_FEED = "Treasury auctions"
 FED_FEED = "Federal Reserve releases"
@@ -67,14 +69,14 @@ def _dates_in_window(events, stamp, name):
     end = (today + timedelta(days=366)).isoformat()
     rows = [event for event in events if begin <= event["date"] <= end]
     if not any(event["date"] >= today.isoformat() for event in rows):
-        raise ValueError(f"{name} schedule has no verified upcoming dates")
+        raise ScheduleFormatError(f"{name} schedule has no verified upcoming dates")
     return rows
 
 
 def _parse_fed(body, stamp):
     feed = json.loads(body)
     if not isinstance(feed, dict) or not isinstance(feed.get("events"), list):
-        raise ValueError("Federal Reserve statistical schedule not recognized")
+        raise ScheduleFormatError("Federal Reserve statistical schedule not recognized")
     events = {}
     today = date.fromisoformat(stamp[:10])
     first_month = (today - timedelta(days=365)).isoformat()[:7]
@@ -84,12 +86,12 @@ def _parse_fed(body, stamp):
         if not row:
             continue
         if not isinstance(row, dict):
-            raise ValueError("Malformed Federal Reserve statistical schedule entry")
+            raise ScheduleFormatError("Malformed Federal Reserve statistical schedule entry")
         if row.get("type") != "Stat":
             continue
         title = row.get("title", "")
         if not isinstance(title, str):
-            raise ValueError("Malformed Federal Reserve statistical title")
+            raise ScheduleFormatError("Malformed Federal Reserve statistical title")
         match = re.match(r"^(G\.17|G\.19|H\.6|H\.8|Z\.1)\s+-", title)
         survey = re.search(r"\((SLOOS|SCOOS)\)$", title.strip())
         code = match[1] if match else survey[1] if survey else None
@@ -99,7 +101,7 @@ def _parse_fed(body, stamp):
         days = row.get("days", "")
         if (not isinstance(month, str) or not re.fullmatch(r"20\d{2}-\d{2}", month)
                 or not isinstance(days, str) or not re.fullmatch(r"\d{1,2}(?:\s*,\s*\d{1,2})*", days)):
-            raise ValueError("Malformed Federal Reserve statistical release date")
+            raise ScheduleFormatError("Malformed Federal Reserve statistical release date")
         if not first_month <= month <= last_month:
             continue
         dates = [date.fromisoformat(f"{month}-{int(value):02}") for value in days.split(",")]
@@ -111,36 +113,36 @@ def _parse_fed(body, stamp):
             event = _event(FED_FEED, uid, f"Federal Reserve: {FED_RELEASES[code]}",
                            day, stamp, FED_SCHEDULE, status)
             if uid in events and events[uid] != event:
-                raise ValueError("Conflicting Federal Reserve release schedule entries")
+                raise ScheduleFormatError("Conflicting Federal Reserve release schedule entries")
             events[uid] = event
     return _dates_in_window(events.values(), stamp, FED_FEED)
 
 
 def _treasury_date(raw):
     if not isinstance(raw, str) or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}(?:T00:00:00(?:\.0+)?Z?)?", raw):
-        raise ValueError("Malformed Treasury auction date")
+        raise ScheduleFormatError("Malformed Treasury auction date")
     return date.fromisoformat(raw[:10])
 
 
 def _parse_treasury(body, stamp):
     rows = json.loads(body)
     if not isinstance(rows, list) or len(rows) > 1_000:
-        raise ValueError("TreasuryDirect auction feed not recognized")
+        raise ScheduleFormatError("TreasuryDirect auction feed not recognized")
     events = {}
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("Malformed TreasuryDirect auction row")
+            raise ScheduleFormatError("Malformed TreasuryDirect auction row")
         security_type = row.get("securityType")
         cusip = row.get("cusip")
         term = row.get("securityTerm")
         if (not isinstance(security_type, str) or security_type not in TREASURY_TYPES or not isinstance(cusip, str)
                 or not re.fullmatch(r"[0-9A-Z]{9}", cusip) or not isinstance(term, str)
                 or not re.fullmatch(r"\d{1,3}-(?:Day|Week|Month|Year)(?: [1-9]\d?-[A-Za-z]+)?", term)):
-            raise ValueError("TreasuryDirect auction security fields not recognized")
+            raise ScheduleFormatError("TreasuryDirect auction security fields not recognized")
         auction = _treasury_date(row.get("auctionDate"))
         issue = _treasury_date(row.get("issueDate"))
         if issue < auction:
-            raise ValueError("TreasuryDirect issue precedes the auction")
+            raise ScheduleFormatError("TreasuryDirect issue precedes the auction")
         uid = f"treasury:{cusip}:{issue.isoformat()}"
         if row.get("inflationIndexSecurity") == "Yes":
             security_type = "TIPS"
@@ -149,7 +151,7 @@ def _parse_treasury(body, stamp):
         event = _event(TREASURY_FEED, uid, f"U.S. Treasury {term} {security_type} auction",
                        auction, stamp, TREASURY_SCHEDULE)
         if uid in events and events[uid] != event:
-            raise ValueError("Conflicting TreasuryDirect auction entries")
+            raise ScheduleFormatError("Conflicting TreasuryDirect auction entries")
         events[uid] = event
     return _dates_in_window(events.values(), stamp, TREASURY_FEED)
 
@@ -247,9 +249,33 @@ def _calendar_dates(name, grouped, stamp, title):
         uid = f"policy:{day:%Y-%m}"
         event = _event(name, uid, title, day, stamp, MACRO_FEEDS[name], status)
         if uid in events and events[uid] != event:
-            raise ValueError(f"Ambiguous {name} policy decision dates")
+            raise ScheduleFormatError(f"Ambiguous {name} policy decision dates")
         events[uid] = event
     return _dates_in_window(events.values(), stamp, name)
+
+
+def _ecb_meeting_close(label, year, *, numeric=True):
+    label = label.strip()
+    # An ECB monetary policy meeting can cover two calendar days, with
+    # policy announcements on the final day. Require the published range.
+    match = re.fullmatch(
+        rf"(\d{{1,2}})(?:\s+({MONTH_NAMES}))?\s*(?:[-–—]|and|to)\s*"
+        rf"(\d{{1,2}})\s+({MONTH_NAMES})(?:\s+(20\d{{2}}))?",
+        label, re.I,
+    )
+    if not match:
+        return _single_date_label(label, year, numeric=numeric)
+    first, first_month, last, last_month, explicit_year = match.groups()
+    last_year = int(explicit_year) if explicit_year else year
+    if last_year is None:
+        return None
+    start_month = MONTHS[(first_month or last_month).casefold()]
+    end_month = MONTHS[last_month.casefold()]
+    start = date(last_year - (start_month > end_month), start_month, int(first))
+    end = date(last_year, end_month, int(last))
+    if end - start != timedelta(days=1):
+        raise ScheduleFormatError("ECB monetary policy meeting range is not two consecutive days")
+    return end
 
 
 def _parse_ecb(body, stamp):
@@ -259,18 +285,20 @@ def _parse_ecb(body, stamp):
     ]
     text = " ".join(block for block, _ in entries)
     if not re.search(r"Governing Council of the ECB|Governing Council meetings", text, re.I):
-        raise ValueError("ECB governing council directory not recognized")
+        raise ScheduleFormatError("ECB governing council directory not recognized")
     conference = re.compile(r"Press conference following the Governing Council meeting", re.I)
+    meeting = re.compile(r"Governing Council of the ECB:\s*monetary policy meeting\b", re.I)
     grouped = []
     previous = None
     for label, year in entries:
-        if conference.search(label):
-            # The separate press-conference date is the public policy decision
-            # day. A multi-day meeting start is never used as that date.
-            before = conference.split(label, maxsplit=1)[0]
-            day = _single_date_label(before.rstrip(" –—:-"), year, numeric=True)
+        announcement = conference.search(label)
+        match = announcement or meeting.search(label)
+        if match:
+            extractor = _single_date_label if announcement else _ecb_meeting_close
+            before = label[:match.start()].rstrip(" –—:-")
+            day = extractor(before, year, numeric=True)
             if day is None and previous:
-                day = _single_date_label(previous[0], previous[1], numeric=True)
+                day = extractor(*previous, numeric=True)
             if day:
                 grouped.append((day, "scheduled"))
         previous = (label, year)
@@ -289,7 +317,7 @@ def _boj_ending_date(text, year):
     opening = _day_match(last, year)
     if opening and ending:
         if int(ending[1]) < opening.day:
-            raise ValueError("Invalid Bank of Japan meeting date range")
+            raise ScheduleFormatError("Invalid Bank of Japan meeting date range")
         return date(int(ending[2]) if ending[2] else opening.year, opening.month, int(ending[1]))
     return opening
 
@@ -298,7 +326,7 @@ def _parse_boj(body, stamp):
     page = _ScheduleHTML(body)
     text = " ".join(block for _, block, _ in page.blocks)
     if "monetary policy meeting" not in text.casefold():
-        raise ValueError("Bank of Japan monetary policy schedule not recognized")
+        raise ScheduleFormatError("Bank of Japan monetary policy schedule not recognized")
     grouped = []
     in_schedule = False
     for cells, year in page.rows:
@@ -315,7 +343,7 @@ def _parse_boe(body, stamp):
     page = _ScheduleHTML(body)
     text = " ".join(block for _, block, _ in page.blocks).casefold()
     if "mpc dates" not in text and "monetary policy committee dates" not in text:
-        raise ValueError("Bank of England MPC date list not recognized")
+        raise ScheduleFormatError("Bank of England MPC date list not recognized")
     summary = re.compile(r"monetary policy (?:summary and minutes|committee decision|decision)", re.I)
     entries = page.blocks + [("tr", " ".join(cells), year) for cells, year in page.rows]
     grouped = {}
@@ -336,7 +364,7 @@ def _parse_boe(body, stamp):
         elif section_year and re.match(r"^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b", label, re.I):
             day = _single_date_label(label, section_year)
             if day and day.strftime("%A").casefold() != label.split()[0].rstrip(",").casefold():
-                raise ValueError("Bank of England scheduled date and weekday do not match")
+                raise ScheduleFormatError("Bank of England scheduled date and weekday do not match")
         if day:
             grouped[day] = section_status if section_year == day.year else grouped.get(day, "scheduled")
         previous = (label, year)
@@ -347,7 +375,7 @@ def _parse_ism(body, stamp):
     page = _ScheduleHTML(body)
     text = " ".join(block for _, block, _ in page.blocks)
     if not re.search(r"PMI.{0,40}release dates|PMI.{0,40}release schedule|release dates for", text, re.I):
-        raise ValueError("ISM PMI release schedule not recognized")
+        raise ScheduleFormatError("ISM PMI release schedule not recognized")
     events = {}
     sections = {
         "manufacturing": "Manufacturing",
@@ -362,14 +390,14 @@ def _parse_ism(body, stamp):
             continue
         for index, sector in columns.items():
             if index >= len(cells):
-                raise ValueError("Incomplete ISM PMI release date row")
+                raise ScheduleFormatError("Incomplete ISM PMI release date row")
             day = _date_text(cells[index], year)
             if day:
                 uid = f"ism:{sector}:{day:%Y-%m}"
                 event = _event(ISM_FEED, uid, f"ISM {sections[sector]} PMI", day, stamp,
                                MACRO_FEEDS[ISM_FEED])
                 if uid in events and events[uid] != event:
-                    raise ValueError("Conflicting ISM PMI release dates")
+                    raise ScheduleFormatError("Conflicting ISM PMI release dates")
                 events[uid] = event
     return _dates_in_window(events.values(), stamp, ISM_FEED)
 
