@@ -2123,6 +2123,15 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   padding-inline: 10px;
 }
 
+#options-view .footer {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#options-view .footer #source-pill {
+  margin-inline-start: auto;
+}
+
 .checked-call-toolbar {
   margin-block-end: 8px;
   display: flex;
