@@ -187,7 +187,6 @@ function accountOptions(selected){return [['','No account'],['Fidelity Brokerage
 function openFullscreenModal(backdrop,modal,toggle=null){modal.classList.add('is-fullscreen');backdrop.classList.add('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Exit full screen');toggle.title='Exit full screen';toggle.setAttribute('aria-pressed','true')}}
 function resetFullscreenModal(backdrop,modal,toggle=null){modal.classList.remove('is-fullscreen');backdrop.classList.remove('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Enter full screen');toggle.title='Enter full screen';toggle.setAttribute('aria-pressed','false')}}
 function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError();$('#symbol-filter').value='';$('#symbol-peak-filter').value='Holdings';$('#symbol-order-by').value='expy';if(prefillTicker){clearNewSymbolForm();$('#new-symbol').value=prefillTicker}renderSymbolList();const backdrop=$('#symbols-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'));if(prefillTicker)requestAnimationFrame(()=>$('#new-symbol').focus())}
-function drawPeakBars(){$('#screened-total').textContent=`${state.rows.length} SCREENED`;const counts={'AI/I':0,'EFM/I':0,'DS/I':0,'Other':0};state.rows.forEach(r=>counts[r.peak]=(counts[r.peak]||0)+1);const max=Math.max(...Object.values(counts));$('#peak-bars').innerHTML=Object.entries(counts).map(([p,n])=>{let m=peakMeta[p];return `<div class="peak-bar-row"><span class="peak-bar-label">${m.label}</span><div class="bar-track"><div class="bar-fill ${m.cls}" style="width:${Math.max(2,n/max*100)}%"></div></div><span class="bar-num">${n}</span></div>`}).join('')}
 const screenerQuantityOverrides = new Map();
 
 function screenerCallKey(row) {
@@ -462,7 +461,7 @@ let activeScreenRequest=null;
 const SCREENER_REUSE_MS=30_000;
 
 function ensureScreenerLoaded(){
-  if(!screenRequested)void loadRows({ai:true});
+  if(!screenRequested)void loadRows();
 }
 
 function screenerRequests(){
@@ -492,11 +491,10 @@ function showScreen(screen, sort){
   }
   state.source=screen.source;
   updateSourceStatus();
-  drawPeakBars();
   renderRows();
 }
 
-async function loadRows({ai=false,snapshot=false,reuse=false}={}){
+async function loadRows({snapshot=false,reuse=false}={}){
   screenRequested=true;
   const urls=screenerRequests();
   const sort=state.sort;
@@ -553,7 +551,6 @@ async function loadRows({ai=false,snapshot=false,reuse=false}={}){
       recentScreens.set(key,screen);
       if(recentScreens.size>8)recentScreens.delete(recentScreens.keys().next().value);
       if(snapshot)saveSnapshot();
-      if(ai)void loadSummary(load);
     }
   }catch(error){
     if(load!==rowsLoadSequence)return;
@@ -578,7 +575,6 @@ async function loadRows({ai=false,snapshot=false,reuse=false}={}){
   }
 }
 function saveSnapshot(){if(!state.rows.length)return;const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');history.push({at:new Date().toISOString(),rows:state.rows.map(({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,quote_time,contract,share_price,quantity,call_score,stock_score,stock_rating_label})=>({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,contract,share_price,quantity,call_score,stock_score,stock_rating_label}))});localStorage.setItem('rhtc-option-history',JSON.stringify(history.slice(-12)))}
-async function loadSummary(load=rowsLoadSequence){let text=$('#ai-summary-text');if(!text)return;text.innerHTML='<span class="summary-loading">Reviewing the latest screen…</span>';try{const response=await fetch('/options/api/summary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:state.source,rows:state.rows})});const data=await response.json();if(load!==rowsLoadSequence)return;text.textContent=data.summary;$('#ai-summary-mode').textContent=data.mode==='openai'?'OPENAI SUMMARY':'RULE-BASED SUMMARY';}catch(e){if(load!==rowsLoadSequence)return;text.textContent='Summary is unavailable. The quote table remains available for review.'}}
 let expectedMoveView=0;
 let expectedMoveData=null;
 let expectedMoveDays=30;
@@ -2457,7 +2453,7 @@ async function publishAnalysisToYouTube(){
 
 function updateAnalysisSpeechControls(){const read=$('#analysis-read-btn'),stop=$('#analysis-stop-btn'),supported='speechSynthesis'in window&&'SpeechSynthesisUtterance'in window;if(!read||!stop)return;read.hidden=!supported;read.disabled=!supported;read.textContent=activeAnalysisSpeech?(activeAnalysisSpeech.paused?'▶ Resume':'Ⅱ Pause'):'🔊 Read analysis';stop.hidden=!activeAnalysisSpeech}
 let autoReloadTimer=null;
-function setAutoReload(value,persist=true){const select=$('#auto-reload');const seconds=Number(value)||0;select.value=String(seconds);if(autoReloadTimer){clearInterval(autoReloadTimer);autoReloadTimer=null}if(seconds>0){autoReloadTimer=setInterval(()=>{if(document.hidden||state.mode!=='overview'||$('#ask-workspace').open||$('#refresh').disabled)return;loadRows({ai:false,snapshot:false})},seconds*1000)}if(persist){try{localStorage.setItem('rhtc-options-auto-reload',String(seconds))}catch(e){}}}
+function setAutoReload(value,persist=true){const select=$('#auto-reload');const seconds=Number(value)||0;select.value=String(seconds);if(autoReloadTimer){clearInterval(autoReloadTimer);autoReloadTimer=null}if(seconds>0){autoReloadTimer=setInterval(()=>{if(document.hidden||state.mode!=='overview'||$('#ask-workspace').open||$('#refresh').disabled)return;loadRows()},seconds*1000)}if(persist){try{localStorage.setItem('rhtc-options-auto-reload',String(seconds))}catch(e){}}}
 function stopAnalysisSpeech(refresh=true){const current=activeAnalysisSpeech;activeAnalysisSpeech=null;if(current&&'speechSynthesis'in window)window.speechSynthesis.cancel();if(refresh)updateAnalysisSpeechControls();return current}
 function toggleAnalysisSpeech(){if(!('speechSynthesis'in window)||!('SpeechSynthesisUtterance'in window)){toast('Read aloud is not available in this browser.');return}if(activeAnalysisSpeech){if(activeAnalysisSpeech.paused){window.speechSynthesis.resume();activeAnalysisSpeech.paused=false}else{window.speechSynthesis.pause();activeAnalysisSpeech.paused=true}updateAnalysisSpeechControls();return}stopNewsSpeech(false);const text=[$('#symbol-analysis-title').textContent,$('#symbol-analysis-subtitle').textContent,$('#symbol-analysis-body').innerText].filter(Boolean).join('. ');if(!text.trim())return;const utterance=new SpeechSynthesisUtterance(text),speech={utterance,paused:false};activeAnalysisSpeech=speech;const finish=()=>{if(activeAnalysisSpeech===speech){activeAnalysisSpeech=null;updateAnalysisSpeechControls()}};utterance.onend=finish;utterance.onerror=finish;try{window.speechSynthesis.speak(utterance);updateAnalysisSpeechControls();updateNewsSpeechControls()}catch(error){finish();toast('Could not read this analysis aloud.')}}
 function stopNewsSpeech(refresh=true){const current=activeNewsSpeech;activeNewsSpeech=null;if(activeAnalysisSpeech){activeAnalysisSpeech=null;updateAnalysisSpeechControls()}if('speechSynthesis'in window)window.speechSynthesis.cancel();if(refresh){updateNewsSpeechControls();updateAnalysisSpeechControls()}return current}
@@ -3679,7 +3675,7 @@ function setMainExpirationSet(next){
   loadRows({reuse:true});
 }
 async function saveServerWatchlist(rows){if(!state.editingEnabled)throw Error('Shared editing is not enabled yet. Configure the Railway Volume shown above.');const response=await fetch('/options/api/watchlist',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});if(!response.ok){let detail='Could not save the shared symbol list.';try{detail=(await response.json()).detail||detail}catch(e){}throw Error(detail)}return (await response.json()).rows}
-async function saveSymbolList(rows){setSymbolError('Saving to the shared RHTC list…');try{state.watchlist=await saveServerWatchlist(rows);document.dispatchEvent(new Event('rhtc:watchlist-changed'));state.migrationOpen=false;state.legacyWatchlist=null;localStorage.removeItem(WATCHLIST_KEY);updateWatchlistCounts();updateStorageNote();renderSymbolList();renderRows();setSymbolError('Saved for every browser.');recentScreens.clear();loadRows({ai:false,snapshot:false});return true}catch(e){setSymbolError(e.message);return false}}
+async function saveSymbolList(rows){setSymbolError('Saving to the shared RHTC list…');try{state.watchlist=await saveServerWatchlist(rows);document.dispatchEvent(new Event('rhtc:watchlist-changed'));state.migrationOpen=false;state.legacyWatchlist=null;localStorage.removeItem(WATCHLIST_KEY);updateWatchlistCounts();updateStorageNote();renderSymbolList();renderRows();setSymbolError('Saved for every browser.');recentScreens.clear();loadRows();return true}catch(e){setSymbolError(e.message);return false}}
 async function deleteWatchlistEntry(symbol,account){
   const label=account ? `${symbol} from ${account}` : `${symbol} (No account)`;
   setSymbolError(`Removing ${label}…`);
@@ -3705,7 +3701,7 @@ async function deleteWatchlistEntry(symbol,account){
     setSymbolError(`Removed ${label} from the watchlist.`);
     toast(`Removed ${label} from the watchlist.`);
     recentScreens.clear();
-    loadRows({ai:false,snapshot:false});
+    loadRows();
     return true;
   }catch(error){
     setSymbolError(error.message);
@@ -3743,7 +3739,7 @@ async function addSymbol(){
       renderSymbolList();
       renderRows();
       recentScreens.clear();
-      loadRows({ai:false,snapshot:false});
+      loadRows();
       clearNewSymbolForm();
       setSymbolError(addingCall?'Covered call saved.':'Holding saved.');
     }catch(error){setSymbolError(error.message)}
@@ -4024,7 +4020,7 @@ $('#news-items').addEventListener('change',event=>{
   custom.hidden=select.selectedOptions[0]?.dataset.customTopic!=='true';
   if(!custom.hidden)custom.focus();
 });
-$('#news-items').addEventListener('change',event=>{const artwork=event.target.closest('.news-artwork-select');if(artwork){changeNewsArtworkTheme(artwork.closest('.news-item'),artwork);return}const select=event.target.closest('.news-peak-select');if(select){changeNewsPeak(select.closest('.news-item'),select);return}const relevanceSelect=event.target.closest('.news-relevance-select');if(relevanceSelect){changeNewsRelevance(relevanceSelect.closest('.news-item'),relevanceSelect);return}});$('#auto-reload').addEventListener('change',e=>setAutoReload(e.target.value));try{setAutoReload(localStorage.getItem('rhtc-options-auto-reload')||'0',false)}catch(e){setAutoReload('0',false)};$('#refresh').addEventListener('click',()=>{recentScreens.clear();loadRows({ai:true,snapshot:true})});$('#review-limit').addEventListener('change',e=>{state.displayLimit=Number(e.target.value)||300;renderRows()});$('#max-spend').addEventListener('change',e=>{const spend=parseMaxSpend(e.target.value);if(Number.isFinite(spend))e.target.value=formatMaxSpend(spend);loadRows({ai:false,snapshot:false})});$('#sort').addEventListener('change',e=>{state.sort=e.target.value;loadRows({reuse:true})});let searchTimer;$('#search').addEventListener('input',e=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.query=e.target.value.trim();loadRows({reuse:true})},220)});
+$('#news-items').addEventListener('change',event=>{const artwork=event.target.closest('.news-artwork-select');if(artwork){changeNewsArtworkTheme(artwork.closest('.news-item'),artwork);return}const select=event.target.closest('.news-peak-select');if(select){changeNewsPeak(select.closest('.news-item'),select);return}const relevanceSelect=event.target.closest('.news-relevance-select');if(relevanceSelect){changeNewsRelevance(relevanceSelect.closest('.news-item'),relevanceSelect);return}});$('#auto-reload').addEventListener('change',e=>setAutoReload(e.target.value));try{setAutoReload(localStorage.getItem('rhtc-options-auto-reload')||'0',false)}catch(e){setAutoReload('0',false)};$('#refresh').addEventListener('click',()=>{recentScreens.clear();loadRows({snapshot:true})});$('#review-limit').addEventListener('change',e=>{state.displayLimit=Number(e.target.value)||300;renderRows()});$('#max-spend').addEventListener('change',e=>{const spend=parseMaxSpend(e.target.value);if(Number.isFinite(spend))e.target.value=formatMaxSpend(spend);loadRows()});$('#sort').addEventListener('change',e=>{state.sort=e.target.value;loadRows({reuse:true})});let searchTimer;$('#search').addEventListener('input',e=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.query=e.target.value.trim();loadRows({reuse:true})},220)});
 function recoverTickerReportLayout(){
   const report=$('#ticker-print-report'),detailModal=$('#detail-modal .detail-modal');
   if(!report||!detailModal)return;
