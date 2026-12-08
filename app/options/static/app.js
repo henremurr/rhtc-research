@@ -210,8 +210,9 @@ const expandedCallSets = new Set();
 const visibleScreenerCalls = new Map();
 
 function selectedScreenerCalls() {
-  return Array.from($('#rows').querySelectorAll('.screener-call-check:checked'),
-    checkbox => visibleScreenerCalls.get(checkbox.value));
+  return Array.from(visibleScreenerCalls.entries())
+    .filter(([key]) => checkedScreenerCalls.has(key))
+    .map(([, call]) => call);
 }
 
 function totalScreenerCalls(calls) {
@@ -334,13 +335,9 @@ $('#rows').addEventListener('click', event => {
   const expand = toggle.getAttribute('aria-expanded') === 'false';
   if (expand) expandedCallSets.add(key);
   else expandedCallSets.delete(key);
-  toggle.setAttribute('aria-expanded', String(expand));
-  toggle.textContent = expand ? 'Hide extra calls' : '+' + toggle.dataset.count + ' extra calls';
-  toggle.setAttribute('aria-label', toggle.textContent + ' for ' + toggle.dataset.symbol);
-  for (const id of toggle.getAttribute('aria-controls').split(' ')) {
-    document.getElementById(id).hidden = !expand;
-  }
-  alignCheckedCallTotals();
+  const group = toggle.dataset.callGroup;
+  renderRows();
+  $('#rows').querySelector(`[data-call-group="${group}"]`)?.focus({preventScroll: true});
 });
 
 $('#rows').addEventListener('change', event => {
@@ -402,34 +399,37 @@ function renderRows(){
     const alternatives = row.alternative_calls || [];
     const key = screenerCallKey(row);
     const expanded = expandedCallSets.has(key);
-    const ids = alternatives.map((_, index) => `extra-call-${group}-${index}`);
-    const label = expanded ? 'Hide extra calls' : '+' + ids.length + ' extra calls';
-    const toggle = ids.length
-      ? `<button type="button" class="call-set-toggle" data-call-set="${safe(key)}" data-count="${ids.length}"
-          data-symbol="${safe(row.symbol)}" aria-label="${label} for ${safe(row.symbol)}" aria-expanded="${expanded}"
-          aria-controls="${ids.join(' ')}">${label}</button>` : '';
+    const ids = expanded ? alternatives.map((_, index) => `extra-call-${group}-${index}`) : [];
+    const label = expanded ? 'Hide extra calls' : '+' + alternatives.length + ' extra calls';
+    const toggle = alternatives.length
+      ? `<button type="button" class="call-set-toggle" data-call-set="${safe(key)}" data-call-group="${group}"
+          aria-label="${label} for ${safe(row.symbol)}" aria-expanded="${expanded}"${expanded
+            ? ` aria-controls="${ids.join(' ')}"` : ''}>${label}</button>` : '';
     return [{row, toggle}, ...alternatives.map((call, index) => ({
       row: {...row, ...call, alternative: true}, id: ids[index], hidden: !expanded
     }))];
   });
   $('#rows').innerHTML=callSets.map(({row:r, toggle='', id=null, hidden=false})=>{
+    const key = screenerCallKey(r);
+    if (hidden && !checkedScreenerCalls.has(key)) return '';
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?screenerQuantity(r):null,income=incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
     let checkbox = '';
     let qty = noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
     if (income !== null && qtyValue !== null) {
-      const key = screenerCallKey(r);
+      const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
+      visibleScreenerCalls.set(key, {row: r, quantity: qtyValue, costCents, incomeCents: Math.round(income * 100)});
+      if (hidden) return '';
       const ceiling = Math.max(0, quantityForPrice(r.price));
       qty = `<input class="screener-call-qty" type="number" inputmode="numeric" min="0" max="${ceiling}" step="1"
         value="${qtyValue}" data-call-key="${safe(key)}"
         aria-label="Quantity for ${safe(r.symbol)} ${safe(contractLabel(r))}, maximum ${ceiling}"
         title="Maximum ${ceiling} contracts"${ceiling === 0 ? ' readonly' : ''}>`;
-      const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
-      visibleScreenerCalls.set(key, {row: r, quantity: qtyValue, costCents, incomeCents: Math.round(income * 100)});
       checkbox = `<label class="screener-call-check-target"><input class="screener-call-check" type="checkbox"
         aria-label="Include ${safe(r.symbol)} ${safe(contractLabel(r))} in selected totals"
         value="${safe(key)}"
         ${checkedScreenerCalls.has(key) ? 'checked' : ''}></label>`;
     }
+    if (hidden) return '';
     if(!r.alternative&&!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
     if(!r.alternative&&income!==null)premiumCents+=Math.round(income*100);
     const stockScore=Number.isInteger(Number(r.stock_score))&&Number(r.stock_score)>=1&&Number(r.stock_score)<=5?Number(r.stock_score):null;
@@ -443,7 +443,7 @@ function renderRows(){
     const stockCells=r.alternative
       ?'<td class="call-set-stock-placeholder"></td>'.repeat(6)
       :`<td data-label="Ticker"><div class="ticker"><button class="ticker-details-btn" title="View ${safe(r.symbol)} option details" aria-label="View ${safe(r.symbol)} option details" data-dashboard-action="viewChain" data-dashboard-symbol="${safe(r.symbol)}">${safe(r.symbol)}</button></div></td><td data-label="Peak">${peakChip(r.peak)}</td><td data-label="Stock score">${Number(r.stock_report_count)>0?`<button type="button" class="stock-score-pill ${stockScoreClass} stock-score-report-link" title="View the latest stock analysis and saved reports for ${safe(r.symbol)}" aria-label="View stock analysis reports for ${safe(r.symbol)}" data-dashboard-action="viewStockReports" data-dashboard-symbol="${safe(r.symbol)}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</button>`:`<span class="stock-score-pill ${stockScoreClass}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</span>`}</td><td data-label="Call score"><span class="call-score-pill ${callScoreClass}">${callScore===null?'—':`${fmt(callScore)}/5`}</span></td><td data-label="RHTC / 10"><span class="rhtc-score-pill ${rhtcScoreClass}">${rhtcScore===null?'—':`${fmt(rhtcScore)}/10`}</span>${fisMarkup(r)}</td><td data-label="Last"><span class="number ${changeClass(r.change_pct)}">${Number(r.price)>0?`${String.fromCharCode(36)}${fmt(r.price)}`:'—'}</span></td>`;
-    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}${hidden ? ' hidden' : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r))}</b>${error&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
+    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r))}</b>${error&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   for (const key of checkedScreenerCalls) {
     if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);

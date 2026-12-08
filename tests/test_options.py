@@ -134,6 +134,42 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(row["change_pct"], -3.77)
         self.assertIn("No listed expiration", row["error"])
 
+    def test_screener_returns_more_than_five_calls_across_selected_window(self):
+        first = (date.today() + timedelta(days=2)).isoformat()
+        second = (date.today() + timedelta(days=6)).isoformat()
+        outside = (date.today() + timedelta(days=12)).isoformat()
+        chains = {
+            first: [{"option_type": "call", "strike": strike, "bid": 1, "ask": 2}
+                    for strike in range(98, 106)],
+            second: [{"option_type": "call", "strike": 102, "bid": 1, "ask": 2}],
+        }
+        chains[first] += [
+            {"option_type": "put", "strike": 107, "bid": 1, "ask": 2},
+            {"option_type": "call", "strike": 108, "contract_size": 10, "bid": 1, "ask": 2},
+        ]
+
+        async def fake_get(provider, path, params):
+            if path == "/markets/quotes":
+                return {"quotes": {"quote": {"last": 100}}}
+            if path == "/markets/options/expirations":
+                return {"expirations": {"date": [second, first, second, outside]}}
+            return {"options": {"option": chains[params["expiration"]]}}
+
+        async def run():
+            with patch.object(Tradier, "get", fake_get):
+                provider = Tradier("test-token")
+                try:
+                    return await provider.one("PL", "DS/I"), await provider.option_sets("PL", "DS/I", only_set=1)
+                finally:
+                    await provider.close()
+
+        primary, detail = asyncio.run(run())
+        self.assertEqual((primary["expiry"], primary["strike"]), (first, 101))
+        self.assertEqual([(row["expiry"], row["strike"]) for row in primary["alternative_calls"]],
+                         [(first, strike) for strike in range(98, 106) if strike != 101] + [(second, 102)])
+        self.assertEqual(detail[0]["strike"], 101)
+        self.assertNotIn("alternative_calls", detail[0])
+
     def test_dashboard_requires_sign_in_for_pages_and_apis(self):
         page = self.request("GET", "/options/", authenticated=False)
         self.assertEqual(page.status_code, 303)
