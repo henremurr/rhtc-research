@@ -195,17 +195,18 @@ def _parse_nasa(body, stamp):
         # NASA's underlying timestamps can use year-end placeholders. Require
         # an explicit civil day in its public date label and agreement with metadata.
         day_label = re.fullmatch(
-            r"(?:No Earlier Than\s+|NET\s+)?([A-Za-z]+\.?)\s+(\d{1,2}),?\s+(20\d{2})",
-            label,
-            re.I,
+            r"(?:No Earlier Than\s+|NET\s+)?([A-Za-z]+)\.?\s+(\d{1,2})"
+            r"(?:,?\s+(20\d{2}))?",
+            label, re.I,
         )
         if not day_label:
             continue
-        month, number, year = day_label.groups()
-        date_text = f"{month.rstrip('.')} {number} {year}"
-        fmt = "%b %d %Y" if len(month.rstrip(".")) == 3 else "%B %d %Y"
-        day = datetime.strptime(date_text, fmt).date()
-        if datetime.fromisoformat(entry.get("start") or "").date() != day:
+        label_month, number, year = day_label.groups()
+        month = _MONTH_NUMBERS.get(label_month.casefold())
+        if month is None:
+            continue
+        day = datetime.fromisoformat(entry.get("start") or "").date()
+        if (day.month, day.day) != (month, int(number)) or (year and day.year != int(year)):
             raise ValueError("NASA launch date does not match event metadata")
         event = _event("NASA", "DS/I", f"nasa:{uid}", f"NASA: {title}"[:300], day, stamp,
                        source=url._replace(query="", fragment="").geturl(), status="tentative")
@@ -235,8 +236,8 @@ _NASA_ADVISORY = re.compile(
     re.I,
 )
 _NASA_ADVISORY_DATE = re.compile(
-    r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*"
-    r"([A-Za-z]+)\.?\s+(\d{1,2})(?:,\s*(20\d{2}))?\b",
+    r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+"
+    r"([A-Za-z]+)\.?\s+(\d{1,2})(?:,?\s+(20\d{2}))?\b",
     re.I,
 )
 _MONTH_NUMBERS = {

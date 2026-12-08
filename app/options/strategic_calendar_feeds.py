@@ -10,21 +10,34 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .strategic_calendar_bls_schedule import fetch_bls_annual_schedule, supplement_bls_schedule
+from .strategic_calendar_industry_feeds import INDUSTRY_FEEDS, parse_industry_feed
+from .strategic_calendar_macro_feeds import MACRO_FEEDS, parse_macro_feed
+from .strategic_calendar_public_feeds import PUBLIC_FEEDS, parse_public_feed
 from .strategic_calendar_sector_feeds import SECTOR_FEEDS, parse_sector_feed
 
 FEEDS = {
     "Federal Reserve FOMC": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
-    "FERC": "https://ferc.gov/news-events/news/ferc-announces-2027-commission-meeting-schedule",
+    "FERC": "https://www.ferc.gov/news-events/events",
     "NRC": "https://www.nrc.gov/public-meetings-hearings/commission-meeting-schedule",
     "EIA": "https://www.eia.gov/outlooks/steo/release_schedule.php",
     "DOE": "https://www.energy.gov/edf/edf-events",
     "BLS": "https://www.bls.gov/schedule/news_release/bls.ics",
     "BEA": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics",
     **SECTOR_FEEDS,
+    **MACRO_FEEDS,
+    **PUBLIC_FEEDS,
+    **INDUSTRY_FEEDS,
 }
 OFFICIAL_HOSTS = frozenset(urlsplit(source).hostname for source in FEEDS.values())
 FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FED_REVISION = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm"
+FERC_ANNUAL_SCHEDULE = "https://www.ferc.gov/news-events/news/ferc-announces-{}-commission-meeting-schedule"
+ECONOMIC_RELEASE = re.compile(
+    r"consumer price|producer price|employment situation|job openings|gross domestic product|"
+    r"\bgdp\s*\((?:advance|second|third) estimate\)|personal income and outlays|productivity|"
+    r"employment cost|international trade|real earnings", re.I,
+)
 
 def fed_seed():
     # Published schedule snapshot, not a live synchronization.
@@ -39,32 +52,40 @@ def fed_seed():
     return result
 
 def parse_ics(body, name, stamp):
-    if "BEGIN:VCALENDAR" not in body or "END:VCALENDAR" not in body:
+    lines = re.sub(r"\r?\n[ \t]", "", body.strip()).splitlines()
+    if not lines or lines[0] != "BEGIN:VCALENDAR" or lines[-1] != "END:VCALENDAR":
         raise ValueError("Incomplete calendar")
-    lines = re.sub(r"\r?\n[ \t]", "", body).splitlines()
     events = {}
     entry = None
-    for line in lines:
+    for line in lines[1:-1]:
         if line == "BEGIN:VEVENT":
+            if entry is not None:
+                raise ValueError("Nested calendar event")
             entry = {}
-        elif line == "END:VEVENT" and entry is not None:
-            title = entry.get("SUMMARY","").replace(r"\,",",").replace(r"\;",";").strip()
-            raw = entry.get("DTSTART","")
-            if title and re.fullmatch(r"\d{8}(?:T\d{6}Z?)?",raw):
-                try:
-                    day = datetime.strptime(raw[:8],"%Y%m%d").date().isoformat()
-                except ValueError:
-                    entry = None
-                    continue
-                if re.search(r"consumer price|producer price|employment situation|job openings|gross domestic product|\bgdp\s*\((?:advance|second|third) estimate\)|personal income and outlays|productivity|employment cost|international trade|real earnings", title, re.I):
-                    uid = entry.get("UID") or title + day
-                    events[uid] = dict(title=title[:300],date=day,category="Macro",
-                                       source=FEEDS[name],status="cancelled" if entry.get("STATUS")=="CANCELLED" else "tentative" if entry.get("STATUS")=="TENTATIVE" else "scheduled",
-                                       verified_at=stamp,feed=name,uid=uid)
+        elif line == "END:VEVENT":
+            if entry is None:
+                raise ValueError("Unbalanced calendar event")
+            title = entry.get("SUMMARY", "").replace(r"\,", ",").replace(r"\;", ";").strip()
+            if ECONOMIC_RELEASE.search(title):
+                raw = entry.get("DTSTART", "")
+                if not re.fullmatch(r"\d{8}(?:T\d{6}Z?)?", raw):
+                    raise ValueError("Missing or invalid economic release date")
+                day = datetime.strptime(raw[:8], "%Y%m%d").date().isoformat()
+                uid = entry.get("UID") or title + day
+                status = {"CANCELLED": "cancelled", "TENTATIVE": "tentative"}.get(
+                    entry.get("STATUS"), "scheduled",
+                )
+                event = dict(title=title[:300], date=day, category="Macro", source=FEEDS[name],
+                             status=status, verified_at=stamp, feed=name, uid=uid)
+                if uid in events and events[uid] != event:
+                    raise ValueError("Conflicting calendar event identifier")
+                events[uid] = event
             entry = None
         elif entry is not None and ":" in line:
-            key,value = line.split(":",1)
-            entry[key.split(";",1)[0]] = value
+            key, value = line.split(":", 1)
+            entry[key.split(";", 1)[0]] = value
+    if entry is not None:
+        raise ValueError("Incomplete calendar event")
     if not events:
         raise ValueError("No qualifying events in calendar")
     return list(events.values())
@@ -142,7 +163,8 @@ def parse_ferc(body, stamp, year, source):
         raise ValueError("FERC schedule section missing")
     names = {m.lower(): i for i,m in enumerate(calendar.month_name) if m}
     dates = re.findall(r"\b(" + "|".join(names) + r")\s+(\d{1,2})\b", match.group(1), re.I)
-    if len(dates) != 11 or len({m.lower() for m,d in dates}) != 11:
+    expected_months = set(names) - {"august"}
+    if len(dates) != len(expected_months) or {m.lower() for m, _ in dates} != expected_months:
         raise ValueError("Incomplete or ambiguous FERC annual schedule")
     return [dict(title="FERC open commission meeting", date=date(year,names[m.lower()],int(d)).isoformat(),
                  category="EFM/I", source=source, status="tentative", verified_at=stamp,
@@ -292,7 +314,7 @@ def parse_doe(body, stamp):
     return list(events.values())
 
 
-async def fetch_public_text(source, *, allowed_hosts=OFFICIAL_HOSTS):
+async def fetch_public_text(source, *, allowed_hosts=OFFICIAL_HOSTS, binary=False, max_bytes=2_000_000):
     parsed = urlsplit(source)
     if (parsed.scheme != "https" or parsed.hostname not in allowed_hosts
             or parsed.username is not None or parsed.password is not None
@@ -305,15 +327,30 @@ async def fetch_public_text(source, *, allowed_hosts=OFFICIAL_HOSTS):
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
-                if len(body)>2_000_000:
+                if len(body) > max_bytes:
                     raise ValueError("Calendar exceeds size limit")
-    return body.decode("utf-8-sig", errors="replace")
+    return bytes(body) if binary else body.decode("utf-8-sig", errors="replace")
 
 async def fetch_feed(name):
-    decoded = await fetch_public_text(FEEDS[name])
     stamp = datetime.now(timezone.utc).isoformat()
+    if name == "FERC":
+        return await fetch_ferc_schedule(stamp)
+    if name == "BLS":
+        return await fetch_bls_schedule(stamp)
+    options = {}
+    if name == "PJM":
+        options["binary"] = True
+    elif name == "BIS export controls":
+        options["max_bytes"] = 5_000_000
+    decoded = await fetch_public_text(FEEDS[name], **options)
     if name in SECTOR_FEEDS:
         return parse_sector_feed(name, decoded, stamp)
+    if name in MACRO_FEEDS:
+        return parse_macro_feed(name, decoded, stamp)
+    if name in PUBLIC_FEEDS:
+        return parse_public_feed(name, decoded, stamp)
+    if name in INDUSTRY_FEEDS:
+        return parse_industry_feed(name, decoded, stamp)
     if name == "Federal Reserve FOMC":
         return parse_fomc(decoded, stamp)
     if name == "DOE":
@@ -322,9 +359,40 @@ async def fetch_feed(name):
         return parse_eia(decoded, stamp)
     if name == "NRC":
         return parse_nrc(decoded, stamp)
-    if name == "FERC":
-        return parse_ferc(decoded, stamp, 2027, FEEDS[name])
     return parse_ics(decoded, name, stamp)
+
+
+async def fetch_bls_schedule(stamp):
+    from .strategic_calendar import PartialFeed, feed_failure
+
+    async def read_ics():
+        return parse_ics(await fetch_public_text(FEEDS["BLS"]), "BLS", stamp)
+
+    rolling, annual = await asyncio.gather(read_ics(), fetch_bls_annual_schedule(stamp, fetch_public_text),
+                                          return_exceptions=True)
+    if isinstance(rolling, Exception) and isinstance(annual, Exception):
+        raise rolling
+    if isinstance(rolling, Exception):
+        return PartialFeed(annual, "BLS calendar subscription could not be read. " + feed_failure(rolling))
+    if isinstance(annual, Exception):
+        return PartialFeed(rolling, "BLS annual schedule could not be read. " + feed_failure(annual))
+    return supplement_bls_schedule(rolling, annual)
+
+
+async def fetch_ferc_schedule(stamp):
+    """Load the current schedule and next year's once FERC publishes it."""
+    year = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/New_York")).year
+    current = FERC_ANNUAL_SCHEDULE.format(year)
+    events = parse_ferc(await fetch_public_text(current), stamp, year, current)
+    upcoming = FERC_ANNUAL_SCHEDULE.format(year + 1)
+    try:
+        body = await fetch_public_text(upcoming)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in {404, 410}:
+            raise
+    else:
+        events.extend(parse_ferc(body, stamp, year + 1, upcoming))
+    return events
 
 
 _refresh_lock = asyncio.Lock()
@@ -341,8 +409,10 @@ async def synchronize(force=False):
         names = []
         for name in FEEDS:
             try:
-                last = datetime.fromisoformat(health[name]["last_attempt"])
-                interval = timedelta(minutes=5) if force else timedelta(hours=6)
+                source_health = health[name]
+                last = datetime.fromisoformat(source_health["last_attempt"])
+                retrying = source_health.get("status") in {"partial", "stale", "unavailable"}
+                interval = timedelta(minutes=5) if force else timedelta(hours=1 if retrying else 6)
                 fresh = now - last < interval
             except (KeyError, ValueError, TypeError):
                 fresh = False
@@ -350,7 +420,13 @@ async def synchronize(force=False):
                 names.append(name)
         if not names:
             return {"feeds": health, "as_of": now.isoformat()}
-        results = await asyncio.gather(*(fetch_feed(name) for name in names), return_exceptions=True)
+        capacity = asyncio.Semaphore(12)
+
+        async def read(name):
+            async with capacity:
+                return await fetch_feed(name)
+
+        results = await asyncio.gather(*(read(name) for name in names), return_exceptions=True)
         stamp = datetime.now(timezone.utc).isoformat()
         with closing(api.connect_watchlist_db()) as db, db:
             db.execute("BEGIN IMMEDIATE")

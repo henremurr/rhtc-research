@@ -486,9 +486,13 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     refreshButton.disabled = true;
     feedback.textContent = 'Refreshing official calendars…';
     try {
-      await request(path + '/catalysts/refresh', {method: 'POST'});
+      const result = await request(path + '/catalysts/refresh', {method: 'POST'});
       await refresh();
-      feedback.textContent = 'Calendar sources refreshed. See coverage for each source.';
+      const feeds = Object.values(result.feeds || {});
+      const issues = feeds.filter(feed => ['partial', 'stale', 'unavailable'].includes(feed.status)).length;
+      feedback.textContent = issues
+        ? issues + (issues === 1 ? ' source needs attention. ' : ' sources need attention. ') + 'See calendar sources and coverage.'
+        : 'See calendar sources and coverage for the latest checks.';
     } catch (error) {
       feedback.textContent = error.message;
     } finally {
@@ -536,7 +540,14 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       const sourcePanel = get('[data-catalyst-sources]');
       sourcePanel.replaceChildren(...data.sources.map(source => {
         const item = node('p', (source.category === 'Portfolio' ? '' : source.category + ' · ') + source.name + ' · ' + source.coverage);
-        if (source.last_success) item.append(' · ' + stamp(source.last_success));
+        if (Number.isInteger(source.count) && ['current', 'partial'].includes(source.coverage)) {
+          item.append(source.count ? ' · ' + source.count + ' dated events read' : ' · No qualifying dated events in this check');
+        }
+        if (source.last_success) item.append(' · Last success ' + stamp(source.last_success));
+        if (source.reason) item.append(' · ' + source.reason);
+        if (source.last_attempt && source.last_attempt !== source.last_success) {
+          item.append(' · Last checked ' + stamp(source.last_attempt));
+        }
         if (source.url?.startsWith('https://')) item.append(' · ', link('Official source', source.url));
         return item;
       }));

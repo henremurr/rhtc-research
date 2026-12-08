@@ -91,7 +91,7 @@ class StrategicCalendarTests(unittest.TestCase):
         self.assertEqual(len(events), 8)
         self.assertEqual(events[6]["title"], "FOMC strategy meeting")
         self.assertEqual(events[6]["date"], "2027-10-27")
-        self.assertEqual(records({"events":events}), events)
+        self.assertEqual([event for event in records({"events": events}) if event["feed"] != "NYSE snapshot"], events)
         with self.assertRaises(ValueError):
             parse_fomc("<h4>2027 FOMC Meetings</h4>January 26-27", "2026-12-06")
 
