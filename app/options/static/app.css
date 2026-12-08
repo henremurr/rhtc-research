@@ -386,6 +386,27 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
     98.7% 85.9%, 100.0% 87.5%, 100% 100%, 0% 100%
   );
 }
+.ask-masthead {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: min(100%, 480px);
+  margin-inline: auto;
+}
+.ask-masthead .ask-masthead-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding-inline: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+@media (min-width:901px) {
+  .ask-masthead {
+    width: var(--mountain-width, 40vw);
+    margin-inline: var(--mountain-offset, 0px) 0;
+  }
+}
 @media (min-width:901px) {
   .header-mountains {
     display: block;
@@ -399,9 +420,8 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 @media (max-width:900px) {
   .mobile-mountains {
     display: block;
-    flex: 0 0 min(100%, 480px);
+    width: 100%;
     height: clamp(52px, 11vw, 95px);
-    margin-inline: auto;
   }
 }
 @media (forced-colors: active) {

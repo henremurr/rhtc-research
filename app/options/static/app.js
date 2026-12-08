@@ -371,6 +371,18 @@ function alignCheckedCallTotals() {
   checkedCallTotals.style.setProperty('--selected-income-inset', `${Math.max(0, totals.right - incomeEnd)}px`);
 }
 
+const headerMountains = $('.header-mountains');
+const askMasthead = $('.ask-masthead');
+const mastheadRow = askMasthead.parentElement;
+const mountainAlignment = new ResizeObserver(() => {
+  const art = headerMountains.getBoundingClientRect();
+  if (!art.width || !mastheadRow.getClientRects().length) return;
+  askMasthead.style.setProperty('--mountain-width', `${art.width}px`);
+  askMasthead.style.setProperty('--mountain-offset', `${art.left - mastheadRow.getBoundingClientRect().left}px`);
+});
+mountainAlignment.observe(headerMountains);
+mountainAlignment.observe(mastheadRow);
+
 const screenerTotalsObserver = new ResizeObserver(alignCheckedCallTotals);
 screenerTotalsObserver.observe(screenerIncomeHeading);
 screenerTotalsObserver.observe(screenerTableWrap);
