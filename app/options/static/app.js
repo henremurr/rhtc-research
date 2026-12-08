@@ -205,6 +205,7 @@ function screenerQuantity(row) {
 }
 
 const checkedScreenerCalls = new Set();
+const expandedCallSets = new Set();
 
 const visibleScreenerCalls = new Map();
 
@@ -326,6 +327,22 @@ function tradeSheetSnapshot() {
   };
 }
 
+$('#rows').addEventListener('click', event => {
+  const toggle = event.target.closest('.call-set-toggle');
+  if (!toggle) return;
+  const key = toggle.dataset.callSet;
+  const expand = toggle.getAttribute('aria-expanded') === 'false';
+  if (expand) expandedCallSets.add(key);
+  else expandedCallSets.delete(key);
+  toggle.setAttribute('aria-expanded', String(expand));
+  toggle.textContent = expand ? 'Hide extra calls' : '+' + toggle.dataset.count + ' extra calls';
+  toggle.setAttribute('aria-label', toggle.textContent + ' for ' + toggle.dataset.symbol);
+  for (const id of toggle.getAttribute('aria-controls').split(' ')) {
+    document.getElementById(id).hidden = !expand;
+  }
+  alignCheckedCallTotals();
+});
+
 $('#rows').addEventListener('change', event => {
   const checkbox = event.target;
   if (checkbox.matches('.screener-call-qty')) {
@@ -350,7 +367,7 @@ function alignCheckedCallTotals() {
   if (!screenerIncomeHeading.offsetWidth || !checkedCallTotals.offsetWidth) return;
 
   const totals = checkedCallTotals.getBoundingClientRect();
-  const incomeValue = screenerTableWrap.querySelector('.screener-income-selection:has(.screener-call-check) .income-value');
+  const incomeValue = screenerTableWrap.querySelector('tr:not([hidden]) .screener-income-selection:has(.screener-call-check) .income-value');
   const incomeEnd = incomeValue
     ? incomeValue.getBoundingClientRect().right
     : screenerIncomeHeading.getBoundingClientRect().right - parseFloat(getComputedStyle(screenerIncomeHeading).paddingRight);
@@ -381,7 +398,21 @@ function renderRows(){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
   let stockValue=0,premiumCents=0;
-  $('#rows').innerHTML=subset.flatMap(row=>[row,...(row.alternative_calls||[]).map(call=>({...row,...call,alternative:true}))]).map(r=>{
+  const callSets = subset.flatMap((row, group) => {
+    const alternatives = row.alternative_calls || [];
+    const key = screenerCallKey(row);
+    const expanded = expandedCallSets.has(key);
+    const ids = alternatives.map((_, index) => `extra-call-${group}-${index}`);
+    const label = expanded ? 'Hide extra calls' : '+' + ids.length + ' extra calls';
+    const toggle = ids.length
+      ? `<button type="button" class="call-set-toggle" data-call-set="${safe(key)}" data-count="${ids.length}"
+          data-symbol="${safe(row.symbol)}" aria-label="${label} for ${safe(row.symbol)}" aria-expanded="${expanded}"
+          aria-controls="${ids.join(' ')}">${label}</button>` : '';
+    return [{row, toggle}, ...alternatives.map((call, index) => ({
+      row: {...row, ...call, alternative: true}, id: ids[index], hidden: !expanded
+    }))];
+  });
+  $('#rows').innerHTML=callSets.map(({row:r, toggle='', id=null, hidden=false})=>{
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?screenerQuantity(r):null,income=incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
     let checkbox = '';
     let qty = noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
@@ -412,7 +443,7 @@ function renderRows(){
     const stockCells=r.alternative
       ?'<td class="call-set-stock-placeholder"></td>'.repeat(6)
       :`<td data-label="Ticker"><div class="ticker"><button class="ticker-details-btn" title="View ${safe(r.symbol)} option details" aria-label="View ${safe(r.symbol)} option details" data-dashboard-action="viewChain" data-dashboard-symbol="${safe(r.symbol)}">${safe(r.symbol)}</button></div></td><td data-label="Peak">${peakChip(r.peak)}</td><td data-label="Stock score">${Number(r.stock_report_count)>0?`<button type="button" class="stock-score-pill ${stockScoreClass} stock-score-report-link" title="View the latest stock analysis and saved reports for ${safe(r.symbol)}" aria-label="View stock analysis reports for ${safe(r.symbol)}" data-dashboard-action="viewStockReports" data-dashboard-symbol="${safe(r.symbol)}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</button>`:`<span class="stock-score-pill ${stockScoreClass}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</span>`}</td><td data-label="Call score"><span class="call-score-pill ${callScoreClass}">${callScore===null?'—':`${fmt(callScore)}/5`}</span></td><td data-label="RHTC / 10"><span class="rhtc-score-pill ${rhtcScoreClass}">${rhtcScore===null?'—':`${fmt(rhtcScore)}/10`}</span>${fisMarkup(r)}</td><td data-label="Last"><span class="number ${changeClass(r.change_pct)}">${Number(r.price)>0?`${String.fromCharCode(36)}${fmt(r.price)}`:'—'}</span></td>`;
-    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}">${stockCells}<td data-label="Call contract"><div class="contract"><b>${noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r))}</b>${error&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
+    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}${hidden ? ' hidden' : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r))}</b>${error&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   for (const key of checkedScreenerCalls) {
     if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);
