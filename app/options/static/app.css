@@ -2361,3 +2361,25 @@ body.news-mode .checked-call-toolbar { display: none; }
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+
+.metric-dot {
+  display: inline-block;
+  width: .6em;
+  height: .6em;
+  margin-inline-end: .45em;
+  vertical-align: .1em;
+  border-radius: 50%;
+  background: #657487;
+}
+.metric-dot.positive { background: #137749; }
+.metric-dot.negative { background: #b52d36; }
+:root[data-theme="dark"] .metric-dot { background: #aab5c2; }
+:root[data-theme="dark"] .metric-dot.positive { background: #58d68d; }
+:root[data-theme="dark"] .metric-dot.negative { background: #ff6b6b; }
+.detail-short-metric {
+  border-block-start: 1px solid var(--line);
+  margin-block-start: .65em;
+  padding-block-start: .55em;
+}
+.detail-short-metric strong { margin: 0; }
+.detail-short-metric b { margin-top: .25em; }

@@ -711,6 +711,9 @@ function renderChainPage(){
       '<div><small>Quote timestamp</small><b>'+safe(x.quote_time||'Unavailable')+'</b></div>'+
     '</div>';
 }
+function metricDot(status='neutral'){
+  return '<i class="metric-dot '+status+'" role="img" aria-label="'+status+'" title="'+status+'"></i>';
+}
 function quoteCell(label,value,kind='price',hint=''){
   let shown='—';
   if(value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))){
@@ -720,7 +723,9 @@ function quoteCell(label,value,kind='price',hint=''){
   }
   const cls=kind==='change'||kind==='percent'||kind==='mspr'?changeClass(value):(kind==='money'||kind==='margin')&&Number(value)<0?'negative':'';
   const title=hint?' title="'+safe(hint)+'"':'';
-  return '<div class="detail-quote-stat"'+title+'><span>'+label+'</span><b class="'+cls+'">'+shown+'</b></div>';
+  const status=['margin','change','percent','mspr'].includes(kind)||label==='Earnings / share (TTM)'
+    ? changeClass(value)||'neutral' : 'neutral';
+  return '<div class="detail-quote-stat"'+title+'><span>'+metricDot(status)+label+'</span><b class="'+cls+'">'+shown+'</b></div>';
 }
 function renderEarningsEvents(quote={}){
   const prior=quote.prior_earnings&&typeof quote.prior_earnings==='object'?quote.prior_earnings:null;
@@ -1590,12 +1595,14 @@ async function loadShortSales(symbol, cell){
   }
 }
 
-function marketContextCard(label, content){
+function marketContextCard(label, content, analyticalValue){
   const card=document.createElement('section');
   card.className='detail-quote-stat detail-market-context';
   const title=document.createElement('h3');
-  title.textContent=label;
-  card.append(title,content);
+  title.innerHTML=metricDot()+safe(label);
+  card.append(title);
+  if(analyticalValue)marketContextLine(card,analyticalValue);
+  card.append(content);
   return card;
 }
 
@@ -1617,7 +1624,7 @@ function marketContextSource(content, url, label){
   }catch{}
 }
 
-async function loadMarketContext(symbol, resource, target, render, query='', method='GET'){
+async function loadMarketContext(symbol, resource, target, render, query='', method='GET', renderUnavailable=false){
   const output=document.createElement('div');
   output.textContent='Loading…';
   output.setAttribute('aria-live','polite');
@@ -1629,23 +1636,59 @@ async function loadMarketContext(symbol, resource, target, render, query='', met
     output.replaceChildren();
     render(output,result);
   }catch{
-    output.textContent='Data temporarily unavailable';
+    if(renderUnavailable){output.replaceChildren();render(output,null)}
+    else output.textContent='Data temporarily unavailable';
   }
 }
 
 const marketCount=value=>Number.isFinite(value)?value.toLocaleString('en-US'):'—';
 
+function shortMetric(target,label,value,analyticalValue,status='neutral'){
+  const row=marketContextLine(target,'','div');
+  row.className='detail-short-metric';
+  const name=marketContextLine(row,'','strong');
+  name.innerHTML=metricDot(status)+safe(label);
+  marketContextLine(row,value,'b');
+  marketContextLine(row,analyticalValue);
+  return row;
+}
+
+const shortPercent=value=>Number.isFinite(value)?fmt(value,2)+'%':'Unavailable';
+
 function renderShortInterest(target, result){
-  if(!result?.settlement_date){
-    marketContextLine(target,result?.detail||'Reported short interest unavailable');
-    marketContextSource(target,result?.source_url||'https://www.finra.org/finra-data/browse-catalog/equity-short-interest','FINRA short interest');
-    return;
+  const shares=Number.isFinite(result?.short_interest_shares)
+    ? marketCount(result.short_interest_shares)+' shares short' : 'Reported short interest unavailable';
+  marketContextLine(target,shares,'b');
+  if(result?.settlement_date)marketContextLine(target,'Settlement '+result.settlement_date);
+  const float=shortMetric(target,'Short interest % of float',shortPercent(result?.short_interest_float_pct),'High');
+  if(result?.float_as_of)marketContextLine(float,'Float as of '+result.float_as_of);
+  if(result?.float_source_url)marketContextSource(float,result.float_source_url,'FMP public float');
+
+  const change=result?.short_interest_change_30d_pct;
+  const trend=shortMetric(target,'Short interest % change over 30 days',
+    Number.isFinite(change)?changeText(change,'%'):'Unavailable','High',changeClass(-change)||'neutral');
+  if(result?.comparison_settlement_date)marketContextLine(trend,'Compared with '+result.comparison_settlement_date);
+  trend.title='Compares shares short with the settlement closest to 30 calendar days earlier, within seven days.';
+  shortMetric(target,'Days to cover',Number.isFinite(result?.days_to_cover)?fmt(result.days_to_cover,2):'Unavailable','High');
+  marketContextSource(target,result?.source_url||'https://www.finra.org/finra-data/browse-catalog/equity-short-interest','FINRA Equity Short Interest');
+}
+
+function renderShortSalesAverage(target,result){
+  marketContextLine(target,shortPercent(result?.average_short_volume_pct),'b');
+  if(result?.end_date)marketContextLine(target,result.start_date+' to '+result.end_date);
+  marketContextSource(target,result?.source_url||'https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data','FINRA volume data');
+}
+
+function renderStockBorrow(target,result){
+  shortMetric(target,'Shares available to borrow',Number.isFinite(result?.shares_available)
+    ? marketCount(result.shares_available) : 'Unavailable','Moderate–High');
+  shortMetric(target,'Annualized borrowing fee',shortPercent(result?.annual_fee_pct),'Moderate–High');
+  if(result?.retrieved_at){
+    marketContextLine(target,'Retrieved '+new Date(result.retrieved_at).toLocaleString());
+    marketContextSource(target,result.source_url,'IBKR stock loan');
+  }else{
+    marketContextLine(target,'No IBKR stock-loan data available');
   }
-  marketContextLine(target,marketCount(result.short_interest_shares)+' shares short','b');
-  marketContextLine(target,Number.isFinite(result.days_to_cover)
-    ? fmt(result.days_to_cover,2)+' days to cover' : 'Days to cover unavailable');
-  marketContextLine(target,'Settlement '+result.settlement_date);
-  marketContextSource(target,result.source_url,result.source||'Short interest source');
 }
 
 function renderOptionsFlow(target, result){
@@ -1710,6 +1753,8 @@ function renderFundedBacklog(target,result,symbol){
 
 function showStockMarketContext(symbol,grid){
   const interest=document.createElement('div');
+  const average=document.createElement('div');
+  const borrow=document.createElement('div');
   const flow=document.createElement('div');
   flow.id='detail-options-flow-content';
   marketContextLine(flow,'Loading traded options volume…');
@@ -1724,9 +1769,13 @@ function showStockMarketContext(symbol,grid){
     try{await loadMarketContext(symbol,'funded-backlog',evidence,(target,result)=>renderFundedBacklog(target,result,symbol),'','POST')}
     finally{search.disabled=false}
   };
-  grid.append(marketContextCard('Short interest / days to cover',interest),
+  const averageCard=marketContextCard('20-day average short sales %',average,'Moderate');
+  averageCard.title='Arithmetic mean of daily short-sale percentages across the latest 20 published FINRA sessions.';
+  grid.append(averageCard,marketContextCard('Short interest',interest),marketContextCard('Stock borrow',borrow),
     marketContextCard('Options flow',flow),marketContextCard('Funded backlog',backlog));
-  void loadMarketContext(symbol,'short-interest',interest,renderShortInterest);
+  void loadMarketContext(symbol,'short-interest',interest,renderShortInterest,'','GET',true);
+  void loadMarketContext(symbol,'short-sales-average',average,renderShortSalesAverage,'','GET',true);
+  void loadMarketContext(symbol,'stock-borrow',borrow,renderStockBorrow,'','GET',true);
 }
 
 async function viewChain(symbol){
@@ -1801,7 +1850,7 @@ async function viewChain(symbol){
     ].join('')+'</div>';
     const shortSales=document.createElement('div');
     shortSales.className='detail-quote-stat detail-short-sales';
-    shortSales.innerHTML='<span>Short sales</span><b>—</b><small>Loading FINRA data…</small><a href="https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data" target="_blank" rel="noopener noreferrer">FINRA volume data</a>';
+    shortSales.innerHTML='<span>'+metricDot()+'Daily short sales %</span><b>—</b><small>Loading FINRA data…</small><small>Low in isolation</small><a href="https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data" target="_blank" rel="noopener noreferrer">FINRA volume data</a>';
     const quoteGrid=quoteBox.querySelector('.detail-quote-stats');
     quoteGrid.append(shortSales);
     showStockMarketContext(symbol,quoteGrid);
