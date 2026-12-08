@@ -3660,6 +3660,36 @@ async def stock_short_sales(symbol: str):
     return {"short_sales": data, "status": status}
 
 
+@app.get("/api/short-interest/{symbol}")
+async def stock_short_interest(symbol: str):
+    from .short_interest import short_interest
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    return await short_interest(symbol)
+
+
+@app.get("/api/options-flow/{symbol}")
+async def stock_options_flow(symbol: str, expiry: date | None = None):
+    from .options_flow import options_flow
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    return await options_flow(symbol, expiry)
+
+
+@app.post("/api/funded-backlog/{symbol}")
+async def stock_funded_backlog(symbol: str):
+    from .funded_backlog import funded_backlog
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    return await funded_backlog(symbol)
+
+
 @app.get("/api/company-profile/{symbol}")
 async def stock_company_profile(symbol: str):
     symbol = symbol.strip().upper()

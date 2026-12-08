@@ -611,6 +611,7 @@ function renderChainPage(){
   if(!x)return;
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
   renderExpectedMove(x);
+  void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
   $('#chain-page').textContent=DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
   $('#chain-prev').disabled=state.chainIndex===0;
   $('#chain-next').disabled=state.chainIndex===state.chainRows.length-1;
@@ -1527,6 +1528,134 @@ async function loadShortSales(symbol, cell){
   }
 }
 
+function marketContextCard(label, content){
+  const card=document.createElement('section');
+  card.className='detail-quote-stat detail-market-context';
+  const title=document.createElement('h3');
+  title.textContent=label;
+  card.append(title,content);
+  return card;
+}
+
+function marketContextLine(content, text, tag='small'){
+  const line=document.createElement(tag);
+  line.textContent=text;
+  content.append(line);
+  return line;
+}
+
+function marketContextSource(content, url, label){
+  try{
+    const parsed=new URL(url);
+    if(parsed.protocol!=='https:'||parsed.username||parsed.password)return;
+    const link=marketContextLine(content,label,'a');
+    link.href=parsed.href;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+  }catch{}
+}
+
+async function loadMarketContext(symbol, resource, target, render, query='', method='GET'){
+  const output=document.createElement('div');
+  output.textContent='Loading…';
+  output.setAttribute('aria-live','polite');
+  target.replaceChildren(output);
+  try{
+    const response=await fetch('/options/api/'+resource+'/'+encodeURIComponent(symbol)+query,{method});
+    if(!response.ok)throw Error('Data temporarily unavailable');
+    const result=await response.json();
+    output.replaceChildren();
+    render(output,result);
+  }catch{
+    output.textContent='Data temporarily unavailable';
+  }
+}
+
+const marketCount=value=>Number.isFinite(value)?value.toLocaleString('en-US'):'—';
+
+function renderShortInterest(target, result){
+  if(!result?.settlement_date){
+    marketContextLine(target,'Reported short interest unavailable');
+    return;
+  }
+  marketContextLine(target,marketCount(result.short_interest_shares)+' shares short','b');
+  marketContextLine(target,Number.isFinite(result.days_to_cover)
+    ? fmt(result.days_to_cover,2)+' days to cover' : 'Days to cover unavailable');
+  marketContextLine(target,'Settlement '+result.settlement_date);
+  marketContextSource(target,result.source_url,'FINRA short interest');
+}
+
+function renderOptionsFlow(target, result){
+  if(['available','partial'].includes(result.status)){
+    marketContextLine(target,marketCount(result.put_volume)+' puts · '+marketCount(result.call_volume)+' calls','b');
+    marketContextLine(target,Number.isFinite(result.put_call_ratio)
+      ? 'Put/call volume ratio '+fmt(result.put_call_ratio,2) : 'Put/call volume ratio unavailable');
+    marketContextLine(target,[result.expiry && 'Expires '+result.expiry,result.session_date && 'Session '+result.session_date].filter(Boolean).join(' · '));
+    if(result.source)marketContextLine(target,result.source==='tradier_sandbox'?'Tradier sandbox · delayed':'Tradier');
+    if(result.reason)marketContextLine(target,result.reason);
+  }else{
+    marketContextLine(target,result.reason||'Traded options volume unavailable');
+  }
+  marketContextLine(target,'Buy-to-open / write-to-open unavailable');
+  if(result.buy_write?.reason)marketContextLine(target,result.buy_write.reason);
+}
+
+function loadOptionsFlow(symbol,expiry){
+  const target=$('#detail-options-flow-content');
+  if(!symbol||!target)return;
+  const query=expiry?'?'+new URLSearchParams({expiry}):'';
+  if(target.dataset.scope===query)return;
+  target.dataset.scope=query;
+  return loadMarketContext(symbol,'options-flow',target,renderOptionsFlow,query);
+}
+
+function renderFundedBacklog(target,result){
+  if(!result?.amount){
+    marketContextLine(target,result?.detail||'Funded backlog was not found in a sourced disclosure');
+    return;
+  }
+  marketContextLine(target,String(result.amount),'b');
+  if(result.as_of)marketContextLine(target,'As of '+result.as_of);
+  const schedule=Array.isArray(result.schedule)?result.schedule:[];
+  if(schedule.length){
+    marketContextLine(target,'Expected conversion','strong');
+    for(const row of schedule){
+      marketContextLine(target,[row.period,row.amount].filter(Boolean).join(' · '));
+      if(row.source_url&&row.source_url!==result.source_url)marketContextSource(target,row.source_url,'Conversion disclosure');
+    }
+  }else{
+    marketContextLine(target,'Conversion schedule unavailable');
+  }
+  marketContextSource(target,result.source_url,result.source_title||'Issuer disclosure');
+  if(result.evidence){
+    const disclosure=document.createElement('details');
+    marketContextLine(disclosure,'Disclosure excerpt','summary');
+    marketContextLine(disclosure,result.evidence);
+    target.append(disclosure);
+  }
+}
+
+function showStockMarketContext(symbol,grid){
+  const interest=document.createElement('div');
+  const flow=document.createElement('div');
+  flow.id='detail-options-flow-content';
+  marketContextLine(flow,'Loading traded options volume…');
+  const backlog=document.createElement('div');
+  const search=marketContextLine(backlog,'Check issuer filings','button');
+  search.type='button';
+  const evidence=document.createElement('div');
+  backlog.append(evidence);
+  marketContextLine(backlog,'Uses source research and OpenAI API credits.');
+  search.onclick=async()=>{
+    search.disabled=true;
+    try{await loadMarketContext(symbol,'funded-backlog',evidence,renderFundedBacklog,'','POST')}
+    finally{search.disabled=false}
+  };
+  grid.append(marketContextCard('Short interest / days to cover',interest),
+    marketContextCard('Options flow',flow),marketContextCard('Funded backlog',backlog));
+  void loadMarketContext(symbol,'short-interest',interest,renderShortInterest);
+}
+
 async function viewChain(symbol){
   const view=++expectedMoveView;
   expectedMoveDays=30;
@@ -1600,10 +1729,13 @@ async function viewChain(symbol){
     const shortSales=document.createElement('div');
     shortSales.className='detail-quote-stat detail-short-sales';
     shortSales.innerHTML='<span>Short sales</span><b>—</b><small>Loading FINRA data…</small><a href="https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data" target="_blank" rel="noopener noreferrer">FINRA volume data</a>';
-    quoteBox.querySelector('.detail-quote-stats').append(shortSales);
+    const quoteGrid=quoteBox.querySelector('.detail-quote-stats');
+    quoteGrid.append(shortSales);
+    showStockMarketContext(symbol,quoteGrid);
     void loadShortSales(symbol,shortSales);
     $('#detail-option-source').innerHTML='<p class="detail-quote-source">'+sourceLabel+' · Quote time: '+safe(quoteTime)+'</p>';
     if(!responses[1].ok){
+      void loadOptionsFlow(symbol,null);
       detail.innerHTML='<p class="detail-quote-error">'+safe(chainData.detail||'Covered-call data unavailable.')+'</p>';
       return;
     }
@@ -1611,8 +1743,10 @@ async function viewChain(symbol){
     state.chainSource=chainData.source||'demo';
     state.chainDescription=chainData.description||quote.description||'';
     state.chainIndex=0;
-    if(!state.chainRows.length)detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
-    else renderChainPage();
+    if(!state.chainRows.length){
+      void loadOptionsFlow(symbol,null);
+      detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
+    }else renderChainPage();
     const description=$('#detail-description');
     description.textContent=state.chainDescription;
     const titleText=$('#detail-title').textContent.trim().toLocaleLowerCase();

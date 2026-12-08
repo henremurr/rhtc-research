@@ -2137,7 +2137,7 @@ body.news-mode .checked-call-toolbar { display: none; }
   outline-offset: 2px;
 }
 
-.detail-short-sales :is(small, a) {
+.detail-quote-stat:is(.detail-short-sales, .detail-market-context) :is(small, a) {
   display: block;
   margin-block-start: 4px;
   color: var(--muted);
@@ -2145,7 +2145,11 @@ body.news-mode .checked-call-toolbar { display: none; }
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.detail-short-sales a { color: var(--gold); }
+.detail-quote-stat:is(.detail-short-sales, .detail-market-context) a { color: var(--gold); }
+.detail-market-context { min-width: 0; overflow-wrap: anywhere; }
+.detail-market-context h3 { font-size: .85rem; margin: 0 0 4px; color: var(--muted); }
+.detail-market-context button { min-height: 44px; max-width: 100%; margin-block-end: 4px; }
+.detail-market-context strong { display: block; margin-block-start: 8px; }
 
 .expected-move { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .expected-move-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
