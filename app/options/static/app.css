@@ -354,14 +354,9 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   position: relative;
   isolation: isolate;
 }
+.topbar::before,
 .workspace-toolbar-heading .action-row-title::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
   pointer-events: none;
-  inset-inline: 4% 10%;
-  bottom: 5%;
-  height: clamp(38px, 8.4vw, 100px);
   background: url("./rhtc-emblem-mountains.webp") center / 100% 100% no-repeat;
   mask-image: linear-gradient(#000 42%, rgb(0 0 0 / .6) 70%, transparent 100%);
   opacity: .72;
@@ -385,8 +380,26 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
     98.7% 85.9%, 100.0% 87.5%, 100% 100%, 0% 100%
   );
 }
+@media (min-width:901px) {
+  .topbar::before {
+    content: "";
+    flex: 1 1 0;
+    min-width: 0;
+    align-self: flex-start;
+    height: clamp(78px, 10vw, 150px);
+    margin-block-start: 4px;
+  }
+}
+@media (max-width:900px) {
+  .workspace-toolbar-heading .action-row-title::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    height: clamp(38px, 8.4vw, 100px);
+  }
+}
 @media (forced-colors: active) {
-  .workspace-toolbar-heading .action-row-title::before { display: none; }
+  .topbar::before, .workspace-toolbar-heading .action-row-title::before { display: none; }
 }
 .options-toolbar-filters{width:100%;flex:none;justify-content:flex-start;margin-bottom:12px}
 @media(max-width:760px){.workspace-toolbar{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}.workspace-toolbar-heading{width:100%}.options-toolbar-filters{flex-basis:auto;width:100%}}
@@ -1977,13 +1990,12 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   .market-state.market-snapshot {font-size:10px;column-gap:7px}
 }
 @media(min-width:901px) {
-  .topbar > .top-actions {flex:1 0 auto;gap:clamp(9px,1.5vw,20px);min-width:0;margin-left:0}
-  .top-actions > .market-snapshot {margin-right:auto}
+  .topbar > .top-actions {flex:0 0 auto;gap:clamp(9px,1.5vw,20px);margin-inline-start:auto}
 }
 @media(max-width:900px) {
   .topbar {height:auto;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
   .topbar > .top-actions {width:100%;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-  .top-actions > .market-snapshot {margin-right:auto}
+  .top-actions > .market-snapshot {margin-inline-start:auto}
 }
 .market-snapshot #market-clock,.market-snapshot #market-session {white-space:nowrap}
 .market-snapshot #market-session {color:var(--gold)}
