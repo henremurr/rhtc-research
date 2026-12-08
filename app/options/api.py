@@ -3671,11 +3671,39 @@ async def stock_short_sales(symbol: str):
 @app.get("/api/short-interest/{symbol}")
 async def stock_short_interest(symbol: str):
     from .short_interest import short_interest
+    from .short_market_data import FLOAT_SOURCE, public_float
 
     symbol = symbol.upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
         raise HTTPException(404, "Invalid ticker symbol")
-    return await short_interest(symbol)
+    report, float_data = await asyncio.gather(short_interest(symbol), public_float(symbol))
+    if report and float_data:
+        report.update(
+            short_interest_float_pct=round(100 * report["short_interest_shares"] / float_data["shares"], 2),
+            float_as_of=float_data["as_of"],
+            float_source_url=FLOAT_SOURCE,
+        )
+    return report
+
+
+@app.get("/api/short-sales-average/{symbol}")
+async def stock_short_sales_average(symbol: str):
+    from .short_sales import short_sales_average
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    return await short_sales_average(symbol)
+
+
+@app.get("/api/stock-borrow/{symbol}")
+async def stock_borrow_metrics(symbol: str):
+    from .short_market_data import stock_borrow
+
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(404, "Invalid ticker symbol")
+    return await stock_borrow(symbol)
 
 
 @app.get("/api/options-flow/{symbol}")

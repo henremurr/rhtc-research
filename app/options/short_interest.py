@@ -22,6 +22,8 @@ EASTERN = ZoneInfo("America/New_York")
 SYMBOL = re.compile(r"[A-Z][A-Z0-9.-]{0,9}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MAX_AGE = timedelta(days=45)
+CHANGE_WINDOW = timedelta(days=30)
+SETTLEMENT_TOLERANCE = timedelta(days=7)
 FIELDS = (
     "symbolCode", "settlementDate", "currentShortPositionQuantity",
     "daysToCoverQuantity", "averageDailyVolumeQuantity",
@@ -32,6 +34,7 @@ _REQUESTS = asyncio.Semaphore(4)
 _FILE_LOCK = asyncio.Lock()
 _file_snapshot = None
 _file_refresh_after = 0.0
+_file_comparison = None
 logger = logging.getLogger(__name__)
 
 
@@ -85,7 +88,7 @@ def parse_equity_short_interest(rows, symbol, today):
             settlement = date.fromisoformat(raw_date)
         except ValueError:
             continue
-        if not today - MAX_AGE <= settlement <= today:
+        if not today - MAX_AGE - CHANGE_WINDOW - SETTLEMENT_TOLERANCE <= settlement <= today:
             continue
         report = _report(row, settlement)
         if report is None:
@@ -93,7 +96,24 @@ def parse_equity_short_interest(rows, symbol, today):
         if settlement in reports and reports[settlement] != report:
             raise ValueError("Conflicting FINRA settlement-date short interest reports")
         reports[settlement] = report
-    return reports[max(reports)] if reports else None
+    if not reports or max(reports) < today - MAX_AGE:
+        return None
+    latest = max(reports)
+    target = latest - CHANGE_WINDOW
+    candidates = sorted(reports, key=lambda day: (abs(day - target), day))
+    baseline = candidates[0]
+    return _with_change(reports[latest], reports[baseline]
+                        if abs(baseline - target) <= SETTLEMENT_TOLERANCE else None)
+
+
+def _with_change(latest, baseline):
+    shares = baseline["short_interest_shares"] if baseline else 0
+    return {
+        **latest,
+        "short_interest_change_30d_pct": round(100 * (latest["short_interest_shares"] - shares) / shares, 2)
+        if shares else None,
+        "comparison_settlement_date": baseline["settlement_date"] if shares else None,
+    }
 
 
 async def _response_body(response, max_size):
@@ -114,7 +134,7 @@ async def _fetch(client, symbol, today):
         "domainFilters": [{"fieldName": "symbolCode", "values": [symbol]}],
         "dateRangeFilters": [{
             "fieldName": "settlementDate",
-            "startDate": (today - MAX_AGE).isoformat(),
+            "startDate": (today - MAX_AGE - CHANGE_WINDOW - SETTLEMENT_TOLERANCE).isoformat(),
             "endDate": today.isoformat(),
         }],
         "limit": 10,
@@ -124,18 +144,18 @@ async def _fetch(client, symbol, today):
     return parse_equity_short_interest(json.loads(body) if body.strip() else [], symbol, today)
 
 
-def _settlement_candidates(today):
+def _settlement_candidates(today, max_age=MAX_AGE):
     """Probe likely midmonth and month-end dates in newest-first order."""
     month = today.replace(day=1)
     days = set()
-    for _ in range(3):
+    for _ in range(4):
         for anchor in (15, monthrange(month.year, month.month)[1]):
             day = month.replace(day=anchor)
             weekdays = 0
             while weekdays < 3:
                 if day.weekday() < 5:
                     weekdays += 1
-                    if today - MAX_AGE <= day <= today:
+                    if today - max_age <= day <= today:
                         days.add(day)
                 day -= timedelta(days=1)
         month = (month - timedelta(days=1)).replace(day=1)
@@ -164,8 +184,15 @@ def _parse_snapshot(body, settlement):
     return records
 
 
-async def _fetch_snapshot(client, today):
-    for settlement in _settlement_candidates(today):
+async def _fetch_snapshot(client, today, *, comparison_target=None):
+    candidates = _settlement_candidates(today)
+    if comparison_target is not None:
+        candidates = sorted(
+            (day for day in _settlement_candidates(today, MAX_AGE + CHANGE_WINDOW + SETTLEMENT_TOLERANCE)
+             if abs(day - comparison_target) <= SETTLEMENT_TOLERANCE),
+            key=lambda day: (abs(day - comparison_target), day),
+        )
+    for settlement in candidates:
         url = f"{CDN}/shrt{settlement:%Y%m%d}.csv"
         async with client.stream("GET", url) as response:
             if response.status_code in {403, 404}:
@@ -176,8 +203,8 @@ async def _fetch_snapshot(client, today):
     return None
 
 
-async def _snapshot_report(client, symbol, today):
-    global _file_snapshot, _file_refresh_after
+async def _snapshot_report(client, symbol, today, *, include_change=False):
+    global _file_snapshot, _file_refresh_after, _file_comparison
 
     async with _FILE_LOCK:
         if time.monotonic() >= _file_refresh_after:
@@ -189,9 +216,21 @@ async def _snapshot_report(client, symbol, today):
                 logger.warning("FINRA published short interest file unavailable (%s)", type(error).__name__)
             if snapshot is not None:
                 _file_snapshot = snapshot
+                _file_comparison = None
+                if include_change:
+                    try:
+                        async with asyncio.timeout(3):
+                            _file_comparison = await _fetch_snapshot(
+                                client, today, comparison_target=snapshot[0] - CHANGE_WINDOW
+                            )
+                    except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                        logger.warning("FINRA comparison file unavailable (%s)", type(error).__name__)
             _file_refresh_after = time.monotonic() + (3600 if snapshot is not None else 120)
         if _file_snapshot is not None and today - MAX_AGE <= _file_snapshot[0] <= today:
-            return _file_snapshot[1].get(symbol)
+            latest = _file_snapshot[1].get(symbol)
+            if latest is not None:
+                baseline = _file_comparison[1].get(symbol) if _file_comparison else None
+                return _with_change(latest, baseline)
     return None
 
 
@@ -212,7 +251,7 @@ async def short_interest(symbol):
         except (httpx.HTTPError, TimeoutError, ValueError) as error:
             logger.warning("FINRA short interest query unavailable (%s)", type(error).__name__)
         if result is None:
-            result = await _snapshot_report(client, symbol, today)
+            result = await _snapshot_report(client, symbol, today, include_change=True)
     _CACHE[symbol] = (time.monotonic() + (3600 if result else 60), result)
     _CACHE.move_to_end(symbol)
     while len(_CACHE) > _CACHE_LIMIT:

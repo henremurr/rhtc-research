@@ -36,6 +36,18 @@ class ShortInterestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["source"], "FINRA Equity Short Interest")
         self.assertNotIn("short_volume_pct", result)
 
+    def test_30_day_change_uses_nearest_settlement_and_requires_nonzero_baseline(self):
+        latest = row(settlement="2026-11-13")
+        baseline = row(settlement="2026-10-15", currentShortPositionQuantity=10000)
+        prior = row(settlement="2026-10-30", currentShortPositionQuantity=11000)
+        result = interest.parse_equity_short_interest([latest, baseline, prior], "AAPL", TODAY)
+        self.assertEqual(result["short_interest_change_30d_pct"], 20)
+        self.assertEqual(result["comparison_settlement_date"], "2026-10-15")
+        for rows in ([latest, prior], [latest, baseline | {"currentShortPositionQuantity": 0}]):
+            self.assertIsNone(interest.parse_equity_short_interest(
+                rows, "AAPL", TODAY
+            )["short_interest_change_30d_pct"])
+
     def test_missing_values_do_not_substitute_short_volume_or_guess_days_to_cover(self):
         missing = row(daysToCoverQuantity=None, short_volume_pct=8.1)
         self.assertIsNone(interest.parse_equity_short_interest([missing], "AAPL", TODAY)["days_to_cover"])
@@ -54,7 +66,7 @@ class ShortInterestTests(unittest.IsolatedAsyncioTestCase):
             query = json.loads(request.content)
             self.assertEqual(query["domainFilters"], [{"fieldName": "symbolCode", "values": ["AAPL"]}])
             self.assertEqual(query["dateRangeFilters"], [{
-                "fieldName": "settlementDate", "startDate": "2026-10-24", "endDate": "2026-12-08",
+                "fieldName": "settlementDate", "startDate": "2026-09-17", "endDate": "2026-12-08",
             }])
             self.assertEqual(query["limit"], 10)
             return httpx.Response(200, json=[row()])
