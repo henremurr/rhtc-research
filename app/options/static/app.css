@@ -395,6 +395,16 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   width: min(100%, 480px);
   margin-inline: auto;
 }
+.ask-masthead-rule {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.ask-masthead-rule::before, .ask-masthead-rule::after {
+  content: "";
+  flex: 1 1 0;
+  border-top: 1px solid var(--gold);
+}
 .ask-masthead .ask-masthead-link {
   display: inline-flex;
   align-items: center;
@@ -404,9 +414,16 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   white-space: nowrap;
 }
 @media (min-width:901px) {
+  .workspace-toolbar-heading {
+    position: relative;
+    min-height: max(34px, calc(var(--mountain-button-top, 0px) + 36px));
+  }
   .ask-masthead {
+    position: absolute;
+    inset-block-start: var(--mountain-button-top, 0px);
+    inset-inline-start: var(--mountain-offset, 0px);
     width: var(--mountain-width, 40vw);
-    margin-inline: var(--mountain-offset, 0px) 0;
+    margin: 0;
   }
 }
 @media (min-width:901px) {
@@ -428,6 +445,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
     display: block;
     width: 100%;
     height: clamp(52px, 11vw, 95px);
+    margin-block-end: -8px;
   }
 }
 @media (forced-colors: active) {
@@ -2096,6 +2114,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 
 .checked-call-toolbar {
   position: relative;
+  margin-block-end: 8px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
