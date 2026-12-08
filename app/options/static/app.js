@@ -394,6 +394,25 @@ screenerTableWrap.addEventListener('scroll', alignCheckedCallTotals, {passive: t
 
 const pinnedCalls=new Map();
 
+let pinnedQuotes=new Map();
+let pinQuoteRequest=0;
+
+async function refreshPinnedQuotes(){
+  if(!pinnedCalls.size)return;
+  const request=++pinQuoteRequest;
+  try{
+    const response=await fetch('/options/api/pinned-calls/quotes',{cache:'no-store'});
+    if(!response.ok)throw Error('Pinned quotes unavailable');
+    const {quotes}=await response.json();
+    if(request!==pinQuoteRequest)return;
+    pinnedQuotes=new Map(Object.entries(quotes));
+  }catch{
+    if(request!==pinQuoteRequest)return;
+    pinnedQuotes.clear();
+  }
+  if(state.rows.length&&state.source!=='loading')renderRows();
+}
+
 async function loadPinnedCalls(){
   try{
     const response=await fetch('/options/api/pinned-calls',{cache:'no-store'});
@@ -402,7 +421,8 @@ async function loadPinnedCalls(){
     for(const [symbol,pin] of Object.entries(pins)){
       if(!pinnedCalls.has(symbol))pinnedCalls.set(symbol,pin);
     }
-    if(state.rows.length)renderRows();
+    if(state.rows.length&&state.source!=='loading')renderRows();
+    void refreshPinnedQuotes();
   }catch(error){
     toast(error.message);
   }
@@ -432,10 +452,13 @@ function renderRows(){
     const pin = saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccount(saved,state.accountFilter)?saved:null;
     const fetched = [row,...(row.alternative_calls||[])].filter(call=>!call.error);
     const matchesPin = call=>pin&&call.expiry===pin.expiry&&Number(call.strike)===pin.strike;
-    const quotedPin = fetched.find(matchesPin);
+    const independentQuote = pinnedQuotes.get(row.symbol);
+    const exactQuote = matchesPin(independentQuote||{})&&independentQuote.account===pin.account?independentQuote:null;
+    const quotedPin = exactQuote&&!exactQuote.error?exactQuote:fetched.find(matchesPin);
+    const pinYield = quotedPin&&row.price>0?100*quotedPin.bid/row.price:0;
     const alternatives = live?fetched.filter(call=>!matchesPin(call)):row.alternative_calls||[];
     const key = live?row.symbol:screenerCallKey(row);
-    const first = live?{...row,...(quotedPin||pin),error:quotedPin?null:'Unquoted pin',savedPin:pin,pinSlot:true}:row;
+    const first = live?{...row,...(quotedPin||pin),error:quotedPin?null:exactQuote?.error||'Quote unavailable',premium_yield:pinYield,savedPin:pin,pinSlot:true}:row;
     if(live){
       const quantity=Number(row.price)>0?screenerQuantity(row):null;
       if(quantity!==null&&!/No listed expiration/i.test(row.error||''))stockValue+=quantity*100*Number(row.price);
@@ -490,7 +513,7 @@ function renderRows(){
     const contract = r.pinSlot
       ? r.savedPin ? safe(contractLabel(r)) : '—'
       : noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r));
-    const pinLabel = r.savedPin?'<small>Pinned · '+safe(r.savedPin.account)+(error?' · Quote outside current results':'')+'</small>':'';
+    const pinLabel = r.savedPin?'<small>Pinned · '+safe(r.savedPin.account)+(error?' · '+safe(error):'')+'</small>':'';
     return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${pinLabel}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   for (const key of checkedScreenerCalls) {
@@ -563,6 +586,7 @@ async function loadRows({snapshot=false,reuse=false}={}){
   }
   const controller=new AbortController();
   activeScreenRequest={key,controller};
+  if(!reuse)void refreshPinnedQuotes();
   btn.disabled=true;
   icon.classList.add('spin');
   state.source='loading';
@@ -729,6 +753,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
       if(!response.ok)throw Error('Could not save the pinned call. Try again.');
       pinnedCalls.set(symbol,await response.json());
       renderRows();
+      void refreshPinnedQuotes();
       if(selectedPin===pin)pinStatus.textContent='Pinned to the first row for '+symbol+'.';
     }catch(error){
       if(selectedPin===pin)pinStatus.textContent=error.message;
