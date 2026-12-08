@@ -545,6 +545,9 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         }
         if (source.last_success) item.append(' · Last success ' + stamp(source.last_success));
         if (source.reason) item.append(' · ' + source.reason);
+        if (source.retry_at && Date.parse(source.retry_at) > Date.now()) {
+          item.append(' · Retry after ' + stamp(source.retry_at));
+        }
         if (source.last_attempt && source.last_attempt !== source.last_success) {
           item.append(' · Last checked ' + stamp(source.last_attempt));
         }

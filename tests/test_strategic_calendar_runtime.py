@@ -2,14 +2,14 @@ import os
 import unittest
 from contextlib import closing
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
 
 from app.options import api, strategic_calendar
 from app.options.dashboard_review import load
-from app.options.strategic_calendar_feeds import FEEDS, fetch_public_text, synchronize
+from app.options.strategic_calendar_feeds import FEEDS, fetch_ferc_with_fallback, fetch_public_text, synchronize
 from main import app
 
 
@@ -25,6 +25,55 @@ class CalendarRefreshTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(entry["status"] == "unavailable" for entry in first["feeds"].values()))
             with closing(api.connect_watchlist_db()) as db:
                 self.assertFalse(load(db, strategic_calendar.KEY, {})["events"])
+
+    async def test_transport_checks_each_redirect_before_requesting(self):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(Mock(side_effect=[
+            httpx.Response(301, headers={"Location": "/canonical"}),
+            httpx.Response(200, text="official schedule"),
+        ])))
+        with patch("app.options.strategic_calendar_feeds.httpx.AsyncClient", return_value=client):
+            self.assertEqual(await fetch_public_text("https://www.bls.gov/calendar"), "official schedule")
+
+        respond = Mock(return_value=httpx.Response(302, headers={"Location": "https://www.bea.gov/other"}))
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        with patch("app.options.strategic_calendar_feeds.httpx.AsyncClient", return_value=client):
+            with self.assertRaisesRegex(ValueError, "allowlist"):
+                await fetch_public_text("https://www.bls.gov/calendar")
+        respond.assert_called_once()
+
+    async def test_manual_refresh_respects_host_retry_after(self):
+        request = httpx.Request("GET", FEEDS["NASA"])
+        error = httpx.HTTPStatusError("limit", request=request, response=httpx.Response(
+            429, headers={"Retry-After": "7200"}, request=request))
+        def read(name):
+            if name.startswith("NASA"):
+                raise error
+            return []
+
+        fetch = AsyncMock(side_effect=read)
+        with TemporaryDirectory() as data, patch.dict(os.environ, {"RHTC_DATA_DIR": data}):
+            with patch("app.options.strategic_calendar_feeds.fetch_feed", fetch):
+                first = await synchronize(force=True)
+                second = await synchronize(force=True)
+        self.assertEqual(first["feeds"]["NASA"]["retry_at"], second["feeds"]["NASA press releases"]["retry_at"])
+        self.assertEqual(sum(call.args[0].startswith("NASA") for call in fetch.await_args_list), 1)
+
+    async def test_ferc_monthly_fallback_respects_retry_after(self):
+        stamp = "2026-12-08T00:00:00+00:00"
+        request = httpx.Request("GET", FEEDS["FERC"])
+        annual = AsyncMock(side_effect=[
+            httpx.HTTPStatusError("denied", request=request, response=httpx.Response(403, request=request)),
+            httpx.HTTPStatusError("limit", request=request, response=httpx.Response(429, request=request)),
+        ])
+        events = [{"uid": "ferc:2026:12", "date": "2026-12-17"}]
+        with patch("app.options.strategic_calendar_feeds.fetch_ferc_schedule", annual), patch(
+            "app.options.strategic_calendar_feeds.fetch_ferc_event_calendar", return_value=events
+        ) as monthly:
+            recovered = await fetch_ferc_with_fallback(stamp)
+            self.assertEqual(recovered.events, events)
+            with self.assertRaises(httpx.HTTPStatusError):
+                await fetch_ferc_with_fallback(stamp)
+        monthly.assert_awaited_once()
 
     async def test_official_transport_rejects_unconfigured_origins(self):
         with patch("app.options.strategic_calendar_feeds.httpx.AsyncClient") as client:

@@ -5,12 +5,13 @@ import os
 import re
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from .strategic_calendar_bls_schedule import fetch_bls_annual_schedule, supplement_bls_schedule
+from .strategic_calendar_ferc_events import fetch_ferc_event_calendar
 from .strategic_calendar_industry_feeds import INDUSTRY_FEEDS, parse_industry_feed
 from .strategic_calendar_macro_feeds import MACRO_FEEDS, parse_macro_feed
 from .strategic_calendar_public_feeds import PUBLIC_FEEDS, parse_public_feed
@@ -314,27 +315,41 @@ def parse_doe(body, stamp):
     return list(events.values())
 
 
-async def fetch_public_text(source, *, allowed_hosts=OFFICIAL_HOSTS, binary=False, max_bytes=2_000_000):
+def check_source(source, allowed_hosts):
     parsed = urlsplit(source)
     if (parsed.scheme != "https" or parsed.hostname not in allowed_hosts
             or parsed.username is not None or parsed.password is not None
             or parsed.port not in (None, 443)):
         raise ValueError("Calendar source is outside the official HTTPS allowlist")
+    return parsed.hostname
+
+
+async def fetch_public_text(source, *, allowed_hosts=OFFICIAL_HOSTS, binary=False, max_bytes=2_000_000):
+    origin = check_source(source, allowed_hosts)
+    redirect_hosts = {origin}
+    if origin == "www.ismworld.org":
+        redirect_hosts.add("ismworld.org")
     headers = {"User-Agent": "RHTC Strategic Calendar/1.0"}
     async with asyncio.timeout(20), httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
-        async with client.stream("GET", source, headers=headers) as response:
-            response.raise_for_status()
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > max_bytes:
-                    raise ValueError("Calendar exceeds size limit")
-    return bytes(body) if binary else body.decode("utf-8-sig", errors="replace")
+        for hop in range(4):
+            async with client.stream("GET", source, headers=headers) as response:
+                if response.is_redirect and response.headers.get("location") and hop < 3:
+                    source = urljoin(source, response.headers["location"])
+                    check_source(source, redirect_hosts)
+                    continue
+                response.raise_for_status()
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > max_bytes:
+                        raise ValueError("Calendar exceeds size limit")
+                return bytes(body) if binary else body.decode("utf-8-sig", errors="replace")
+
 
 async def fetch_feed(name):
     stamp = datetime.now(timezone.utc).isoformat()
     if name == "FERC":
-        return await fetch_ferc_schedule(stamp)
+        return await fetch_ferc_with_fallback(stamp)
     if name == "BLS":
         return await fetch_bls_schedule(stamp)
     options = {}
@@ -379,6 +394,26 @@ async def fetch_bls_schedule(stamp):
     return supplement_bls_schedule(rolling, annual)
 
 
+async def fetch_ferc_with_fallback(stamp):
+    from .strategic_calendar import PartialFeed, feed_failure
+
+    try:
+        return await fetch_ferc_schedule(stamp)
+    except (httpx.HTTPError, ValueError, TimeoutError) as annual_error:
+        if isinstance(annual_error, httpx.HTTPStatusError) and annual_error.response.status_code == 429:
+            raise
+        try:
+            events = await fetch_ferc_event_calendar(stamp, fetch_public_text)
+        except httpx.HTTPStatusError as fallback_error:
+            if fallback_error.response.status_code == 429:
+                raise
+            raise annual_error from fallback_error
+        except (httpx.HTTPError, ValueError, TimeoutError) as fallback_error:
+            raise annual_error from fallback_error
+        return PartialFeed(events, "FERC annual schedule unavailable. Using its published monthly listings. "
+                           + feed_failure(annual_error))
+
+
 async def fetch_ferc_schedule(stamp):
     """Load the current schedule and next year's once FERC publishes it."""
     year = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/New_York")).year
@@ -406,8 +441,14 @@ async def synchronize(force=False):
         with closing(api.connect_watchlist_db()) as db:
             state = load(db, strategic_calendar.KEY, {})
         health = state.get("feeds", {}) if isinstance(state, dict) else {}
+        paused_hosts = {
+            urlsplit(FEEDS[name]).hostname for name, state in health.items()
+            if name in FEEDS and state.get("retry_at", "") > now.isoformat()
+        }
         names = []
         for name in FEEDS:
+            if urlsplit(FEEDS[name]).hostname in paused_hosts:
+                continue
             try:
                 source_health = health[name]
                 last = datetime.fromisoformat(source_health["last_attempt"])
@@ -422,9 +463,20 @@ async def synchronize(force=False):
             return {"feeds": health, "as_of": now.isoformat()}
         capacity = asyncio.Semaphore(12)
 
+        origin_locks = {}
+        rate_limits = {}
+
         async def read(name):
-            async with capacity:
-                return await fetch_feed(name)
+            host = urlsplit(FEEDS[name]).hostname
+            async with origin_locks.setdefault(host, asyncio.Lock()), capacity:
+                if host in rate_limits:
+                    return rate_limits[host]
+                try:
+                    return await fetch_feed(name)
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code == 429:
+                        rate_limits[host] = error
+                    raise
 
         results = await asyncio.gather(*(read(name) for name in names), return_exceptions=True)
         stamp = datetime.now(timezone.utc).isoformat()

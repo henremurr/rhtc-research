@@ -3,9 +3,11 @@
 Dates not supplied by a source are never inferred for corporate/regulatory events.
 """
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from math import isfinite
+import json
 import re
 from zoneinfo import ZoneInfo
 
@@ -135,8 +137,13 @@ def source_coverage(health):
             status = state.get("status", "awaiting first check")
         sources.append({"category": category, "name": name, "url": url, "coverage": status,
                         "last_success": state.get("last_success"), "last_attempt": state.get("last_attempt"),
-                        "count": state.get("count"), "reason": state.get("reason")})
+                        "count": state.get("count"), "reason": state.get("reason"),
+                        "retry_at": state.get("retry_at")})
     return sources
+
+
+class ScheduleFormatError(ValueError):
+    """A source parser rejected the response with a fixed diagnostic."""
 
 
 def feed_failure(error):
@@ -146,9 +153,31 @@ def feed_failure(error):
         return "Source request timed out"
     if isinstance(error, httpx.TransportError):
         return "Source connection failed"
+    if isinstance(error, ScheduleFormatError):
+        return str(error)
+    if isinstance(error, json.JSONDecodeError):
+        return "Source did not return valid JSON"
     if isinstance(error, ValueError):
         return "Source response could not be read as calendar data"
     return "Calendar check failed"
+
+
+def retry_after(error, stamp):
+    if not isinstance(error, httpx.HTTPStatusError) or error.response.status_code != 429:
+        return None
+    now = datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
+    raw = error.response.headers.get("retry-after", "")
+    retry = now + timedelta(hours=1)
+    try:
+        if raw.isascii() and raw.isdecimal():
+            retry = now + timedelta(seconds=int(raw))
+        elif raw:
+            retry = parsedate_to_datetime(raw)
+            if retry.tzinfo is None:
+                retry = retry.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError, TypeError):
+        pass
+    return max(retry, now + timedelta(minutes=5)).astimezone(timezone.utc).isoformat()
 
 
 def records(state):
@@ -182,6 +211,10 @@ def merge_feeds(state, results, stamp):
             health[name] = {**old, "status": "stale" if old.get("last_success") else "unavailable",
                             "last_attempt": stamp, "error": type(result).__name__,
                             "reason": feed_failure(result)}
+            if retry := retry_after(result, stamp):
+                health[name]["retry_at"] = retry
+            else:
+                health[name].pop("retry_at", None)
             continue
         partial = result if isinstance(result, PartialFeed) else None
         if partial:

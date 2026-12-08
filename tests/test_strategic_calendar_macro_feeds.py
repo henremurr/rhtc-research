@@ -50,6 +50,19 @@ class MacroScheduleTest(unittest.TestCase):
         <dt>3 December 2026</dt><dd>Governing Council of the ECB: non-monetary policy meeting</dd></dl>"""
         self.assertEqual([row["date"] for row in parse_macro_feed("ECB", body, STAMP)], ["2026-12-17"])
 
+    def test_ecb_uses_last_day_of_explicit_policy_range_without_conference_listing(self):
+        body = """<h1>Governing Council meetings</h1><h2>2027</h2>
+        <dl><dt>20-21 January 2027</dt>
+        <dd>Governing Council of the ECB: monetary policy meeting in Frankfurt</dd>
+        <dt>10-11 February 2027</dt>
+        <dd>Governing Council of the ECB: non-monetary policy meeting in Frankfurt</dd>
+        <dt>31 March – 1 April 2027</dt>
+        <dd>Governing Council of the ECB: monetary policy meeting in Frankfurt</dd></dl>"""
+        self.assertEqual(
+            [row["date"] for row in parse_macro_feed("ECB", body, STAMP)],
+            ["2027-01-21", "2027-04-01"],
+        )
+
     def test_boj_uses_meeting_close_and_excludes_minutes_and_summary_dates(self):
         body = """<h1>Schedule of Monetary Policy Meetings</h1><h2>2026</h2>
         <table><tr><th>Meeting Dates</th><th>Summary of Opinions</th><th>Minutes</th></tr>
