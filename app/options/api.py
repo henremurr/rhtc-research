@@ -1662,6 +1662,52 @@ async def get_pinned_calls():
     return {"pins": {row["key"].split(":", 1)[1]: json.loads(row["value"]) for row in rows}}
 
 
+@app.get("/api/pinned-calls/quotes")
+async def get_pinned_call_quotes():
+    pins = (await get_pinned_calls())["pins"]
+    token = os.getenv("TRADIER_API_TOKEN")
+    if not pins or not token:
+        return {"quotes": {}}
+
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    provider = Tradier(token)
+    slots = asyncio.Semaphore(4)
+
+    async def quote_pin(symbol, pin):
+        dte = (date.fromisoformat(pin["expiry"]) - today).days
+        if dte < 0:
+            return symbol, {**pin, "error": "Expired"}
+        try:
+            async with slots:
+                payload = await provider.get("/markets/options/chains", {
+                    "symbol": symbol, "expiration": pin["expiry"],
+                })
+            contracts = (payload.get("options") or {}).get("option") or []
+            if isinstance(contracts, dict):
+                contracts = [contracts]
+            for call in contracts:
+                if (call.get("option_type") != "call" or parse_number(call.get("contract_size"), 100) != 100
+                        or parse_number(call.get("strike")) != pin["strike"]):
+                    continue
+                bid, ask = (parse_number(call.get(key), math.nan) for key in ("bid", "ask"))
+                if not (math.isfinite(bid) and math.isfinite(ask) and 0 <= bid <= ask and ask > 0):
+                    continue
+                return symbol, {**pin, "dte": dte, "bid": bid, "ask": ask,
+                                "source": data_source(), "quote_time": call.get("bid_date") or call.get("ask_date"),
+                                "bid_size": parse_number(call.get("bidsize")),
+                                "ask_size": parse_number(call.get("asksize")),
+                                "open_interest": parse_number(call.get("open_interest")),
+                                "volume": parse_number(call.get("volume"))}
+        except (ValueError, TimeoutError, httpx.HTTPError):
+            pass
+        return symbol, {**pin, "dte": dte, "error": "Quote unavailable"}
+
+    try:
+        return {"quotes": dict(await asyncio.gather(*(quote_pin(symbol, pin) for symbol, pin in pins.items())))}
+    finally:
+        await provider.close()
+
+
 @app.put("/api/pinned-calls/{symbol}")
 async def put_pinned_call(symbol: str, pin: PinnedCall):
     require_watchlist_storage()
