@@ -39,6 +39,26 @@ class DashboardSecurityTests(unittest.TestCase):
                 self.assertEqual(client.get("/reports/RHTC_Research_Report_2026-01-01.pdf").status_code, 401)
                 self.assertEqual(client.get("/health").json(), {"status": "running"})
 
+    def test_stock_market_context_routes_require_sign_in(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        with patch.dict("os.environ", {"RHTC_PASSKEY_MODE": "required"}):
+            self.assertEqual(client.get("/options/api/short-interest/PL").status_code, 401)
+            self.assertEqual(client.get("/options/api/options-flow/PL").status_code, 401)
+            self.assertEqual(client.post("/options/api/funded-backlog/PL").status_code, 401)
+
+    def test_stock_market_context_forwards_ticker_and_expiration(self):
+        from datetime import date
+        from unittest.mock import AsyncMock
+
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.options_flow.options_flow", new_callable=AsyncMock, return_value={"status": "available"}
+        ) as flow:
+            response = client.get("/options/api/options-flow/pl?expiry=2027-01-15")
+            self.assertEqual(response.json(), {"status": "available"})
+            self.assertEqual(client.get("/options/api/options-flow/PL?expiry=invalid").status_code, 422)
+            flow.assert_awaited_once_with("PL", date(2027, 1, 15))
+
     def test_html_security_policy_and_passkey_nonce(self):
         client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
         with patch.dict("os.environ", {"RHTC_PASSKEY_MODE": "required"}):
