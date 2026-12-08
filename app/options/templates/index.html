@@ -186,11 +186,6 @@
         <div class="table-wrap"><table class="screener-table"><thead><tr><th>TICKER</th><th>PEAK</th><th title="Latest stock analysis rating: 1 Avoid · 2 Sell · 3 Watch · 4 Grow · 5 Bargain">STOCK</th><th>CALL</th><th title="Combined stock and call scores, each out of 5">RHTC</th><th>LAST</th><th id="screener-contract-heading">CALL CONTRACT</th><th>DTE</th><th>QTY</th><th>BID/ASK</th><th>YIELD</th><th id="screener-income-heading" title="Estimated premium: bid/ask midpoint × 100 × quantity">INCOME</th><th>VOLUME</th><th>OI/VOL</th></tr></thead><tbody id="rows"><tr><td colspan="14" class="loading"><span class="watchlist-loading" role="status">Loading watchlist…</span></td></tr></table></div>
         <div class="table-footer"><span id="showing">—</span><span>Yield uses bid premium ÷ underlying share price. Review quote freshness and liquidity before acting.</span></div>
       </section>
-      <section class="content-card summary-card"><div class="summary-heading"><h2>AI research note</h2><span class="summary-label" id="ai-summary-mode">SUMMARY</span></div><p class="summary-text" id="ai-summary-text">Waiting for the first refresh.</p></section>
-      <section class="lower-grid">
-        <article class="content-card peak-card"><div class="section-title"><div><h2>Screened symbols by peak</h2><p>Distribution in the displayed scan</p></div><span class="tiny-badge" id="screened-total">— SCREENED</span></div><div class="peak-bars" id="peak-bars"></div></article>
-        <article class="content-card note-card"><div class="section-title"><div><h2>Screening notes</h2><p>How candidate rows are selected</p></div><span class="note-icon">✳</span></div><div class="note-list"><div><span class="note-num">01</span><p><b>Nearest listed expiry</b><br>Uses the earliest expiration in the selected DTE range with eligible calls.</p></div><div><span class="note-num">02</span><p><b>Five nearest out-of-the-money calls</b><br>Shows up to five strikes above the share price at that expiration, closest first. Stock value and total premium use the closest call per ticker.</p></div><div><span class="note-num">03</span><p><b>Premium ratio, not a return forecast</b><br>Bid ÷ share price; excludes assignment, tax, and opportunity-cost assumptions.</p></div></div></article>
-      </section>
       <footer class="footer"><span>RHTC OPTIONS MONITOR <i>·</i> INTERNAL RESEARCH</span><span id="foot-source">Data mode: demo</span></footer>
       </div>
       <section id="news-view" class="news-view" hidden>
@@ -355,7 +350,7 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
-<script src="/options/static/app.js?v=screener-refresh-recovery-1"></script>
+<script src="/options/static/app.js?v=screener-footer-cleanup-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
