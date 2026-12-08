@@ -1648,6 +1648,36 @@ async def update_dashboard_menu(data: DashboardMenuUpdate):
     return {"ok": True, "menu": menu}
 
 
+class PinnedCall(BaseModel):
+    account: str = Field(min_length=1, max_length=100)
+    expiry: date
+    strike: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+
+
+@app.get("/api/pinned-calls")
+async def get_pinned_calls():
+    require_watchlist_storage()
+    with closing(connect_watchlist_db()) as connection:
+        rows = connection.execute("SELECT key, value FROM app_state WHERE key GLOB 'pinned_call:*'").fetchall()
+    return {"pins": {row["key"].split(":", 1)[1]: json.loads(row["value"]) for row in rows}}
+
+
+@app.put("/api/pinned-calls/{symbol}")
+async def put_pinned_call(symbol: str, pin: PinnedCall):
+    require_watchlist_storage()
+    symbol = symbol.upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol) or pin.expiry < datetime.now(ZoneInfo("America/New_York")).date():
+        raise HTTPException(422, "Select a current call for a valid ticker.")
+    if not any(row["symbol"] == symbol and row.get("account") == pin.account
+               and (row.get("quantity") or 0) >= 100 for row in read_watchlist()):
+        raise HTTPException(422, "The selected account does not hold enough shares for this call.")
+    saved = pin.model_dump(mode="json")
+    with closing(connect_watchlist_db()) as connection, connection:
+        connection.execute("INSERT OR REPLACE INTO app_state(key, value) VALUES (?, ?)",
+                           (f"pinned_call:{symbol}", json.dumps(saved)))
+    return saved
+
+
 @app.get("/api/infrastructure-inventory")
 @metric_workflow("Infrastructure Audit")
 async def infrastructure_inventory(include_sources: bool = Query(default=False)):

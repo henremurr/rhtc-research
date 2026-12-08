@@ -392,6 +392,22 @@ screenerTotalsObserver.observe(screenerIncomeHeading);
 screenerTotalsObserver.observe(screenerTableWrap);
 screenerTableWrap.addEventListener('scroll', alignCheckedCallTotals, {passive: true});
 
+const pinnedCalls=new Map();
+
+async function loadPinnedCalls(){
+  try{
+    const response=await fetch('/options/api/pinned-calls',{cache:'no-store'});
+    if(!response.ok)throw Error('Saved calls could not be loaded.');
+    const {pins}=await response.json();
+    for(const [symbol,pin] of Object.entries(pins)){
+      if(!pinnedCalls.has(symbol))pinnedCalls.set(symbol,pin);
+    }
+    if(state.rows.length)renderRows();
+  }catch(error){
+    toast(error.message);
+  }
+}
+
 function renderRows(){
   const status=$('#account-status');if(status)status.textContent=state.accountFilter==='all'?'Fidelity Brokerage: Taxable · Margin | Retirement accounts: Non-taxable · Cash':state.accountFilter+': '+accountStatus(state.accountFilter);
   let rows=state.rows.filter(r=>(!state.selectedOnly||state.watchlist.some(item=>item.symbol===r.symbol&&hasPositiveQuantity(item)))&&(!state.costOnly||hasHoldingDetails(r))&&(state.mode==='history'||belongsToAccountGroup(r.symbol,state.accountFilter))&&matchesStockScoreFilter(r)&&matchesCallScoreFilter(r));
@@ -411,16 +427,29 @@ function renderRows(){
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
   let stockValue=0,premiumCents=0;
   const callSets = subset.flatMap((row, group) => {
-    const alternatives = row.alternative_calls || [];
-    const key = screenerCallKey(row);
+    const live = state.mode!=='history';
+    const saved = live?pinnedCalls.get(row.symbol):null;
+    const pin = saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccount(saved,state.accountFilter)?saved:null;
+    const fetched = [row,...(row.alternative_calls||[])].filter(call=>!call.error);
+    const matchesPin = call=>pin&&call.expiry===pin.expiry&&Number(call.strike)===pin.strike;
+    const quotedPin = fetched.find(matchesPin);
+    const alternatives = live?fetched.filter(call=>!matchesPin(call)):row.alternative_calls||[];
+    const key = live?row.symbol:screenerCallKey(row);
+    const first = live?{...row,...(quotedPin||pin),error:quotedPin?null:'Unquoted pin',savedPin:pin,pinSlot:true}:row;
+    if(live){
+      const quantity=Number(row.price)>0?screenerQuantity(row):null;
+      if(quantity!==null&&!/No listed expiration/i.test(row.error||''))stockValue+=quantity*100*Number(row.price);
+      const premium=incomeForRow(row,quantity);
+      if(premium!==null)premiumCents+=Math.round(premium*100);
+    }
     const expanded = expandedCallSets.has(key);
     const ids = expanded ? alternatives.map((_, index) => `extra-call-${group}-${index}`) : [];
-    const label = expanded ? 'Hide extra calls' : '+' + alternatives.length + ' extra calls';
+    const label = expanded ? 'Hide fetched calls' : '+' + alternatives.length + ' fetched calls';
     const toggle = alternatives.length
       ? `<button type="button" class="call-set-toggle" data-call-set="${safe(key)}" data-call-group="${group}"
           aria-label="${label} for ${safe(row.symbol)}" aria-expanded="${expanded}"${expanded
             ? ` aria-controls="${ids.join(' ')}"` : ''}>${label}</button>` : '';
-    return [{row, toggle}, ...alternatives.map((call, index) => ({
+    return [{row:first, toggle}, ...alternatives.map((call, index) => ({
       row: {...row, ...call, alternative: true}, id: ids[index], hidden: !expanded
     }))];
   });
@@ -429,7 +458,7 @@ function renderRows(){
     if (hidden && !checkedScreenerCalls.has(key)) return '';
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?screenerQuantity(r):null,income=incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
     let checkbox = '';
-    let qty = noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
+    let qty = (r.pinSlot&&error) || noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
     if (income !== null && qtyValue !== null) {
       const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
       visibleScreenerCalls.set(key, {row: r, quantity: qtyValue, costCents, incomeCents: Math.round(income * 100)});
@@ -445,8 +474,8 @@ function renderRows(){
         ${checkedScreenerCalls.has(key) ? 'checked' : ''}></label>`;
     }
     if (hidden) return '';
-    if(!r.alternative&&!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
-    if(!r.alternative&&income!==null)premiumCents+=Math.round(income*100);
+    if(!r.pinSlot&&!r.alternative&&!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
+    if(!r.pinSlot&&!r.alternative&&income!==null)premiumCents+=Math.round(income*100);
     const stockScore=Number.isInteger(Number(r.stock_score))&&Number(r.stock_score)>=1&&Number(r.stock_score)<=5?Number(r.stock_score):null;
     const stockLabel=r.stock_rating_label||({1:'Avoid',2:'Sell',3:'Watch',4:'Grow',5:'Bargain'}[stockScore]||'');
     const stockScoreClass=stockScore===null?'':`analysis-score-${stockScore}`;
@@ -458,7 +487,11 @@ function renderRows(){
     const stockCells=r.alternative
       ?'<td class="call-set-stock-placeholder"></td>'.repeat(6)
       :`<td data-label="Ticker"><div class="ticker"><button class="ticker-details-btn" title="View ${safe(r.symbol)} option details" aria-label="View ${safe(r.symbol)} option details" data-dashboard-action="viewChain" data-dashboard-symbol="${safe(r.symbol)}">${safe(r.symbol)}</button></div></td><td data-label="Peak">${peakChip(r.peak)}</td><td data-label="Stock score">${Number(r.stock_report_count)>0?`<button type="button" class="stock-score-pill ${stockScoreClass} stock-score-report-link" title="View the latest stock analysis and saved reports for ${safe(r.symbol)}" aria-label="View stock analysis reports for ${safe(r.symbol)}" data-dashboard-action="viewStockReports" data-dashboard-symbol="${safe(r.symbol)}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</button>`:`<span class="stock-score-pill ${stockScoreClass}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</span>`}</td><td data-label="Call score"><span class="call-score-pill ${callScoreClass}">${callScore===null?'—':`${fmt(callScore)}/5`}</span></td><td data-label="RHTC / 10"><span class="rhtc-score-pill ${rhtcScoreClass}">${rhtcScore===null?'—':`${fmt(rhtcScore)}/10`}</span>${fisMarkup(r)}</td><td data-label="Last"><span class="number ${changeClass(r.change_pct)}">${Number(r.price)>0?`${String.fromCharCode(36)}${fmt(r.price)}`:'—'}</span></td>`;
-    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r))}</b>${error&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
+    const contract = r.pinSlot
+      ? r.savedPin ? safe(contractLabel(r)) : '—'
+      : noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r));
+    const pinLabel = r.savedPin?'<small>Pinned · '+safe(r.savedPin.account)+(error?' · Quote outside current results':'')+'</small>':'';
+    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${pinLabel}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   for (const key of checkedScreenerCalls) {
     if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);
@@ -659,11 +692,18 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     '<label>Holding account <select name="account">'+holdings.map((row,index)=>'<option value="'+index+'">'+safe(row.account)+' · $'+fmt(row.share_price)+'/share</option>').join('')+'</select></label>'+
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
-    '<button type="submit" class="refresh-btn">Select best call</button></form>'+
+    '<button type="submit" class="refresh-btn">Select best call</button>'+
+    '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button></form>'+
+    '<p class="detail-quote-source" data-pin-status role="status" hidden></p>'+
     '<p class="detail-quote-source" role="status"></p>';
-  const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]'),fields=form.elements;
+  const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]:not([data-pin-status])'),fields=form.elements;
+  const pinStatus=panel.querySelector('[data-pin-status]');
+  let selectedPin=null;
   let chainPromise=null,chainRequestedAt=0;
   function updateInputs(){
+    selectedPin=null;
+    fields.pinCall.disabled=true;
+    pinStatus.hidden=true;
     const margin=holdings[Number(fields.account.value)].account==='Fidelity Brokerage';
     for(const field of panel.querySelectorAll('[data-margin]'))field.hidden=!margin;
     for(const input of [fields.apr,fields.financed]){
@@ -675,8 +715,32 @@ function setupHoldingCallPicker(symbol,quote,account,view){
   }
   form.addEventListener('input',updateInputs);
   updateInputs();
+  fields.pinCall.addEventListener('click',async ()=>{
+    const pin=selectedPin;
+    if(!pin)return;
+    const controls=Array.from(fields).filter(field=>!field.disabled);
+    controls.forEach(field=>{field.disabled=true});
+    pinStatus.hidden=false;
+    pinStatus.textContent='Saving pinned call…';
+    try{
+      const response=await fetch('/options/api/pinned-calls/'+encodeURIComponent(symbol),{
+        method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
+      });
+      if(!response.ok)throw Error('Could not save the pinned call. Try again.');
+      pinnedCalls.set(symbol,await response.json());
+      renderRows();
+      if(selectedPin===pin)pinStatus.textContent='Pinned to the first row for '+symbol+'.';
+    }catch(error){
+      if(selectedPin===pin)pinStatus.textContent=error.message;
+    }finally{
+      controls.forEach(field=>{field.disabled=false});
+    }
+  });
   form.addEventListener('submit',async event=>{
     event.preventDefault();
+    selectedPin=null;
+    fields.pinCall.disabled=true;
+    pinStatus.hidden=true;
     const controls=Array.from(fields).filter(field=>!field.disabled);
     const holding=holdings[Number(fields.account.value)];
     const annualRate=fields.apr.disabled?0:Number(fields.apr.value);
@@ -705,6 +769,8 @@ function setupHoldingCallPicker(symbol,quote,account,view){
       const expirations=calls.map(({expiry})=>expiry).sort();
       const expirationWindow={first:expirations[0],last:expirations.at(-1)};
       renderChainPage({...call,source:data.source,holding_recommendation:recommendation,expirationWindow});
+      selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
+      fields.pinCall.disabled=false;
       status.textContent=(data.source==='tradier_sandbox'?'Delayed quotes · ':'')+
         '$'+fmt(call.strike)+' call · '+call.expiry+' · '+best.contracts+' contract(s) · '+
         (best.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(best.forecast_share_price)+
@@ -4302,6 +4368,7 @@ setInterval(()=>{
   if(!document.hidden)void refreshMarketSnapshot();
 },60000);
 initializeWatchlist();
+void loadPinnedCalls();
 $('#orphaned-tickers-btn').addEventListener('click',showOrphanedTickers);
 $('#dashboard-logout').addEventListener('click',async()=>{try{await fetch('/options/auth/logout',{method:'POST',credentials:'same-origin'})}finally{location.replace('/options/login')}});
 
