@@ -101,6 +101,12 @@ class SectorFeedTests(TestCase):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 parse_sector_feed("NASA", body, STAMP)
 
+    def test_nasa_uses_metadata_year_only_with_an_exact_visible_month_and_day(self):
+        body = nasa_card(1, "NET Jan. 7", "2027-01-07T09:15:00-05:00")
+        body += nasa_card(2, "Jan. 2027", "2027-01-31T23:59:00-05:00")
+        records = parse_sector_feed("NASA", body, STAMP)
+        self.assertEqual([row["date"] for row in records], ["2027-01-07"])
+
     def test_nasa_press_release_dates_the_advisory_and_the_award_announcement(self):
         briefing = nasa_release(1, "NASA, Italy to Provide Update on Moon Base Plans",
                                 "NASA will host the briefing at 10 a.m. EST on Tuesday, Dec. 8. "

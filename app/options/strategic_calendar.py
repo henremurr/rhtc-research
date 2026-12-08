@@ -2,6 +2,7 @@
 
 Dates not supplied by a source are never inferred for corporate/regulatory events.
 """
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from math import isfinite
@@ -24,26 +25,29 @@ SOURCES = (
     ("Macro", "Bank of Japan", "https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm"),
     ("Macro", "Bank of England", "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates"),
     ("Macro", "Federal Register", "https://www.federalregister.gov/"),
-    ("AI/I", "BIS export controls", "https://www.bis.gov/"),
+    ("AI/I", "BIS export controls", "https://www.bis.gov/regulations/federal-register-notices"),
     ("AI/I", "NVIDIA GTC", "https://www.nvidia.com/gtc/"),
     ("EFM/I", "NRC", "https://www.nrc.gov/public-involve/public-meetings/"),
     ("EFM/I", "DOE", "https://www.energy.gov/"),
-    ("EFM/I", "FERC", "https://www.ferc.gov/"),
+    ("EFM/I", "FERC", "https://www.ferc.gov/news-events/events"),
     ("EFM/I", "EIA", "https://www.eia.gov/"),
     ("EFM/I", "EIA petroleum release", "https://www.eia.gov/petroleum/supply/weekly/schedule.php"),
-    ("EFM/I", "USGS", "https://www.usgs.gov/centers/national-minerals-information-center"),
-    ("EFM/I", "PJM", "https://www.pjm.com/"),
-    ("DS/I", "Defense contracts", "https://www.defense.gov/News/Contracts/"),
+    ("EFM/I", "USGS", "https://www.usgs.gov/centers/national-minerals-information-center/news"),
+    ("EFM/I", "PJM", "https://www.pjm.com/markets-and-operations/rpm"),
+    ("DS/I", "Defense contracts", "https://www.war.gov/News/Contracts/"),
     ("DS/I", "NASA", "https://www.nasa.gov/event-type/launch-schedule/"),
     ("DS/I", "NASA press releases", SECTOR_FEEDS["NASA press releases"]),
     ("DS/I", "Space Force", "https://www.spaceforce.mil/"),
     ("DS/I", "FAA", "https://www.faa.gov/space"),
     ("DS/I", "FCC", "https://www.fcc.gov/"),
-    ("Portfolio", "NYSE", "https://www.nyse.com/markets/hours-calendars"),
-    ("Portfolio", "SEC", "https://www.sec.gov/"),
-    ("Portfolio", "IRS", "https://www.irs.gov/"),
+    ("Portfolio", "NYSE", "https://www.nyse.com/trade/hours-calendars"),
+    ("Portfolio", "SEC", "https://www.sec.gov/newsroom/meetings-events"),
+    ("Portfolio", "IRS", "https://www.irs.gov/filing/individuals/when-to-file"),
 )
 KEY = "strategic_catalysts_v1"
+ROLLING_PUBLICATION_FEEDS = frozenset({
+    "Federal Register", "BIS export controls", "FAA", "FCC", "NASA press releases", "Space Force",
+})
 OUTCOME_FIELDS = (
     "outcome", "outcome_source", "outcome_verified_at", "outcome_checked_at",
     "consensus", "consensus_checked_at", "surprise", "release_time_et", "reference_period",
@@ -114,37 +118,87 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
             if status == "confirmed" else {},
             schedule_history=event.get("schedule_history", []))
     return {"events": sorted(events.values(), key=lambda e:(e["date"],e["title"])),
-            "sources": [{"category":c,"name":n,"url":u,"coverage":(health or {}).get(n, {}).get("status", "snapshot" if n == "Federal Reserve FOMC" else "not synchronized"), "last_success":(health or {}).get(n, {}).get("last_success")} for c,n,u in SOURCES],
-            "as_of":today.isoformat()}
+            "sources": source_coverage(health or {}), "as_of":today.isoformat()}
+
+
+def source_coverage(health):
+    from .strategic_calendar_feeds import FEEDS
+
+    sources = []
+    for category, name, url in SOURCES:
+        state = health.get(name, {})
+        if name not in FEEDS:
+            status = "reference only"
+        elif name in {"Federal Reserve FOMC", "NYSE"} and not state.get("last_success"):
+            status = "snapshot"
+        else:
+            status = state.get("status", "awaiting first check")
+        sources.append({"category": category, "name": name, "url": url, "coverage": status,
+                        "last_success": state.get("last_success"), "last_attempt": state.get("last_attempt"),
+                        "count": state.get("count"), "reason": state.get("reason")})
+    return sources
+
+
+def feed_failure(error):
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"Source returned HTTP {error.response.status_code}"
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        return "Source request timed out"
+    if isinstance(error, httpx.TransportError):
+        return "Source connection failed"
+    if isinstance(error, ValueError):
+        return "Source response could not be read as calendar data"
+    return "Calendar check failed"
 
 
 def records(state):
-    """Return persisted records and a clearly labeled initial FOMC snapshot."""
+    """Return persisted records and labeled published snapshots when needed."""
     from .strategic_calendar_feeds import fed_seed
+    from .strategic_calendar_public_feeds import nyse_snapshot
     items = state.get("events", []) if isinstance(state, dict) else state
     live_fomc = any(e.get("feed") == "Federal Reserve FOMC" for e in items)
-    return [*([] if live_fomc else fed_seed()), *items]
+    live_nyse = any(e.get("feed") == "NYSE" for e in items)
+    return [*([] if live_fomc else fed_seed()), *([] if live_nyse else nyse_snapshot()), *items]
+
+
+@dataclass(frozen=True)
+class PartialFeed:
+    events: list[dict]
+    reason: str
 
 
 def merge_feeds(state, results, stamp):
     """Preserve last successful records on failures; retain historical events."""
     prior = state if isinstance(state, dict) else {"events": state, "feeds": {}}
     items = list(prior.get("events", []))
+    previous_events = {}
+    for event in items:
+        previous_events.setdefault((event.get("feed"), event.get("uid")), event)
     health = dict(prior.get("feeds", {}))
     today = stamp[:10]
     for name, result in results.items():
         old = health.get(name, {})
         if isinstance(result, Exception):
             health[name] = {**old, "status": "stale" if old.get("last_success") else "unavailable",
-                            "last_attempt": stamp, "error": type(result).__name__}
+                            "last_attempt": stamp, "error": type(result).__name__,
+                            "reason": feed_failure(result)}
             continue
+        partial = result if isinstance(result, PartialFeed) else None
+        if partial:
+            result = partial.events
         incoming = {e.get("uid"): e for e in result if e.get("uid")}
-        # Update rescheduled UID in place; retain past events not repeated in the feed.
+        incoming_slots = {(e.get("title"), e.get("date")) for e in result} if name == "BLS" else set()
+        older_bls_slots = {(e.get("title"), e.get("date")): e for e in items
+                           if name == "BLS" and e.get("feed") == "BLS"}
+        # A rolling bulletin can drop an old notice before its upcoming deadline.
+        # Retain it until a revision arrives under the same stable source identity.
         items = [e for e in items if e.get("feed") != name or
-                 (e.get("uid") not in incoming and e.get("date","") < today)]
+                 (e.get("uid") not in incoming and (e.get("title"), e.get("date")) not in incoming_slots
+                  and (partial is not None or e.get("date", "") < today or name in ROLLING_PUBLICATION_FEEDS))]
         for event in result:
-            previous = next((e for e in prior.get("events", [])
-                             if e.get("feed") == name and e.get("uid") == event.get("uid")), None)
+            previous = previous_events.get((name, event.get("uid")))
+            if not previous and name == "BLS":
+                previous = older_bls_slots.get((event.get("title"), event.get("date")))
             if previous:
                 event = dict(event)
                 if previous.get("date") == event.get("date") and event.get("status") != "cancelled":
@@ -162,8 +216,10 @@ def merge_feeds(state, results, stamp):
                 if history:
                     event["schedule_history"] = history[-30:]
             items.append(event)
-        health[name] = {"status": "current", "last_attempt": stamp, "last_success": stamp,
-                        "count": len(result)}
+        health[name] = (
+            {**old, "status": "partial", "last_attempt": stamp, "count": len(result), "reason": partial.reason}
+            if partial else {"status": "current", "last_attempt": stamp, "last_success": stamp, "count": len(result)}
+        )
     return {**prior, "events": items, "feeds": health}
 
 
