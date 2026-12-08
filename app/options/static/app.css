@@ -2112,8 +2112,18 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   .screener-table .call-set-alternative td[data-label="Call contract"]{grid-column:1/-1}
 }
 
+.options-screener > summary {
+  padding: 12px;
+  min-height: 44px;
+  align-content: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+.options-screener > .options-toolbar-filters {
+  padding-inline: 10px;
+}
+
 .checked-call-toolbar {
-  position: relative;
   margin-block-end: 8px;
   display: flex;
   flex-wrap: wrap;
@@ -2131,10 +2141,9 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 @media (min-width: 901px) {
   .checked-call-totals {
-    padding-inline-end: max(120px, var(--selected-income-inset, 0px));
+    padding-inline-end: var(--selected-income-inset, 0px);
   }
   .checked-call-toolbar { min-height: 34px; }
-  #trade-sheet-open { position: absolute; right: 0; }
 }
 .checked-call-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
 .screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
