@@ -39,7 +39,7 @@ function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('sh
 function peakChip(peak){const m=peakMeta[peak]||peakMeta.Other;return `<span class="peak-chip ${m.cls}">${safe(peak)}</span>`}
 function peakName(peak){return ({'AI/I':'AI / Infrastructure','EFM/I':'Energy / Infrastructure','DS/I':'Defense / Space','Other':'Outside the Peaks'})[peak]||peak}
 function compactPeakName(peak){return ({'AI/I':'AI/I','EFM/I':'EFM/I','DS/I':'DS/I','Other':'Other'})[peak]||peak}
-function updateWatchlistCounts(){$('#universe-value').innerHTML=`${state.watchlist.length} <small>symbols</small>`;$('#count-overview').textContent=state.watchlist.length}
+function updateWatchlistCounts(){$('#count-overview').textContent=state.watchlist.length}
 function updateStorageNote(){const note=$('#symbol-storage-status');note.textContent=state.editingEnabled?'This shared list is saved on the RHTC server and appears in every browser.':'Shared editing is locked until Railway has a persistent Volume mounted at /data (RHTC_DATA_DIR=/data).';$('#import-browser-list').hidden=!(state.migrationOpen&&Array.isArray(state.legacyWatchlist)&&state.legacyWatchlist.length)}
 async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded()}
 function setSymbolError(message=''){$('#symbol-error').textContent=message}
@@ -455,7 +455,6 @@ function renderRows(){
   $('#showing').textContent=state.mode==='history'?`Showing ${subset.length} of ${orderedRows.length} saved rows`:`Showing ${subset.length} of ${rows.length} screened symbols`;
 }
 function updateSourceStatus(){const labels={loading:'Loading ...',unavailable:'DATA UNAVAILABLE',tradier_sandbox:'TRADIER SANDBOX · DELAYED',tradier:'TRADIER QUOTES',demo:'DEMO DATA'};$('#foot-source').textContent=`Data mode: ${state.source==='loading'?'Loading ...':state.source==='unavailable'?'Unavailable':state.source}`;$('#source-pill').innerHTML=`<span class="source-dot"></span> ${labels[state.source]||'DEMO DATA'}`;$('#modal-mode').textContent=state.source==='loading'?'Loading ...':state.source==='unavailable'?'Unavailable':state.source==='tradier_sandbox'?'Sandbox · delayed':state.source==='tradier'?'Tradier connected':'Demo';const demoAlert=$('#demo-alert');if(demoAlert)demoAlert.style.display=state.source==='demo'?'flex':'none';}
-function updateStats(loadedAt=Date.now()){let good=state.rows.filter(r=>!r.error&&Number.isFinite(Number(r.premium_yield)));let sorted=good.map(r=>Number(r.premium_yield)).sort((a,b)=>a-b);let mid=sorted.length?sorted[Math.floor(sorted.length/2)]:0;$('#review-value').innerHTML=`${good.length} <small>calls</small>`;$('#median-value').innerHTML=`${fmt(mid)} <small>%</small>`;const stamp=new Date(loadedAt);$('#asof-value').textContent=stamp.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',timeZone:'America/Los_Angeles'});$('#asof-date').textContent=stamp.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'America/Los_Angeles'});updateSourceStatus();}
 let rowsLoadSequence=0;
 let screenRequested=false;
 const recentScreens=new Map();
@@ -492,7 +491,7 @@ function showScreen(screen, sort){
     });
   }
   state.source=screen.source;
-  updateStats(screen.at);
+  updateSourceStatus();
   drawPeakBars();
   renderRows();
 }
