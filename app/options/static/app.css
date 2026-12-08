@@ -357,7 +357,8 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 :is(.header-mountains, .mobile-mountains)::before {
   /* Reveal the original sun and rays behind the ridgeline. */
-  mask-image: radial-gradient(ellipse 14% 32% at 59% 37%, #000 14%, rgb(0 0 0 / .75) 42%, transparent 100%);
+  mask-image: radial-gradient(ellipse 20% 34% at 59% 37%, #000 14%, rgb(0 0 0 / .75) 47%, transparent 100%);
+  clip-path: polygon(39% 0, 63% 0, 68% 11%, 74% 25%, 79% 35%, 80% 65%, 39% 71%);
   opacity: .72;
 }
 :is(.header-mountains, .mobile-mountains)::after {
