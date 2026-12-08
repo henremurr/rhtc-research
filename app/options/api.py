@@ -1361,6 +1361,16 @@ class Tradier:
 
             return [quote_row(candidate) for candidate in candidates]
 
+        all_quotes = {}
+        if include_all_calls and only_set is None:
+            for offset in range(0, len(future), 4):
+                expiries = [expiry for expiry, _ in future[offset:offset + 4]]
+                results = await asyncio.gather(*(calls_for_expiry(expiry) for expiry in expiries), return_exceptions=True)
+                for expiry, result in zip(expiries, results):
+                    if isinstance(result, BaseException):
+                        raise result
+                    all_quotes[expiry] = result
+
         rows = []
         selected_windows = (
             [self.DTE_WINDOWS[only_set - 1]]
@@ -1372,7 +1382,7 @@ class Tradier:
             eligible = [expiry for expiry, dte in future if dte >= minimum and (maximum is None or dte <= maximum)]
             candidates = []
             for expiry in eligible:
-                candidates.extend(await calls_for_expiry(expiry))
+                candidates.extend(all_quotes[expiry] if expiry in all_quotes else await calls_for_expiry(expiry))
                 if candidates and not include_all_calls:
                     break
             if not candidates:
@@ -3745,7 +3755,7 @@ async def stock_company_profile(symbol: str):
 
 
 @app.get("/api/chain/{symbol}")
-async def chain(symbol: str):
+async def chain(symbol: str, all_calls: bool = False):
     symbol = symbol.upper()
     item = next((r for r in read_watchlist() if r["symbol"] == symbol), None)
     if not item:
@@ -3762,7 +3772,7 @@ async def chain(symbol: str):
         return {"symbol": symbol, "description": None, "source": "demo", "message": "Illustrative preview values; not live market data.", "rows": rows}
     provider = Tradier(token)
     try:
-        rows = await provider.option_sets(symbol, item["peak"], count=11)
+        rows = await provider.option_sets(symbol, item["peak"], count=11, include_all_calls=all_calls)
         description = next((r.get("description") for r in rows if r.get("description")), None)
         return {"symbol": symbol, "description": description, "source": data_source(), "rows": rows}
     except Exception as exc:

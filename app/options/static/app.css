@@ -2394,3 +2394,18 @@ body.news-mode .checked-call-toolbar { display: none; }
 }
 .detail-short-metric strong { margin: 0; }
 .detail-short-metric b { margin-top: .25em; }
+
+#holding-call-picker label {
+  display: grid;
+  gap: 4px;
+}
+#holding-call-picker label[hidden] { display: none; }
+#holding-call-picker :is(input, select) {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}

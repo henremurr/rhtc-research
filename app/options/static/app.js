@@ -614,6 +614,110 @@ function renderQuoteHoldings(symbol, account){
   }).join(''):'';
 }
 
+function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
+  const valuation=earningsValuation(quote,quote.prior_earnings,quote.next_earnings);
+  const last=Number(quote.price);
+  const basis=Number(holding.share_price);
+  const nextDate=Date.parse(quote.next_earnings?.date);
+  const splitDate=quote.upcoming_split?.date;
+  const reserved=holdingCalls(holding).reduce((total,call)=>{
+    const days=daysToExpiry(call.lt_expy);
+    if(days!==null&&days<0)return total;
+    const contracts=Number(call.lt_qty);
+    return contracts>0?total+Math.ceil(contracts):Infinity;
+  },0);
+  const available=Math.floor(Number(holding.quantity)/100)-reserved;
+  if(available<1||!(last>0)||!(basis>0))return null;
+  let best=null;
+  for(const call of calls){
+    const {bid,ask,strike,dte,expiry}=call;
+    if(!(dte>0&&bid>0&&ask>=bid&&strike>=last)|| (splitDate&&splitDate<=expiry))continue;
+    const weeks=Math.max(1,dte/7);
+    const interest=financedPerShare*annualRate/100*dte/365;
+    const targetDays=Number.isFinite(nextDate)?Math.max(1,dte+(nextDate-Date.parse(expiry))/86400000):91;
+    const forecast=valuation?last+(valuation.central-last)*Math.min(1,dte/targetDays):last;
+    const netBid=bid-interest;
+    const assignmentProceeds=strike+netBid;
+    if(strike<forecast||netBid<=0||assignmentProceeds+1e-8<basis)continue;
+    const weeklyNet=netBid/weeks;
+    if(best&&(weeklyNet<best.weekly_net_per_share||weeklyNet===best.weekly_net_per_share&&dte>=best.call.dte))continue;
+    best={call,contracts:Math.min(available,Number(call.bid_size)||available),recorded_share_price:basis,
+      forecast_share_price:forecast,earnings_target:valuation?.central??null,
+      margin_apr:annualRate,financed_per_share:financedPerShare,interest_per_share:interest,
+      weekly_net_per_share:weeklyNet,assignment_proceeds_per_share:assignmentProceeds,
+      scenario_pl_per_share:Math.min(strike,forecast)+netBid-basis};
+  }
+  return best;
+}
+
+function setupHoldingCallPicker(symbol,quote,account,view){
+  const panel=$('#holding-call-picker');
+  const holdings=state.watchlist.filter(row=>row.symbol===symbol&&row.account&&Number(row.quantity)>=100&&Number(row.share_price)>0&&matchesScreenerAccount(row,account));
+  if(!holdings.length)return;
+  panel.hidden=false;
+  panel.innerHTML='<h3>Covered call for your holding</h3><form class="stock-analysis-actions">'+
+    '<label>Holding account <select name="account">'+holdings.map((row,index)=>'<option value="'+index+'">'+safe(row.account)+' · $'+fmt(row.share_price)+'/share</option>').join('')+'</select></label>'+
+    '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
+    '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
+    '<button type="submit" class="refresh-btn">Select best call</button></form>'+
+    '<p class="detail-quote-source" role="status"></p>';
+  const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]'),fields=form.elements;
+  let chainPromise=null,chainRequestedAt=0;
+  function updateInputs(){
+    const margin=holdings[Number(fields.account.value)].account==='Fidelity Brokerage';
+    for(const field of panel.querySelectorAll('[data-margin]'))field.hidden=!margin;
+    for(const input of [fields.apr,fields.financed]){
+      input.disabled=!margin;
+      input.required=margin;
+    }
+    if(window.stockQuoteContext?.call?.holding_recommendation)renderChainPage();
+    status.textContent=margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.';
+  }
+  form.addEventListener('input',updateInputs);
+  updateInputs();
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const controls=Array.from(fields).filter(field=>!field.disabled);
+    const holding=holdings[Number(fields.account.value)];
+    const annualRate=fields.apr.disabled?0:Number(fields.apr.value);
+    const financed=fields.financed.disabled?0:Number(fields.financed.value);
+    controls.forEach(field=>{field.disabled=true});
+    status.textContent='Checking all listed standard calls…';
+    try{
+      if(Date.now()-chainRequestedAt>60000)chainPromise=null;
+      if(!chainPromise)chainRequestedAt=Date.now();
+      chainPromise??=fetch('/options/api/chain/'+encodeURIComponent(symbol)+'?all_calls=true').then(async response=>{
+        if(!response.ok)throw Error('Full option chain is temporarily unavailable.');
+        return response.json();
+      });
+      const data=await chainPromise;
+      if(view!==expectedMoveView)return;
+      if(data.source==='demo')throw Error('A recommendation requires market option quotes.');
+      const calls=[...new Map(data.rows.flatMap(row=>[row,...(row.alternative_calls||[])])
+        .filter(row=>!row.error).map(call=>[call.expiry+' '+call.strike,call])).values()];
+      const best=rankHoldingCalls(calls,holding,quote,annualRate,financed);
+      if(!best){
+        status.textContent='No covered call met the forecast, cost recovery, net premium, and share coverage requirements.';
+        return;
+      }
+      const {call,...economics}=best;
+      const recommendation={...economics,account:holding.account};
+      renderChainPage({...call,source:data.source,holding_recommendation:recommendation});
+      status.textContent=(data.source==='tradier_sandbox'?'Delayed quotes · ':'')+
+        '$'+fmt(call.strike)+' call · '+call.expiry+' · '+best.contracts+' contract(s) · '+
+        (best.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(best.forecast_share_price)+
+        ' · Interest $'+fmt(best.interest_per_share)+'/share · Net weekly premium $'+fmt(best.weekly_net_per_share*100)+'/contract'+
+        ' · Net assignment proceeds $'+fmt(best.assignment_proceeds_per_share)+'/share'+
+        ' · Scenario P/L $'+fmt(best.scenario_pl_per_share*100)+'/contract. Highest weekly net bid among calls meeting the strike and cost floors. Shares retain downside risk.';
+    }catch(error){
+      chainPromise=null;
+      if(view===expectedMoveView)status.textContent=error.message;
+    }finally{
+      controls.forEach(field=>{field.disabled=false});
+    }
+  });
+}
+
 function renderExpectedMove(call){
   const panel=$('#detail-expected-move');
   const row=expectedMoveData?.ranges?.find(item=>item.days===expectedMoveDays);
@@ -668,15 +772,15 @@ async function loadExpectedMove(symbol,view){
   renderExpectedMove(window.stockQuoteContext?.call);
 }
 
-function renderChainPage(){
-  const x=state.chainRows[state.chainIndex];
+function renderChainPage(recommendedCall){
+  const x=recommendedCall||state.chainRows[state.chainIndex];
   if(!x)return;
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
   renderExpectedMove(x);
   void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
-  $('#chain-page').textContent=DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
-  $('#chain-prev').disabled=state.chainIndex===0;
-  $('#chain-next').disabled=state.chainIndex===state.chainRows.length-1;
+  $('#chain-page').textContent=recommendedCall?'Recommended call':DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
+  $('#chain-prev').disabled=!recommendedCall&&state.chainIndex===0;
+  $('#chain-next').disabled=!recommendedCall&&state.chainIndex===state.chainRows.length-1;
   if(x.error){
     $('#call-analyze-btn').disabled=true;
     $('#call-analysis-status').textContent='No covered call is available to analyze.';
@@ -727,17 +831,8 @@ function quoteCell(label,value,kind='price',hint=''){
     ? changeClass(value)||'neutral' : 'neutral';
   return '<div class="detail-quote-stat"'+title+'><span>'+metricDot(status)+label+'</span><b class="'+cls+'">'+shown+'</b></div>';
 }
-function renderEarningsEvents(quote={}){
-  const prior=quote.prior_earnings&&typeof quote.prior_earnings==='object'?quote.prior_earnings:null;
-  const next=quote.next_earnings&&typeof quote.next_earnings==='object'?quote.next_earnings:null;
-  const dateLabel=value=>value?new Date(value+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):'Unavailable';
-  const amount=(value,unit='$')=>{
-    if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))return 'Unavailable';
-    const number=Number(value);
-    return (number<0?'−':'')+unit+Math.abs(number).toFixed(2);
-  };
-  const row=(label,event,actual)=>'<div class="earnings-event"><b>'+label+'</b><span>'+dateLabel(event?.date)+'</span><span>EPS '+(actual?'actual ':'estimate ')+amount(actual?event?.eps_actual:event?.eps_estimate)+'</span>'+(actual&&event?.eps_estimate!==null&&event?.eps_estimate!==undefined?'<span>Estimate '+amount(event.eps_estimate)+'</span>':'')+'</div>';
-  const price=Number(quote.price),priorActual=Number(prior?.eps_actual),nextEstimate=Number(next?.eps_estimate);
+function earningsValuation(quote, prior, next){
+  const price=Number(quote.price),priorActual=Number(prior?.eps_actual ?? NaN),nextEstimate=Number(next?.eps_estimate ?? NaN);
   const history=Array.isArray(quote.earnings_history)?quote.earnings_history:[];
   const suppliedNtm=quote.next_twelve_month_eps;
   let ntm=suppliedNtm===null||suppliedNtm===undefined||suppliedNtm===''?Number.NaN:Number(suppliedNtm),ntmMethod=quote.next_twelve_month_eps_method||'four quarterly consensus estimates';
@@ -749,12 +844,29 @@ function renderEarningsEvents(quote={}){
     ntm=nextEstimate*4;
     ntmMethod='next-quarter estimate annualized; lower-confidence fallback';
   }
-  let cases='';
   if(price>0&&priorActual>0&&nextEstimate>0&&ntm>0){
     const currentForwardPe=price/ntm,trailingPe=Number(quote.price_earnings_ratio);
     const reasonableForwardPe=Number.isFinite(trailingPe)&&trailingPe>0?Math.max(currentForwardPe*.85,Math.min(trailingPe,currentForwardPe*1.10)):currentForwardPe*1.10;
     const constantMultiple=price*(nextEstimate/priorActual);
     const central=ntm*reasonableForwardPe;
+    return {price, ntm, ntmMethod, reasonableForwardPe, constantMultiple, central};
+  }
+  return null;
+}
+function renderEarningsEvents(quote={}){
+  const prior=quote.prior_earnings&&typeof quote.prior_earnings==='object'?quote.prior_earnings:null;
+  const next=quote.next_earnings&&typeof quote.next_earnings==='object'?quote.next_earnings:null;
+  const dateLabel=value=>value?new Date(value+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):'Unavailable';
+  const amount=(value,unit='$')=>{
+    if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))return 'Unavailable';
+    const number=Number(value);
+    return (number<0?'−':'')+unit+Math.abs(number).toFixed(2);
+  };
+  const row=(label,event,actual)=>'<div class="earnings-event"><b>'+label+'</b><span>'+dateLabel(event?.date)+'</span><span>EPS '+(actual?'actual ':'estimate ')+amount(actual?event?.eps_actual:event?.eps_estimate)+'</span>'+(actual&&event?.eps_estimate!==null&&event?.eps_estimate!==undefined?'<span>Estimate '+amount(event.eps_estimate)+'</span>':'')+'</div>';
+  let cases='';
+  const valuation=earningsValuation(quote,prior,next);
+  if(valuation){
+    const {price,ntm,ntmMethod,reasonableForwardPe,constantMultiple,central}=valuation;
     const targets=[
       ['Cautious',central*.92,'Central value less 8%'],
       ['Central',central,'NTM EPS '+amount(ntm)+' × '+reasonableForwardPe.toFixed(2)+'x forward P/E'],
@@ -1313,10 +1425,16 @@ async function analyzeCallQuote(){
   if(!symbol||!call.strike){status.textContent='Load a covered-call quote before analyzing.';return}
   const row={...(state.rows.find(item=>item.symbol===symbol)||{}),...call,symbol,price:context.quote?.price,change:context.quote?.change,change_pct:context.quote?.change_pct,source:call.source||state.chainSource||context.quote?.source};
   const screen=analysisScreenForRow(row);
+  if(call.holding_recommendation){
+    screen.holding_recommendation=call.holding_recommendation;
+    screen.quantity=call.holding_recommendation.contracts;
+    screen.estimated_income=call.bid*100*screen.quantity;
+  }
   button.disabled=true;button.textContent='Analyzing…';status.textContent='Searching current sources and preparing the covered-call assessment…';results.hidden=true;
   try{
     const response=await fetch('/options/api/symbol-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,screen})});
     const data=await response.json();
+    if(window.stockQuoteContext!==context||context.call!==call)return;
     if(!response.ok)throw Error(data.detail||'Call analysis request failed.');
     if(data.call_score!==null&&data.call_score!==undefined&&Number.isFinite(Number(data.call_score))){
       const score=Number(data.call_score);
@@ -1329,9 +1447,12 @@ async function analyzeCallQuote(){
     results.hidden=false;
     status.textContent=data.mode==='screen_fallback'?'Quote-based verdict · Current-source research did not finish':(data.citations?.length?'Current-source analysis · '+data.citations.length+' cited sources':'Current-source analysis');
   }catch(error){
+    if(window.stockQuoteContext!==context||context.call!==call)return;
     status.textContent=error.message.includes('OPENAI_API_KEY')?'Analysis is not enabled. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;
   }finally{
-    button.disabled=false;button.textContent='✦ Analyze call';
+    if(window.stockQuoteContext===context&&context.call===call){
+      button.disabled=false;button.textContent='✦ Analyze call';
+    }
   }
 }
 function reportSection(title,content,note=''){
@@ -1780,6 +1901,7 @@ function showStockMarketContext(symbol,grid){
 
 async function viewChain(symbol){
   const view=++expectedMoveView;
+  $('#holding-call-picker').hidden=true;
   expectedMoveDays=30;
   expectedMoveData=null;
   renderQuoteHoldings(symbol,state.accountFilter);
@@ -1869,6 +1991,7 @@ async function viewChain(symbol){
       void loadOptionsFlow(symbol,null);
       detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
     }else renderChainPage();
+    setupHoldingCallPicker(symbol,quote,state.accountFilter,view);
     const description=$('#detail-description');
     description.textContent=state.chainDescription;
     const titleText=$('#detail-title').textContent.trim().toLocaleLowerCase();
@@ -2335,7 +2458,7 @@ async function runBuffettScreen(){
     renderSymbolList();const averageScore=scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:0;status.textContent='Complete: '+scores.length+' tickers scored · average '+averageScore.toFixed(1)+'% · '+errors.length+' research errors.'+(errors.length?' First errors: '+errors.slice(0,3).join(' | '):'');status.title=errors.join('\n');
   }finally{button.disabled=false;button.textContent='Buffett'}
 }
-function pageChain(delta){const next=state.chainIndex+delta;if(next<0||next>=state.chainRows.length)return;state.chainIndex=next;renderChainPage()}
+function pageChain(delta){if(window.stockQuoteContext?.call?.holding_recommendation){renderChainPage();return}const next=state.chainIndex+delta;if(next<0||next>=state.chainRows.length)return;state.chainIndex=next;renderChainPage()}
 function newsDate(value){if(!value)return 'Date unavailable';const raw=String(value),dateOnly=/^\d{4}-\d{2}-\d{2}$/.test(raw),d=dateOnly?new Date(Number(raw.slice(0,4)),Number(raw.slice(5,7))-1,Number(raw.slice(8,10))):new Date(raw);return Number.isNaN(d.getTime())?raw:new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:dateOnly?undefined:'America/Los_Angeles'}).format(d)}
 function newsTimestamp(value){if(!value)return 'Time unavailable';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles',timeZoneName:'short'}).format(d)}
 function newsPeakChip(peak){const cls=peak==='AI/I'?'ai':peak==='EFM/I'?'efm':peak==='DS/I'?'defense':peak==='Cross-Peak'?'other':'other';return `<span class="peak-chip ${cls}"><i class="mini-dot"></i>${safe(peak||'Other')}</span>`}
