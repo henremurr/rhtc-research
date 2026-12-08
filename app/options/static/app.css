@@ -439,7 +439,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   }
   .header-mountains {
     display: block;
-    flex: 1 1 0;
+    flex: 0 0 44%;
     min-width: 0;
     align-self: flex-start;
     height: var(--header-mountain-height);
@@ -1148,9 +1148,24 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 
 
-/* News view hides screener-only controls. */
-body.news-mode .workspace-toolbar{
-  display:none!important;
+body.news-mode .workspace-toolbar :is(.ask-masthead, .manage-symbols-btn) {
+  display: none;
+}
+
+.workspace-toolbar-heading .dashboard-navigation {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dashboard-navigation :is(.view-icon-button, .guide-menu-toggle, .theme-toggle) {
+  width: 48px;
+  height: 48px;
+}
+.dashboard-navigation .toolbar-logo {
+  width: 36px;
+  height: 36px;
+}
+.dashboard-navigation .theme-toggle {
+  font-size: 22px;
 }
 
 
@@ -2047,7 +2062,8 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   .market-state.market-snapshot {font-size:10px;column-gap:7px}
 }
 @media(min-width:901px) {
-  .topbar > .top-actions {flex:0 0 auto;gap:clamp(9px,1.5vw,20px);margin-inline-start:auto}
+  .topbar > .top-actions {flex:1 1 auto;gap:clamp(9px,1.5vw,20px)}
+  .topbar .logout-btn {margin-inline-start:auto}
 }
 @media(max-width:900px) {
   .topbar {height:auto;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
