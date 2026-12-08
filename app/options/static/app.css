@@ -1796,6 +1796,12 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   :root:not([data-theme="dark"]) :is(#main-pager, .screener-table thead, .screener-table th) {
     background-color: var(--dashboard-header);
   }
+  :root:not([data-theme="dark"]) :is(.guide-menu, .guide-menu-rename-dialog) {
+    --card: var(--dashboard-header);
+    --panel: var(--dashboard-surface);
+    --gold: var(--gold-dark);
+    --line: var(--dashboard-control-border);
+  }
   :root:not([data-theme="dark"]) :is(.guide-menu-toggle, .guide-menu) {
     background: var(--dashboard-surface);
     color: var(--ink);
