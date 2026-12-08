@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=screener-refresh-recovery-1">
+  <link rel="stylesheet" href="/options/static/app.css?v=mountains-and-sun-3">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=11">
   <script src="/options/static/catalyst-calendar.js?v=12" defer></script>
   <script src="/options/static/dashboard-review.js?v=16" defer></script>
@@ -74,7 +74,7 @@
 <body>
 <div class="shell">
   <main class="main">
-    <header class="topbar"><div class="top-actions"><div class="market-snapshot market-state" aria-label="US market snapshot">
+    <header class="topbar"><div class="header-mountains" aria-hidden="true"></div><div class="top-actions"><div class="market-snapshot market-state" aria-label="US market snapshot">
   <span class="market-index"><span class="market-index-name">NASDAQ</span><span id="market-comp" title="Nasdaq Composite">—</span><span id="market-comp-points" title="Point change">—</span><span id="market-comp-percent" title="Percentage change">—</span></span>
   <span class="market-index"><span class="market-index-name">S&amp;P 500</span><span id="market-spx" title="S&amp;P 500">—</span><span id="market-spx-points" title="Point change">—</span><span id="market-spx-percent" title="Percentage change">—</span></span>
   <span class="market-index"><span class="market-index-name">NYSE</span><span id="market-nya" title="NYSE Composite">—</span><span id="market-nya-points" title="Point change">—</span><span id="market-nya-percent" title="Percentage change">—</span></span>
@@ -90,7 +90,7 @@
         <span title="Sum of displayed Income for checked calls">Selected Income <strong id="checked-call-income">$0.00</strong></span>
       </div>
       <button type="button" id="trade-sheet-open" class="batch-analysis-button" disabled>Trade Sheet</button>
-      </div><div class="workspace-toolbar-heading"><div class="action-row-title research-masthead"><a class="source-pill ask-three-peaks-launch" href="/options/ask-three-peaks" title="Open Ask Three Peaks"><span class="source-dot" aria-hidden="true"></span>Three Peaks Research</a></div><div class="summary-actions"><span class="source-pill" id="source-pill"><span class="source-dot"></span> Loading ...</span><button class="manage-symbols-btn" id="manage-symbols" type="button">Watchlist Manager</button><label class="auto-reload-control" for="auto-reload"><span>Auto reload</span><select id="auto-reload" aria-label="Auto reload interval"><option value="0">Off</option><option value="30">30 sec</option><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="1800">30 min</option></select></label><button class="refresh-btn" id="refresh"><span class="refresh-icon">↻</span> Refresh quotes</button></div></div></div>
+      </div><div class="workspace-toolbar-heading"><div class="mobile-mountains" aria-hidden="true"></div><div class="summary-actions"><span class="source-pill" id="source-pill"><span class="source-dot"></span> Loading ...</span><button class="manage-symbols-btn" id="manage-symbols" type="button">Watchlist Manager</button><label class="auto-reload-control" for="auto-reload"><span>Auto reload</span><select id="auto-reload" aria-label="Auto reload interval"><option value="0">Off</option><option value="30">30 sec</option><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="1800">30 min</option></select></label><button class="refresh-btn" id="refresh"><span class="refresh-icon">↻</span> Refresh quotes</button></div></div></div>
       <div id="options-view">
         <section id="dashboard-review" class="content-card review-workspace" aria-label="Three Peaks review">
           <div class="review-toolbar">
@@ -376,15 +376,6 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 .trade-toolbar label[hidden]{display:none}
 .trade-toolbar label{display:grid;align-content:start;gap:.25rem;min-width:0;white-space:normal}
 .trade-toolbar .trade-action,#trade-filters select{min-height:2.5rem;font:inherit}
-.workspace-toolbar-heading .research-masthead{
- display:flex;justify-content:center;align-items:center;width:min(100%,clamp(230px,40vw,560px));
- flex:none;letter-spacing:normal;
- background:linear-gradient(#ba8b35,#ba8b35) center / 100% 1px no-repeat;
-}
-.workspace-toolbar-heading .research-masthead::before{inset-inline:0;bottom:100%}
-.workspace-toolbar-heading .ask-three-peaks-launch{text-decoration:none;white-space:nowrap}
-.workspace-toolbar-heading .ask-three-peaks-launch:hover{border-color:#b68a36}
-.ask-three-peaks-launch:focus-visible{outline:2px solid #b68a36;outline-offset:3px}
 .trade-toolbar .trade-action{padding:0 .7rem;white-space:nowrap}
 #trade-filters select{box-sizing:border-box;width:100%;min-width:0}
 #trade-preview-open,#trade-close{justify-self:start}

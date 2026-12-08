@@ -342,23 +342,29 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 /* Put the dashboard icons and title on their own row above the filters. */
 .workspace-toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:start}
 .workspace-toolbar-heading{display:flex;align-items:center;gap:14px;min-height:34px;min-width:0}
-.workspace-toolbar-heading .action-row-title {
-  margin: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  font-size: clamp(19px, 3.4vw, 44px);
-  line-height: 1.12;
-  letter-spacing: .075em;
-  white-space: normal;
+.header-mountains, .mobile-mountains {
+  display: none;
   position: relative;
   isolation: isolate;
+  background: radial-gradient(ellipse 39% 38% at 59% 37%,
+    rgb(238 170 66 / .28), rgb(219 148 47 / .15) 52%, transparent 100%);
 }
-.topbar::before,
-.workspace-toolbar-heading .action-row-title::before {
+:is(.header-mountains, .mobile-mountains)::before,
+:is(.header-mountains, .mobile-mountains)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   pointer-events: none;
   background: url("./rhtc-emblem-mountains.webp") center / 100% 100% no-repeat;
-  mask-image: linear-gradient(#000 42%, rgb(0 0 0 / .6) 70%, transparent 100%);
+}
+:is(.header-mountains, .mobile-mountains)::before {
+  /* Reveal the original sun and rays behind the ridgeline. */
+  mask-image: radial-gradient(ellipse 20% 34% at 59% 37%, #000 14%, rgb(0 0 0 / .75) 47%, transparent 100%);
+  clip-path: polygon(39% 0, 63% 0, 68% 11%, 74% 25%, 79% 35%, 80% 65%, 39% 71%);
+  opacity: .72;
+}
+:is(.header-mountains, .mobile-mountains)::after {
+  mask-image: linear-gradient(#000 46%, rgb(0 0 0 / .55) 66%, transparent 81%);
   opacity: .72;
   /* Ridgeline traced from the black-and-gold RHTC emblem. */
   clip-path: polygon(
@@ -381,8 +387,8 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   );
 }
 @media (min-width:901px) {
-  .topbar::before {
-    content: "";
+  .header-mountains {
+    display: block;
     flex: 1 1 0;
     min-width: 0;
     align-self: flex-start;
@@ -391,15 +397,15 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   }
 }
 @media (max-width:900px) {
-  .workspace-toolbar-heading .action-row-title::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    height: clamp(38px, 8.4vw, 100px);
+  .mobile-mountains {
+    display: block;
+    flex: 0 0 min(100%, 480px);
+    height: clamp(52px, 11vw, 95px);
+    margin-inline: auto;
   }
 }
 @media (forced-colors: active) {
-  .topbar::before, .workspace-toolbar-heading .action-row-title::before { display: none; }
+  .header-mountains, .mobile-mountains { display: none; }
 }
 .options-toolbar-filters{width:100%;flex:none;justify-content:flex-start;margin-bottom:12px}
 @media(max-width:760px){.workspace-toolbar{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}.workspace-toolbar-heading{width:100%}.options-toolbar-filters{flex-basis:auto;width:100%}}
