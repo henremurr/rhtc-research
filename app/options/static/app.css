@@ -203,17 +203,8 @@ th,td{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:1400px){.summary-row{flex-wrap:wrap}.summary-row .metric-grid{flex:1 1 100%}.summary-actions{max-width:100%;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}}
 @media(max-width:600px){.summary-row .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-actions{width:100%;margin:0;flex-wrap:wrap}.summary-actions .source-pill{margin-right:auto}}
 
-/* Place the four summary cards in the header between the breadcrumb and market state. */
 .topbar{height:58px;gap:16px}
 .topbar>.crumb,.topbar>.top-actions{flex:none}
-.topbar-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:1;min-width:0;max-width:760px;margin:0 auto}
-.topbar-metrics .metric-card{min-width:0;min-height:38px;padding:4px 7px;display:flex;flex-direction:column;justify-content:center}
-.topbar-metrics .metric-label{font-size:8px;line-height:1.15;letter-spacing:.25px;white-space:normal}
-.topbar-metrics .metric-value{font-size:13px;line-height:1;margin:5px 0 0;white-space:nowrap}
-.topbar-metrics .metric-value.asof{font-size:12px;line-height:1;margin:5px 0 0}
-.topbar-metrics .metric-value small{font-size:9px}
-.topbar-metrics .metric-foot{display:none}
-.topbar-metrics .metric-foot>span{overflow:hidden;text-overflow:ellipsis}
 .summary-controls-row{margin-bottom:12px}
 .summary-controls-row .summary-actions{width:100%}
 .action-row-title{margin:0 auto 0 0;white-space:nowrap;font-size:18px;font-weight:700;line-height:32px;letter-spacing:1.8px}
@@ -233,7 +224,7 @@ th,td{white-space:normal;overflow-wrap:anywhere}
 :root[data-theme="dark"] .view-icon-button:hover{border-color:#b89a57;background:#2b3743;color:#f0d78d}
 :root[data-theme="dark"] .view-icon-button.active{border-color:#b9944a;background:#8d6e32;color:#fff}
 @media(max-width:760px){.workspace-toolbar{align-items:flex-start;flex-wrap:wrap}.options-toolbar-filters{flex-basis:100%;justify-content:flex-start}}
-@media(max-width:1180px){.topbar{gap:9px;padding-left:14px;padding-right:14px}.topbar-metrics{gap:4px}.topbar-metrics .metric-card{padding-left:6px;padding-right:6px}.topbar-metrics .metric-foot{display:none}.topbar-metrics .metric-value{margin-bottom:0}}
+@media(max-width:1180px){.topbar{gap:9px;padding-left:14px;padding-right:14px}}
 
 /* Optional quote auto-reload control; Off is the default. */
 .auto-reload-control{height:32px;display:flex;align-items:center;gap:6px;padding:0 7px;border:1px solid #e2e7eb;border-radius:4px;background:#fff;color:#687584;font:9px var(--mono);white-space:nowrap}
@@ -1702,7 +1693,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
     --dashboard-surface: #ebece6;
     --dashboard-header: #e3e5de;
   }
-  :root:not([data-theme="dark"]) :is(.topbar, .topbar-metrics .metric-card, #options-view .content-card, .screener-table, .options-toolbar-filters select, .options-toolbar-filters input, .options-toolbar-filters .searchbox, .auto-reload-control, #auto-reload, #manage-symbols) {
+  :root:not([data-theme="dark"]) :is(.topbar, #options-view .content-card, .screener-table, .options-toolbar-filters select, .options-toolbar-filters input, .options-toolbar-filters .searchbox, .auto-reload-control, #auto-reload, #manage-symbols) {
     background-color: var(--dashboard-surface);
   }
   :root:not([data-theme="dark"]) :is(#main-pager, .screener-table thead, .screener-table th) {
@@ -1986,13 +1977,11 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   .market-state.market-snapshot {font-size:10px;column-gap:7px}
 }
 @media(min-width:901px) {
-  .topbar-metrics {flex:0 1 480px;margin:0}
   .topbar > .top-actions {flex:1 0 auto;gap:clamp(9px,1.5vw,20px);min-width:0;margin-left:0}
   .top-actions > .market-snapshot {margin-right:auto}
 }
 @media(max-width:900px) {
   .topbar {height:auto;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
-  .topbar-metrics {order:3;flex-basis:100%;max-width:none}
   .topbar > .top-actions {width:100%;flex-wrap:wrap;gap:8px;justify-content:flex-end}
   .top-actions > .market-snapshot {margin-right:auto}
 }
