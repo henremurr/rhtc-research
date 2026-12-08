@@ -1575,14 +1575,15 @@ const marketCount=value=>Number.isFinite(value)?value.toLocaleString('en-US'):'â
 
 function renderShortInterest(target, result){
   if(!result?.settlement_date){
-    marketContextLine(target,'Reported short interest unavailable');
+    marketContextLine(target,result?.detail||'Reported short interest unavailable');
+    marketContextSource(target,result?.source_url||'https://www.finra.org/finra-data/browse-catalog/equity-short-interest','FINRA short interest');
     return;
   }
   marketContextLine(target,marketCount(result.short_interest_shares)+' shares short','b');
   marketContextLine(target,Number.isFinite(result.days_to_cover)
     ? fmt(result.days_to_cover,2)+' days to cover' : 'Days to cover unavailable');
   marketContextLine(target,'Settlement '+result.settlement_date);
-  marketContextSource(target,result.source_url,'FINRA short interest');
+  marketContextSource(target,result.source_url,result.source||'Short interest source');
 }
 
 function renderOptionsFlow(target, result){
@@ -1609,9 +1610,19 @@ function loadOptionsFlow(symbol,expiry){
   return loadMarketContext(symbol,'options-flow',target,renderOptionsFlow,query);
 }
 
-function renderFundedBacklog(target,result){
+function renderFundedBacklog(target,result,symbol){
   if(!result?.amount){
-    marketContextLine(target,result?.detail||'Funded backlog was not found in a sourced disclosure');
+    marketContextLine(target,result?.detail||'Funded backlog unavailable in the filings checked');
+    const reported=result?.reported_backlog;
+    const label={total_backlog:'Reported total backlog',remaining_performance_obligations:'Remaining performance obligations'}[reported?.scope];
+    if(label&&reported.amount){
+      marketContextLine(target,label,'strong');
+      marketContextLine(target,reported.amount,'b');
+      if(reported.as_of)marketContextLine(target,'As of '+reported.as_of);
+      marketContextSource(target,reported.source_url,reported.source_title||'Issuer disclosure');
+    }
+    const query=new URLSearchParams({CIK:symbol,owner:'exclude'});
+    marketContextSource(target,'https://www.sec.gov/cgi-bin/browse-edgar?'+query,'View issuer filings on SEC EDGAR');
     return;
   }
   marketContextLine(target,String(result.amount),'b');
@@ -1648,7 +1659,7 @@ function showStockMarketContext(symbol,grid){
   marketContextLine(backlog,'Uses source research and OpenAI API credits.');
   search.onclick=async()=>{
     search.disabled=true;
-    try{await loadMarketContext(symbol,'funded-backlog',evidence,renderFundedBacklog,'','POST')}
+    try{await loadMarketContext(symbol,'funded-backlog',evidence,(target,result)=>renderFundedBacklog(target,result,symbol),'','POST')}
     finally{search.disabled=false}
   };
   grid.append(marketContextCard('Short interest / days to cover',interest),
