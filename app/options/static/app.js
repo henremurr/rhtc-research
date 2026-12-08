@@ -377,11 +377,16 @@ const mastheadRow = askMasthead.parentElement;
 const mountainAlignment = new ResizeObserver(() => {
   const art = headerMountains.getBoundingClientRect();
   if (!art.width || !mastheadRow.getClientRects().length) return;
+  const row = mastheadRow.getBoundingClientRect();
+  // The artwork mask reaches full transparency at 81% of the image height.
+  const buttonTop = art.top + art.height * .81 + 6;
   askMasthead.style.setProperty('--mountain-width', `${art.width}px`);
-  askMasthead.style.setProperty('--mountain-offset', `${art.left - mastheadRow.getBoundingClientRect().left}px`);
+  askMasthead.style.setProperty('--mountain-offset', `${art.left - row.left}px`);
+  mastheadRow.style.setProperty('--mountain-button-top', `${buttonTop - row.top}px`);
 });
 mountainAlignment.observe(headerMountains);
 mountainAlignment.observe(mastheadRow);
+mountainAlignment.observe(mastheadRow.parentElement);
 
 const screenerTotalsObserver = new ResizeObserver(alignCheckedCallTotals);
 screenerTotalsObserver.observe(screenerIncomeHeading);
