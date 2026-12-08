@@ -2042,8 +2042,22 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   }
 }
 
+.screener-table .call-set-alternative[hidden]{display:none}
+.screener-table .call-set-toggle{
+  display:block;
+  min-height:32px;
+  padding:4px 0;
+  border:0;
+  background:transparent;
+  color:var(--gold-dark);
+  font:inherit;
+  font-size:.75rem;
+  cursor:pointer;
+}
+.screener-table .call-set-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .screener-table .call-set-alternative .call-set-stock-placeholder{border-bottom-color:transparent}
 @media(max-width:900px){
+  .screener-table .call-set-toggle{min-height:44px}
   .screener-table .call-set-alternative .call-set-stock-placeholder{display:none}
   .screener-table .call-set-alternative td[data-label="Call contract"]{grid-column:1/-1}
 }
