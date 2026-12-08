@@ -428,15 +428,21 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 @media (min-width:901px) {
   :root .topbar:has(.header-mountains) {
+    --header-mountain-height: clamp(78px, 10vw, 150px);
     background: transparent;
     border-bottom-color: transparent;
+  }
+  .topbar > .top-actions {
+    position: relative;
+    /* Center in the masthead above the button, where the artwork fades out. */
+    inset-block-start: calc(2px + var(--header-mountain-height) * .405 - 50%);
   }
   .header-mountains {
     display: block;
     flex: 1 1 0;
     min-width: 0;
     align-self: flex-start;
-    height: clamp(78px, 10vw, 150px);
+    height: var(--header-mountain-height);
     margin-block-start: 4px;
   }
 }
@@ -450,6 +456,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 @media (forced-colors: active) {
   .header-mountains, .mobile-mountains { display: none; }
+  .topbar > .top-actions { inset-block-start: auto; }
 }
 .options-toolbar-filters{width:100%;flex:none;justify-content:flex-start;margin-bottom:12px}
 @media(max-width:760px){.workspace-toolbar{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}.workspace-toolbar-heading{width:100%}.options-toolbar-filters{flex-basis:auto;width:100%}}
