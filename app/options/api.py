@@ -3386,7 +3386,10 @@ async def opportunities(
                 try:
                     return await provider.one(item["symbol"], item["peak"], expiration_set)
                 except Exception as exc:
-                    return {**item, "error": str(exc), "source": "error"}
+                    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                    reason = (f"Quote provider returned HTTP {status}" if status
+                              else "Quote provider did not return usable data")
+                    return {**item, "error": reason, "source": "error", "quote_failed": True}
         try:
             rows = await asyncio.gather(*(guarded(r) for r in selected))
         finally:

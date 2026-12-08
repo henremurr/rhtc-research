@@ -508,7 +508,7 @@ async function loadRows({ai=false,snapshot=false,reuse=false}={}){
   const btn=$('#refresh');
   const icon=$('.refresh-icon');
   const cached=recentScreens.get(key);
-  if(reuse&&cached&&Date.now()-cached.at<SCREENER_REUSE_MS){
+  if(reuse&&cached&&$('#screener-refresh-warning').hidden&&Date.now()-cached.at<SCREENER_REUSE_MS){
     btn.disabled=false;
     icon.classList.remove('spin');
     showScreen(cached,sort);
@@ -529,26 +529,46 @@ async function loadRows({ai=false,snapshot=false,reuse=false}={}){
     let source='demo';
     for(const url of urls){
       const res=await fetch(url,{signal:controller.signal});
-      if(!res.ok)throw Error(await res.text());
+      if(!res.ok){
+        const body=await res.json().catch(()=>null);
+        const detail=typeof body?.detail==='string' ? ' · '+body.detail.slice(0,240) : '';
+        throw Error('Server returned HTTP '+res.status+detail);
+      }
       const data=await res.json();
       if(load!==rowsLoadSequence)return;
       rows.push(...(data.rows||[]));
       if(data.source)source=data.source;
     }
+    const failed=rows.filter(row=>row.quote_failed);
+    if(failed.length && failed.length===rows.length)throw Error(failed[0].error + ' for all requested tickers');
     const screen={rows,source,at:Date.now()};
-    recentScreens.delete(key);
-    recentScreens.set(key,screen);
-    if(recentScreens.size>8)recentScreens.delete(recentScreens.keys().next().value);
     showScreen(screen,sort);
-    if(snapshot)saveSnapshot();
-    if(ai)void loadSummary(load);
+    const warning=$('#screener-refresh-warning');
+    warning.hidden=!failed.length;
+    warning.textContent=failed.length
+      ? 'Quotes failed for '+failed.length+' of '+rows.length+' tickers. '+failed[0].error+'. Refresh quotes to retry.'
+      : '';
+    if(!failed.length){
+      recentScreens.delete(key);
+      recentScreens.set(key,screen);
+      if(recentScreens.size>8)recentScreens.delete(recentScreens.keys().next().value);
+      if(snapshot)saveSnapshot();
+      if(ai)void loadSummary(load);
+    }
   }catch(error){
     if(load!==rowsLoadSequence)return;
-    if(!reuse)recentScreens.delete(key);
-    state.source='unavailable';
-    updateSourceStatus();
-    $('#rows').innerHTML=`<tr><td colspan="14" class="empty">Could not load data: ${safe(error.message)}. Check the server connection and try again.</td></tr>`;
-    toast('Refresh failed. See the table message.');
+    const warning=$('#screener-refresh-warning');
+    warning.hidden=false;
+    const older=cached ? ' Showing the last successful quotes for these filters.' : '';
+    warning.textContent='Quote refresh failed. '+(error.message||'The request could not finish')+'.'+older+' Refresh quotes to retry.';
+    if(cached){
+      showScreen(cached,sort);
+    }else{
+      state.rows=[];
+      state.source='unavailable';
+      updateSourceStatus();
+      renderRows();
+    }
   }finally{
     if(load===rowsLoadSequence){
       activeScreenRequest=null;
