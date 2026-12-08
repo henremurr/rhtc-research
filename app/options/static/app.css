@@ -346,6 +346,8 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   display: none;
   position: relative;
   isolation: isolate;
+  background: radial-gradient(ellipse 39% 38% at 59% 37%,
+    rgb(238 170 66 / .28), rgb(219 148 47 / .15) 52%, transparent 100%);
 }
 :is(.header-mountains, .mobile-mountains)::before,
 :is(.header-mountains, .mobile-mountains)::after {
