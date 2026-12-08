@@ -1297,7 +1297,7 @@ class Tradier:
             _FINNHUB_METRICS_CACHE[cache_key] = (time.monotonic(), result.copy())
         return result
 
-    async def option_sets(self, symbol: str, peak: str, count: int = 4, only_set: int | None = None, *, calls_per_expiry: int = 1) -> list[dict[str, Any]]:
+    async def option_sets(self, symbol: str, peak: str, count: int = 4, only_set: int | None = None, *, include_all_calls: bool = False) -> list[dict[str, Any]]:
         qdata = await self.get("/markets/quotes", {"symbols": symbol})
         quote = qdata.get("quotes", {}).get("quote", {})
         if isinstance(quote, list):
@@ -1320,21 +1320,24 @@ class Tradier:
                 continue
             if dte >= 0:
                 future.append((expiry, dte))
-        future.sort(key=lambda item: item[1])
+        future = sorted(set(future), key=lambda item: item[1])
 
-        async def nearest_call(expiry: str) -> dict[str, Any] | None:
+        async def calls_for_expiry(expiry: str) -> list[dict[str, Any]]:
             cdata = await self.get("/markets/options/chains", {"symbol": symbol, "expiration": expiry, "greeks": "true"})
-            contracts = cdata.get("options", {}).get("option", [])
+            contracts = (cdata.get("options") or {}).get("option") or []
             if isinstance(contracts, dict):
                 contracts = [contracts]
-            calls = [c for c in contracts if c.get("option_type") == "call" and parse_number(c.get("strike")) > price]
-            calls = [c for c in calls if parse_number(c.get("bid")) >= 0]
+            minimum_strike = 0 if include_all_calls else price
+            calls = [c for c in contracts if c.get("option_type") == "call"
+                     and math.isfinite(strike := parse_number(c.get("strike"))) and strike > minimum_strike
+                     and parse_number(c.get("bid")) >= 0]
+            if include_all_calls:
+                # The screener values and sizes positions as 100-share contracts.
+                calls = [c for c in calls if parse_number(c.get("contract_size"), 100) == 100]
             strikes = {}
             for call in sorted(calls, key=lambda item: parse_number(item.get("strike"))):
                 strikes.setdefault(parse_number(call.get("strike")), call)
-            candidates = list(strikes.values())[:calls_per_expiry]
-            if not candidates:
-                return None
+            candidates = list(strikes.values()) if include_all_calls else list(strikes.values())[:1]
 
             def quote_row(selected):
                 bid, ask = parse_number(selected.get("bid")), parse_number(selected.get("ask"))
@@ -1356,10 +1359,7 @@ class Tradier:
                     "source": "tradier",
                 }
 
-            primary, *alternatives = [quote_row(candidate) for candidate in candidates]
-            if alternatives:
-                primary["alternative_calls"] = alternatives
-            return primary
+            return [quote_row(candidate) for candidate in candidates]
 
         rows = []
         selected_windows = (
@@ -1370,13 +1370,14 @@ class Tradier:
         for minimum, maximum in selected_windows:
             label = f"{minimum}+ DTE" if maximum is None else f"{minimum}-{maximum} DTE"
             eligible = [expiry for expiry, dte in future if dte >= minimum and (maximum is None or dte <= maximum)]
-            row = None
+            candidates = []
             for expiry in eligible:
-                row = await nearest_call(expiry)
-                if row is not None:
+                candidates.extend(await calls_for_expiry(expiry))
+                if candidates and not include_all_calls:
                     break
-            if row is None:
-                reason = f"No listed expiration in {label} window" if not eligible else f"No out-of-the-money call found in {label} window"
+            if not candidates:
+                description = "standard call" if include_all_calls else "out-of-the-money call"
+                reason = f"No listed expiration in {label} window" if not eligible else f"No {description} found in {label} window"
                 rows.append({
                     "symbol": symbol, "description": quote.get("description"), "peak": peak,
                     "price": price,
@@ -1386,12 +1387,16 @@ class Tradier:
                     "quote_time": quote.get("trade_date") or quote.get("ask_date") or "provider timestamp unavailable",
                 })
             else:
+                primary = next((idx for idx, call in enumerate(candidates) if call["strike"] > price), 0)
+                row = candidates.pop(primary)
+                if candidates:
+                    row["alternative_calls"] = candidates
                 row["dte_window"] = label
                 rows.append(row)
         return rows
 
     async def one(self, symbol: str, peak: str, expiration_set: int = 1) -> dict[str, Any]:
-        rows = await self.option_sets(symbol, peak, only_set=expiration_set, calls_per_expiry=5)
+        rows = await self.option_sets(symbol, peak, only_set=expiration_set, include_all_calls=True)
         return rows[0]
 
     async def target_path(self, symbol: str, target: float, weeks: int = 13) -> dict[str, Any]:

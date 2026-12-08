@@ -2043,7 +2043,6 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   }
 }
 
-.screener-table .call-set-alternative[hidden]{display:none}
 .screener-table .call-set-toggle{
   display:block;
   min-height:32px;
