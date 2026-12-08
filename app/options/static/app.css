@@ -2119,6 +2119,26 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   .screener-table .call-set-alternative td[data-label="Call contract"]{grid-column:1/-1}
 }
 
+.screener-workspace {
+  display: grid;
+  min-width: 0;
+}
+.screener-quote-actions {
+  justify-content: flex-end;
+  margin: 0 0 8px;
+  order: -1;
+}
+@media (min-width: 601px) {
+  .screener-workspace > * { grid-area: 1 / 1; }
+  .screener-workspace > .options-screener > summary { padding-inline-end: 18rem; }
+  .screener-quote-actions {
+    align-self: start;
+    justify-self: end;
+    margin: 6px 8px 0;
+    order: 0;
+  }
+}
+
 .options-screener > summary {
   padding: 12px;
   min-height: 44px;
