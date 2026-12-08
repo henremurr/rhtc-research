@@ -397,7 +397,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 @media (forced-colors: active) {
   .workspace-toolbar-heading .action-row-title::before { display: none; }
 }
-.options-toolbar-filters{width:100%;flex:none;justify-content:flex-start}
+.options-toolbar-filters{width:100%;flex:none;justify-content:flex-start;margin-bottom:12px}
 @media(max-width:760px){.workspace-toolbar{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}.workspace-toolbar-heading{width:100%}.options-toolbar-filters{flex-basis:auto;width:100%}}
 
 /* Keep all dashboard controls together with the icons and title in the top toolbar row. */
