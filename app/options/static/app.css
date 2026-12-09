@@ -2447,3 +2447,31 @@ body.news-mode .checked-call-toolbar { display: none; }
   cursor: pointer;
 }
 .holding-cover-choice input { accent-color: var(--gold-dark); }
+
+.income-timeline {
+  margin-block-end: 8px;
+  padding: 12px 14px;
+  color: var(--ink);
+}
+body.news-mode .income-timeline { display: none; }
+.income-timeline h2 { margin: 0; font: 700 14px var(--display); }
+.income-timeline p { margin: 6px 0 0; color: var(--muted); }
+.income-timeline-months {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.income-timeline-months:empty { margin: 0; }
+.income-timeline-months > li {
+  border-block-start: 2px solid var(--gold);
+  background: var(--bg);
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+.income-timeline time { font-weight: 700; }
+.income-timeline dl { margin: 5px 0 0; }
+.income-timeline dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; }
+.income-timeline dd { margin: 0; font: 500 12px var(--mono); }
