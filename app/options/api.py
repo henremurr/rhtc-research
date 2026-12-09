@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from html import unescape
 from html.parser import HTMLParser
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -3947,7 +3947,8 @@ async def chain(symbol: str, all_calls: bool = False):
 
 
 @app.get("/api/expected-move/{symbol}")
-async def stock_expected_move(symbol: str, expiry: date | None = None):
+async def stock_expected_move(symbol: str, expiry: date | None = None,
+                              saved_strike: Annotated[float | None, Query(gt=0, le=1_000_000)] = None):
     from .expected_move import expected_moves
 
     symbol = symbol.upper()
@@ -3959,7 +3960,7 @@ async def stock_expected_move(symbol: str, expiry: date | None = None):
     provider = Tradier(token)
     try:
         async with asyncio.timeout(12):
-            ranges = await expected_moves(provider, symbol, datetime.now(timezone.utc), expiry)
+            ranges = await expected_moves(provider, symbol, datetime.now(timezone.utc), expiry, saved_strike)
     except (ValueError, TimeoutError, httpx.HTTPError) as error:
         raise HTTPException(502, "Options estimates are unavailable.") from error
     finally:
