@@ -2464,7 +2464,7 @@ body.news-mode .income-timeline { display: none; }
 }
 .income-timeline-months:empty { margin: 0; }
 .income-timeline-months table {
-  min-width: 230px;
+  min-width: 270px;
   border-block-start: 2px solid var(--gold);
   background: var(--bg);
 }
@@ -2479,5 +2479,5 @@ body.news-mode .income-timeline { display: none; }
   font: 500 12px var(--mono);
   letter-spacing: normal;
 }
-.income-timeline-months tr > :first-child { width: 110px; text-align: start; }
+.income-timeline-months tr > :first-child { width: 150px; text-align: start; white-space: normal; }
 .income-timeline-months th { font: 700 13px var(--sans); }

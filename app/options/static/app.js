@@ -243,12 +243,17 @@ function renderIncomeTimeline(columns) {
       const label = incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
       return `<th scope="col"><time datetime="${month}">${label}</time></th>`;
     }).join('');
-    const amountRow = (label, field) => `<tr><th scope="row">${label}</th>${
-      entries.map(([, totals]) => `<td>${screenerDollars(totals[field])}</td>`).join('')
+    const amountRow = (label, amount) => `<tr><th scope="row">${safe(label)}</th>${
+      entries.map(([, totals]) => {
+        const cents = amount(totals);
+        return `<td>${cents === undefined ? '—' : screenerDollars(cents)}</td>`;
+      }).join('')
     }</tr>`;
+    const accounts = [...new Set(entries.flatMap(([, totals]) => [...totals.costs.keys()]))].sort();
+    const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account))).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
-      <tbody>${amountRow('Est. premium', 'premium')}${amountRow('If assigned', 'assignment')}</tbody>
+      <tbody>${amountRow('Est. premium', totals => totals.premium)}${amountRow('If assigned', totals => totals.assignment)}${costRows}</tbody>
     </table>`);
   }
   incomeTimelineMonths.innerHTML = lines.join('');
@@ -256,7 +261,7 @@ function renderIncomeTimeline(columns) {
 
 function incomeTimelineColumns() {
   // Reserve room for the row headings and each right-aligned amount column.
-  return Math.max(1, Math.floor((incomeTimelineMonths.clientWidth - 110) / 120));
+  return Math.max(1, Math.floor((incomeTimelineMonths.clientWidth - 150) / 120));
 }
 
 const incomeTimelineObserver = new ResizeObserver(() => {
@@ -267,12 +272,14 @@ incomeTimelineObserver.observe(incomeTimelineMonths);
 
 function updateIncomeTimeline(calls) {
   const months = new Map();
-  for (const {row, quantity, incomeCents} of calls) {
+  for (const {row, quantity, incomeCents, costCents} of calls) {
     const expiry = /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(row.expiry);
     if (!expiry || quantity <= 0) continue;
     const month = expiry[1];
-    if (!months.has(month)) months.set(month, {premium: 0, assignment: 0});
+    if (!months.has(month)) months.set(month, {premium: 0, assignment: 0, costs: new Map()});
     const totals = months.get(month);
+    const account = row.recordedCall?.account || row.savedPin?.account || 'No account';
+    totals.costs.set(account, (totals.costs.get(account) ?? 0) + costCents);
     totals.premium += incomeCents;
     totals.assignment += Math.round(Number(row.strike) * 100) * 100 * quantity;
   }
