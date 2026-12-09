@@ -198,9 +198,15 @@ function boundedScreenerQuantity(value, ceiling) {
   return Math.min(ceiling, Math.max(0, Math.trunc(Number(value))));
 }
 
+function screenerQuantityLimit(row) {
+  if (!row.savedPin) return Math.max(0, quantityForPrice(row.price));
+  const holding = state.watchlist.find(item => item.symbol === row.symbol &&
+    item.account === row.savedPin.account && Number(item.quantity) > 0);
+  return holding ? coveredCallAvailability(holding).available : 0;
+}
+
 function screenerQuantity(row) {
-  const ceiling = Math.max(0, quantityForPrice(row.price));
-  return boundedScreenerQuantity(screenerQuantityOverrides.get(screenerCallKey(row)), ceiling);
+  return boundedScreenerQuantity(screenerQuantityOverrides.get(screenerCallKey(row)), screenerQuantityLimit(row));
 }
 
 const checkedScreenerCalls = new Set();
@@ -552,11 +558,14 @@ function renderRows(){
       if (locked) checkedScreenerCalls.add(key);
       const costCents = Math.round((qtyValue || 0) * 100 * (Number(r.price) || 0) * 100);
       visibleScreenerCalls.set(key, {row: r, quantity: qtyValue || 0, costCents, incomeCents: Math.round((income || 0) * 100)});
-      const ceiling = Math.max(0, quantityForPrice(r.price));
+      const ceiling = screenerQuantityLimit(r);
+      const quantityTitle = r.savedPin
+        ? ceiling > 0 ? `Maximum ${ceiling} contracts covered by available shares` : 'No confirmed shares available to cover another contract'
+        : `Maximum ${ceiling} contracts`;
       if (!r.recordedCall && !error) qty = `<input class="screener-call-qty" type="number" inputmode="numeric" min="0" max="${ceiling}" step="1"
         value="${qtyValue}" data-call-key="${safe(key)}"
         aria-label="Quantity for ${safe(r.symbol)} ${safe(contractLabel(r))}, maximum ${ceiling}"
-        title="Maximum ${ceiling} contracts"${ceiling === 0 ? ' readonly' : ''}>`;
+        title="${quantityTitle}"${ceiling === 0 ? ' readonly' : ''}>`;
       checkbox = `<label class="screener-call-check-target"><input class="screener-call-check" type="checkbox"
         aria-label="Include ${safe(r.symbol)} ${safe(contractLabel(r))} in selected totals"
         value="${safe(key)}"
