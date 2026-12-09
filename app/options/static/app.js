@@ -754,7 +754,8 @@ function setupHoldingCallPicker(symbol,quote,account,view){
       input.disabled=!margin;
       input.required=margin;
     }
-    renderChainPage();
+    if(state.chainRows?.length)renderChainPage();
+    else renderExpectedMove();
     status.textContent=margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.';
   }
   form.addEventListener('input',updateInputs);
@@ -883,8 +884,14 @@ function renderExpectedMove(call){
     const money=value=>'$'+fmt(value);
     const strike=call&&!call.error&&Number(call.strike)>0?Number(call.strike):null;
     const bid=call&&!call.error&&Number(call.bid)>0?Number(call.bid):null;
-    const min=Math.min(row.lower,strike??row.lower);
-    const max=Math.max(row.upper,strike??row.upper,min+0.01);
+    const quoteLast=Number(window.stockQuoteContext?.quote?.price);
+    const last=quoteLast>0?quoteLast:row.spot;
+    const lastLabel=quoteLast>0?'Last price':'Stock reference';
+    const recorded=Number(window.stockQuoteContext?.holdingStrikeFloor)||null;
+    const prices=[row.lower,row.upper,last,strike,recorded].filter(value=>value!==null);
+    const min=Math.min(...prices);
+    const max=Math.max(...prices,min+.01);
+    const legend=(kind,label,value)=>'<span><i class="expected-move-key-'+kind+'" aria-hidden="true"></i>'+label+' <b>'+money(value)+'</b></span>';
     const position=value=>Math.min(100,Math.max(0,100*(value-min)/(max-min))).toFixed(2)+'%';
     const marker=(name,value)=>'<i class="expected-move-'+name+'" style="left:'+position(value)+'"></i>';
     const expiry=call?.expiry?' · expires '+safe(call.expiry):'';
@@ -892,7 +899,8 @@ function renderExpectedMove(call){
     const cushion=bid===null||row.expiry!==call?.expiry||row.days!==row.expiry_days?'':' · '+money(Math.max(0,row.spot-row.lower-bid))+' per share of modeled downside remains after the bid credit';
     panel.innerHTML=header+timeline+
       '<div class="expected-move-figures"><div><small>Lower</small><b>'+money(row.lower)+'</b></div><div><small>Stock reference</small><b>'+money(row.spot)+'</b></div><div><small>Upper</small><b>'+money(row.upper)+'</b></div></div>'+
-      '<div class="expected-move-track" aria-hidden="true"><i class="expected-move-band" style="left:'+position(row.lower)+';right:'+(100-parseFloat(position(row.upper)))+'%"></i>'+marker('spot',row.spot)+(strike===null?'':marker('strike',strike))+'</div>'+
+      '<div class="expected-move-track" aria-hidden="true"><i class="expected-move-band" style="left:'+position(row.lower)+';right:'+(100-parseFloat(position(row.upper)))+'%"></i>'+marker('spot',last)+(recorded===null?'':marker('recorded',recorded))+(strike===null?'':marker('strike',strike))+'</div>'+
+      '<div class="expected-move-legend">'+legend('spot',lastLabel,last)+(recorded===null?'':legend('recorded','Recorded share price',recorded))+(strike===null?'':legend('strike','Call strike',strike))+'</div>'+
       '<p><b>±'+fmt(row.move_pct)+'%</b> over '+row.days+' calendar days · one standard deviation</p>'+
       (strike===null?'':'<p class="expected-move-call"><b>Selected call strike '+money(strike)+'</b>'+expiry+' · '+premium+cushion+'</p>')+
       '<p class="expected-move-note">'+(data.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
