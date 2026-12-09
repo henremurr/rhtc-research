@@ -493,6 +493,15 @@ function screenerContractRows(row){
   return [...(pin&&!duplicates?[pinned]:[]),...recorded].concat(!pin&&!recorded.length?[pinned]:[]);
 }
 
+function groupScreenerRowsByTicker(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.symbol)) groups.set(row.symbol, []);
+    groups.get(row.symbol).push(row);
+  }
+  return [...groups.values()].flat();
+}
+
 function renderRows(){
   const status=$('#account-status');if(status)status.textContent=state.accountFilter==='all'?'Fidelity Brokerage: Taxable · Margin | Retirement accounts: Non-taxable · Cash':state.accountFilter+': '+accountStatus(state.accountFilter);
   let rows=state.rows.filter(r=>(!state.selectedOnly||state.watchlist.some(item=>item.symbol===r.symbol&&hasPositiveQuantity(item)))&&(!state.costOnly||hasHoldingDetails(r))&&(state.mode==='history'||belongsToAccountGroup(r.symbol,state.accountFilter))&&matchesStockScoreFilter(r)&&matchesCallScoreFilter(r));
@@ -513,7 +522,11 @@ function renderRows(){
   visibleScreenerCalls.clear();
   if(!rows.length){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
-  const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
+  const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;
+  const limitedRows=orderedRows.slice(0,Number(state.displayLimit)||300);
+  const subset=state.mode!=='history'&&state.accountFilter==='all'
+    ? groupScreenerRowsByTicker(limitedRows)
+    : limitedRows;
   $('#rows').innerHTML=subset.map(r=>{
     const key = screenerCallKey(r);
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=r.recordedCall?(r.recordedCall.quantity??null):Number(r.price)>0?screenerQuantity(r):null,income=r.recordedCall?(r.recordedCall.premium??null):incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
