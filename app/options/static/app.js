@@ -798,6 +798,19 @@ function setupHoldingCallPicker(symbol,quote,account,view){
   });
 }
 
+const quoteSignInLink='<a href="/options/login">Sign in again</a> to load current quotes.';
+
+async function fetchQuoteData(path){
+  const response=await fetch(path);
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data){
+    const error=new Error(typeof data?.detail==='string'?data.detail:'Quote data is unavailable.');
+    error.status=response.status;
+    throw error;
+  }
+  return data;
+}
+
 function renderExpectedMove(call){
   const panel=$('#detail-expected-move');
   const selectedExpiry=call?.holding_recommendation?call.expiry:null;
@@ -815,6 +828,7 @@ function renderExpectedMove(call){
   }
   if(!row){
     const message=!data?'Loading option quotes…':
+      data.signIn?quoteSignInLink:
       data.source==='demo'?'Requires market option quotes.':
       data.error?'Options data is temporarily unavailable.':selectedExpiry?'No recent near-the-money call and put quotes for '+safe(selectedExpiry)+'.':'No recent near-the-money call and put quotes for this horizon.';
     panel.innerHTML=header+timeline+'<p>'+message+'</p>';
@@ -844,14 +858,12 @@ function renderExpectedMove(call){
 
 async function loadExpectedMove(symbol,view){
   try{
-    const response=await fetch('/options/api/expected-move/'+encodeURIComponent(symbol));
-    if(!response.ok)throw Error('Expected move unavailable');
-    const data=await response.json();
+    const data=await fetchQuoteData('/options/api/expected-move/'+encodeURIComponent(symbol));
     if(view!==expectedMoveView)return;
     expectedMoveData=data;
-  }catch{
+  }catch(error){
     if(view!==expectedMoveView)return;
-    expectedMoveData={ranges:[],error:true};
+    expectedMoveData={error:true,signIn:error.status===401};
   }
   renderExpectedMove(window.stockQuoteContext?.call);
 }
@@ -860,11 +872,9 @@ async function loadExpiryMove(symbol,expiry,view){
   const request={expiry,data:null};
   expiryMove=request;
   try{
-    const response=await fetch('/options/api/expected-move/'+encodeURIComponent(symbol)+'?expiry='+encodeURIComponent(expiry));
-    if(!response.ok)throw Error('Expiration range unavailable');
-    request.data=await response.json();
-  }catch{
-    request.data={error:true};
+    request.data=await fetchQuoteData('/options/api/expected-move/'+encodeURIComponent(symbol)+'?expiry='+encodeURIComponent(expiry));
+  }catch(error){
+    request.data={error:true,signIn:error.status===401};
   }
   if(view===expectedMoveView&&expiryMove===request&&window.stockQuoteContext?.call?.expiry===expiry){
     renderExpectedMove(window.stockQuoteContext?.call);
@@ -2016,6 +2026,12 @@ async function viewChain(symbol){
   $('#detail-description').hidden=true;
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
   $('#detail-option-source').innerHTML='';
+  $('#detail-stock-earnings').replaceChildren();
+  state.chainRows=[];
+  state.chainIndex=0;
+  $('#chain-prev').disabled=true;
+  $('#chain-next').disabled=true;
+  $('#chain-page').textContent='';
   window.stockQuoteContext=null;
   renderExpectedMove();
   void loadExpectedMove(symbol,view);
@@ -2029,13 +2045,13 @@ async function viewChain(symbol){
   detail.innerHTML='<div class="loading">Retrieving covered-call data…</div>';
   openFullscreenModal(modal,modal.querySelector('.detail-modal'),$('#detail-fullscreen-toggle'));
   try{
-    const responses=await Promise.all([
-      fetch('/options/api/quote/'+encodeURIComponent(symbol)),
-      fetch('/options/api/chain/'+encodeURIComponent(symbol))
+    const [stockResult,chainResult]=await Promise.allSettled([
+      fetchQuoteData('/options/api/quote/'+encodeURIComponent(symbol)),
+      fetchQuoteData('/options/api/chain/'+encodeURIComponent(symbol))
     ]);
-    const quote=await responses[0].json(),chainData=await responses[1].json();
     if(view!==expectedMoveView)return;
-    if(!responses[0].ok)throw Error(quote.detail||'Stock quote unavailable.');
+    if(stockResult.status==='rejected')throw stockResult.reason;
+    const quote=stockResult.value;
     window.stockQuoteContext={symbol,quote};
     $('#detail-stock-earnings').innerHTML=renderEarningsEvents(quote);
     const stockReportCount=Number(((state.rows||[]).find(row=>row.symbol===symbol)||(state.watchlist||[]).find(row=>row.symbol===symbol))?.stock_report_count)||0;
@@ -2082,11 +2098,12 @@ async function viewChain(symbol){
     showStockMarketContext(symbol,quoteGrid);
     void loadShortSales(symbol,shortSales);
     $('#detail-option-source').innerHTML='<p class="detail-quote-source">'+sourceLabel+' · Quote time: '+safe(quoteTime)+'</p>';
-    if(!responses[1].ok){
-      void loadOptionsFlow(symbol,null);
-      detail.innerHTML='<p class="detail-quote-error">'+safe(chainData.detail||'Covered-call data unavailable.')+'</p>';
+    if(chainResult.status==='rejected'){
+      const error=chainResult.reason;
+      detail.innerHTML='<p class="detail-quote-error">'+(error.status===401?quoteSignInLink:safe(error.message))+'</p>';
       return;
     }
+    const chainData=chainResult.value;
     state.chainRows=chainData.rows||[];
     state.chainSource=chainData.source||'demo';
     state.chainDescription=chainData.description||quote.description||'';
@@ -2103,9 +2120,12 @@ async function viewChain(symbol){
     description.hidden=!descriptionText||titleText.includes(descriptionText);
   }catch(error){
     if(view!==expectedMoveView)return;
-    quoteBox.innerHTML='<p class="detail-quote-error">'+safe(error.message)+'</p>';
-    $('#detail-subtitle').textContent='Quote details may be incomplete.';
-    toast(symbol+': '+error.message);
+    $('#detail-company-overview').replaceChildren();
+    detail.textContent='Covered-call details are unavailable.';
+    const signedOut=error.status===401;
+    quoteBox.innerHTML='<p class="detail-quote-error">'+(signedOut?quoteSignInLink:safe(error.message))+'</p>';
+    $('#detail-subtitle').textContent=signedOut?'Your dashboard session has expired.':'Quote details may be incomplete.';
+    if(!signedOut)toast(symbol+': '+error.message);
   }
 }
 function hasAnalyzableCallData(row){
