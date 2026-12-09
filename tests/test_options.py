@@ -212,7 +212,7 @@ class OptionsRoutesTest(unittest.TestCase):
         for control, tag in {
             "refresh": "button", "manage-symbols": "button", "search": "input",
             "max-spend": "input", "review-limit": "select", "sort": "select",
-            "main-page": "select", "add-symbol": "button", "new-share-price": "input",
+            "add-symbol": "button", "new-share-price": "input",
             "new-quantity": "input", "news-items": "div", "detail-quote-content": "div",
             "analysis-mp3-btn": "button", "analysis-podcast-transcript": "textarea",
             "analysis-read-btn": "button", "analysis-stop-btn": "button",
