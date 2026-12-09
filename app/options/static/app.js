@@ -621,7 +621,6 @@ async function loadRows({snapshot=false,reuse=false}={}){
 }
 function saveSnapshot(){const rows=state.rows.map(screenerPinnedRow).filter(hasAnalyzableCallData);if(!rows.length)return;const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');history.push({at:new Date().toISOString(),rows:rows.map(({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,quote_time,contract,share_price,quantity,call_score,stock_score,stock_rating_label})=>({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,contract,share_price,quantity,call_score,stock_score,stock_rating_label}))});localStorage.setItem('rhtc-option-history',JSON.stringify(history.slice(-12)))}
 let expectedMoveView=0;
-let expectedMoveData=null;
 let expiryMove=null;
 
 function quoteHoldingRows(symbol,account){
@@ -877,9 +876,9 @@ async function fetchQuoteData(path){
 
 function renderExpectedMove(call){
   const panel=$('#detail-expected-move');
-  const selectedExpiry=call?.holding_recommendation?call.expiry:null;
-  const data=selectedExpiry&&expiryMove?.expiry===selectedExpiry?expiryMove.data:selectedExpiry?null:expectedMoveData;
-  const row=selectedExpiry?data?.ranges?.find(item=>item.expiry===selectedExpiry):data?.ranges?.find(item=>item.days===30);
+  const selectedExpiry=call&&!call.error?call.expiry:null;
+  const data=selectedExpiry&&expiryMove?.expiry===selectedExpiry?expiryMove.data:null;
+  const row=data?.ranges?.find(item=>item.expiry===selectedExpiry&&item.days===item.expiry_days);
   const header='<div class="expected-move-head"><h3>Options-implied range</h3></div>';
   let timeline='';
   if(selectedExpiry&&call.expirationWindow){
@@ -891,10 +890,12 @@ function renderExpectedMove(call){
       '<div class="expiration-timeline-dates"><span>Earliest '+safe(first)+'</span><span>Latest '+safe(last)+'</span></div></div>';
   }
   if(!row){
-    const message=!data?'Loading option quotes…':
+    const message=!selectedExpiry?'Select a call to see the ±1 standard deviation range through expiration.':
+      Number(call.dte)===0?'The range is unavailable for a same-day expiration.':
+      !data?'Loading option quotes…':
       data.signIn?quoteSignInLink:
       data.source==='demo'?'Requires market option quotes.':
-      data.error?'Options data is temporarily unavailable.':selectedExpiry?'No recent near-the-money call and put quotes for '+safe(selectedExpiry)+'.':'No recent near-the-money call and put quotes for this horizon.';
+      data.error?'Options data is temporarily unavailable.':'No recent near-the-money call and put quotes for '+safe(selectedExpiry)+'.';
     panel.innerHTML=header+timeline+'<p>'+message+'</p>';
   }else{
     const money=value=>'$'+fmt(value);
@@ -917,27 +918,15 @@ function renderExpectedMove(call){
       '<div class="expected-move-figures"><div><small>Lower</small><b>'+money(row.lower)+'</b></div><div><small>Stock reference</small><b>'+money(row.spot)+'</b></div><div><small>Upper</small><b>'+money(row.upper)+'</b></div></div>'+
       '<div class="expected-move-track" aria-hidden="true"><i class="expected-move-band" style="left:'+position(row.lower)+';right:'+(100-parseFloat(position(row.upper)))+'%"></i>'+marker('spot',last)+(recorded===null?'':marker('recorded',recorded))+(strike===null?'':marker('strike',strike))+'</div>'+
       '<div class="expected-move-legend">'+legend('spot',lastLabel,last)+(recorded===null?'':legend('recorded','Recorded share price',recorded))+(strike===null?'':legend('strike','Call strike',strike))+'</div>'+
-      '<p><b>±'+fmt(row.move_pct)+'%</b> over '+row.days+' calendar days · one standard deviation</p>'+
+      '<p><b>±'+fmt(row.move_pct)+'%</b> over '+row.days+' DTE (calendar days) · one standard deviation</p>'+
       (strike===null?'':'<p class="expected-move-call"><b>Selected call strike '+money(strike)+'</b>'+expiry+' · '+premium+cushion+'</p>')+
-      '<p><b>Lower and Upper</b> are the modeled downside and upside prices at the end of the '+row.days+'-day period. '+
+      '<p><b>Lower and Upper</b> are the modeled downside and upside prices at the selected call’s expiration. '+
       'Under the normal-return model, about 68% of ending prices fall within this one-standard-deviation range. Actual prices can finish outside it.</p>'+
       '<p class="expected-move-note">'+(data.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
       'Uses '+fmt(row.iv_pct)+'% annualized implied volatility from the '+money(row.iv_strike)+' call and put expiring '+safe(row.expiry)+' ('+row.expiry_days+' days). '+
       (row.method==='paired_mids'?'Volatility estimated from bid/ask midpoints.':'')+'</p>';
   }
 
-}
-
-async function loadExpectedMove(symbol,view){
-  try{
-    const data=await fetchQuoteData('/options/api/expected-move/'+encodeURIComponent(symbol));
-    if(view!==expectedMoveView)return;
-    expectedMoveData=data;
-  }catch(error){
-    if(view!==expectedMoveView)return;
-    expectedMoveData={error:true,signIn:error.status===401};
-  }
-  renderExpectedMove(window.stockQuoteContext?.call);
 }
 
 async function loadExpiryMove(symbol,expiry,view){
@@ -963,10 +952,9 @@ function renderChainPage(recommendedCall){
     x={expiry:x.expiry,error:'No call loaded at or above the recorded cost of $'+fmt(floor)+' per share in this view. Use Select best call to scan all listed strikes.'};
   }
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
-  if(recommendedCall){
-    if(expiryMove?.expiry!==x.expiry||expiryMove.data?.error){
-      void loadExpiryMove(window.stockQuoteContext.symbol,x.expiry,expectedMoveView);
-    }
+  if(!x.error&&x.expiry&&Number(x.dte)!==0&&
+    (expiryMove?.expiry!==x.expiry||expiryMove.data?.error)){
+    void loadExpiryMove(window.stockQuoteContext.symbol,x.expiry,expectedMoveView);
   }
   renderExpectedMove(x);
   void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
@@ -2094,7 +2082,6 @@ function showStockMarketContext(symbol,grid){
 async function viewChain(symbol){
   const view=++expectedMoveView;
   $('#holding-call-picker').hidden=true;
-  expectedMoveData=null;
   expiryMove=null;
   renderQuoteHoldings(symbol,state.accountFilter);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
@@ -2112,7 +2099,6 @@ async function viewChain(symbol){
   $('#chain-page').textContent='';
   window.stockQuoteContext=null;
   renderExpectedMove();
-  void loadExpectedMove(symbol,view);
   $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
   $('#stock-analyze-btn').disabled=true;$('#stock-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
