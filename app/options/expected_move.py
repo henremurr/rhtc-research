@@ -78,7 +78,29 @@ def paired_iv(contracts, spot, now, dte):
     return None
 
 
-async def expected_moves(provider, symbol, now, expiry=None):
+def saved_call_iv(contracts, strike, spot, now, dte):
+    for option in contracts:
+        if (option.get("option_type") != "call" or positive(option.get("strike")) != strike
+                or positive(option.get("contract_size")) != 100
+                or not recent_quote(option.get("bid_date"), now)
+                or not recent_quote(option.get("ask_date"), now)):
+            continue
+        bid, ask = positive(option.get("bid")), positive(option.get("ask"))
+        if bid is None or ask is None or bid > ask:
+            continue
+        iv = positive((option.get("greeks") or {}).get("mid_iv"))
+        if iv is not None and iv <= 5:
+            return strike, iv, "saved_call_iv"
+        mid = (bid + ask) / 2
+        if max(0, spot - strike) < mid < spot:
+            # Put-call parity gives the equivalent put at zero rates and dividends.
+            iv = straddle_iv(mid, mid + strike - spot, strike, spot, dte)
+            if iv is not None:
+                return strike, iv, "saved_call_mid"
+    return None
+
+
+async def expected_moves(provider, symbol, now, expiry=None, saved_strike=None):
     quotes, expirations = await asyncio.gather(
         provider.get("/markets/quotes", {"symbols": symbol}),
         provider.get("/markets/options/expirations", {"symbol": symbol, "includeAllRoots": "false"}),
@@ -120,7 +142,9 @@ async def expected_moves(provider, symbol, now, expiry=None):
             except (ValueError, TimeoutError, httpx.HTTPError):
                 continue
             options = (chain.get("options") or {}).get("option") or []
-            pair = paired_iv([options] if isinstance(options, dict) else options, spot, now, dte)
+            contracts = [options] if isinstance(options, dict) else options
+            pair = saved_call_iv(contracts, saved_strike, spot, now, dte) if saved_strike is not None else None
+            pair = pair or paired_iv(contracts, spot, now, dte)
             if pair:
                 strike, iv, method = pair
                 move = spot * iv * sqrt(horizon / 365)

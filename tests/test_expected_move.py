@@ -58,3 +58,27 @@ class ExpectedMoveTest(unittest.IsolatedAsyncioTestCase):
             return {"expirations": {"date": "2027-01-06"}}
 
         self.assertEqual(await expected_moves(SimpleNamespace(get=get), "TEST", NOW), [])
+
+    async def test_saved_call_mid_provides_exact_expiry_range_without_a_put(self):
+        expiry = NOW.date() + timedelta(days=190)
+        call = {"option_type": "call", "strike": 3, "contract_size": 100,
+                "bid": .70, "ask": 1.10, "bid_date": STAMP, "ask_date": STAMP}
+
+        async def get(path, args):
+            if path.endswith("/quotes"):
+                return {"quotes": {"quote": {"last": 2.85, "trade_date": STAMP}}}
+            if path.endswith("/expirations"):
+                return {"expirations": {"date": expiry.isoformat()}}
+            return {"options": {"option": call}}
+
+        provider = SimpleNamespace(get=get)
+        self.assertEqual(await expected_moves(provider, "TEST", NOW, expiry), [])
+        [row] = await expected_moves(provider, "TEST", NOW, expiry, saved_strike=3)
+        self.assertEqual((row["days"], row["iv_strike"], row["method"]), (190, 3, "saved_call_mid"))
+        self.assertLess(row["lower"], 2.85)
+        self.assertGreater(row["upper"], 2.85)
+        call["greeks"] = {"mid_iv": 1.2}
+        [row] = await expected_moves(provider, "TEST", NOW, expiry, saved_strike=3)
+        self.assertEqual((row["method"], row["iv_pct"]), ("saved_call_iv", 120))
+        call["ask_date"] = 1
+        self.assertEqual(await expected_moves(provider, "TEST", NOW, expiry, saved_strike=3), [])
