@@ -227,6 +227,36 @@ function screenerDollars(cents) {
   return '$' + fmt(cents / 100);
 }
 
+const incomeMonthLabel = new Intl.DateTimeFormat('en-US', {
+  month: 'short', year: 'numeric', timeZone: 'UTC'
+});
+
+function updateIncomeTimeline(calls) {
+  const months = new Map();
+  for (const {row, quantity, incomeCents} of calls) {
+    const expiry = /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(row.expiry);
+    if (!expiry || quantity <= 0) continue;
+    const month = expiry[1];
+    if (!months.has(month)) months.set(month, {premium: 0, assignment: 0});
+    const totals = months.get(month);
+    totals.premium += incomeCents;
+    totals.assignment += Math.round(Number(row.strike) * 100) * 100 * quantity;
+  }
+  $('#income-timeline-empty').hidden = months.size > 0;
+  $('#income-timeline-note').hidden = months.size === 0;
+  $('#income-timeline-months').innerHTML = [...months.keys()].sort().map(month => {
+    const {premium, assignment} = months.get(month);
+    const label = incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
+    return `<li>
+      <time datetime="${month}">${label}</time>
+      <dl>
+        <div><dt>Est. premium</dt><dd>${screenerDollars(premium)}</dd></div>
+        <div><dt>If assigned</dt><dd>${screenerDollars(assignment)}</dd></div>
+      </dl>
+    </li>`;
+  }).join('');
+}
+
 function updateCheckedCallTotals() {
   const calls = selectedScreenerCalls();
   const {costCents, incomeCents} = totalScreenerCalls(calls);
@@ -235,6 +265,7 @@ function updateCheckedCallTotals() {
   $('#screen-stock-value').textContent = screenerDollars(costCents);
   $('#screen-premium').textContent = screenerDollars(incomeCents);
   $('#trade-sheet-open').disabled = calls.length === 0;
+  updateIncomeTimeline(calls);
 }
 
 function tradeSheetSnapshot() {
