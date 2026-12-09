@@ -383,21 +383,34 @@
        printButton.disabled=false;
      }
      printStatus.textContent='Preparing PDF…';
-     const response=await fetch(mode==='trade-sheet'?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf',{
-       method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)
+     const isTradeSheet=mode==='trade-sheet';
+     const endpoint=isTradeSheet?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf';
+     const buildPdf=analysis=>fetch(endpoint,{
+       method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({...snapshot,analysis})
      });
-     if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
+     let response=await buildPdf(snapshot.analysis);
+     let omittedResearch=false;
+     if(isTradeSheet&&snapshot.analysis.length&&(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))){
+       // A research appendix failure should not prevent printing the trade rows.
+       response=await buildPdf([]);
+       omittedResearch=true;
+     }
+     if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf')){
+       throw Error('PDF unavailable (HTTP '+response.status+').');
+     }
      const blob=await response.blob();
      if(request.signal.aborted)return;
-     printFile=new File([blob],pdfFilename(),{type:'application/pdf'});
      preparedPdfUrl=URL.createObjectURL(blob);
      previewDownload.href=preparedPdfUrl;
-     printStatus.textContent='';
-   }catch{
+     if(appleMobile)setInlinePrintPdf(preparedPdfUrl);
+     else if(typeof File==='function')printFile=new File([blob],pdfFilename(),{type:'application/pdf'});
+     printStatus.textContent=omittedResearch?'PDF ready. The research appendix is available in the preview.':'';
+   }catch(error){
      if(!request.signal.aborted){
        printButton.hidden=false;
-       previewDownload.hidden=true;
-       printStatus.textContent='PDF unavailable. Use Print report to print or save.';
+       previewDownload.hidden=!preparedPdfUrl;
+       printStatus.textContent=error.message+' Use Print report to print or save.';
      }
    }finally{
      if(!request.signal.aborted){printButton.disabled=false;printRequest=undefined;}
