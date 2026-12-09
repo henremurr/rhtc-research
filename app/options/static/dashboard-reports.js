@@ -297,12 +297,21 @@
        const cell=document.createElement('th');cell.scope='col';cell.textContent=label;header.append(cell);
      }
      const body=table.createTBody();
+     const totalRows=new Set(snapshot.total_rows);
+     let shadeTicker=false;
      for(const [rowIndex,values] of snapshot.rows.entries()){
        const row=body.insertRow();
-       if(snapshot.total_rows?.includes(rowIndex))row.classList.add('trade-sheet-total');
+       const isTotal=totalRows.has(rowIndex);
+       const isGrandTotal=isTotal&&values[0]==='Grand total';
+       const spanTotal=isTradeSheet&&isTotal&&values[1]==='';
+       if(isTotal)row.classList.add('trade-sheet-total');
+       if(isTradeSheet&&shadeTicker&&!isGrandTotal)row.classList.add('trade-sheet-gold');
        values.forEach((value,index)=>{
+         if(spanTotal&&index===1)return;
          const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;
+         if(spanTotal&&index===0)cell.colSpan=2;
        });
+       if(isTotal&&!isGrandTotal)shadeTicker=!shadeTicker;
      }
      results.append(table);
    }

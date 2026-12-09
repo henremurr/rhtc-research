@@ -593,8 +593,19 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
     cells = [[Paragraph(escape(label), header) for label in headings]]
     total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
     total_rows = set(total_rows)
+    trade_styles = []
+    shade_ticker = False
     for index, row in enumerate(rows):
-        style = total if index in total_rows else body
+        table_row = index + 1
+        is_total = index in total_rows
+        is_grand_total = is_total and row[0] == "Grand total"
+        if shade_ticker and not is_grand_total:
+            trade_styles.append(("BACKGROUND", (0, table_row), (-1, table_row), colors.HexColor("#FAF3DF")))
+        if is_total and row[1] == "":
+            trade_styles.append(("SPAN", (0, table_row), (1, table_row)))
+        if is_total and not is_grand_total:
+            shade_ticker = not shade_ticker
+        style = total if is_total else body
         cells.append([Paragraph(escape(value).replace("\n", "<br/>"), style) for value in row])
 
     table = LongTable(cells, colWidths=column_widths or [49, 76, 49, 50, 62, 56, 66, 66, 240],
@@ -604,6 +615,7 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
         ("LINEBELOW", (0, 1), (-1, -1), .35, colors.lightgrey),
+        *trade_styles,
     ]))
     story = [Paragraph(escape(summary), body)]
     if note:

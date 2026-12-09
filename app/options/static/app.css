@@ -2273,6 +2273,12 @@ body.news-mode .checked-call-toolbar { display: none; }
 }
 #trade-sheet-open:enabled:hover { background: #ffdc73; }
 #trade-sheet-open:disabled { cursor: default; }
+#preview-pages .trade-sheet-table .trade-sheet-gold td {
+  background: #faf3df;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+#preview-pages .trade-sheet-table td[colspan="2"] { white-space: nowrap; }
 #preview-pages .trade-sheet-table .trade-sheet-total td { font-weight: 700; border-top: 1px solid #b9944a; }
 @media screen and (max-width: 600px) {
   #preview-pages .trade-sheet-table td:empty { display: none; }
