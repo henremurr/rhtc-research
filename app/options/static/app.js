@@ -190,7 +190,7 @@ function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError()
 const screenerQuantityOverrides = new Map();
 
 function screenerCallKey(row) {
-  return JSON.stringify([row.symbol, row.expiry, row.strike, row.contract, row.historyAt]);
+  return JSON.stringify([row.symbol, row.expiry, row.strike, row.contract, row.historyAt, row.savedPin?.account]);
 }
 
 function boundedScreenerQuantity(value, ceiling) {
@@ -204,6 +204,7 @@ function screenerQuantity(row) {
 }
 
 const checkedScreenerCalls = new Set();
+const uncheckedPinnedCalls = new Set();
 
 const visibleScreenerCalls = new Map();
 
@@ -339,8 +340,14 @@ $('#rows').addEventListener('change', event => {
     return;
   }
   if (!checkbox.matches('.screener-call-check')) return;
-  if (checkbox.checked) checkedScreenerCalls.add(checkbox.value);
-  else checkedScreenerCalls.delete(checkbox.value);
+  const key = checkbox.value;
+  if (checkbox.checked) {
+    checkedScreenerCalls.add(key);
+    uncheckedPinnedCalls.delete(key);
+  } else {
+    checkedScreenerCalls.delete(key);
+    if (visibleScreenerCalls.get(key)?.row.savedPin) uncheckedPinnedCalls.add(key);
+  }
   updateCheckedCallTotals();
 });
 
@@ -454,6 +461,7 @@ function renderRows(){
     let checkbox = '';
     let qty = (r.pinSlot&&error) || noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
     if (income !== null && qtyValue !== null) {
+      if (r.savedPin && !uncheckedPinnedCalls.has(key)) checkedScreenerCalls.add(key);
       const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
       visibleScreenerCalls.set(key, {row: r, quantity: qtyValue, costCents, incomeCents: Math.round(income * 100)});
       const ceiling = Math.max(0, quantityForPrice(r.price));
