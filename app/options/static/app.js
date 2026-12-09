@@ -876,10 +876,11 @@ function renderExpectedMove(call){
       '<div class="expected-move-legend">'+legend('spot',lastLabel,last)+(recorded===null?'':legend('recorded','Recorded share price',recorded))+(strike===null?'':legend('strike','Call strike',strike))+'</div>'+
       '<p><b>±'+fmt(row.move_pct)+'%</b> over '+row.days+' calendar days · one standard deviation</p>'+
       (strike===null?'':'<p class="expected-move-call"><b>Selected call strike '+money(strike)+'</b>'+expiry+' · '+premium+cushion+'</p>')+
+      '<p><b>Lower and Upper</b> are the modeled downside and upside prices at the end of the '+row.days+'-day period. '+
+      'Under the normal-return model, about 68% of ending prices fall within this one-standard-deviation range. Actual prices can finish outside it.</p>'+
       '<p class="expected-move-note">'+(data.source==='tradier_sandbox'?'Tradier sandbox · delayed. ':'Tradier. ')+
       'Uses '+fmt(row.iv_pct)+'% annualized implied volatility from the '+money(row.iv_strike)+' call and put expiring '+safe(row.expiry)+' ('+row.expiry_days+' days). '+
-      (row.method==='paired_mids'?'Volatility estimated from bid/ask midpoints. ':'')+
-      'One standard deviation corresponds to about 68% of outcomes under a normal-return model. Actual prices can move beyond the range.</p>';
+      (row.method==='paired_mids'?'Volatility estimated from bid/ask midpoints.':'')+'</p>';
   }
 
 }
