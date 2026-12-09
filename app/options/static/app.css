@@ -2422,3 +2422,13 @@ body.news-mode .checked-call-toolbar { display: none; }
   gap: 4px 12px;
   color: var(--muted);
 }
+
+.holding-cover-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.holding-cover-choice input { accent-color: var(--gold-dark); }
