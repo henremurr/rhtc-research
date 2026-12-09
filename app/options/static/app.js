@@ -315,9 +315,14 @@ function tradeSheetSnapshot() {
   const groups = new Map();
   const account = state.accountFilter;
   const holdings = new Map();
+  const shareCosts = new Map();
   for (const item of state.watchlist) {
     if (hasPositiveQuantity(item) && matchesScreenerAccount(item, account)) {
       holdings.set(item.symbol, (holdings.get(item.symbol) ?? 0) + Number(item.quantity));
+      const cost = Number(item.share_price);
+      if (Number.isFinite(cost) && cost > 0) {
+        shareCosts.set(symbolAccountKey(item.symbol, item.account), cost);
+      }
     }
   }
   for (const call of calls) {
@@ -325,9 +330,18 @@ function tradeSheetSnapshot() {
     if (!groups.has(symbol)) groups.set(symbol, []);
     groups.get(symbol).push(call);
   }
-  const assignmentProceeds = calls => screenerDollars(calls.reduce(
-    (sum, {row, quantity, incomeCents}) => sum + assignmentSaleCents(row, quantity) + incomeCents, 0
-  ));
+  const assignmentProceeds = calls => {
+    let cents = 0;
+    for (const {row, quantity} of calls) {
+      if (quantity === 0) continue;
+      const account = row.recordedCall?.account ?? row.savedPin?.account;
+      const cost = shareCosts.get(symbolAccountKey(row.symbol, account));
+      const strike = Number(row.strike);
+      if (cost === undefined || !Number.isFinite(strike) || strike <= 0) return '—';
+      cents += Math.round((strike - cost) * quantity * 100 * 100);
+    }
+    return screenerDollars(cents);
+  };
   const totals = ({costCents, incomeCents}) => [
     screenerDollars(costCents), screenerDollars(incomeCents),
     costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—'
@@ -402,7 +416,7 @@ function tradeSheetSnapshot() {
     total_rows: totalRows,
     analysis,
     researchSymbols,
-    summary: 'Cost = contracts × 100 × last stock price. Income is saved premium or the bid/ask midpoint. Return = income ÷ cost. Net assignment proceeds = strike × covered shares + income, before fees and taxes.'
+    summary: 'Cost = contracts × 100 × last stock price. Income is saved premium or the bid/ask midpoint. Return = income ÷ cost. Net assignment proceeds = (strike − recorded cost per share) × covered shares.'
   };
 }
 
