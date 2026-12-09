@@ -653,19 +653,34 @@ function renderQuoteHoldings(symbol, account){
   }).join(''):'';
 }
 
+function coveredCallAvailability(holding){
+  const shares=Number(holding.quantity);
+  let reserved=0;
+  for(const call of holdingCalls(holding)){
+    const expiry=String(call.lt_expy||'').trim().replace(/^20(\d{2})-(\d{2})-(\d{2})$/, '$1$2$3');
+    const days=daysToExpiry(expiry);
+    if(days!==null&&days<0)continue;
+    const contracts=Number(call.lt_qty);
+    if(!(contracts>0&&Number.isFinite(contracts)))return {available:0,unknown:true};
+    reserved+=Math.ceil(contracts)*100;
+  }
+  return {available:Math.max(0,Math.floor((shares-reserved)/100)),shares,reserved};
+}
+
+function coveredCallCoverageMessage(holding){
+  const coverage=coveredCallAvailability(holding);
+  if(coverage.available>0)return '';
+  if(coverage.unknown)return holding.account+' has a saved call with no valid contract quantity. Check the saved call in Watchlist Manager to confirm available shares.';
+  return holding.account+' has '+coverage.shares.toLocaleString('en-US')+' shares. Saved calls reserve '+coverage.reserved.toLocaleString('en-US')+' shares, leaving '+Math.max(0,coverage.shares-coverage.reserved).toLocaleString('en-US')+' available. A new standard covered call needs 100 available shares in this account.';
+}
+
 function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
   const valuation=earningsValuation(quote,quote.prior_earnings,quote.next_earnings);
   const last=Number(quote.price);
   const basis=Number(holding.share_price);
   const nextDate=Date.parse(quote.next_earnings?.date);
   const splitDate=quote.upcoming_split?.date;
-  const reserved=holdingCalls(holding).reduce((total,call)=>{
-    const days=daysToExpiry(call.lt_expy);
-    if(days!==null&&days<0)return total;
-    const contracts=Number(call.lt_qty);
-    return contracts>0?total+Math.ceil(contracts):Infinity;
-  },0);
-  const available=Math.floor(Number(holding.quantity)/100)-reserved;
+  const available=coveredCallAvailability(holding).available;
   if(available<1||!(last>0)||!(basis>0))return null;
   let best=null;
   for(const call of calls){
@@ -740,7 +755,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     }
     if(state.chainRows?.length)renderChainPage();
     else renderExpectedMove();
-    status.textContent=margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.';
+    status.textContent=coveredCallCoverageMessage(holding)||(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
   }
   form.addEventListener('input',updateInputs);
   disableCoverageChoices(false);
@@ -784,7 +799,12 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     fields.pinCall.disabled=true;
     pinStatus.hidden=true;
     const controls=Array.from(fields).filter(field=>!field.disabled);
-    const holding=holdings[Number(fields.account.value)];
+    const holding=selectedHolding();
+    const coverageMessage=coveredCallCoverageMessage(holding);
+    if(coverageMessage){
+      status.textContent=coverageMessage;
+      return;
+    }
     const annualRate=fields.apr.disabled?0:Number(fields.apr.value);
     const financed=fields.financed.disabled?0:Number(fields.financed.value);
     controls.forEach(field=>{field.disabled=true});
@@ -804,7 +824,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
         .filter(row=>!row.error).map(call=>[call.expiry+' '+call.strike,call])).values()];
       const best=rankHoldingCalls(calls,holding,quote,annualRate,financed);
       if(!best){
-        status.textContent='No covered call met the $'+fmt(holding.share_price)+' minimum strike, forecast, net premium, and share coverage requirements.';
+        status.textContent='No covered call met the $'+fmt(holding.share_price)+' minimum strike, forecast, and net premium requirements.';
         return;
       }
       const {call,...economics}=best;
