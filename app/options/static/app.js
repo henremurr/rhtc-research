@@ -232,6 +232,8 @@ function updateCheckedCallTotals() {
   const {costCents, incomeCents} = totalScreenerCalls(calls);
   $('#checked-call-cost').textContent = screenerDollars(costCents);
   $('#checked-call-income').textContent = screenerDollars(incomeCents);
+  $('#screen-stock-value').textContent = screenerDollars(costCents);
+  $('#screen-premium').textContent = screenerDollars(incomeCents);
   $('#trade-sheet-open').disabled = calls.length === 0;
 }
 
@@ -441,11 +443,8 @@ function renderRows(){
   }
   visibleScreenerCalls.clear();
   if(!rows.length){
-    $('#screen-stock-value').textContent='$'+fmt(0);
-    $('#screen-premium').textContent='$'+fmt(0);
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
-  let stockValue=0,premiumCents=0;
   const callSets = subset.flatMap((row, group) => {
     const live = state.mode!=='history';
     const saved = live?pinnedCalls.get(row.symbol):null;
@@ -459,12 +458,6 @@ function renderRows(){
     const alternatives = live?fetched.filter(call=>!matchesPin(call)):row.alternative_calls||[];
     const key = live?row.symbol:screenerCallKey(row);
     const first = live?{...row,...(quotedPin||pin),error:quotedPin?null:exactQuote?.error||'Quote unavailable',premium_yield:pinYield,savedPin:pin,pinSlot:true}:row;
-    if(live){
-      const quantity=Number(row.price)>0?screenerQuantity(row):null;
-      if(quantity!==null&&!/No listed expiration/i.test(row.error||''))stockValue+=quantity*100*Number(row.price);
-      const premium=incomeForRow(row,quantity);
-      if(premium!==null)premiumCents+=Math.round(premium*100);
-    }
     const expanded = expandedCallSets.has(key);
     const ids = expanded ? alternatives.map((_, index) => `extra-call-${group}-${index}`) : [];
     const label = expanded ? 'Hide fetched calls' : '+' + alternatives.length + ' fetched calls';
@@ -497,8 +490,6 @@ function renderRows(){
         ${checkedScreenerCalls.has(key) ? 'checked' : ''}></label>`;
     }
     if (hidden) return '';
-    if(!r.pinSlot&&!r.alternative&&!noListedExpiration&&qtyValue!==null)stockValue+=qtyValue*100*Number(r.price);
-    if(!r.pinSlot&&!r.alternative&&income!==null)premiumCents+=Math.round(income*100);
     const stockScore=Number.isInteger(Number(r.stock_score))&&Number(r.stock_score)>=1&&Number(r.stock_score)<=5?Number(r.stock_score):null;
     const stockLabel=r.stock_rating_label||({1:'Avoid',2:'Sell',3:'Watch',4:'Grow',5:'Bargain'}[stockScore]||'');
     const stockScoreClass=stockScore===null?'':`analysis-score-${stockScore}`;
@@ -521,8 +512,6 @@ function renderRows(){
   }
   updateCheckedCallTotals();
   alignCheckedCallTotals();
-  $('#screen-stock-value').textContent='$'+fmt(stockValue);
-  $('#screen-premium').textContent='$'+fmt(premiumCents/100);
   $('#showing').textContent=state.mode==='history'?`Showing ${subset.length} of ${orderedRows.length} saved rows`:`Showing ${subset.length} of ${rows.length} screened symbols`;
 }
 function updateSourceStatus(){const labels={loading:'Loading ...',unavailable:'DATA UNAVAILABLE',tradier_sandbox:'TRADIER SANDBOX · DELAYED',tradier:'TRADIER QUOTES',demo:'DEMO DATA'};$('#source-pill').innerHTML=`<span class="source-dot"></span> ${labels[state.source]||'DEMO DATA'}`;$('#modal-mode').textContent=state.source==='loading'?'Loading ...':state.source==='unavailable'?'Unavailable':state.source==='tradier_sandbox'?'Sandbox · delayed':state.source==='tradier'?'Tradier connected':'Demo';const demoAlert=$('#demo-alert');if(demoAlert)demoAlert.style.display=state.source==='demo'?'flex':'none';}
@@ -591,8 +580,6 @@ async function loadRows({snapshot=false,reuse=false}={}){
   icon.classList.add('spin');
   state.source='loading';
   updateSourceStatus();
-  $('#screen-stock-value').textContent='—';
-  $('#screen-premium').textContent='—';
   $('#rows').innerHTML='<tr><td colspan="14" class="loading"><span class="watchlist-loading" role="status">Loading watchlist…</span></td></tr>';
   updateCheckedCallTotals();
   try{
