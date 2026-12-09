@@ -350,6 +350,7 @@ function tradeSheetSnapshot() {
       const {row, quantity} = call;
       rows.push([
         index === 0 ? symbol : '',
+        row.recordedCall?.account || row.savedPin?.account || 'No account',
         index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
         index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
         contractLabel(row), fmt(quantity, 0),
@@ -377,11 +378,11 @@ function tradeSheetSnapshot() {
 
     });
     totalRows.push(rows.length);
-    rows.push([symbol + ' subtotal', '', '', '', '', '', ...totals(totalScreenerCalls(group))]);
+    rows.push([symbol + ' subtotal', '', '', '', '', '', '', ...totals(totalScreenerCalls(group))]);
   }
   if (calls.length) {
     totalRows.push(rows.length);
-    rows.push(['Grand total', '', '', '', '', '', ...totals(totalScreenerCalls(calls))]);
+    rows.push(['Grand total', '', '', '', '', '', '', ...totals(totalScreenerCalls(calls))]);
   }
   const timestamp = new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
@@ -389,7 +390,7 @@ function tradeSheetSnapshot() {
   return {
     account: account === 'all' ? 'All accounts' : account,
     timestamp,
-    headings: ['Ticker', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %'],
+    headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %'],
     rows,
     total_rows: totalRows,
     analysis,
