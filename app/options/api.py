@@ -1714,14 +1714,34 @@ async def put_pinned_call(symbol: str, pin: PinnedCall):
     symbol = symbol.upper()
     if not SYMBOL_PATTERN.fullmatch(symbol) or pin.expiry < datetime.now(ZoneInfo("America/New_York")).date():
         raise HTTPException(422, "Select a current call for a valid ticker.")
-    if not any(row["symbol"] == symbol and row.get("account") == pin.account
-               and (row.get("quantity") or 0) >= 100 for row in read_watchlist()):
+    holding = next((row for row in read_watchlist() if row["symbol"] == symbol
+                    and row.get("account") == pin.account and (row.get("quantity") or 0) >= 100), None)
+    if holding is None:
         raise HTTPException(422, "The selected account does not hold enough shares for this call.")
+    basis = parse_number(holding.get("share_price"))
+    if not 0 < basis <= pin.strike:
+        raise HTTPException(422, "The strike must meet the recorded share cost.")
     saved = pin.model_dump(mode="json")
     with closing(connect_watchlist_db()) as connection, connection:
         connection.execute("INSERT OR REPLACE INTO app_state(key, value) VALUES (?, ?)",
                            (f"pinned_call:{symbol}", json.dumps(saved)))
     return saved
+
+
+@app.delete("/api/pinned-calls/{symbol}")
+async def delete_pinned_call(symbol: str, pin: PinnedCall):
+    require_watchlist_storage()
+    if not SYMBOL_PATTERN.fullmatch(symbol.upper()):
+        raise HTTPException(422, "Invalid ticker symbol.")
+    with closing(connect_watchlist_db()) as connection, connection:
+        deleted = connection.execute(
+            """DELETE FROM app_state WHERE key = ? AND json_extract(value, '$.account') = ?
+               AND json_extract(value, '$.expiry') = ? AND json_extract(value, '$.strike') = ?""",
+            (f"pinned_call:{symbol.upper()}", pin.account, pin.expiry.isoformat(), pin.strike),
+        )
+        if not deleted.rowcount:
+            raise HTTPException(409, "The saved pin changed. Refresh the dashboard and try again.")
+    return {"ok": True}
 
 
 @app.get("/api/infrastructure-inventory")

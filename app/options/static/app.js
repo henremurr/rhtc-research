@@ -395,6 +395,7 @@ screenerTotalsObserver.observe(screenerTableWrap);
 screenerTableWrap.addEventListener('scroll', alignCheckedCallTotals, {passive: true});
 
 const pinnedCalls=new Map();
+const updatedPins=new Set();
 
 let pinnedQuotes=new Map();
 let pinQuoteRequest=0;
@@ -421,7 +422,7 @@ async function loadPinnedCalls(){
     if(!response.ok)throw Error('Saved calls could not be loaded.');
     const {pins}=await response.json();
     for(const [symbol,pin] of Object.entries(pins)){
-      if(!pinnedCalls.has(symbol))pinnedCalls.set(symbol,pin);
+      if(!updatedPins.has(symbol))pinnedCalls.set(symbol,pin);
     }
     if(state.rows.length&&state.source!=='loading')renderRows();
     void refreshPinnedQuotes();
@@ -675,7 +676,7 @@ function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
   let best=null;
   for(const call of calls){
     const {bid,ask,strike,dte,expiry}=call;
-    if(!(dte>0&&bid>0&&ask>=bid&&strike>=last)|| (splitDate&&splitDate<=expiry))continue;
+    if(!(dte>0&&bid>0&&ask>=bid&&strike>=Math.max(last,basis))|| (splitDate&&splitDate<=expiry))continue;
     const weeks=Math.max(1,dte/7);
     const interest=financedPerShare*annualRate/100*dte/365;
     const targetDays=Number.isFinite(nextDate)?Math.max(1,dte+(nextDate-Date.parse(expiry))/86400000):91;
@@ -704,50 +705,68 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
     '<button type="submit" class="refresh-btn">Select best call</button>'+
-    '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button></form>'+
+    '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
+    '<button type="button" name="unpinCall" class="refresh-btn" disabled>Unpin call</button></form>'+
     '<p class="detail-quote-source" data-pin-status role="status" hidden></p>'+
     '<p class="detail-quote-source" role="status"></p>';
   const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]:not([data-pin-status])'),fields=form.elements;
   const pinStatus=panel.querySelector('[data-pin-status]');
   let selectedPin=null;
   let chainPromise=null,chainRequestedAt=0;
+  const selectedHolding=()=>holdings[Number(fields.account.value)];
+  const currentPin=()=>{
+    const pin=pinnedCalls.get(symbol);
+    return pin?.account===selectedHolding().account?pin:null;
+  };
   function updateInputs(){
     selectedPin=null;
     fields.pinCall.disabled=true;
     pinStatus.hidden=true;
-    const margin=holdings[Number(fields.account.value)].account==='Fidelity Brokerage';
+    fields.unpinCall.disabled=!currentPin();
+    const holding=selectedHolding();
+    window.stockQuoteContext.holdingStrikeFloor=Number(holding.share_price);
+    const margin=holding.account==='Fidelity Brokerage';
     for(const field of panel.querySelectorAll('[data-margin]'))field.hidden=!margin;
     for(const input of [fields.apr,fields.financed]){
       input.disabled=!margin;
       input.required=margin;
     }
-    if(window.stockQuoteContext?.call?.holding_recommendation)renderChainPage();
+    renderChainPage();
     status.textContent=margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.';
   }
   form.addEventListener('input',updateInputs);
   updateInputs();
-  fields.pinCall.addEventListener('click',async ()=>{
-    const pin=selectedPin;
+  async function changePin(pin,remove){
     if(!pin)return;
     const controls=Array.from(fields).filter(field=>!field.disabled);
     controls.forEach(field=>{field.disabled=true});
     pinStatus.hidden=false;
-    pinStatus.textContent='Saving pinned call…';
+    pinStatus.textContent=remove?'Removing pinned call…':'Saving pinned call…';
     try{
       const response=await fetch('/options/api/pinned-calls/'+encodeURIComponent(symbol),{
-        method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
+        method:remove?'DELETE':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
       });
-      if(!response.ok)throw Error('Could not save the pinned call. Try again.');
-      pinnedCalls.set(symbol,await response.json());
+      const result=await response.json().catch(()=>null);
+      if(!response.ok)throw Error(typeof result?.detail==='string'?result.detail:'Could not update the pinned call.');
+      updatedPins.add(symbol);
+      if(remove){
+        pinnedCalls.delete(symbol);
+        pinnedQuotes.delete(symbol);
+      }else{
+        pinnedCalls.set(symbol,result);
+        void refreshPinnedQuotes();
+      }
       renderRows();
-      void refreshPinnedQuotes();
-      if(selectedPin===pin)pinStatus.textContent='Pinned to the first row for '+symbol+'.';
+      pinStatus.textContent=remove?'Call unpinned for '+symbol+'.':'Pinned to the first row for '+symbol+'.';
     }catch(error){
-      if(selectedPin===pin)pinStatus.textContent=error.message;
+      pinStatus.textContent=error.message;
     }finally{
       controls.forEach(field=>{field.disabled=false});
+      fields.unpinCall.disabled=!currentPin();
     }
-  });
+  }
+  fields.pinCall.addEventListener('click',()=>changePin(selectedPin,false));
+  fields.unpinCall.addEventListener('click',()=>changePin(currentPin(),true));
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     selectedPin=null;
@@ -773,7 +792,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
         .filter(row=>!row.error).map(call=>[call.expiry+' '+call.strike,call])).values()];
       const best=rankHoldingCalls(calls,holding,quote,annualRate,financed);
       if(!best){
-        status.textContent='No covered call met the forecast, cost recovery, net premium, and share coverage requirements.';
+        status.textContent='No covered call met the $'+fmt(holding.share_price)+' minimum strike, forecast, net premium, and share coverage requirements.';
         return;
       }
       const {call,...economics}=best;
@@ -882,8 +901,12 @@ async function loadExpiryMove(symbol,expiry,view){
 }
 
 function renderChainPage(recommendedCall){
-  const x=recommendedCall||state.chainRows[state.chainIndex];
+  let x=recommendedCall||state.chainRows[state.chainIndex];
   if(!x)return;
+  const floor=window.stockQuoteContext?.holdingStrikeFloor;
+  if(floor&&!x.error&&Number(x.strike)<floor){
+    x={expiry:x.expiry,error:'No call loaded at or above the recorded cost of $'+fmt(floor)+' per share in this view. Use Select best call to scan all listed strikes.'};
+  }
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
   if(recommendedCall){
     if(expiryMove?.expiry!==x.expiry||expiryMove.data?.error){
@@ -2111,8 +2134,9 @@ async function viewChain(symbol){
     if(!state.chainRows.length){
       void loadOptionsFlow(symbol,null);
       detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
-    }else renderChainPage();
+    }
     setupHoldingCallPicker(symbol,quote,state.accountFilter,view);
+    if(!window.stockQuoteContext.holdingStrikeFloor)renderChainPage();
     const description=$('#detail-description');
     description.textContent=state.chainDescription;
     const titleText=$('#detail-title').textContent.trim().toLocaleLowerCase();
