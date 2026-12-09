@@ -489,7 +489,8 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  html:has(#trade-preview[open]),body:has(#trade-preview[open]){height:auto!important;overflow:visible!important;background:white!important}
  body:has(#trade-preview[open]) > :not(#trade-preview){display:none!important}
  #trade-preview::backdrop{display:none!important}
- #trade-preview[open]{position:absolute;inset:0 auto auto 0;display:block;width:auto;height:auto;margin:0;overflow:visible;background:white;color:#111;box-shadow:none}
+ #trade-preview[open], #trade-preview[open] *{visibility:visible!important}
+ #trade-preview[open]{position:static!important;display:block;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;margin:0;overflow:visible!important;background:white;color:#111;box-shadow:none}
  #trade-preview nav{display:none}
  #preview-pages,#preview-pages div{overflow:visible!important}
  #preview-pages{padding:0}
@@ -537,7 +538,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
-<script src="/options/static/dashboard-reports.js?v=csp-1"></script>
+<script src="/options/static/dashboard-reports.js?v=table-print-1"></script>
 <script src="/options/static/dashboard-actions.js?v=csp-1"></script>
 </body>
 </html>
