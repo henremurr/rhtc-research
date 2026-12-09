@@ -548,6 +548,7 @@ function renderRows(){
   if(!rows.length){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
+  const {scrollTop,scrollLeft}=screenerTableWrap;
   $('#rows').innerHTML=subset.map(r=>{
     const key = screenerCallKey(r);
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=r.recordedCall?(r.recordedCall.quantity??null):Number(r.price)>0?screenerQuantity(r):null,income=r.recordedCall?(r.recordedCall.premium??null):incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
@@ -587,6 +588,8 @@ function renderRows(){
     const pinLabel = saved?'<small>'+(r.recordedCall?'Recorded':'Pinned')+' · '+safe(saved.account||'No account')+(error?' · '+safe(error):'')+'</small>':'';
     return `<tr class="call-set-start">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${pinLabel}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
+  screenerTableWrap.scrollTop=scrollTop;
+  screenerTableWrap.scrollLeft=scrollLeft;
   for (const key of checkedScreenerCalls) {
     if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);
   }
@@ -2604,8 +2607,7 @@ async function analyzeDisplayedSymbols(){
   button.disabled=true;stockButton.disabled=true;
   try{
     for(const [index,{symbol,calls}] of sets.entries()){
-      button.textContent=`Analyzing set ${index+1}/${sets.length}…`;
-      progress.textContent=`Analyzing ${calls.length} call${calls.length===1?'':'s'} for ${symbol}`;
+      progress.textContent=`Analyzing call set ${index+1}/${sets.length} · ${symbol}`;
       try{
         const data=await reportJson('/options/api/call-set-analysis',{
           method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,calls})
@@ -2614,7 +2616,6 @@ async function analyzeDisplayedSymbols(){
         state.rows=state.rows.map(row=>row.symbol===symbol?{...row,call_score:data.call_score}:row);
         state.watchlist=state.watchlist.map(row=>row.symbol===symbol?{...row,call_score:data.call_score}:row);
         updated++;
-        renderRows();
       }catch(error){
         const reason=error.name==='AbortError'?'Analysis request timed out.':error.message;
         failures.push(`${symbol}: ${reason}`);
@@ -2630,7 +2631,7 @@ async function analyzeDisplayedSymbols(){
     toast(summary);
   }finally{
     button.disabled=false;stockButton.disabled=false;
-    button.textContent='Analyze calls';
+    if(updated)renderRows();
   }
 }
 async function analyzeDisplayedStocks(){
@@ -2639,14 +2640,13 @@ async function analyzeDisplayedStocks(){
   if(!symbols.length){toast('There are no displayed stocks to analyze.');return}
   const labels={1:'Avoid',2:'Sell',3:'Watch',4:'Grow',5:'Bargain'};
   const skipped=[];
-  let updated=0,completed=0;
+  let updated=0,completed=0,receivedReport=false;
   button.disabled=true;callButton.disabled=true;progress.title='';
   try{
     const batchSize=200,batchCount=Math.ceil(symbols.length/batchSize);
     for(let batchIndex=0;batchIndex<batchCount;batchIndex++){
       const batch=symbols.slice(batchIndex*batchSize,(batchIndex+1)*batchSize);
       for(const symbol of batch){
-      button.textContent=`Analyzing stock ${completed+1}/${symbols.length}…`;
       progress.textContent=`Batch ${batchIndex+1}/${batchCount} · completed ${completed} of ${symbols.length} · analyzing ${symbol}`;
       try{
         const quoteResponse=await fetch('/options/api/quote/'+encodeURIComponent(symbol));
@@ -2655,18 +2655,17 @@ async function analyzeDisplayedStocks(){
         const response=await fetch('/options/api/stock-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,quote})});
         const data=await response.json();
         if(!response.ok)throw Error(data.detail||'Stock analysis request failed');
+        receivedReport=true;
         state.rows=state.rows.map(item=>item.symbol===symbol?{...item,stock_report_count:Number(data.report_count)||1}:item);
         state.watchlist=state.watchlist.map(item=>item.symbol===symbol?{...item,stock_report_count:Number(data.report_count)||1}:item);
         const rating=Number(data.rating),label=labels[rating]||data.rating_label;
         if(!Number.isInteger(rating)||rating<1||rating>5||!label){
-          renderRows();
-          skipped.push(`${symbol}: no valid stock rating returned`);
+            skipped.push(`${symbol}: no valid stock rating returned`);
           continue;
         }
         state.rows=state.rows.map(item=>item.symbol===symbol?{...item,stock_score:rating,stock_rating_label:label,stock_report_count:Number(data.report_count)||1}:item);
         state.watchlist=state.watchlist.map(item=>item.symbol===symbol?{...item,stock_score:rating,stock_rating_label:label}:item);
         updated++;
-        renderRows();
       }catch(error){skipped.push(`${symbol}: ${error.message}`)}finally{
         completed++;
         progress.textContent=`Completed ${completed} of ${symbols.length}`;
@@ -2678,7 +2677,7 @@ async function analyzeDisplayedStocks(){
     toast(skipped.length?`Updated ${updated} stock scores; ${skipped.length} skipped. See status for details.`:`Updated Stock / 5 for ${updated} displayed stocks.`);
   }finally{
     button.disabled=false;callButton.disabled=false;
-    button.textContent='Analyze stocks';
+    if(receivedReport)renderRows();
   }
 }
 
