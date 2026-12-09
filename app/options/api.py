@@ -4319,7 +4319,7 @@ class TradeSheetPoint(BaseModel):
 
 
 class TradeSheetPdfInput(HoldingsReportPdfInput):
-    headings: list[str] = Field(min_length=9, max_length=10)
+    headings: list[str] = Field(min_length=9, max_length=11)
     rows: list[list[str]] = Field(min_length=1, max_length=5000)
     total_rows: list[int] = Field(max_length=301)
     analysis: list[TradeSheetPoint] = Field(default_factory=list, max_length=14000)
@@ -4797,8 +4797,11 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
     pdf = build_holdings_report(
         data.account, data.timestamp, data.headings, data.rows, data.summary, "",
         title=f"Trade Sheet for {data.account}",
-        column_widths=([62, 100, 55, 55, 90, 52, 75, 75, 76, 54] if len(data.headings) == 10
-                       else [76, 66, 65, 110, 63, 85, 86, 83, 60]),
+        column_widths={
+            9: [76, 66, 65, 110, 63, 85, 86, 83, 60],
+            10: [62, 100, 55, 55, 90, 52, 75, 75, 76, 54],
+            11: [54, 81, 48, 46, 75, 48, 65, 68, 68, 48, 93],
+        }[len(data.headings)],
         total_rows=data.total_rows,
         analysis=[point.model_dump() for point in data.analysis],
     )
