@@ -629,7 +629,7 @@ function quoteHoldingRows(symbol,account){
 }
 
 function canSelectHolding(row){
-  return Boolean(row.account&&Number(row.quantity)>=100&&Number(row.share_price)>0);
+  return Boolean(row.account&&Number(row.share_price)>0&&coveredCallAvailability(row).available>0);
 }
 
 function renderQuoteHoldings(symbol, account){
@@ -644,9 +644,11 @@ function renderQuoteHoldings(symbol, account){
   panel.innerHTML=rows.length?'<h3>Your holdings</h3>'+rows.map(row=>{
     const strikes=holdingCalls(row).filter(call=>price(call.lt_call)!=='Unavailable').map(call=>
       '<li><b>'+price(call.lt_call)+'</b>'+(call.lt_expy?' · '+safe(expiry(call.lt_expy)):'')+'</li>');
+    const coverageMessage=coveredCallCoverageMessage(row);
     return '<div class="quote-holding-row"><div><strong>'+safe(row.account||'No account')+'</strong><span>'+
       safe(Number(row.quantity).toLocaleString('en-US'))+' shares</span>'+
-      (canSelectHolding(row)?'<label class="holding-cover-choice"><input type="radio" name="holding-cover-choice" value="'+safe(row.account)+'" aria-label="Use '+safe(row.account)+' shares to cover the call" disabled>Use for covered call</label>':'')+
+      (coverageMessage?'<span>'+safe(coverageMessage)+'</span>':'')+
+      '<label class="holding-cover-choice"><input type="radio" name="holding-cover-choice" value="'+safe(row.account||'')+'" aria-label="Use '+safe(row.account||'unassigned')+' shares to cover the call" disabled>Use for covered call</label>'+
       '</div><div><span>Recorded share price</span><b>'+
       price(row.share_price)+'</b></div><div><span>Saved call strikes</span>'+
       (strikes.length?'<ul>'+strikes.join('')+'</ul>':'<b>Unavailable</b>')+'</div></div>';
@@ -668,6 +670,9 @@ function coveredCallAvailability(holding){
 }
 
 function coveredCallCoverageMessage(holding){
+  if(Number(holding.quantity)<100)return 'A standard covered call needs at least 100 shares in this account.';
+  if(!holding.account)return 'Assign this holding to an account to use it for a covered call.';
+  if(!(Number(holding.share_price)>0))return 'Record the share cost to use this holding for a covered call.';
   const coverage=coveredCallAvailability(holding);
   if(coverage.available>0)return '';
   if(coverage.unknown)return holding.account+' has a saved call with no valid contract quantity. Check the saved call in Watchlist Manager to confirm available shares.';
@@ -706,11 +711,15 @@ function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
 
 function setupHoldingCallPicker(symbol,quote,account,view){
   const panel=$('#holding-call-picker');
-  const holdings=quoteHoldingRows(symbol,account).filter(canSelectHolding);
+  const holdings=quoteHoldingRows(symbol,account);
   if(!holdings.length)return;
+  const availableHoldings=holdings.filter(canSelectHolding);
   panel.hidden=false;
   panel.innerHTML='<h3>Covered call for your holding</h3><form class="stock-analysis-actions">'+
-    '<label>Holding account <select name="account">'+holdings.map((row,index)=>'<option value="'+index+'">'+safe(row.account)+' · $'+fmt(row.share_price)+'/share</option>').join('')+'</select></label>'+
+    '<label>Holding account <select name="account">'+(availableHoldings.length?'':'<option value="" selected>No available holdings</option>')+holdings.map((row,index)=>{
+      const available=availableHoldings.includes(row);
+      return '<option value="'+index+'"'+(available?'':' disabled')+'>'+safe(row.account||'No account')+(Number(row.share_price)>0?' · $'+fmt(row.share_price)+'/share':'')+(available?'':' · Unavailable')+'</option>';
+    }).join('')+'</select></label>'+
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
     '<button type="submit" class="refresh-btn">Select best call</button>'+
@@ -722,22 +731,22 @@ function setupHoldingCallPicker(symbol,quote,account,view){
   const pinStatus=panel.querySelector('[data-pin-status]');
   const coverageChoices=[...$('#detail-holding-prices').querySelectorAll('[name="holding-cover-choice"]')];
   function disableCoverageChoices(disabled){
-    coverageChoices.forEach(choice=>{choice.disabled=disabled;});
+    coverageChoices.forEach(choice=>{choice.disabled=disabled||!availableHoldings.some(holding=>holding.account===choice.value);});
   }
   for(const choice of coverageChoices){
     choice.addEventListener('change',()=>{
       const index=holdings.findIndex(holding=>holding.account===choice.value);
-      if(index===-1)return;
+      if(index===-1||!availableHoldings.includes(holdings[index]))return;
       fields.account.value=String(index);
       updateInputs();
     });
   }
   let selectedPin=null;
   let chainPromise=null,chainRequestedAt=0;
-  const selectedHolding=()=>holdings[Number(fields.account.value)];
+  const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
   const currentPin=()=>{
     const pin=pinnedCalls.get(symbol);
-    return pin?.account===selectedHolding().account?pin:null;
+    return pin&&(pin.account===selectedHolding()?.account||holdings.some(row=>row.account===pin.account&&!availableHoldings.includes(row)))?pin:null;
   };
   function updateInputs(){
     selectedPin=null;
@@ -745,9 +754,11 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     pinStatus.hidden=true;
     fields.unpinCall.disabled=!currentPin();
     const holding=selectedHolding();
-    coverageChoices.forEach(choice=>{choice.checked=choice.value===holding.account;});
-    window.stockQuoteContext.holdingStrikeFloor=Number(holding.share_price);
-    const margin=holding.account==='Fidelity Brokerage';
+    coverageChoices.forEach(choice=>{choice.checked=choice.value===holding?.account;});
+    form.querySelector('[type="submit"]').disabled=!holding;
+    window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
+    window.stockQuoteContext.holdingCoverageUnavailable=!holding;
+    const margin=holding?.account==='Fidelity Brokerage';
     for(const field of panel.querySelectorAll('[data-margin]'))field.hidden=!margin;
     for(const input of [fields.apr,fields.financed]){
       input.disabled=!margin;
@@ -755,7 +766,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     }
     if(state.chainRows?.length)renderChainPage();
     else renderExpectedMove();
-    status.textContent=coveredCallCoverageMessage(holding)||(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
+    status.textContent=!holding?'No holding in this view has 100 confirmed available shares.':(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
   }
   form.addEventListener('input',updateInputs);
   disableCoverageChoices(false);
@@ -800,6 +811,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     pinStatus.hidden=true;
     const controls=Array.from(fields).filter(field=>!field.disabled);
     const holding=selectedHolding();
+    if(!holding)return;
     const coverageMessage=coveredCallCoverageMessage(holding);
     if(coverageMessage){
       status.textContent=coverageMessage;
@@ -945,7 +957,9 @@ function renderChainPage(recommendedCall){
   let x=recommendedCall||state.chainRows[state.chainIndex];
   if(!x)return;
   const floor=window.stockQuoteContext?.holdingStrikeFloor;
-  if(floor&&!x.error&&Number(x.strike)<floor){
+  if(window.stockQuoteContext?.holdingCoverageUnavailable){
+    x={expiry:x.expiry,error:'No holding in this view has 100 confirmed available shares.'};
+  }else if(floor&&!x.error&&Number(x.strike)<floor){
     x={expiry:x.expiry,error:'No call loaded at or above the recorded cost of $'+fmt(floor)+' per share in this view. Use Select best call to scan all listed strikes.'};
   }
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
@@ -2177,7 +2191,7 @@ async function viewChain(symbol){
       detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
     }
     setupHoldingCallPicker(symbol,quote,state.accountFilter,view);
-    if(!window.stockQuoteContext.holdingStrikeFloor)renderChainPage();
+    if($('#holding-call-picker').hidden)renderChainPage();
     const description=$('#detail-description');
     description.textContent=state.chainDescription;
     const titleText=$('#detail-title').textContent.trim().toLocaleLowerCase();
