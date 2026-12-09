@@ -487,10 +487,8 @@ function screenerPinnedRow(row){
     savedPin:pin,pinSlot:true};
 }
 
-function screenerContractRows(row){
-  const pinned=screenerPinnedRow(row);
-  const recorded=state.watchlist.filter(holding=>holding.symbol===row.symbol&&matchesScreenerAccount(holding,state.accountFilter))
-    .flatMap(holding=>holdingCalls(holding).flatMap((call,index)=>{
+function recordedCallRows(row,holdings){
+  return holdings.flatMap(holding=>holdingCalls(holding).flatMap((call,index)=>{
       const compact=String(call.lt_expy||'').trim().replace(/^20(\d{2})-(\d{2})-(\d{2})$/, '$1$2$3');
       const dte=daysToExpiry(compact);
       const strike=Number(call.lt_call);
@@ -501,6 +499,12 @@ function screenerContractRows(row){
         premium_yield:quote?.bid>=0&&row.price>0?100*quote.bid/row.price:0,
         recordedCall:{account:holding.account,index,quantity:call.lt_qty,premium:call.lt_premium},pinSlot:true}];
     }));
+}
+
+function screenerContractRows(row){
+  const pinned=screenerPinnedRow(row);
+  const holdings=state.watchlist.filter(holding=>holding.symbol===row.symbol&&matchesScreenerAccount(holding,state.accountFilter));
+  const recorded=recordedCallRows(row,holdings);
   const pin=pinned.savedPin;
   const duplicates=pin&&recorded.some(call=>call.recordedCall.account===pin.account&&call.expiry===pin.expiry&&call.strike===pin.strike);
   return [...(pin&&!duplicates?[pinned]:[]),...recorded].concat(!pin&&!recorded.length?[pinned]:[]);
@@ -786,6 +790,8 @@ function setupHoldingCallPicker(symbol,quote,account,view){
   const holdings=quoteHoldingRows(symbol,account);
   if(!holdings.length)return;
   const availableHoldings=holdings.filter(canSelectHolding);
+  const savedCalls=()=>recordedCallRows({...quote,symbol},holdings);
+  const saved=savedCalls();
   panel.hidden=false;
   panel.innerHTML='<h3>Covered call for your holding</h3><form class="stock-analysis-actions">'+
     '<label>Holding account <select name="account">'+(availableHoldings.length?'':'<option value="" selected>No available holdings</option>')+holdings.map((row,index)=>{
@@ -796,7 +802,11 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
     '<button type="submit" class="refresh-btn">Select best call</button>'+
     '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
-    '<button type="button" name="unpinCall" class="refresh-btn" disabled>Unpin call</button></form>'+
+    '<button type="button" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
+    (saved.length>1?'<label>Saved call <select name="savedCall">'+saved.map((call,index)=>
+      '<option value="'+index+'">'+safe(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+safe(call.expiry)+'</option>'
+    ).join('')+'</select></label>':'')+
+    (saved.length?'<button type="button" name="useSavedCall" class="refresh-btn">Use saved call</button>':'')+'</form>'+
     '<p class="detail-quote-source" data-pin-status role="status" hidden></p>'+
     '<p class="detail-quote-source" role="status"></p>';
   const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]:not([data-pin-status])'),fields=form.elements;
@@ -840,9 +850,37 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     else renderExpectedMove();
     status.textContent=!holding?'No holding in this view has 100 confirmed available shares.':(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
   }
-  form.addEventListener('input',updateInputs);
+  form.addEventListener('input',event=>{if(event.target!==fields.savedCall)updateInputs();});
   disableCoverageChoices(false);
   updateInputs();
+  fields.useSavedCall?.addEventListener('click',async()=>{
+    const index=Number(fields.savedCall?.value||0);
+    let call=savedCalls()[index];
+    if(!call)return;
+    const controls=Array.from(fields).filter(field=>!field.disabled);
+    controls.forEach(field=>{field.disabled=true});
+    disableCoverageChoices(true);
+    try{
+      if(call.error){
+        status.textContent='Loading saved call quote…';
+        await refreshPinnedQuotes();
+        if(view!==expectedMoveView)return;
+        call=savedCalls()[index];
+      }
+      selectedPin=null;
+      pinStatus.hidden=true;
+      const holding=holdings.find(row=>row.account===call.recordedCall.account);
+      window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
+      renderChainPage(call);
+      status.textContent='Saved call · '+(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+call.expiry+
+        (call.recordedCall.quantity==null?'':' · '+call.recordedCall.quantity+' contract(s)')+
+        (call.recordedCall.premium==null?'':' · Recorded premium $'+fmt(call.recordedCall.premium));
+    }finally{
+      controls.forEach(field=>{field.disabled=false});
+      fields.pinCall.disabled=!selectedPin;
+      disableCoverageChoices(false);
+    }
+  });
   async function changePin(pin,remove){
     if(!pin)return;
     const controls=Array.from(fields).filter(field=>!field.disabled);
@@ -1019,9 +1057,9 @@ function renderChainPage(recommendedCall){
   let x=recommendedCall||state.chainRows[state.chainIndex];
   if(!x)return;
   const floor=window.stockQuoteContext?.holdingStrikeFloor;
-  if(window.stockQuoteContext?.holdingCoverageUnavailable){
+  if(!x.recordedCall&&window.stockQuoteContext?.holdingCoverageUnavailable){
     x={expiry:x.expiry,error:'No holding in this view has 100 confirmed available shares.'};
-  }else if(floor&&!x.error&&Number(x.strike)<floor){
+  }else if(!x.recordedCall&&floor&&!x.error&&Number(x.strike)<floor){
     x={expiry:x.expiry,error:'No call loaded at or above the recorded cost of $'+fmt(floor)+' per share in this view. Use Select best call to scan all listed strikes.'};
   }
   if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
@@ -1031,9 +1069,9 @@ function renderChainPage(recommendedCall){
   }
   renderExpectedMove(x);
   void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
-  $('#chain-page').textContent=recommendedCall?'Recommended call':DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
-  $('#chain-prev').disabled=!recommendedCall&&state.chainIndex===0;
-  $('#chain-next').disabled=!recommendedCall&&state.chainIndex===state.chainRows.length-1;
+  $('#chain-page').textContent=x.recordedCall?'Saved call':recommendedCall?'Recommended call':DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
+  $('#chain-prev').disabled=Boolean(x.recordedCall)||(!recommendedCall&&state.chainIndex===0);
+  $('#chain-next').disabled=Boolean(x.recordedCall)||(!recommendedCall&&state.chainIndex===state.chainRows.length-1);
   if(x.error){
     $('#call-analyze-btn').disabled=true;
     $('#call-analysis-status').textContent='No covered call is available to analyze.';
