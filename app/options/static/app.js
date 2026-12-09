@@ -232,6 +232,10 @@ function screenerDollars(cents) {
   return '$' + fmt(cents / 100);
 }
 
+function assignmentSaleCents(row, quantity) {
+  return Math.round(Number(row.strike) * 100) * 100 * quantity;
+}
+
 const incomeMonthLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short', year: 'numeric', timeZone: 'UTC'
 });
@@ -287,7 +291,7 @@ function updateIncomeTimeline(calls) {
     const account = row.recordedCall?.account || row.savedPin?.account || 'No account';
     totals.costs.set(account, (totals.costs.get(account) ?? 0) + costCents);
     totals.premium += incomeCents;
-    totals.assignment += Math.round(Number(row.strike) * 100) * 100 * quantity;
+    totals.assignment += assignmentSaleCents(row, quantity);
   }
   $('#income-timeline-empty').hidden = months.size > 0;
   $('#income-timeline-note').hidden = months.size === 0;
@@ -321,6 +325,9 @@ function tradeSheetSnapshot() {
     if (!groups.has(symbol)) groups.set(symbol, []);
     groups.get(symbol).push(call);
   }
+  const assignmentProceeds = calls => screenerDollars(calls.reduce(
+    (sum, {row, quantity, incomeCents}) => sum + assignmentSaleCents(row, quantity) + incomeCents, 0
+  ));
   const totals = ({costCents, incomeCents}) => [
     screenerDollars(costCents), screenerDollars(incomeCents),
     costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—'
@@ -354,7 +361,7 @@ function tradeSheetSnapshot() {
         index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
         index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
         contractLabel(row), fmt(quantity, 0),
-        row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call)
+        row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call), assignmentProceeds([call])
       ]);
       if (row.recordedCall || row.error || quantity === 0) return;
       const bid = Number(row.bid), ask = Number(row.ask), strike = Number(row.strike);
@@ -378,11 +385,11 @@ function tradeSheetSnapshot() {
 
     });
     totalRows.push(rows.length);
-    rows.push([symbol + ' subtotal', '', '', '', '', '', '', ...totals(totalScreenerCalls(group))]);
+    rows.push([symbol + ' subtotal', '', '', '', '', '', '', ...totals(totalScreenerCalls(group)), assignmentProceeds(group)]);
   }
   if (calls.length) {
     totalRows.push(rows.length);
-    rows.push(['Grand total', '', '', '', '', '', '', ...totals(totalScreenerCalls(calls))]);
+    rows.push(['Grand total', '', '', '', '', '', '', ...totals(totalScreenerCalls(calls)), assignmentProceeds(calls)]);
   }
   const timestamp = new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
@@ -390,12 +397,12 @@ function tradeSheetSnapshot() {
   return {
     account: account === 'all' ? 'All accounts' : account,
     timestamp,
-    headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %'],
+    headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Net assignment proceeds'],
     rows,
     total_rows: totalRows,
     analysis,
     researchSymbols,
-    summary: 'Cost = contracts × 100 × last stock price. Income uses the bid/ask midpoint. Return = income ÷ cost.'
+    summary: 'Cost = contracts × 100 × last stock price. Income is saved premium or the bid/ask midpoint. Return = income ÷ cost. Net assignment proceeds = strike × covered shares + income, before fees and taxes.'
   };
 }
 
