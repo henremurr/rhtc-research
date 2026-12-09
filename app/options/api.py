@@ -1680,7 +1680,7 @@ async def get_pinned_call_quotes():
         try:
             async with slots:
                 payload = await provider.get("/markets/options/chains", {
-                    "symbol": symbol, "expiration": pin["expiry"],
+                    "symbol": symbol, "expiration": pin["expiry"], "greeks": "true",
                 })
             contracts = (payload.get("options") or {}).get("option") or []
             if isinstance(contracts, dict):
@@ -1692,7 +1692,12 @@ async def get_pinned_call_quotes():
                 bid, ask = (parse_number(call.get(key), math.nan) for key in ("bid", "ask"))
                 if not (math.isfinite(bid) and math.isfinite(ask) and 0 <= bid <= ask and ask > 0):
                     continue
+                greeks = call.get("greeks") or {}
+                iv = parse_number(greeks.get("mid_iv"))
+                delta = parse_number(greeks.get("delta"))
                 return symbol, {**pin, "dte": dte, "bid": bid, "ask": ask,
+                                "iv": (iv * 100 if 0 < iv <= 5 else iv) if math.isfinite(iv) and iv > 0 else None,
+                                "delta": delta if math.isfinite(delta) else None,
                                 "source": data_source(), "quote_time": call.get("bid_date") or call.get("ask_date"),
                                 "bid_size": parse_number(call.get("bidsize")),
                                 "ask_size": parse_number(call.get("asksize")),
@@ -3446,6 +3451,7 @@ async def opportunities(
     limit: int = Query(default=25, ge=1, le=200),
     expiration_set: int = Query(default=1, ge=1, le=11),
     holdings_only: bool = False,
+    stock_only: bool = False,
     max_last: float | None = Query(default=None, ge=0),
 ):
     universe = read_watchlist()
@@ -3484,6 +3490,35 @@ async def opportunities(
         expiry = date.today() + timedelta(days=days[expiration_set - 1])
         rows = [demo_row(r["symbol"], r["peak"], expiry_override=expiry, seed_offset=expiration_set - 1) for r in selected]
         source = "demo"
+    elif stock_only:
+        source = data_source()
+        rows = []
+        if selected:
+            provider = Tradier(token)
+            try:
+                for offset in range(0, len(selected), 50):
+                    batch = selected[offset:offset + 50]
+                    try:
+                        payload = await provider.get("/markets/quotes", {"symbols": ",".join(item["symbol"] for item in batch)})
+                        quotes = (payload.get("quotes") or {}).get("quote") or []
+                        if isinstance(quotes, dict):
+                            quotes = [quotes]
+                        by_symbol = {quote["symbol"]: quote for quote in quotes if quote.get("symbol")}
+                    except (ValueError, TimeoutError, httpx.HTTPError):
+                        by_symbol = {}
+                    for item in batch:
+                        quote = by_symbol.get(item["symbol"], {})
+                        price = parse_number(quote.get("last")) or parse_number(quote.get("close"))
+                        row = {"symbol": item["symbol"], "peak": item["peak"], "source": source}
+                        if price > 0 and math.isfinite(price):
+                            row.update(price=price, change=parse_number(quote.get("change")),
+                                       change_pct=parse_number(quote.get("change_percentage")),
+                                       quote_time=quote.get("trade_date"))
+                        else:
+                            row.update(error="Stock quote unavailable", quote_failed=True)
+                        rows.append(row)
+            finally:
+                await provider.close()
     else:
         provider = Tradier(token)
         sem = asyncio.Semaphore(3)
@@ -3501,6 +3536,8 @@ async def opportunities(
         finally:
             await provider.close()
         source = data_source()
+    if stock_only and source == "demo":
+        rows = [{key: row[key] for key in ("symbol", "peak", "price", "change", "change_pct", "source")} for row in rows]
     for row in rows:
         holding = next((item for item in selected if item["symbol"] == row.get("symbol")), {})
         row["share_price"] = holding.get("share_price")

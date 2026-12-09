@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = {peak:'All Peaks', query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accountFilter:'all', stockScoreFilter:'all', callScoreFilter:'all', expirationSet:1, displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null, chainDescription:''};
+const state = {peak:'All Peaks', query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accountFilter:'all', stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null, chainDescription:''};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
 const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
@@ -204,7 +204,6 @@ function screenerQuantity(row) {
 }
 
 const checkedScreenerCalls = new Set();
-const expandedCallSets = new Set();
 
 const visibleScreenerCalls = new Map();
 
@@ -329,18 +328,6 @@ function tradeSheetSnapshot() {
   };
 }
 
-$('#rows').addEventListener('click', event => {
-  const toggle = event.target.closest('.call-set-toggle');
-  if (!toggle) return;
-  const key = toggle.dataset.callSet;
-  const expand = toggle.getAttribute('aria-expanded') === 'false';
-  if (expand) expandedCallSets.add(key);
-  else expandedCallSets.delete(key);
-  const group = toggle.dataset.callGroup;
-  renderRows();
-  $('#rows').querySelector(`[data-call-group="${group}"]`)?.focus({preventScroll: true});
-});
-
 $('#rows').addEventListener('change', event => {
   const checkbox = event.target;
   if (checkbox.matches('.screener-call-qty')) {
@@ -431,9 +418,22 @@ async function loadPinnedCalls(){
   }
 }
 
+function screenerPinnedRow(row){
+  const saved=pinnedCalls.get(row.symbol);
+  const pin=saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccount(saved,state.accountFilter)?saved:null;
+  const quote=pinnedQuotes.get(row.symbol);
+  const matchingQuote=pin&&quote?.expiry===pin.expiry&&quote.strike===pin.strike&&quote.account===pin.account?quote:null;
+  const usable=matchingQuote&&!matchingQuote.error;
+  return {...row,...(usable?matchingQuote:pin),
+    error:usable?null:matchingQuote?.error||'Quote unavailable',
+    premium_yield:usable&&row.price>0?100*matchingQuote.bid/row.price:0,
+    savedPin:pin,pinSlot:true};
+}
+
 function renderRows(){
   const status=$('#account-status');if(status)status.textContent=state.accountFilter==='all'?'Fidelity Brokerage: Taxable · Margin | Retirement accounts: Non-taxable · Cash':state.accountFilter+': '+accountStatus(state.accountFilter);
   let rows=state.rows.filter(r=>(!state.selectedOnly||state.watchlist.some(item=>item.symbol===r.symbol&&hasPositiveQuantity(item)))&&(!state.costOnly||hasHoldingDetails(r))&&(state.mode==='history'||belongsToAccountGroup(r.symbol,state.accountFilter))&&matchesStockScoreFilter(r)&&matchesCallScoreFilter(r));
+  if(state.mode!=='history')rows=rows.map(screenerPinnedRow);
   if(state.mode==='history'){
     const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');
     rows=history.flatMap(s=>s.rows.map(r=>({...r,call_score:r.call_score??r.average_total_score,historyAt:s.at}))).filter(r=>(state.peak==='All Peaks'||r.peak===state.peak)&&r.symbol.toUpperCase().includes(state.query.toUpperCase()));
@@ -441,45 +441,21 @@ function renderRows(){
     rows.sort((a,b)=>{const ai=combinedRhtcScore(a),bi=combinedRhtcScore(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
   }else if(state.sort==='income'){
     rows.sort((a,b)=>{const ai=incomeForRow(a),bi=incomeForRow(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
+  }else if(['dte','premium_yield','open_interest','iv'].includes(state.sort)){
+    rows.sort((a,b)=>a.error?(b.error?0:1):b.error?-1:state.sort==='dte'?Number(a.dte)-Number(b.dte):(Number(b[state.sort])||0)-(Number(a[state.sort])||0));
   }
   visibleScreenerCalls.clear();
   if(!rows.length){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
-  const callSets = subset.flatMap((row, group) => {
-    const live = state.mode!=='history';
-    const saved = live?pinnedCalls.get(row.symbol):null;
-    const pin = saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccount(saved,state.accountFilter)?saved:null;
-    const fetched = [row,...(row.alternative_calls||[])].filter(call=>!call.error);
-    const matchesPin = call=>pin&&call.expiry===pin.expiry&&Number(call.strike)===pin.strike;
-    const independentQuote = pinnedQuotes.get(row.symbol);
-    const exactQuote = matchesPin(independentQuote||{})&&independentQuote.account===pin.account?independentQuote:null;
-    const quotedPin = exactQuote&&!exactQuote.error?exactQuote:fetched.find(matchesPin);
-    const pinYield = quotedPin&&row.price>0?100*quotedPin.bid/row.price:0;
-    const alternatives = live?fetched.filter(call=>!matchesPin(call)):row.alternative_calls||[];
-    const key = live?row.symbol:screenerCallKey(row);
-    const first = live?{...row,...(quotedPin||pin),error:quotedPin?null:exactQuote?.error||'Quote unavailable',premium_yield:pinYield,savedPin:pin,pinSlot:true}:row;
-    const expanded = expandedCallSets.has(key);
-    const ids = expanded ? alternatives.map((_, index) => `extra-call-${group}-${index}`) : [];
-    const label = expanded ? 'Hide fetched calls' : '+' + alternatives.length + ' fetched calls';
-    const toggle = alternatives.length
-      ? `<button type="button" class="call-set-toggle" data-call-set="${safe(key)}" data-call-group="${group}"
-          aria-label="${label} for ${safe(row.symbol)}" aria-expanded="${expanded}"${expanded
-            ? ` aria-controls="${ids.join(' ')}"` : ''}>${label}</button>` : '';
-    return [{row:first, toggle}, ...alternatives.map((call, index) => ({
-      row: {...row, ...call, alternative: true}, id: ids[index], hidden: !expanded
-    }))];
-  });
-  $('#rows').innerHTML=callSets.map(({row:r, toggle='', id=null, hidden=false})=>{
+  $('#rows').innerHTML=subset.map(r=>{
     const key = screenerCallKey(r);
-    if (hidden && !checkedScreenerCalls.has(key)) return '';
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=Number(r.price)>0?screenerQuantity(r):null,income=incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
     let checkbox = '';
     let qty = (r.pinSlot&&error) || noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
     if (income !== null && qtyValue !== null) {
       const costCents = Math.round(qtyValue * 100 * Number(r.price) * 100);
       visibleScreenerCalls.set(key, {row: r, quantity: qtyValue, costCents, incomeCents: Math.round(income * 100)});
-      if (hidden) return '';
       const ceiling = Math.max(0, quantityForPrice(r.price));
       qty = `<input class="screener-call-qty" type="number" inputmode="numeric" min="0" max="${ceiling}" step="1"
         value="${qtyValue}" data-call-key="${safe(key)}"
@@ -490,7 +466,6 @@ function renderRows(){
         value="${safe(key)}"
         ${checkedScreenerCalls.has(key) ? 'checked' : ''}></label>`;
     }
-    if (hidden) return '';
     const stockScore=Number.isInteger(Number(r.stock_score))&&Number(r.stock_score)>=1&&Number(r.stock_score)<=5?Number(r.stock_score):null;
     const stockLabel=r.stock_rating_label||({1:'Avoid',2:'Sell',3:'Watch',4:'Grow',5:'Bargain'}[stockScore]||'');
     const stockScoreClass=stockScore===null?'':`analysis-score-${stockScore}`;
@@ -499,14 +474,12 @@ function renderRows(){
     const rhtcScore=combinedRhtcScore(r);
     const rhtcScoreClass=rhtcScore===null?'':rhtcScore<5?'rhtc-score-low':'rhtc-score-high';
     const askYield=Number(r.price)>0&&Number(r.ask)>0?Number(r.ask)/Number(r.price)*100:null;
-    const stockCells=r.alternative
-      ?'<td class="call-set-stock-placeholder"></td>'.repeat(6)
-      :`<td data-label="Ticker"><div class="ticker"><button class="ticker-details-btn" title="View ${safe(r.symbol)} option details" aria-label="View ${safe(r.symbol)} option details" data-dashboard-action="viewChain" data-dashboard-symbol="${safe(r.symbol)}">${safe(r.symbol)}</button></div></td><td data-label="Peak">${peakChip(r.peak)}</td><td data-label="Stock score">${Number(r.stock_report_count)>0?`<button type="button" class="stock-score-pill ${stockScoreClass} stock-score-report-link" title="View the latest stock analysis and saved reports for ${safe(r.symbol)}" aria-label="View stock analysis reports for ${safe(r.symbol)}" data-dashboard-action="viewStockReports" data-dashboard-symbol="${safe(r.symbol)}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</button>`:`<span class="stock-score-pill ${stockScoreClass}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</span>`}</td><td data-label="Call score"><span class="call-score-pill ${callScoreClass}">${callScore===null?'—':`${fmt(callScore)}/5`}</span></td><td data-label="RHTC / 10"><span class="rhtc-score-pill ${rhtcScoreClass}">${rhtcScore===null?'—':`${fmt(rhtcScore)}/10`}</span>${fisMarkup(r)}</td><td data-label="Last"><span class="number ${changeClass(r.change_pct)}">${Number(r.price)>0?`${String.fromCharCode(36)}${fmt(r.price)}`:'—'}</span></td>`;
+    const stockCells=`<td data-label="Ticker"><div class="ticker"><button class="ticker-details-btn" title="View ${safe(r.symbol)} option details" aria-label="View ${safe(r.symbol)} option details" data-dashboard-action="viewChain" data-dashboard-symbol="${safe(r.symbol)}">${safe(r.symbol)}</button></div></td><td data-label="Peak">${peakChip(r.peak)}</td><td data-label="Stock score">${Number(r.stock_report_count)>0?`<button type="button" class="stock-score-pill ${stockScoreClass} stock-score-report-link" title="View the latest stock analysis and saved reports for ${safe(r.symbol)}" aria-label="View stock analysis reports for ${safe(r.symbol)}" data-dashboard-action="viewStockReports" data-dashboard-symbol="${safe(r.symbol)}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</button>`:`<span class="stock-score-pill ${stockScoreClass}">${stockScore===null?'—':`${stockScore} · ${safe(stockLabel)}`}</span>`}</td><td data-label="Call score"><span class="call-score-pill ${callScoreClass}">${callScore===null?'—':`${fmt(callScore)}/5`}</span></td><td data-label="RHTC / 10"><span class="rhtc-score-pill ${rhtcScoreClass}">${rhtcScore===null?'—':`${fmt(rhtcScore)}/10`}</span>${fisMarkup(r)}</td><td data-label="Last"><span class="number ${changeClass(r.change_pct)}">${Number(r.price)>0?`${String.fromCharCode(36)}${fmt(r.price)}`:'—'}</span></td>`;
     const contract = r.pinSlot
       ? r.savedPin ? safe(contractLabel(r)) : '—'
       : noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r));
     const pinLabel = r.savedPin?'<small>Pinned · '+safe(r.savedPin.account)+(error?' · '+safe(error):'')+'</small>':'';
-    return `<tr class="${r.alternative?'call-set-alternative':'call-set-start'}"${id ? ` id="${id}"` : ''}>${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${pinLabel}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}${toggle}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
+    return `<tr class="call-set-start">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${pinLabel}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${error?'—':r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   for (const key of checkedScreenerCalls) {
     if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);
@@ -531,7 +504,7 @@ function screenerRequests(){
   const spend=parseMaxSpend($('#max-spend').value);
   return peaks.map(peak=>{
     const query=new URLSearchParams({peak,q:state.query,sort:state.sort==='rhtc_score'?'income':state.sort,
-      limit:'200',expiration_set:String(state.expirationSet),holdings_only:String(state.costOnly)});
+      limit:'200',stock_only:'true',holdings_only:String(state.costOnly)});
     if(state.accountFilter!=='all')query.set('account',state.accountFilter);
     if(!state.costOnly&&state.accountFilter==='all'&&Number.isFinite(spend))query.set('max_last',String(spend/100));
     return '/options/api/opportunities?'+query;
@@ -635,7 +608,7 @@ async function loadRows({snapshot=false,reuse=false}={}){
     }
   }
 }
-function saveSnapshot(){if(!state.rows.length)return;const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');history.push({at:new Date().toISOString(),rows:state.rows.map(({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,quote_time,contract,share_price,quantity,call_score,stock_score,stock_rating_label})=>({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,contract,share_price,quantity,call_score,stock_score,stock_rating_label}))});localStorage.setItem('rhtc-option-history',JSON.stringify(history.slice(-12)))}
+function saveSnapshot(){const rows=state.rows.map(screenerPinnedRow).filter(hasAnalyzableCallData);if(!rows.length)return;const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');history.push({at:new Date().toISOString(),rows:rows.map(({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,quote_time,contract,share_price,quantity,call_score,stock_score,stock_rating_label})=>({symbol,peak,price,change,change_pct,strike,expiry,dte,bid,ask,premium_yield,delta,iv,open_interest,volume,bid_size,ask_size,contract,share_price,quantity,call_score,stock_score,stock_rating_label}))});localStorage.setItem('rhtc-option-history',JSON.stringify(history.slice(-12)))}
 let expectedMoveView=0;
 let expectedMoveData=null;
 let expiryMove=null;
@@ -2481,20 +2454,16 @@ async function analyzeDisplayedSymbols(){
   const sets=[];
   const skipped=[];
   for(const symbol of symbols){
-    const row=rowsBySymbol.get(symbol);
+    const stockRow=rowsBySymbol.get(symbol);
+    const row=stockRow&&screenerPinnedRow(stockRow);
     if(!hasAnalyzableCallData(row)){
       skipped.push(`${symbol}: option data unavailable`);
       continue;
     }
-    const calls=[row,...(row.alternative_calls||[]).map(call=>({...row,...call}))];
-    if(!calls.every(hasAnalyzableCallData)){
-      skipped.push(`${symbol}: incomplete contract data`);
-      continue;
-    }
-    sets.push({symbol,calls:calls.map(analysisScreenForRow)});
+    sets.push({symbol,calls:[analysisScreenForRow(row)]});
   }
   if(!sets.length){
-    progress.textContent='There are no complete displayed call sets to analyze.';
+    progress.textContent='There are no quoted pinned calls to analyze.';
     progress.title=skipped.join('\n');
     toast(progress.textContent);
     return;
@@ -4035,17 +4004,6 @@ async function deduplicateNews(){
   finally{button.disabled=false;button.textContent=label}
 }
 function setMode(mode){state.mode=mode;const isNews=mode==='news';document.body.classList.toggle('news-mode',isNews);if(!isNews)stopNewsSpeech();$('#options-view').hidden=isNews;$('#news-view').hidden=!isNews;$('#options-toolbar-filters').hidden=isNews;$('#main-pager').hidden=mode==='history';document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.filter===mode||(!n.dataset.filter&&mode==='overview')));if(isNews){loadNews({reuse:true,quiet:Boolean(newsLoadedAt)})}else if(mode==='history'){renderRows();toast('Snapshots are saved in this browser.')}else if(mode==='holdings'){state.selectedOnly=true;state.peak='All Peaks';document.querySelectorAll('.peak-item').forEach(n=>n.classList.toggle('selected',n.dataset.peak==='All Peaks'));loadRows({reuse:true})}else{state.selectedOnly=false;if(!screenRequested)ensureScreenerLoaded();else if(!activeScreenRequest&&state.source!=='unavailable')renderRows()}}
-function syncMainExpirationSet(){
-  $('#main-page').value=String(state.expirationSet);
-  $('#main-prev').disabled=state.expirationSet===1;
-  $('#main-next').disabled=state.expirationSet===DTE_WINDOWS.length;
-}
-function setMainExpirationSet(next){
-  if(!Number.isInteger(next)||next<1||next>DTE_WINDOWS.length||next===state.expirationSet)return;
-  state.expirationSet=next;
-  syncMainExpirationSet();
-  loadRows({reuse:true});
-}
 async function saveServerWatchlist(rows){if(!state.editingEnabled)throw Error('Shared editing is not enabled yet. Configure the Railway Volume shown above.');const response=await fetch('/options/api/watchlist',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});if(!response.ok){let detail='Could not save the shared symbol list.';try{detail=(await response.json()).detail||detail}catch(e){}throw Error(detail)}return (await response.json()).rows}
 async function saveSymbolList(rows){setSymbolError('Saving to the shared RHTC list…');try{state.watchlist=await saveServerWatchlist(rows);document.dispatchEvent(new Event('rhtc:watchlist-changed'));state.migrationOpen=false;state.legacyWatchlist=null;localStorage.removeItem(WATCHLIST_KEY);updateWatchlistCounts();updateStorageNote();renderSymbolList();renderRows();setSymbolError('Saved for every browser.');recentScreens.clear();loadRows();return true}catch(e){setSymbolError(e.message);return false}}
 async function deleteWatchlistEntry(symbol,account){
@@ -4346,13 +4304,6 @@ function hideInfrastructureInventory(){
 $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#infra-refresh').addEventListener('click',runInfrastructureInventory);
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 $('#chain-prev').addEventListener('click',()=>pageChain(-1));$('#chain-next').addEventListener('click',()=>pageChain(1));$('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
-const mainExpirationSelect=$('#main-page');
-mainExpirationSelect.replaceChildren(...DTE_WINDOWS.map((label,index)=>new Option(label,String(index+1))));
-mainExpirationSelect.addEventListener('change',event=>setMainExpirationSet(Number(event.target.value)));
-$('#main-prev').addEventListener('click',()=>setMainExpirationSet(state.expirationSet-1));
-$('#main-next').addEventListener('click',()=>setMainExpirationSet(state.expirationSet+1));
-syncMainExpirationSet();
-mainExpirationSelect.disabled=false;
 document.querySelectorAll('.peak-item').forEach(el=>el.addEventListener('click',()=>{const holdings=el.dataset.peak==='Holdings';state.costOnly=holdings;state.accountFilter='all';state.peak=holdings?'All Peaks':el.dataset.peak;$('#peak-filter').value=holdings?'Holdings':state.peak;state.mode='overview';state.selectedOnly=false;document.querySelectorAll('.peak-item').forEach(n=>n.classList.toggle('selected',n===el));setMode('overview');loadRows({reuse:true})}));
 $('#peak-filter').addEventListener('change',e=>{const selection=e.target.value,accountSelection=selection.startsWith('account:'),holdings=selection==='Holdings';state.accountFilter=accountSelection?selection.slice(8):'all';state.costOnly=holdings;state.peak=holdings||accountSelection?'All Peaks':selection;state.mode='overview';state.selectedOnly=false;setMode('overview');loadRows({reuse:true})});
 function updateScoreMissingFilters(){state.stockScoreFilter=$('#stock-score-filter').value;state.callScoreFilter=$('#call-score-filter').value;state.mode='overview';state.selectedOnly=false;setMode('overview')}
