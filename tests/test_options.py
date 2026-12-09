@@ -219,7 +219,7 @@ class OptionsRoutesTest(unittest.TestCase):
         }.items():
             with self.subTest(control=control):
                 self.assertEqual(dashboard.controls[control][0], tag)
-        self.assertIn('<option value="income" selected>Highest income</option>', page.text)
+        self.assertIn('<option value="dte" selected>DTE</option>', page.text)
         self.assertIn('<option value="Account Tracker">Account Tracker</option>', page.text)
         self.assertIn('<option value="Add calls">Add calls</option>', page.text)
         self.assertEqual(dashboard.controls["news-view"][0], "section")

@@ -448,8 +448,11 @@ function renderRows(){
     rows.sort((a,b)=>{const ai=combinedRhtcScore(a),bi=combinedRhtcScore(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
   }else if(state.sort==='income'){
     rows.sort((a,b)=>{const ai=incomeForRow(a),bi=incomeForRow(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
-  }else if(['dte','premium_yield','open_interest','iv'].includes(state.sort)){
-    rows.sort((a,b)=>a.error?(b.error?0:1):b.error?-1:state.sort==='dte'?Number(a.dte)-Number(b.dte):(Number(b[state.sort])||0)-(Number(a[state.sort])||0));
+  }else if(state.sort==='dte'){
+    const dte=row=>!row.error&&Number.isFinite(row.dte)?row.dte:Infinity;
+    rows.sort((a,b)=>(dte(a)-dte(b))||a.symbol.localeCompare(b.symbol));
+  }else if(['premium_yield','open_interest','iv'].includes(state.sort)){
+    rows.sort((a,b)=>a.error?(b.error?0:1):b.error?-1:(Number(b[state.sort])||0)-(Number(a[state.sort])||0));
   }
   visibleScreenerCalls.clear();
   if(!rows.length){
