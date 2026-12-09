@@ -2351,6 +2351,21 @@ body.news-mode .checked-call-toolbar { display: none; }
 .expected-move-band { inset-block: 0; background: #587dc1; border-radius: inherit; }
 .expected-move-spot, .expected-move-strike { inset-block: -3px; width: 3px; border-radius: 3px; transform: translateX(-50%); background: var(--ink); }
 .expected-move-strike { background: var(--gold); }
+.expected-move-recorded {
+  inset-block-start: 50%;
+  width: 9px;
+  height: 9px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #32b6a2;
+  border: 1px solid var(--bg);
+  z-index: 1;
+}
+.expected-move-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-block: 10px; }
+.expected-move-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.expected-move-legend i { width: 8px; height: 8px; background: var(--ink); border-radius: 2px; }
+.expected-move-legend .expected-move-key-recorded { background: #32b6a2; transform: rotate(45deg); }
+.expected-move-legend .expected-move-key-strike { background: var(--gold); }
+
 .expected-move-call b { color: var(--gold-dark); }
 .expected-move-note { color: var(--muted); font-size: .8rem; }
 
