@@ -1665,23 +1665,48 @@ async def get_pinned_calls():
 @app.get("/api/pinned-calls/quotes")
 async def get_pinned_call_quotes():
     pins = (await get_pinned_calls())["pins"]
-    token = os.getenv("TRADIER_API_TOKEN")
-    if not pins or not token:
-        return {"quotes": {}}
-
     today = datetime.now(ZoneInfo("America/New_York")).date()
+    recorded = {}
+    for holding in read_watchlist():
+        for call in [holding, *holding["additional_calls"]]:
+            expiry = str(call.get("lt_expy") or "").strip()
+            if re.fullmatch(r"\d{6}", expiry):
+                expiry = f"20{expiry[:2]}-{expiry[2:4]}-{expiry[4:]}"
+            try:
+                days = (date.fromisoformat(expiry) - today).days
+            except ValueError:
+                continue
+            strike = parse_number(call.get("lt_call"))
+            if days < 0 or not 0 < strike < math.inf:
+                continue
+            symbol = holding["symbol"]
+            recorded.setdefault((symbol, expiry, strike), {
+                "expiry": expiry, "strike": strike, "dte": days,
+            })
+
+    token = os.getenv("TRADIER_API_TOKEN")
+    if not token or not (pins or recorded):
+        return {"quotes": {}, "recorded_quotes": []}
+
     provider = Tradier(token)
     slots = asyncio.Semaphore(4)
+    chains = {}
+
+    async def fetch_chain(symbol, expiry):
+        async with slots:
+            return await provider.get("/markets/options/chains", {
+                "symbol": symbol, "expiration": expiry, "greeks": "true",
+            })
 
     async def quote_pin(symbol, pin):
         dte = (date.fromisoformat(pin["expiry"]) - today).days
         if dte < 0:
             return symbol, {**pin, "error": "Expired"}
         try:
-            async with slots:
-                payload = await provider.get("/markets/options/chains", {
-                    "symbol": symbol, "expiration": pin["expiry"], "greeks": "true",
-                })
+            key = (symbol, pin["expiry"])
+            if key not in chains:
+                chains[key] = asyncio.create_task(fetch_chain(*key))
+            payload = await chains[key]
             contracts = (payload.get("options") or {}).get("option") or []
             if isinstance(contracts, dict):
                 contracts = [contracts]
@@ -1708,7 +1733,14 @@ async def get_pinned_call_quotes():
         return symbol, {**pin, "dte": dte, "error": "Quote unavailable"}
 
     try:
-        return {"quotes": dict(await asyncio.gather(*(quote_pin(symbol, pin) for symbol, pin in pins.items())))}
+        quotes, recorded_quotes = await asyncio.gather(
+            asyncio.gather(*(quote_pin(symbol, pin) for symbol, pin in pins.items())),
+            asyncio.gather(*(quote_pin(symbol, call) for (symbol, _, _), call in recorded.items())),
+        )
+        return {
+            "quotes": dict(quotes),
+            "recorded_quotes": [{"symbol": symbol, **quote} for symbol, quote in recorded_quotes],
+        }
     finally:
         await provider.close()
 
