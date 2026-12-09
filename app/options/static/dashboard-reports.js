@@ -317,85 +317,15 @@
    get('preview-close').focus();
    if(snapshot.rows.length)void prepareTablePdf(snapshot,mode);
  }
- function renderTradeSheetResearch(points){
-   const section=document.createElement('section');
-   section.className='trade-sheet-research';
-   const title=document.createElement('h3');
-   title.textContent='Three Peaks trade analysis';
-   const note=document.createElement('p');
-   note.textContent='Uses saved research and displayed quotes. News headlines without a saved impact assessment are shown as Neutral.';
-   section.append(title,note);
-   const groups=new Map();
-   for(const point of points){
-     if(!groups.has(point.symbol))groups.set(point.symbol,[]);
-     groups.get(point.symbol).push(point);
-   }
-   for(const [symbol,items] of groups){
-     const heading=document.createElement('h4');
-     heading.textContent=symbol||'Three Peaks news context';
-     const list=document.createElement('ul');
-     for(const point of items){
-       const item=document.createElement('li');
-       const marker=document.createElement('strong');
-       marker.className='trade-sheet-tone '+point.tone;
-       marker.textContent=point.tone[0].toUpperCase()+point.tone.slice(1);
-       const label=document.createElement('b');
-       label.textContent=point.label+' ';
-       item.append(marker, label, document.createTextNode(point.text));
-       if(/^https?:\/\//.test(point.url||'')){
-         const source=document.createElement('a');
-         source.href=point.url;source.target='_blank';source.rel='noopener noreferrer';
-         source.textContent='Source';
-         item.append(document.createTextNode(' '),source);
-       }
-       list.append(item);
-     }
-     section.append(heading,list);
-   }
-   pages.append(section);
- }
- async function loadTradeSheetResearch(snapshot,signal){
-   let evidence=[];
-   try{
-     const response=await fetch('/options/api/trade-sheet/research',{
-       method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({symbols:snapshot.researchSymbols})
-     });
-     if(!response.ok)throw Error('Research unavailable');
-     evidence=(await response.json()).points;
-   }catch(error){
-     if(signal.aborted)throw error;
-     evidence=[{symbol:'',tone:'neutral',label:'Saved research unavailable',text:'The report includes the selected trade calculations. Reopen the Trade Sheet to retry saved research.'}];
-   }
-   const tickerOrder=[...Object.keys(snapshot.researchSymbols),''];
-   const toneOrder=['positive','negative','neutral'];
-   return [...snapshot.analysis,...evidence].sort((a,b)=>
-     tickerOrder.indexOf(a.symbol)-tickerOrder.indexOf(b.symbol)||toneOrder.indexOf(a.tone)-toneOrder.indexOf(b.tone));
- }
  async function prepareTablePdf(snapshot,mode){
    const request=new AbortController();printRequest=request;
    try{
-     if(mode==='trade-sheet'){
-       printButton.disabled=true;
-       printStatus.textContent='Reviewing saved Three Peaks research…';
-       snapshot.analysis=await loadTradeSheetResearch(snapshot,request.signal);
-       if(request.signal.aborted)return;
-       renderTradeSheetResearch(snapshot.analysis);
-       printButton.disabled=false;
-     }
      printStatus.textContent='Preparing PDF…';
-     const isTradeSheet=mode==='trade-sheet';
-     const endpoint=isTradeSheet?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf';
-     const buildPdf=analysis=>fetch(endpoint,{
+     const endpoint=mode==='trade-sheet'?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf';
+     const response=await fetch(endpoint,{
        method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},
-       body:JSON.stringify({...snapshot,analysis})
+       body:JSON.stringify(snapshot)
      });
-     let response=await buildPdf(snapshot.analysis);
-     let omittedResearch=false;
-     if(isTradeSheet&&snapshot.analysis.length&&(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))){
-       // A research appendix failure should not prevent printing the trade rows.
-       response=await buildPdf([]);
-       omittedResearch=true;
-     }
      if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf')){
        throw Error('PDF unavailable (HTTP '+response.status+').');
      }
@@ -405,7 +335,7 @@
      previewDownload.href=preparedPdfUrl;
      if(appleMobile)setInlinePrintPdf(preparedPdfUrl);
      else if(typeof File==='function')printFile=new File([blob],pdfFilename(),{type:'application/pdf'});
-     printStatus.textContent=omittedResearch?'PDF ready. The research appendix is available in the preview.':'';
+     printStatus.textContent='';
    }catch(error){
      if(!request.signal.aborted){
        printButton.hidden=false;
