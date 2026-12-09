@@ -2216,7 +2216,8 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   }
 }
 
-.options-screener > summary {
+.options-screener > summary,
+.income-timeline > summary {
   padding: 12px;
   min-height: 44px;
   align-content: center;
@@ -2450,11 +2451,10 @@ body.news-mode .checked-call-toolbar { display: none; }
 
 .income-timeline {
   margin-block-end: 8px;
-  padding: 12px 14px;
   color: var(--ink);
 }
 body.news-mode .income-timeline { display: none; }
-.income-timeline h2 { margin: 0; font: 700 14px var(--display); }
+.income-timeline-content { padding: 0 14px 12px; }
 .income-timeline p { margin: 6px 0 0; color: var(--muted); }
 .income-timeline-months {
   display: grid;
