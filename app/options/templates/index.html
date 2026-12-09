@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=income-timeline-collapse-1">
+  <link rel="stylesheet" href="/options/static/app.css?v=income-timeline-alignment-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=review-collapse-1">
   <script src="/options/static/catalyst-calendar.js?v=12" defer></script>
   <script src="/options/static/dashboard-review.js?v=16" defer></script>
@@ -188,7 +188,7 @@
         <div class="income-timeline-content">
           <div role="status">
             <p id="income-timeline-empty">Selected contracts appear here by expiration month.</p>
-            <ol id="income-timeline-months" class="income-timeline-months" role="list"></ol>
+            <div id="income-timeline-months" class="income-timeline-months"></div>
           </div>
           <p id="income-timeline-note" hidden>Grouped by expiration. Premium uses the saved amount for recorded calls and the bid/ask midpoint for pinned calls. Assignment shows gross share-sale proceeds if all calls in the month are assigned.</p>
         </div>
@@ -369,7 +369,7 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
-<script src="/options/static/app.js?v=recorded-contracts-1"></script>
+<script src="/options/static/app.js?v=income-timeline-alignment-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

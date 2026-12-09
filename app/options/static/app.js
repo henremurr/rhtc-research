@@ -230,6 +230,41 @@ const incomeMonthLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short', year: 'numeric', timeZone: 'UTC'
 });
 
+const incomeTimelineMonths = $('#income-timeline-months');
+let incomeTimelineEntries = [];
+let incomeMonthsPerLine = 0;
+
+function renderIncomeTimeline(columns) {
+  incomeMonthsPerLine = columns;
+  const lines = [];
+  for (let start = 0; start < incomeTimelineEntries.length; start += incomeMonthsPerLine) {
+    const entries = incomeTimelineEntries.slice(start, start + incomeMonthsPerLine);
+    const dates = entries.map(([month]) => {
+      const label = incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
+      return `<th scope="col"><time datetime="${month}">${label}</time></th>`;
+    }).join('');
+    const amountRow = (label, field) => `<tr><th scope="row">${label}</th>${
+      entries.map(([, totals]) => `<td>${screenerDollars(totals[field])}</td>`).join('')
+    }</tr>`;
+    lines.push(`<table aria-label="Income by expiration month">
+      <thead><tr><td></td>${dates}</tr></thead>
+      <tbody>${amountRow('Est. premium', 'premium')}${amountRow('If assigned', 'assignment')}</tbody>
+    </table>`);
+  }
+  incomeTimelineMonths.innerHTML = lines.join('');
+}
+
+function incomeTimelineColumns() {
+  // Reserve room for the row headings and each right-aligned amount column.
+  return Math.max(1, Math.floor((incomeTimelineMonths.clientWidth - 110) / 120));
+}
+
+const incomeTimelineObserver = new ResizeObserver(() => {
+  const columns = incomeTimelineColumns();
+  if (columns !== incomeMonthsPerLine) renderIncomeTimeline(columns);
+});
+incomeTimelineObserver.observe(incomeTimelineMonths);
+
 function updateIncomeTimeline(calls) {
   const months = new Map();
   for (const {row, quantity, incomeCents} of calls) {
@@ -243,17 +278,8 @@ function updateIncomeTimeline(calls) {
   }
   $('#income-timeline-empty').hidden = months.size > 0;
   $('#income-timeline-note').hidden = months.size === 0;
-  $('#income-timeline-months').innerHTML = [...months.keys()].sort().map(month => {
-    const {premium, assignment} = months.get(month);
-    const label = incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
-    return `<li>
-      <time datetime="${month}">${label}</time>
-      <dl>
-        <div><dt>Est. premium</dt><dd>${screenerDollars(premium)}</dd></div>
-        <div><dt>If assigned</dt><dd>${screenerDollars(assignment)}</dd></div>
-      </dl>
-    </li>`;
-  }).join('');
+  incomeTimelineEntries = [...months.entries()].sort(([left], [right]) => left.localeCompare(right));
+  renderIncomeTimeline(incomeTimelineColumns());
 }
 
 function updateCheckedCallTotals() {
