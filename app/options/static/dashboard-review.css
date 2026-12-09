@@ -1,4 +1,6 @@
 .review-workspace { margin: 0 0 14px; color: var(--ink); }
+.review-workspace > .review-workspace-toggle { min-height: 44px; padding: 8px 12px; }
+.review-workspace[open] > .review-workspace-toggle { border-bottom: 1px solid var(--line); }
 .review-toolbar, .review-actions {
   display: flex;
   align-items: center;
