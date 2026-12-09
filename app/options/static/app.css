@@ -2254,9 +2254,6 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   font: 12px var(--mono);
 }
 @media (min-width: 901px) {
-  .checked-call-totals {
-    padding-inline-end: var(--selected-income-inset, 0px);
-  }
   .checked-call-toolbar { min-height: 34px; }
 }
 .checked-call-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
@@ -2483,17 +2480,30 @@ body.news-mode .income-timeline { display: none; }
 .income-timeline-months th { font: 700 13px var(--sans); }
 
 
-#options-view .table-wrap { overflow-anchor: none; }
+#options-view .options-screener .table-wrap {
+  max-height: none;
+  overflow: visible;
+}
 @media (min-width: 901px) {
-  .screener-table th:first-child,
-  .screener-table td[data-label="Ticker"] {
-    position: sticky;
-    inset-inline-start: 0;
-    background: #fff;
-    z-index: 1;
+  #options-view .screener-table { table-layout: fixed; }
+  #options-view .screener-table :is(th, td),
+  #options-view .screener-table .contract :is(b, small) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
-  :root[data-theme="dark"] .screener-table th:first-child,
-  :root[data-theme="dark"] .screener-table td[data-label="Ticker"] {
-    background: #18212b;
-  }
+  .screener-table thead th:nth-child(1) { width: 6%; }
+  .screener-table thead th:nth-child(2) { width: 5%; }
+  .screener-table thead th:nth-child(3) { width: 6%; }
+  .screener-table thead th:nth-child(4) { width: 5%; }
+  .screener-table thead th:nth-child(5) { width: 7%; }
+  .screener-table thead th:nth-child(6) { width: 6%; }
+  .screener-table thead th:nth-child(8) { width: 4%; }
+  .screener-table thead th:nth-child(9) { width: 5%; }
+  .screener-table thead th:nth-child(10) { width: 7%; }
+  .screener-table thead th:nth-child(11) { width: 8%; }
+  .screener-table thead th:nth-child(12) { width: 9%; }
+  .screener-table thead th:nth-child(13) { width: 6%; }
+  .screener-table thead th:nth-child(14) { width: 7%; }
+  .screener-table :is(.screener-call-qty, .ticker-details-btn) { max-width: 100%; }
+  .screener-table .screener-income-selection { max-width: 100%; flex-wrap: wrap; justify-content: end; }
 }

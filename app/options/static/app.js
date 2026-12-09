@@ -419,22 +419,6 @@ $('#rows').addEventListener('change', event => {
   updateCheckedCallTotals();
 });
 
-const checkedCallTotals = $('.checked-call-totals');
-const screenerIncomeHeading = $('#screener-income-heading');
-const screenerTableWrap = screenerIncomeHeading.closest('.table-wrap');
-
-function alignCheckedCallTotals() {
-  if (!screenerIncomeHeading.offsetWidth || !checkedCallTotals.offsetWidth) return;
-
-  const totals = checkedCallTotals.getBoundingClientRect();
-  const incomeValue = screenerTableWrap.querySelector('tr:not([hidden]) .screener-income-selection:has(.screener-call-check) .income-value');
-  const incomeEnd = incomeValue
-    ? incomeValue.getBoundingClientRect().right
-    : screenerIncomeHeading.getBoundingClientRect().right - parseFloat(getComputedStyle(screenerIncomeHeading).paddingRight);
-
-  checkedCallTotals.style.setProperty('--selected-income-inset', `${Math.max(0, totals.right - incomeEnd)}px`);
-}
-
 const headerMountains = $('.header-mountains');
 const askMasthead = $('.ask-masthead');
 const mastheadRow = askMasthead.parentElement;
@@ -450,11 +434,6 @@ const mountainAlignment = new ResizeObserver(() => {
 mountainAlignment.observe(headerMountains);
 mountainAlignment.observe(mastheadRow);
 mountainAlignment.observe(mastheadRow.parentElement);
-
-const screenerTotalsObserver = new ResizeObserver(alignCheckedCallTotals);
-screenerTotalsObserver.observe(screenerIncomeHeading);
-screenerTotalsObserver.observe(screenerTableWrap);
-screenerTableWrap.addEventListener('scroll', alignCheckedCallTotals, {passive: true});
 
 const pinnedCalls=new Map();
 const updatedPins=new Set();
@@ -548,7 +527,6 @@ function renderRows(){
   if(!rows.length){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;const subset=orderedRows.slice(0,Number(state.displayLimit)||300);
-  const {scrollTop,scrollLeft}=screenerTableWrap;
   $('#rows').innerHTML=subset.map(r=>{
     const key = screenerCallKey(r);
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=r.recordedCall?(r.recordedCall.quantity??null):Number(r.price)>0?screenerQuantity(r):null,income=r.recordedCall?(r.recordedCall.premium??null):incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
@@ -588,13 +566,10 @@ function renderRows(){
     const pinLabel = saved?'<small>'+(r.recordedCall?'Recorded':'Pinned')+' · '+safe(saved.account||'No account')+(error?' · '+safe(error):'')+'</small>':'';
     return `<tr class="call-set-start">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${pinLabel}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="screener-income-selection"><span class="number income-value ${incomeClass}">${income===null?'—':`${fmt(income)}`}</span>${checkbox}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
-  screenerTableWrap.scrollTop=scrollTop;
-  screenerTableWrap.scrollLeft=scrollLeft;
   for (const key of checkedScreenerCalls) {
     if (!visibleScreenerCalls.has(key)) checkedScreenerCalls.delete(key);
   }
   updateCheckedCallTotals();
-  alignCheckedCallTotals();
   $('#showing').textContent=state.mode==='history'?`Showing ${subset.length} of ${orderedRows.length} saved rows`:`Showing ${subset.length} of ${rows.length} screened rows`;
 }
 function updateSourceStatus(){const labels={loading:'Loading ...',unavailable:'DATA UNAVAILABLE',tradier_sandbox:'TRADIER SANDBOX · DELAYED',tradier:'TRADIER QUOTES',demo:'DEMO DATA'};$('#source-pill').innerHTML=`<span class="source-dot"></span> ${labels[state.source]||'DEMO DATA'}`;$('#modal-mode').textContent=state.source==='loading'?'Loading ...':state.source==='unavailable'?'Unavailable':state.source==='tradier_sandbox'?'Sandbox · delayed':state.source==='tradier'?'Tradier connected':'Demo';const demoAlert=$('#demo-alert');if(demoAlert)demoAlert.style.display=state.source==='demo'?'flex':'none';}
