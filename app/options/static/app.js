@@ -1781,7 +1781,10 @@ async function reportJson(url,options={}){
   try{
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options,signal:controller.signal});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw Error(data.detail||('Request failed ('+response.status+').'));
+    if(!response.ok){
+      const detail=typeof data.detail==='string'?data.detail:data.detail?.[0]?.msg;
+      throw Error(detail||('Request failed ('+response.status+').'));
+    }
     return data;
   }finally{clearTimeout(timeout)}
 }
@@ -2595,7 +2598,9 @@ async function analyzeDisplayedSymbols(){
     toast(progress.textContent);
     return;
   }
+  const failures=[];
   let updated=0;
+  progress.removeAttribute('title');
   button.disabled=true;stockButton.disabled=true;
   try{
     for(const [index,{symbol,calls}] of sets.entries()){
@@ -2611,12 +2616,18 @@ async function analyzeDisplayedSymbols(){
         updated++;
         renderRows();
       }catch(error){
-        skipped.push(`${symbol}: ${error.message}`);
+        const reason=error.name==='AbortError'?'Analysis request timed out.':error.message;
+        failures.push(`${symbol}: ${reason}`);
       }
     }
-    progress.textContent=`Updated ${updated}/${sets.length} call-set scores${skipped.length?` · ${skipped.length} skipped`:''}`;
-    progress.title=skipped.join('\n');
-    toast(progress.textContent);
+    const summary=[
+      `Updated ${updated}/${sets.length} call-set scores`,
+      failures.length ? `${failures.length} failed` : '',
+      skipped.length ? `${skipped.length} skipped (no quoted pin)` : ''
+    ].filter(Boolean).join(' · ');
+    progress.textContent=failures.length ? `${summary}. ${failures[0]}` : summary;
+    progress.title=[...failures,...skipped].join('\n');
+    toast(summary);
   }finally{
     button.disabled=false;stockButton.disabled=false;
     button.textContent='Analyze calls';
