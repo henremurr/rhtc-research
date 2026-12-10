@@ -843,6 +843,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     '<button type="submit" name="highestPremium" class="refresh-btn">Select highest premium</button>'+
     '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
     '<button type="button" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
+    '<button type="button" class="refresh-btn" data-dashboard-action="hideDetail">Return to dashboard</button>'+
     (saved.length>1?'<label>Saved call <select name="savedCall">'+saved.map((call,index)=>
       '<option value="'+index+'">'+safe(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+safe(call.expiry)+'</option>'
     ).join('')+'</select></label>':'')+
