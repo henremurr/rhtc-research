@@ -282,7 +282,7 @@ function renderIncomeTimeline(columns) {
     const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account), true)).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
-      <tbody>${amountRow('Est. premium', totals => totals.premium)}${amountRow('Net Assignment', totals => totals.assignment)}${costRows}</tbody>
+      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('Net Assignment', totals => totals.assignment)}${costRows}</tbody>
     </table>`);
   }
   incomeTimelineMonths.innerHTML = lines.join('');
