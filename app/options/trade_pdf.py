@@ -12,6 +12,7 @@ from xml.sax.saxutils import escape, quoteattr
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.options.uncertainty_pdf import normalize_pdf_text
@@ -564,7 +565,8 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
 
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
-                          title=None, column_widths=None, total_rows=(), analysis=(), month_rows=(), show_negatives_in_red=False):
+                          title=None, column_widths=None, total_rows=(), analysis=(), month_rows=(),
+                          show_negatives_in_red=False, fit_columns=False):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -590,10 +592,37 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         canvas.drawRightString(width-38, 20, f"Rocking Horse Trading Co.   |   {document.page}")
         canvas.restoreState()
 
-    cells = [[Paragraph(escape(label), header) for label in headings]]
-    total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
     total_rows = set(total_rows)
     month_rows = set(month_rows)
+    column_padding = []
+    if fit_columns:
+        padding = 4
+        text_widths = [stringWidth(label, header.fontName, header.fontSize) for label in headings]
+        for index, row in enumerate(rows):
+            if index in month_rows:
+                continue
+            font = header.fontName if index in total_rows else body.fontName
+            for column, value in enumerate(row):
+                if column == 0 and index in total_rows and not row[1]:
+                    continue  # Subtotal labels already span the first two columns.
+                text_widths[column] = max(text_widths[column], *(
+                    stringWidth(line, font, body.fontSize) for line in value.split("\n")
+                ))
+
+        # Reserve the frame's 6 pt inset on each side and a little room for rounding.
+        available = doc.width - 12 - (padding * 2 + 1) * len(headings)
+        scale = min(1, available / sum(text_widths)) if any(text_widths) else 1
+        extra = (available - scale * sum(text_widths)) / len(headings)
+        column_widths = [cell_width * scale + padding * 2 + 1 + extra for cell_width in text_widths]
+        body = ParagraphStyle("TradeSheetBody", parent=body, fontSize=body.fontSize * scale)
+        header = ParagraphStyle("TradeSheetHeader", parent=header, fontSize=body.fontSize)
+        column_padding = [
+            ("LEFTPADDING", (0, 0), (-1, -1), padding),
+            ("RIGHTPADDING", (0, 0), (-1, -1), padding),
+        ]
+
+    cells = [[Paragraph(escape(label), header) for label in headings]]
+    total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
     trade_styles = []
     shade_ticker = False
     for index, row in enumerate(rows):
@@ -632,6 +661,7 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
         ("LINEBELOW", (0, 1), (-1, -1), .35, colors.lightgrey),
+        *column_padding,
         *trade_styles,
     ]))
     story = [Paragraph(escape(summary), body)]
