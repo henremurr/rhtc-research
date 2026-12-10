@@ -330,11 +330,29 @@
    const request=new AbortController();printRequest=request;
    try{
      printStatus.textContent='Preparing PDF…';
+     previewDownload.hidden=true;
      const endpoint=mode==='trade-sheet'?'/options/api/trade-sheet/pdf':'/options/api/holdings-report/pdf';
      const response=await fetch(endpoint,{
-       method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},
+       method:'POST',credentials:'same-origin',signal:request.signal,headers:{'Content-Type':'application/json'},
        body:JSON.stringify(snapshot)
      });
+     if(request.signal.aborted)return;
+     if(response.status===401){
+       const signIn=document.createElement('a');
+       signIn.href='/options/login';
+       signIn.target='_blank';
+       signIn.rel='noopener';
+       signIn.className='trade-action';
+       signIn.textContent='Sign in';
+       const retry=document.createElement('button');
+       retry.type='button';
+       retry.className='trade-action';
+       retry.textContent='Retry PDF';
+       retry.onclick=()=>void prepareTablePdf(snapshot,mode);
+       printButton.hidden=false;
+       printStatus.replaceChildren('Dashboard sign-in expired. Sign in, then retry the PDF. ',signIn,' ',retry);
+       return;
+     }
      if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf')){
        throw Error('PDF unavailable (HTTP '+response.status+').');
      }
@@ -342,6 +360,7 @@
      if(request.signal.aborted)return;
      preparedPdfUrl=URL.createObjectURL(blob);
      previewDownload.href=preparedPdfUrl;
+     previewDownload.hidden=false;
      if(appleMobile)setInlinePrintPdf(preparedPdfUrl);
      else if(typeof File==='function')printFile=new File([blob],pdfFilename(),{type:'application/pdf'});
      printStatus.textContent='';
