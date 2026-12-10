@@ -564,7 +564,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
 
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
-                          title=None, column_widths=None, total_rows=(), analysis=()):
+                          title=None, column_widths=None, total_rows=(), analysis=(), month_rows=()):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -593,13 +593,24 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
     cells = [[Paragraph(escape(label), header) for label in headings]]
     total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
     total_rows = set(total_rows)
+    month_rows = set(month_rows)
     trade_styles = []
     shade_ticker = False
     for index, row in enumerate(rows):
         table_row = index + 1
+        if index in month_rows:
+            trade_styles.extend([
+                ("SPAN", (0, table_row), (-1, table_row)),
+                ("BACKGROUND", (0, table_row), (-1, table_row), colors.HexColor("#E6E8E9")),
+                ("LINEABOVE", (0, table_row), (-1, table_row), 1, gold),
+            ])
+            cells.append([Paragraph(escape(row[0]), total), *([""] * (len(headings) - 1))])
+            shade_ticker = False
+            continue
         is_total = index in total_rows
+        is_month_subtotal = is_total and month_rows and (index + 1 in month_rows or index == len(rows) - 2)
         is_grand_total = is_total and row[0] == "Grand total"
-        if shade_ticker and not is_grand_total:
+        if shade_ticker and not is_grand_total and not is_month_subtotal:
             trade_styles.append(("BACKGROUND", (0, table_row), (-1, table_row), colors.HexColor("#FAF3DF")))
         if is_total and row[1] == "":
             trade_styles.append(("SPAN", (0, table_row), (1, table_row)))

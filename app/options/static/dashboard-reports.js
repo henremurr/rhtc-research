@@ -298,14 +298,25 @@
      }
      const body=table.createTBody();
      const totalRows=new Set(snapshot.total_rows);
+     const monthRows=new Set(isTradeSheet?snapshot.month_rows:[]);
      let shadeTicker=false;
      for(const [rowIndex,values] of snapshot.rows.entries()){
        const row=body.insertRow();
+       if(monthRows.has(rowIndex)){
+         row.className='trade-sheet-month';
+         const cell=row.insertCell();
+         cell.colSpan=snapshot.headings.length;
+         cell.textContent=values[0];
+         shadeTicker=false;
+         continue;
+       }
        const isTotal=totalRows.has(rowIndex);
+       const isMonthSubtotal=isTotal&&isTradeSheet&&monthRows.size>0
+         && (monthRows.has(rowIndex+1)||rowIndex===snapshot.rows.length-2);
        const isGrandTotal=isTotal&&values[0]==='Grand total';
        const spanTotal=isTradeSheet&&isTotal&&values[1]==='';
        if(isTotal)row.classList.add('trade-sheet-total');
-       if(isTradeSheet&&shadeTicker&&!isGrandTotal)row.classList.add('trade-sheet-gold');
+       if(isTradeSheet&&shadeTicker&&!isGrandTotal&&!isMonthSubtotal)row.classList.add('trade-sheet-gold');
        values.forEach((value,index)=>{
          if(spanTotal&&index===1)return;
          const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;

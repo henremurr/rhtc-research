@@ -4321,7 +4321,8 @@ class TradeSheetPoint(BaseModel):
 class TradeSheetPdfInput(HoldingsReportPdfInput):
     headings: list[str] = Field(min_length=9, max_length=11)
     rows: list[list[str]] = Field(min_length=1, max_length=5000)
-    total_rows: list[int] = Field(max_length=301)
+    total_rows: list[int] = Field(max_length=5000)
+    month_rows: list[int] = Field(default_factory=list, max_length=5000)
     analysis: list[TradeSheetPoint] = Field(default_factory=list, max_length=14000)
 
 
@@ -4792,7 +4793,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
 
     if (any(len(label) > 40 for label in data.headings)
             or any(len(row) != len(data.headings) or any(len(value) > 120 for value in row) for row in data.rows)
-            or any(index < 0 or index >= len(data.rows) for index in data.total_rows)):
+            or any(index < 0 or index >= len(data.rows) for index in data.total_rows + data.month_rows)):
         raise HTTPException(400, "Invalid trade sheet table.")
     pdf = build_holdings_report(
         data.account, data.timestamp, data.headings, data.rows, data.summary, "",
@@ -4803,6 +4804,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             11: [54, 81, 48, 46, 75, 48, 65, 68, 68, 48, 93],
         }[len(data.headings)],
         total_rows=data.total_rows,
+        month_rows=data.month_rows,
         analysis=[point.model_dump() for point in data.analysis],
     )
     return Response(pdf, media_type="application/pdf", headers={

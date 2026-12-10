@@ -335,7 +335,13 @@ function updateCheckedCallTotals() {
 
 function tradeSheetSnapshot() {
   const calls = selectedScreenerCalls();
-  const groups = new Map();
+  const orderedCalls = calls.map(call => ({
+    call,
+    month: /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(call.row.expiry)?.[1] ?? '9999-99'
+  })).sort((left, right) => left.month.localeCompare(right.month)
+    || left.call.row.symbol.localeCompare(right.call.row.symbol, 'en')
+    || String(left.call.row.expiry ?? '').localeCompare(String(right.call.row.expiry ?? '')));
+  const months = new Map();
   const account = state.accountFilter;
   const holdings = new Map();
   const shareCosts = recordedShareCosts();
@@ -344,7 +350,9 @@ function tradeSheetSnapshot() {
       holdings.set(item.symbol, (holdings.get(item.symbol) ?? 0) + Number(item.quantity));
     }
   }
-  for (const call of calls) {
+  for (const {month, call} of orderedCalls) {
+    if (!months.has(month)) months.set(month, new Map());
+    const groups = months.get(month);
     const symbol = call.row.symbol;
     if (!groups.has(symbol)) groups.set(symbol, []);
     groups.get(symbol).push(call);
@@ -364,26 +372,34 @@ function tradeSheetSnapshot() {
   ];
   const rows = [];
   const totalRows = [];
-  for (const [symbol, group] of groups) {
-    const shares = holdings.get(symbol);
-    group.forEach((call, index) => {
-      const {row, quantity} = call;
-      rows.push([
-        index === 0 ? symbol : '',
-        row.recordedCall?.account || row.savedPin?.account || 'No account',
-        index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
-        index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
-        contractLabel(row), fmt(quantity, 0),
-        row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call), assignmentProceeds([call])
-      ]);
-    });
+  const monthRows = [];
+  const addTotal = (label, group) => {
     totalRows.push(rows.length);
-    rows.push([symbol + ' subtotal', '', '', '', '', '', '', ...totals(totalScreenerCalls(group)), assignmentProceeds(group)]);
+    rows.push([label, '', '', '', '', '', '', ...totals(totalScreenerCalls(group)), assignmentProceeds(group)]);
+  };
+  for (const [month, groups] of months) {
+    const label = month === '9999-99' ? 'Expiration unavailable'
+      : incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
+    monthRows.push(rows.length);
+    rows.push([label, ...Array(10).fill('')]);
+    for (const [symbol, group] of groups) {
+      const shares = holdings.get(symbol);
+      group.forEach((call, index) => {
+        const {row, quantity} = call;
+        rows.push([
+          index === 0 ? symbol : '',
+          row.recordedCall?.account || row.savedPin?.account || 'No account',
+          index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
+          index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
+          contractLabel(row), fmt(quantity, 0),
+          row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call), assignmentProceeds([call])
+        ]);
+      });
+      addTotal(symbol + ' subtotal', group);
+    }
+    addTotal(label + ' subtotal', [...groups.values()].flat());
   }
-  if (calls.length) {
-    totalRows.push(rows.length);
-    rows.push(['Grand total', '', '', '', '', '', '', ...totals(totalScreenerCalls(calls)), assignmentProceeds(calls)]);
-  }
+  if (calls.length) addTotal('Grand total', calls);
   const timestamp = new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
   }).format(new Date()) + ' PT';
@@ -393,6 +409,7 @@ function tradeSheetSnapshot() {
     headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Net assignment proceeds'],
     rows,
     total_rows: totalRows,
+    month_rows: monthRows,
     summary: 'Cost = contracts × 100 × last stock price. Income is saved premium or the bid/ask midpoint. Return = income ÷ cost. Net assignment proceeds = (strike − recorded cost per share) × covered shares.'
   };
 }
