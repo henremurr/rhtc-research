@@ -283,7 +283,7 @@ function renderIncomeTimeline(columns) {
     const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account), true)).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
-      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('Net Assignment', totals => totals.assignment)}${costRows}</tbody>
+      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('If Assigned', totals => totals.assignment)}${costRows}</tbody>
     </table>`);
   }
   incomeTimelineMonths.innerHTML = lines.join('');
@@ -302,7 +302,6 @@ incomeTimelineObserver.observe(incomeTimelineMonths);
 
 function updateIncomeTimeline(calls) {
   const months = new Map();
-  const shareCosts = recordedShareCosts();
   for (const {row, quantity, incomeCents, costCents} of calls) {
     const expiry = /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(row.expiry);
     if (!expiry || quantity <= 0) continue;
@@ -312,8 +311,12 @@ function updateIncomeTimeline(calls) {
     const account = row.recordedCall?.account || row.savedPin?.account || 'No account';
     totals.costs.set(account, (totals.costs.get(account) ?? 0) + costCents);
     totals.premium += incomeCents;
-    const net = netAssignmentCents({row, quantity}, shareCosts);
-    totals.assignment = totals.assignment === undefined || net === undefined ? undefined : totals.assignment + net;
+    const strike = Number(row.strike);
+    if (totals.assignment !== undefined) {
+      totals.assignment = Number.isFinite(strike) && strike > 0
+        ? totals.assignment + Math.round(strike * 100 * quantity * 100)
+        : undefined;
+    }
   }
   $('#income-timeline-empty').hidden = months.size > 0;
   $('#income-timeline-note').hidden = months.size === 0;
