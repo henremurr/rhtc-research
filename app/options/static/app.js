@@ -232,8 +232,25 @@ function screenerDollars(cents) {
   return '$' + fmt(cents / 100);
 }
 
-function assignmentSaleCents(row, quantity) {
-  return Math.round(Number(row.strike) * 100) * 100 * quantity;
+function recordedShareCosts() {
+  const costs = new Map();
+  for (const item of state.watchlist) {
+    const cost = Number(item.share_price);
+    if (hasPositiveQuantity(item) && matchesScreenerAccount(item, state.accountFilter) &&
+        Number.isFinite(cost) && cost > 0) {
+      costs.set(symbolAccountKey(item.symbol, item.account), cost);
+    }
+  }
+  return costs;
+}
+
+function netAssignmentCents({row, quantity}, shareCosts) {
+  if (quantity === 0) return 0;
+  const account = row.recordedCall?.account ?? row.savedPin?.account;
+  const cost = shareCosts.get(symbolAccountKey(row.symbol, account));
+  const strike = Number(row.strike);
+  if (cost === undefined || !Number.isFinite(strike) || strike <= 0) return undefined;
+  return Math.round((strike - cost) * quantity * 100 * 100);
 }
 
 const incomeMonthLabel = new Intl.DateTimeFormat('en-US', {
@@ -263,7 +280,7 @@ function renderIncomeTimeline(columns) {
     const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account))).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
-      <tbody>${amountRow('Est. premium', totals => totals.premium)}${amountRow('If assigned', totals => totals.assignment)}${costRows}</tbody>
+      <tbody>${amountRow('Est. premium', totals => totals.premium)}${amountRow('Net Assignment', totals => totals.assignment)}${costRows}</tbody>
     </table>`);
   }
   incomeTimelineMonths.innerHTML = lines.join('');
@@ -282,6 +299,7 @@ incomeTimelineObserver.observe(incomeTimelineMonths);
 
 function updateIncomeTimeline(calls) {
   const months = new Map();
+  const shareCosts = recordedShareCosts();
   for (const {row, quantity, incomeCents, costCents} of calls) {
     const expiry = /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(row.expiry);
     if (!expiry || quantity <= 0) continue;
@@ -291,7 +309,8 @@ function updateIncomeTimeline(calls) {
     const account = row.recordedCall?.account || row.savedPin?.account || 'No account';
     totals.costs.set(account, (totals.costs.get(account) ?? 0) + costCents);
     totals.premium += incomeCents;
-    totals.assignment += assignmentSaleCents(row, quantity);
+    const net = netAssignmentCents({row, quantity}, shareCosts);
+    totals.assignment = totals.assignment === undefined || net === undefined ? undefined : totals.assignment + net;
   }
   $('#income-timeline-empty').hidden = months.size > 0;
   $('#income-timeline-note').hidden = months.size === 0;
@@ -315,14 +334,10 @@ function tradeSheetSnapshot() {
   const groups = new Map();
   const account = state.accountFilter;
   const holdings = new Map();
-  const shareCosts = new Map();
+  const shareCosts = recordedShareCosts();
   for (const item of state.watchlist) {
     if (hasPositiveQuantity(item) && matchesScreenerAccount(item, account)) {
       holdings.set(item.symbol, (holdings.get(item.symbol) ?? 0) + Number(item.quantity));
-      const cost = Number(item.share_price);
-      if (Number.isFinite(cost) && cost > 0) {
-        shareCosts.set(symbolAccountKey(item.symbol, item.account), cost);
-      }
     }
   }
   for (const call of calls) {
@@ -332,13 +347,10 @@ function tradeSheetSnapshot() {
   }
   const assignmentProceeds = calls => {
     let cents = 0;
-    for (const {row, quantity} of calls) {
-      if (quantity === 0) continue;
-      const account = row.recordedCall?.account ?? row.savedPin?.account;
-      const cost = shareCosts.get(symbolAccountKey(row.symbol, account));
-      const strike = Number(row.strike);
-      if (cost === undefined || !Number.isFinite(strike) || strike <= 0) return '—';
-      cents += Math.round((strike - cost) * quantity * 100 * 100);
+    for (const call of calls) {
+      const net = netAssignmentCents(call, shareCosts);
+      if (net === undefined) return '—';
+      cents += net;
     }
     return screenerDollars(cents);
   };
