@@ -271,13 +271,15 @@ function renderIncomeTimeline(columns) {
       const label = incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
       return `<th scope="col"><time datetime="${month}">${label}</time></th>`;
     }).join('');
-    const amountRow = (label, amount) => `<tr><th scope="row">${safe(label)}</th>${
+    const amountRow = (label, amount, longPosition = false) => `<tr><th scope="row">${safe(label)}</th>${
       entries.map(([, totals]) => {
         const cents = amount(totals);
-        return `<td>${cents === undefined ? '—' : screenerDollars(cents)}</td>`;
+        if (cents === undefined) return '<td>—</td>';
+        const outflow = longPosition && cents > 0;
+        return `<td${outflow ? ' class="timeline-long-position"' : ''}>${outflow ? '−' : ''}${screenerDollars(cents)}</td>`;
       }).join('')
     }</tr>`;
-    const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account))).join('');
+    const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account), true)).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
       <tbody>${amountRow('Est. premium', totals => totals.premium)}${amountRow('Net Assignment', totals => totals.assignment)}${costRows}</tbody>
