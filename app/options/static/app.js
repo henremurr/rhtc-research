@@ -232,27 +232,6 @@ function screenerDollars(cents) {
   return '$' + fmt(cents / 100);
 }
 
-function recordedShareCosts() {
-  const costs = new Map();
-  for (const item of state.watchlist) {
-    const cost = Number(item.share_price);
-    if (hasPositiveQuantity(item) && matchesScreenerAccount(item, state.accountFilter) &&
-        Number.isFinite(cost) && cost > 0) {
-      costs.set(symbolAccountKey(item.symbol, item.account), cost);
-    }
-  }
-  return costs;
-}
-
-function netAssignmentCents({row, quantity}, shareCosts) {
-  if (quantity === 0) return 0;
-  const account = row.recordedCall?.account ?? row.savedPin?.account;
-  const cost = shareCosts.get(symbolAccountKey(row.symbol, account));
-  const strike = Number(row.strike);
-  if (cost === undefined || !Number.isFinite(strike) || strike <= 0) return undefined;
-  return Math.round((strike - cost) * quantity * 100 * 100);
-}
-
 const incomeMonthLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short', year: 'numeric', timeZone: 'UTC'
 });
@@ -344,10 +323,18 @@ function tradeSheetSnapshot() {
   const months = new Map();
   const account = state.accountFilter;
   const holdings = new Map();
-  const shareCosts = recordedShareCosts();
   for (const item of state.watchlist) {
     if (hasPositiveQuantity(item) && matchesScreenerAccount(item, account)) {
-      holdings.set(item.symbol, (holdings.get(item.symbol) ?? 0) + Number(item.quantity));
+      const holding = holdings.get(item.symbol) ?? {shares: 0, costCents: 0, missingCost: false};
+      const shares = Number(item.quantity);
+      const recordedPrice = Number(item.share_price);
+      holding.shares += shares;
+      if (Number.isFinite(recordedPrice) && recordedPrice > 0) {
+        holding.costCents += Math.round(recordedPrice * shares * 100);
+      } else {
+        holding.missingCost = true;
+      }
+      holdings.set(item.symbol, holding);
     }
   }
   for (const {month, call} of orderedCalls) {
@@ -357,40 +344,40 @@ function tradeSheetSnapshot() {
     if (!groups.has(symbol)) groups.set(symbol, []);
     groups.get(symbol).push(call);
   }
-  const assignmentProceeds = calls => {
-    let cents = 0;
-    for (const call of calls) {
-      const net = netAssignmentCents(call, shareCosts);
-      if (net === undefined) return '—';
-      cents += net;
-    }
-    return screenerDollars(cents);
-  };
   const totals = (group, showHoldingCost = true) => {
     const valuedHoldings = new Set();
     let costCents = 0;
     let incomeCents = 0;
-    let missingPrice = false;
+    let missingCost = false;
+    let grossAssignmentCents = 0;
+    let missingStrike = false;
     for (const call of group) {
-      const {symbol, price} = call.row;
-      const shares = holdings.get(symbol);
+      const {symbol} = call.row;
+      const holding = holdings.get(symbol);
       incomeCents += call.incomeCents;
-      if (shares === undefined) {
+      const strike = Number(call.row.strike);
+      if (call.quantity > 0) {
+        if (Number.isFinite(strike) && strike > 0) {
+          grossAssignmentCents += Math.round(strike * call.quantity * 100 * 100);
+        } else {
+          missingStrike = true;
+        }
+      }
+      if (!holding) {
         costCents += call.costCents;
       } else if (!valuedHoldings.has(symbol)) {
-        const lastPrice = Number(price);
-        if (Number.isFinite(lastPrice) && lastPrice > 0) {
-          costCents += Math.round(lastPrice * shares * 100);
-        } else {
-          missingPrice = true;
-        }
+        costCents += holding.costCents;
+        missingCost ||= holding.missingCost;
         valuedHoldings.add(symbol);
       }
     }
     const showCost = showHoldingCost || !holdings.has(group[0].row.symbol);
+    const netAssignment = missingStrike || (showCost && missingCost)
+      ? '—' : screenerDollars(grossAssignmentCents - (showCost ? costCents : 0));
     return [
-      showCost ? (missingPrice ? '—' : screenerDollars(costCents)) : '', screenerDollars(incomeCents),
-      showCost && !missingPrice && costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—'
+      showCost ? (missingCost ? '—' : screenerDollars(costCents)) : '', screenerDollars(incomeCents),
+      showCost && !missingCost && costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—',
+      netAssignment
     ];
   };
   const rows = [];
@@ -398,7 +385,7 @@ function tradeSheetSnapshot() {
   const monthRows = [];
   const addTotal = (label, group) => {
     totalRows.push(rows.length);
-    rows.push([label, '', '', '', '', '', '', ...totals(group), assignmentProceeds(group)]);
+    rows.push([label, '', '', '', '', '', '', ...totals(group)]);
   };
   for (const [month, groups] of months) {
     const label = month === '9999-99' ? 'Expiration unavailable'
@@ -406,7 +393,7 @@ function tradeSheetSnapshot() {
     monthRows.push(rows.length);
     rows.push([label, ...Array(10).fill('')]);
     for (const [symbol, group] of groups) {
-      const shares = holdings.get(symbol);
+      const shares = holdings.get(symbol)?.shares;
       group.forEach((call, index) => {
         const {row, quantity} = call;
         rows.push([
@@ -415,7 +402,7 @@ function tradeSheetSnapshot() {
           index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
           index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
           contractLabel(row), fmt(quantity, 0),
-          row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call], index === 0), assignmentProceeds([call])
+          row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call], index === 0)
         ]);
       });
       addTotal(symbol + ' subtotal', group);
@@ -433,7 +420,7 @@ function tradeSheetSnapshot() {
     rows,
     total_rows: totalRows,
     month_rows: monthRows,
-    summary: 'Cost = last price × shares held (once per ticker per subtotal and grand total). Without holdings, cost uses covered shares. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Net assignment = (strike − share cost) × covered shares.'
+    summary: 'Holding cost = recorded Watchlist share price × shares held. For unheld stocks, cost = last price × covered shares. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Net assignment = strike × contracts × 100 − cost.'
   };
 }
 
