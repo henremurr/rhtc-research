@@ -367,12 +367,12 @@ function tradeSheetSnapshot() {
         }
       }
     }
-    const netAssignment = missingStrike || missingCost
-      ? '—' : screenerDollars(grossAssignmentCents - costCents);
+    const assignedCents = missingStrike || missingCost ? null : grossAssignmentCents - costCents;
     return [
       missingCost ? '—' : screenerDollars(costCents), screenerDollars(incomeCents),
       !missingCost && costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—',
-      netAssignment
+      assignedCents === null ? '—' : screenerDollars(assignedCents),
+      assignedCents === null ? '—' : screenerDollars(incomeCents + assignedCents)
     ];
   };
   const rows = [];
@@ -386,7 +386,7 @@ function tradeSheetSnapshot() {
     const label = month === '9999-99' ? 'Expiration unavailable'
       : incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
     monthRows.push(rows.length);
-    rows.push([label, ...Array(10).fill('')]);
+    rows.push([label, ...Array(11).fill('')]);
     for (const [symbol, group] of groups) {
       const positions = holdings.get(symbol);
       const shares = positions && [...positions.values()].reduce((sum, item) => sum + Number(item.quantity), 0);
@@ -412,11 +412,11 @@ function tradeSheetSnapshot() {
   return {
     account: account === 'all' ? 'All accounts' : account,
     timestamp,
-    headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Net assignment proceeds'],
+    headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Assigned', 'Maximum'],
     rows,
     total_rows: totalRows,
     month_rows: monthRows,
-    summary: 'Cost = recorded Watchlist price × contracts × 100. For unheld stocks, cost uses last price. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Net assignment = strike × contracts × 100 − cost.'
+    summary: 'Cost = recorded Watchlist price × contracts × 100. For unheld stocks, cost uses last price. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Assigned = strike × contracts × 100 − cost. Maximum = income + Assigned.'
   };
 }
 
