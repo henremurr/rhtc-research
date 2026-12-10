@@ -320,6 +320,9 @@
        values.forEach((value,index)=>{
          if(spanTotal&&index===1)return;
          const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;
+         if(isTradeSheet&&/^\s*(?:[-−]\$?|\$[-−])\d[\d,]*(?:\.\d+)?%?\s*$/.test(value)){
+           cell.classList.add('trade-sheet-negative');
+         }
          if(spanTotal&&index===0)cell.colSpan=2;
        });
        if(isTotal&&!isGrandTotal)shadeTicker=!shadeTicker;

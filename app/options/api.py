@@ -4806,6 +4806,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
         }[len(data.headings)],
         total_rows=data.total_rows,
         month_rows=data.month_rows,
+        show_negatives_in_red=True,
         analysis=[point.model_dump() for point in data.analysis],
     )
     return Response(pdf, media_type="application/pdf", headers={
