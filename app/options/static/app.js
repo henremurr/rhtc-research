@@ -246,6 +246,7 @@ let incomeMonthsPerLine = 0;
 
 function renderIncomeTimeline(columns) {
   incomeMonthsPerLine = columns;
+  const accounts = [...new Set(incomeTimelineEntries.flatMap(([, totals]) => [...totals.costs.keys()]))].sort();
   const lines = [];
   for (let start = 0; start < incomeTimelineEntries.length; start += incomeMonthsPerLine) {
     const entries = incomeTimelineEntries.slice(start, start + incomeMonthsPerLine);
@@ -259,7 +260,6 @@ function renderIncomeTimeline(columns) {
         return `<td>${cents === undefined ? '—' : screenerDollars(cents)}</td>`;
       }).join('')
     }</tr>`;
-    const accounts = [...new Set(entries.flatMap(([, totals]) => [...totals.costs.keys()]))].sort();
     const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account))).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
