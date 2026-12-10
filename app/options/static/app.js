@@ -325,8 +325,6 @@ function updateCheckedCallTotals() {
   const {costCents, incomeCents} = totalScreenerCalls(calls);
   $('#checked-call-cost').textContent = screenerDollars(costCents);
   $('#checked-call-income').textContent = screenerDollars(incomeCents);
-  $('#screen-stock-value').textContent = screenerDollars(costCents);
-  $('#screen-premium').textContent = screenerDollars(incomeCents);
   $('#trade-sheet-open').disabled = calls.length === 0;
   updateIncomeTimeline(calls);
 }
