@@ -792,7 +792,7 @@ function coveredCallCoverageMessage(holding){
   return holding.account+' has '+coverage.shares.toLocaleString('en-US')+' shares. Saved calls reserve '+coverage.reserved.toLocaleString('en-US')+' shares, leaving '+Math.max(0,coverage.shares-coverage.reserved).toLocaleString('en-US')+' available. A new standard covered call needs 100 available shares in this account.';
 }
 
-function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
+function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare, highestPremium=false){
   const valuation=earningsValuation(quote,quote.prior_earnings,quote.next_earnings);
   const last=Number(quote.price);
   const basis=Number(holding.share_price);
@@ -800,7 +800,7 @@ function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
   const splitDate=quote.upcoming_split?.date;
   const available=coveredCallAvailability(holding).available;
   if(available<1||!(last>0)||!(basis>0))return null;
-  let best=null;
+  let best=null,bestScore=-Infinity;
   for(const call of calls){
     const {bid,ask,strike,dte,expiry}=call;
     if(!(dte>0&&bid>0&&ask>=bid&&strike>=Math.max(last,basis))|| (splitDate&&splitDate<=expiry))continue;
@@ -812,7 +812,9 @@ function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
     const assignmentProceeds=strike+netBid;
     if(strike<forecast||netBid<=0||assignmentProceeds+1e-8<basis)continue;
     const weeklyNet=netBid/weeks;
-    if(best&&(weeklyNet<best.weekly_net_per_share||weeklyNet===best.weekly_net_per_share&&dte>=best.call.dte))continue;
+    const score=highestPremium?bid:weeklyNet;
+    if(best&&(score<bestScore||score===bestScore&&dte>=best.call.dte))continue;
+    bestScore=score;
     best={call,contracts:Math.min(available,Number(call.bid_size)||available),recorded_share_price:basis,
       forecast_share_price:forecast,earnings_target:valuation?.central??null,
       margin_apr:annualRate,financed_per_share:financedPerShare,interest_per_share:interest,
@@ -838,6 +840,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
     '<button type="submit" class="refresh-btn">Select best call</button>'+
+    '<button type="submit" name="highestPremium" class="refresh-btn">Select highest premium</button>'+
     '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
     '<button type="button" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
     (saved.length>1?'<label>Saved call <select name="savedCall">'+saved.map((call,index)=>
@@ -874,7 +877,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
     fields.unpinCall.disabled=!currentPin();
     const holding=selectedHolding();
     coverageChoices.forEach(choice=>{choice.checked=choice.value===holding?.account;});
-    form.querySelector('[type="submit"]').disabled=!holding;
+    for(const button of form.querySelectorAll('[type="submit"]'))button.disabled=!holding;
     window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
     window.stockQuoteContext.holdingCoverageUnavailable=!holding;
     const margin=holding?.account==='Fidelity Brokerage';
@@ -953,6 +956,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
   fields.unpinCall.addEventListener('click',()=>changePin(currentPin(),true));
   form.addEventListener('submit',async event=>{
     event.preventDefault();
+    const highestPremium=event.submitter===fields.highestPremium;
     selectedPin=null;
     fields.pinCall.disabled=true;
     pinStatus.hidden=true;
@@ -981,7 +985,7 @@ function setupHoldingCallPicker(symbol,quote,account,view){
       if(data.source==='demo')throw Error('A recommendation requires market option quotes.');
       const calls=[...new Map(data.rows.flatMap(row=>[row,...(row.alternative_calls||[])])
         .filter(row=>!row.error).map(call=>[call.expiry+' '+call.strike,call])).values()];
-      const best=rankHoldingCalls(calls,holding,quote,annualRate,financed);
+      const best=rankHoldingCalls(calls,holding,quote,annualRate,financed,highestPremium);
       if(!best){
         status.textContent='No covered call met the $'+fmt(holding.share_price)+' minimum strike, forecast, and net premium requirements.';
         return;
@@ -996,9 +1000,12 @@ function setupHoldingCallPicker(symbol,quote,account,view){
       status.textContent=(data.source==='tradier_sandbox'?'Delayed quotes · ':'')+
         '$'+fmt(call.strike)+' call · '+call.expiry+' · '+best.contracts+' contract(s) · '+
         (best.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(best.forecast_share_price)+
+        (highestPremium?' · Gross premium $'+fmt(call.bid*100)+'/contract':'')+
         ' · Interest $'+fmt(best.interest_per_share)+'/share · Net weekly premium $'+fmt(best.weekly_net_per_share*100)+'/contract'+
         ' · Net assignment proceeds $'+fmt(best.assignment_proceeds_per_share)+'/share'+
-        ' · Scenario P/L $'+fmt(best.scenario_pl_per_share*100)+'/contract. Highest weekly net bid among calls meeting the strike and cost floors. Shares retain downside risk.';
+        ' · Scenario P/L $'+fmt(best.scenario_pl_per_share*100)+'/contract. '+
+        (highestPremium?'Highest bid per contract':'Highest weekly net bid')+
+        ' among calls meeting the strike and cost floors. Shares retain downside risk.';
     }catch(error){
       chainPromise=null;
       if(view===expectedMoveView)status.textContent=error.message;
