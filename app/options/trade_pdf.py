@@ -564,7 +564,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
 
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
-                          title=None, column_widths=None, total_rows=(), analysis=(), month_rows=()):
+                          title=None, column_widths=None, total_rows=(), analysis=(), month_rows=(), show_negatives_in_red=False):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -617,7 +617,13 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         if is_total and not is_grand_total:
             shade_ticker = not shade_ticker
         style = total if is_total else body
-        cells.append([Paragraph(escape(value).replace("\n", "<br/>"), style) for value in row])
+        row_cells = []
+        for value in row:
+            content = escape(value).replace("\n", "<br/>")
+            if show_negatives_in_red and re.fullmatch(r"\s*(?:[-−]\$?|\$[-−])\d[\d,]*(?:\.\d+)?%?\s*", value):
+                content = f'<font color="#a12531">{content}</font>'
+            row_cells.append(Paragraph(content, style))
+        cells.append(row_cells)
 
     table = LongTable(cells, colWidths=column_widths or [49, 76, 49, 50, 62, 56, 66, 66, 240],
                       repeatRows=1, splitInRow=1)

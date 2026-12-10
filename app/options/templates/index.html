@@ -374,6 +374,7 @@
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
 #trade-preview.expanded,#trade-preview:fullscreen{width:100vw;height:100vh;height:100dvh;margin:0}
+#preview-pages .trade-sheet-table td.trade-sheet-negative{color:#a12531}
 .trade-sheet-table .trade-sheet-month td{background:#e6e8e9;color:#182229;font-weight:700;border-top:2px solid #c6a45c}
 #trade-preview::backdrop{background:#0009}
 #trade-preview nav{display:flex;align-items:center;gap:.6rem;padding:.5rem;background:#172229;flex-wrap:wrap}
@@ -539,7 +540,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
-<script src="/options/static/dashboard-reports.js?v=trade-sheet-month-groups-1"></script>
+<script src="/options/static/dashboard-reports.js?v=trade-sheet-negative-1"></script>
 <script src="/options/static/dashboard-actions.js?v=csp-1"></script>
 </body>
 </html>
