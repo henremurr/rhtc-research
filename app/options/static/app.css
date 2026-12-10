@@ -2526,5 +2526,5 @@ body.news-mode .income-timeline { display: none; }
 
 .options-screener .table-footer { height: auto; min-height: 36px; flex-wrap: wrap; gap: 6px 12px; padding-block: 8px; }
 
-.income-timeline-months td.timeline-long-position { color: #a12531; }
-:root[data-theme="dark"] .income-timeline-months td.timeline-long-position { color: #ff6b6b; }
+.income-timeline-months td.timeline-negative { color: #a12531; }
+:root[data-theme="dark"] .income-timeline-months td.timeline-negative { color: #ff6b6b; }

@@ -275,8 +275,9 @@ function renderIncomeTimeline(columns) {
       entries.map(([, totals]) => {
         const cents = amount(totals);
         if (cents === undefined) return '<td>—</td>';
-        const outflow = longPosition && cents > 0;
-        return `<td${outflow ? ' class="timeline-long-position"' : ''}>${outflow ? '−' : ''}${screenerDollars(cents)}</td>`;
+        const displayedCents = longPosition ? -Math.abs(cents) : cents;
+        const negative = displayedCents < 0;
+        return `<td${negative ? ' class="timeline-negative"' : ''}>${negative ? '−' : ''}${screenerDollars(Math.abs(displayedCents))}</td>`;
       }).join('')
     }</tr>`;
     const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account), true)).join('');
