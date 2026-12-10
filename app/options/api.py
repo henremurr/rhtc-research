@@ -4319,7 +4319,7 @@ class TradeSheetPoint(BaseModel):
 
 
 class TradeSheetPdfInput(HoldingsReportPdfInput):
-    headings: list[str] = Field(min_length=9, max_length=11)
+    headings: list[str] = Field(min_length=9, max_length=12)
     rows: list[list[str]] = Field(min_length=1, max_length=5000)
     total_rows: list[int] = Field(max_length=5000)
     month_rows: list[int] = Field(default_factory=list, max_length=5000)
@@ -4802,6 +4802,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             9: [76, 66, 65, 110, 63, 85, 86, 83, 60],
             10: [62, 100, 55, 55, 90, 52, 75, 75, 76, 54],
             11: [54, 81, 48, 46, 75, 48, 65, 68, 68, 48, 93],
+            12: [49, 78, 48, 44, 73, 48, 62, 68, 63, 46, 60, 70],
         }[len(data.headings)],
         total_rows=data.total_rows,
         month_rows=data.month_rows,
