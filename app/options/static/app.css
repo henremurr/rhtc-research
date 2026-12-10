@@ -2258,6 +2258,8 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 .checked-call-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
 .screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
+.screener-income-amount { display: inline-grid; gap: 2px; min-width: 0; }
+.screener-income-amount small { color: var(--muted); font: 11px var(--sans); }
 .screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
 .screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
 body.news-mode .checked-call-toolbar { display: none; }
