@@ -366,16 +366,39 @@ function tradeSheetSnapshot() {
     }
     return screenerDollars(cents);
   };
-  const totals = ({costCents, incomeCents}) => [
-    screenerDollars(costCents), screenerDollars(incomeCents),
-    costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—'
-  ];
+  const totals = (group, showHoldingCost = true) => {
+    const valuedHoldings = new Set();
+    let costCents = 0;
+    let incomeCents = 0;
+    let missingPrice = false;
+    for (const call of group) {
+      const {symbol, price} = call.row;
+      const shares = holdings.get(symbol);
+      incomeCents += call.incomeCents;
+      if (shares === undefined) {
+        costCents += call.costCents;
+      } else if (!valuedHoldings.has(symbol)) {
+        const lastPrice = Number(price);
+        if (Number.isFinite(lastPrice) && lastPrice > 0) {
+          costCents += Math.round(lastPrice * shares * 100);
+        } else {
+          missingPrice = true;
+        }
+        valuedHoldings.add(symbol);
+      }
+    }
+    const showCost = showHoldingCost || !holdings.has(group[0].row.symbol);
+    return [
+      showCost ? (missingPrice ? '—' : screenerDollars(costCents)) : '', screenerDollars(incomeCents),
+      showCost && !missingPrice && costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—'
+    ];
+  };
   const rows = [];
   const totalRows = [];
   const monthRows = [];
   const addTotal = (label, group) => {
     totalRows.push(rows.length);
-    rows.push([label, '', '', '', '', '', '', ...totals(totalScreenerCalls(group)), assignmentProceeds(group)]);
+    rows.push([label, '', '', '', '', '', '', ...totals(group), assignmentProceeds(group)]);
   };
   for (const [month, groups] of months) {
     const label = month === '9999-99' ? 'Expiration unavailable'
@@ -392,14 +415,14 @@ function tradeSheetSnapshot() {
           index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
           index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
           contractLabel(row), fmt(quantity, 0),
-          row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals(call), assignmentProceeds([call])
+          row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call], index === 0), assignmentProceeds([call])
         ]);
       });
       addTotal(symbol + ' subtotal', group);
     }
     addTotal(label + ' subtotal', [...groups.values()].flat());
   }
-  if (calls.length) addTotal('Grand total', calls);
+  if (calls.length) addTotal('Grand total', orderedCalls.map(({call}) => call));
   const timestamp = new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
   }).format(new Date()) + ' PT';
@@ -410,7 +433,7 @@ function tradeSheetSnapshot() {
     rows,
     total_rows: totalRows,
     month_rows: monthRows,
-    summary: 'Cost = contracts × 100 × last stock price. Income is saved premium or the bid/ask midpoint. Return = income ÷ cost. Net assignment proceeds = (strike − recorded cost per share) × covered shares.'
+    summary: 'Cost = last price × shares held (once per ticker per subtotal and grand total). Without holdings, cost uses covered shares. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Net assignment = (strike − share cost) × covered shares.'
   };
 }
 
