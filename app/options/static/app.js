@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = {peak:'All Peaks', query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accountFilter:'all', stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null, chainDescription:''};
+const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null, chainDescription:''};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
 const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
@@ -50,6 +50,9 @@ function matchesScreenerAccount(item, account) {
   if (account === 'No account') return !item.account;
   const name = String(item.account || '');
   return name === account || (['Fidelity', 'Schwab', 'Vanguard'].includes(account) && name.startsWith(account));
+}
+function matchesScreenerAccounts(item, accounts) {
+  return !accounts.length || accounts.some(account => matchesScreenerAccount(item, account));
 }
 function belongsToAccountGroup(symbol, account) {
   if (!account || account === 'all') return true;
@@ -321,10 +324,10 @@ function tradeSheetSnapshot() {
     || left.call.row.symbol.localeCompare(right.call.row.symbol, 'en')
     || String(left.call.row.expiry ?? '').localeCompare(String(right.call.row.expiry ?? '')));
   const months = new Map();
-  const account = state.accountFilter;
+  const accountsBySymbol = new Map(state.rows.map(row => [row.symbol, row.screenerAccounts]));
   const holdings = new Map();
   for (const item of state.watchlist) {
-    if (!hasPositiveQuantity(item) || Number(item.quantity) <= 0 || !matchesScreenerAccount(item, account)) continue;
+    if (!hasPositiveQuantity(item) || Number(item.quantity) <= 0 || !matchesScreenerAccounts(item, accountsBySymbol.get(item.symbol) ?? state.accounts)) continue;
     if (!holdings.has(item.symbol)) holdings.set(item.symbol, new Map());
     holdings.get(item.symbol).set(item.account || '', item);
   }
@@ -410,7 +413,7 @@ function tradeSheetSnapshot() {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
   }).format(new Date()) + ' PT';
   return {
-    account: account === 'all' ? 'All accounts' : account,
+    account: state.accounts.length && !state.peaks.length ? state.accounts.join(', ') : 'All accounts',
     timestamp,
     headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Assigned', 'Maximum'],
     rows,
@@ -499,7 +502,7 @@ async function loadPinnedCalls(){
 
 function screenerPinnedRow(row){
   const saved=pinnedCalls.get(row.symbol);
-  const pin=saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccount(saved,state.accountFilter)?saved:null;
+  const pin=saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccounts(saved,row.screenerAccounts ?? state.accounts)?saved:null;
   const quote=pinnedQuotes.get(row.symbol);
   const matchingQuote=pin&&quote?.expiry===pin.expiry&&quote.strike===pin.strike&&quote.account===pin.account?quote:null;
   const usable=matchingQuote&&!matchingQuote.error;
@@ -525,7 +528,7 @@ function recordedCallRows(row,holdings){
 
 function screenerContractRows(row){
   const pinned=screenerPinnedRow(row);
-  const holdings=state.watchlist.filter(holding=>holding.symbol===row.symbol&&matchesScreenerAccount(holding,state.accountFilter));
+  const holdings=state.watchlist.filter(holding=>holding.symbol===row.symbol&&matchesScreenerAccounts(holding,row.screenerAccounts ?? state.accounts));
   const recorded=recordedCallRows(row,holdings);
   const pin=pinned.savedPin;
   const duplicates=pin&&recorded.some(call=>call.recordedCall.account===pin.account&&call.expiry===pin.expiry&&call.strike===pin.strike);
@@ -542,12 +545,12 @@ function groupScreenerRowsByTicker(rows) {
 }
 
 function renderRows(){
-  const status=$('#account-status');if(status)status.textContent=state.accountFilter==='all'?'Fidelity Brokerage: Taxable · Margin | Retirement accounts: Non-taxable · Cash':state.accountFilter+': '+accountStatus(state.accountFilter);
-  let rows=state.rows.filter(r=>(!state.selectedOnly||state.watchlist.some(item=>item.symbol===r.symbol&&hasPositiveQuantity(item)))&&(!state.costOnly||hasHoldingDetails(r))&&(state.mode==='history'||belongsToAccountGroup(r.symbol,state.accountFilter))&&matchesStockScoreFilter(r)&&matchesCallScoreFilter(r));
+  const status=$('#account-status');if(status)status.textContent=state.accounts.length&&!state.peaks.length?state.accounts.map(account=>account+': '+accountStatus(account)).join(' | '):'Fidelity Brokerage: Taxable · Margin | Retirement accounts: Non-taxable · Cash';
+  let rows=state.rows.filter(r=>(!state.selectedOnly||state.watchlist.some(item=>item.symbol===r.symbol&&hasPositiveQuantity(item)))&&(!state.costOnly||hasHoldingDetails(r))&&matchesStockScoreFilter(r)&&matchesCallScoreFilter(r));
   if(state.mode!=='history')rows=rows.flatMap(screenerContractRows);
   if(state.mode==='history'){
     const history=JSON.parse(localStorage.getItem('rhtc-option-history')||'[]');
-    rows=history.flatMap(s=>s.rows.map(r=>({...r,call_score:r.call_score??r.average_total_score,historyAt:s.at}))).filter(r=>(state.peak==='All Peaks'||r.peak===state.peak)&&r.symbol.toUpperCase().includes(state.query.toUpperCase()));
+    rows=history.flatMap(s=>s.rows.map(r=>({...r,call_score:r.call_score??r.average_total_score,historyAt:s.at}))).filter(r=>(!state.peaks.length||state.peaks.includes(r.peak))&&r.symbol.toUpperCase().includes(state.query.toUpperCase()));
   }else if(state.sort==='rhtc_score'){
     rows.sort((a,b)=>{const ai=combinedRhtcScore(a),bi=combinedRhtcScore(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
   }else if(state.sort==='income'){
@@ -563,10 +566,8 @@ function renderRows(){
     $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;
   const limitedRows=orderedRows.slice(0,Number(state.displayLimit)||300);
-  const subset=state.mode!=='history'&&state.accountFilter==='all'
-    ? groupScreenerRowsByTicker(limitedRows)
-    : limitedRows;
-  const showGroupedRows=state.mode!=='history'&&state.accountFilter==='all';
+  const showGroupedRows=state.mode!=='history'&&(state.accounts.length!==1||state.peaks.length>0);
+  const subset=showGroupedRows?groupScreenerRowsByTicker(limitedRows):limitedRows;
   $('#rows').innerHTML=subset.map((r,index)=>{
     const continuation=showGroupedRows&&subset[index-1]?.symbol===r.symbol;
     const key = screenerCallKey(r);
@@ -625,15 +626,18 @@ function ensureScreenerLoaded(){
 }
 
 function screenerRequests(){
-  const peaks=state.peak==='All Peaks'?['AI/I','EFM/I','DS/I','Other']:[state.peak];
+  const peaks=state.accounts.length||!state.peaks.length?Object.keys(peakMeta):state.peaks;
   const spend=parseMaxSpend($('#max-spend').value);
-  return peaks.map(peak=>{
+  function request(peak, accounts){
     const query=new URLSearchParams({peak,q:state.query,sort:state.sort==='rhtc_score'?'income':state.sort,
       limit:'200',stock_only:'true',holdings_only:String(state.costOnly)});
-    if(state.accountFilter!=='all')query.set('account',state.accountFilter);
-    if(!state.costOnly&&state.accountFilter==='all'&&Number.isFinite(spend))query.set('max_last',String(spend/100));
-    return '/options/api/opportunities?'+query;
-  });
+    for(const account of accounts)query.append('accounts',account);
+    if(!state.costOnly&&!accounts.length&&Number.isFinite(spend))query.set('max_last',String(spend/100));
+    return {url:'/options/api/opportunities?'+query,accounts};
+  }
+  const requests=peaks.filter(peak=>!state.accounts.length||state.peaks.includes(peak)).map(peak=>request(peak,[]));
+  if(state.accounts.length)requests.push(...peaks.map(peak=>request(peak,state.accounts)));
+  return requests;
 }
 
 function showScreen(screen, sort){
@@ -656,9 +660,9 @@ function showScreen(screen, sort){
 
 async function loadRows({snapshot=false,reuse=false}={}){
   screenRequested=true;
-  const urls=screenerRequests();
+  const requests=screenerRequests();
   const sort=state.sort;
-  const key=urls.join('\n');
+  const key=requests.map(({url})=>url).join('\n');
   if(reuse&&activeScreenRequest?.key===key)return;
   const load=++rowsLoadSequence;
   activeScreenRequest?.controller.abort();
@@ -682,9 +686,9 @@ async function loadRows({snapshot=false,reuse=false}={}){
   $('#rows').innerHTML='<tr><td colspan="14" class="loading"><span class="watchlist-loading" role="status">Loading watchlist…</span></td></tr>';
   updateCheckedCallTotals();
   try{
-    const rows=[];
+    const rowsBySymbol=new Map();
     let source='demo';
-    for(const url of urls){
+    for(const {url,accounts} of requests){
       const res=await fetch(url,{signal:controller.signal});
       if(!res.ok){
         const body=await res.json().catch(()=>null);
@@ -693,9 +697,13 @@ async function loadRows({snapshot=false,reuse=false}={}){
       }
       const data=await res.json();
       if(load!==rowsLoadSequence)return;
-      rows.push(...(data.rows||[]));
+      for(const row of data.rows||[]){
+        const previous=rowsBySymbol.get(row.symbol);
+        if(!previous)rowsBySymbol.set(row.symbol,{...row,screenerAccounts:accounts});
+      }
       if(data.source)source=data.source;
     }
+    const rows=[...rowsBySymbol.values()];
     const failed=rows.filter(row=>row.quote_failed);
     if(failed.length && failed.length===rows.length)throw Error(failed[0].error + ' for all requested tickers');
     const screen={rows,source,at:Date.now()};
@@ -737,17 +745,17 @@ function saveSnapshot(){const rows=state.rows.map(screenerPinnedRow).filter(hasA
 let expectedMoveView=0;
 let expiryMove=null;
 
-function quoteHoldingRows(symbol,account){
-  return state.watchlist.filter(row=>row.symbol===symbol&&Number(row.quantity)>0&&matchesScreenerAccount(row,account));
+function quoteHoldingRows(symbol,accounts){
+  return state.watchlist.filter(row=>row.symbol===symbol&&Number(row.quantity)>0&&matchesScreenerAccounts(row,accounts));
 }
 
 function canSelectHolding(row){
   return Boolean(row.account&&Number(row.share_price)>0&&coveredCallAvailability(row).available>0);
 }
 
-function renderQuoteHoldings(symbol, account){
+function renderQuoteHoldings(symbol, accounts){
   const panel=$('#detail-holding-prices');
-  const rows=quoteHoldingRows(symbol,account);
+  const rows=quoteHoldingRows(symbol,accounts);
   panel.hidden=!rows.length;
   const price=value=>Number.isFinite(Number(value))&&Number(value)>0?'$'+fmt(Number(value)):'Unavailable';
   const expiry=value=>{
@@ -824,9 +832,9 @@ function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare, h
   return best;
 }
 
-function setupHoldingCallPicker(symbol,quote,account,view){
+function setupHoldingCallPicker(symbol,quote,accounts,view){
   const panel=$('#holding-call-picker');
-  const holdings=quoteHoldingRows(symbol,account);
+  const holdings=quoteHoldingRows(symbol,accounts);
   if(!holdings.length)return;
   const availableHoldings=holdings.filter(canSelectHolding);
   const savedCalls=()=>recordedCallRows({...quote,symbol},holdings);
@@ -2246,10 +2254,11 @@ async function viewChain(symbol){
   const view=++expectedMoveView;
   $('#holding-call-picker').hidden=true;
   expiryMove=null;
-  renderQuoteHoldings(symbol,state.accountFilter);
+  const accounts=state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
+  renderQuoteHoldings(symbol,accounts);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
-  document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: state.accountFilter}}));
+  document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: accounts.length===1?accounts[0]:'all'}}));
   $('#detail-subtitle').textContent='Loading stock quote and listed call candidates…';
   $('#detail-description').hidden=true;
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
@@ -2339,7 +2348,7 @@ async function viewChain(symbol){
       void loadOptionsFlow(symbol,null);
       detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
     }
-    setupHoldingCallPicker(symbol,quote,state.accountFilter,view);
+    setupHoldingCallPicker(symbol,quote,accounts,view);
     if($('#holding-call-picker').hidden)renderChainPage();
     const description=$('#detail-description');
     description.textContent=state.chainDescription;
@@ -4202,7 +4211,7 @@ async function deduplicateNews(){
   }catch(error){toast(error.message||'Could not remove duplicate stories.')}
   finally{button.disabled=false;button.textContent=label}
 }
-function setMode(mode){state.mode=mode;const isNews=mode==='news';document.body.classList.toggle('news-mode',isNews);if(!isNews)stopNewsSpeech();$('#options-view').hidden=isNews;$('#news-view').hidden=!isNews;$('#options-toolbar-filters').hidden=isNews;$('#main-pager').hidden=mode==='history';document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.filter===mode||(!n.dataset.filter&&mode==='overview')));if(isNews){loadNews({reuse:true,quiet:Boolean(newsLoadedAt)})}else if(mode==='history'){renderRows();toast('Snapshots are saved in this browser.')}else if(mode==='holdings'){state.selectedOnly=true;state.peak='All Peaks';document.querySelectorAll('.peak-item').forEach(n=>n.classList.toggle('selected',n.dataset.peak==='All Peaks'));loadRows({reuse:true})}else{state.selectedOnly=false;if(!screenRequested)ensureScreenerLoaded();else if(!activeScreenRequest&&state.source!=='unavailable')renderRows()}}
+function setMode(mode){state.mode=mode;const isNews=mode==='news';document.body.classList.toggle('news-mode',isNews);if(!isNews)stopNewsSpeech();$('#options-view').hidden=isNews;$('#news-view').hidden=!isNews;$('#options-toolbar-filters').hidden=isNews;$('#main-pager').hidden=mode==='history';document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.filter===mode||(!n.dataset.filter&&mode==='overview')));if(isNews){loadNews({reuse:true,quiet:Boolean(newsLoadedAt)})}else if(mode==='history'){renderRows();toast('Snapshots are saved in this browser.')}else if(mode==='holdings'){state.selectedOnly=true;state.peaks=[];document.querySelectorAll('.peak-item').forEach(n=>n.classList.toggle('selected',n.dataset.peak==='All Peaks'));loadRows({reuse:true})}else{state.selectedOnly=false;if(!screenRequested)ensureScreenerLoaded();else if(!activeScreenRequest&&state.source!=='unavailable')renderRows()}}
 async function saveServerWatchlist(rows){if(!state.editingEnabled)throw Error('Shared editing is not enabled yet. Configure the Railway Volume shown above.');const response=await fetch('/options/api/watchlist',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});if(!response.ok){let detail='Could not save the shared symbol list.';try{detail=(await response.json()).detail||detail}catch(e){}throw Error(detail)}return (await response.json()).rows}
 async function saveSymbolList(rows){setSymbolError('Saving to the shared RHTC list…');try{state.watchlist=await saveServerWatchlist(rows);document.dispatchEvent(new Event('rhtc:watchlist-changed'));state.migrationOpen=false;state.legacyWatchlist=null;localStorage.removeItem(WATCHLIST_KEY);updateWatchlistCounts();updateStorageNote();renderSymbolList();renderRows();setSymbolError('Saved for every browser.');recentScreens.clear();loadRows();return true}catch(e){setSymbolError(e.message);return false}}
 async function deleteWatchlistEntry(symbol,account){
@@ -4503,8 +4512,41 @@ function hideInfrastructureInventory(){
 $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#infra-refresh').addEventListener('click',runInfrastructureInventory);
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 $('#chain-prev').addEventListener('click',()=>pageChain(-1));$('#chain-next').addEventListener('click',()=>pageChain(1));$('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
-document.querySelectorAll('.peak-item').forEach(el=>el.addEventListener('click',()=>{const holdings=el.dataset.peak==='Holdings';state.costOnly=holdings;state.accountFilter='all';state.peak=holdings?'All Peaks':el.dataset.peak;$('#peak-filter').value=holdings?'Holdings':state.peak;state.mode='overview';state.selectedOnly=false;document.querySelectorAll('.peak-item').forEach(n=>n.classList.toggle('selected',n===el));setMode('overview');loadRows({reuse:true})}));
-$('#peak-filter').addEventListener('change',e=>{const selection=e.target.value,accountSelection=selection.startsWith('account:'),holdings=selection==='Holdings';state.accountFilter=accountSelection?selection.slice(8):'all';state.costOnly=holdings;state.peak=holdings||accountSelection?'All Peaks':selection;state.mode='overview';state.selectedOnly=false;setMode('overview');loadRows({reuse:true})});
+const screenerFilter=$('#peak-filter');
+const screenerFilterChoices=[...screenerFilter.querySelectorAll('input')];
+let appliedTickerFilters=['Holdings'];
+function applyTickerFilters(values){
+  appliedTickerFilters=values.length?values:['Holdings'];
+  const selected=screenerFilterChoices.filter(input=>appliedTickerFilters.includes(input.value));
+  screenerFilter.querySelector('summary').textContent=selected.length===1
+    ?selected[0].parentElement.textContent.trim():selected.length+' ticker filters selected';
+  state.costOnly=appliedTickerFilters.includes('Holdings');
+  state.accounts=appliedTickerFilters.filter(value=>value.startsWith('account:')).map(value=>value.slice(8));
+  state.peaks=appliedTickerFilters.filter(value=>Object.hasOwn(peakMeta,value));
+  setMode('overview');
+  loadRows({reuse:true});
+}
+screenerFilter.addEventListener('toggle',()=>{
+  if(screenerFilter.open){
+    for(const input of screenerFilterChoices)input.checked=appliedTickerFilters.includes(input.value);
+  }
+});
+screenerFilter.addEventListener('change',({target})=>{
+  if(!target.checked)return;
+  const broad=value=>value==='All Peaks'||value==='Holdings';
+  for(const input of screenerFilterChoices){
+    if(input!==target&&(broad(target.value)||broad(input.value)))input.checked=false;
+  }
+});
+$('#peak-filter-apply').addEventListener('click',()=>{
+  applyTickerFilters(screenerFilterChoices.filter(input=>input.checked).map(input=>input.value));
+  screenerFilter.open=false;
+  screenerFilter.querySelector('summary').focus();
+});
+document.querySelectorAll('.peak-item').forEach(el=>el.addEventListener('click',()=>{
+  document.querySelectorAll('.peak-item').forEach(item=>item.classList.toggle('selected',item===el));
+  applyTickerFilters([el.dataset.peak]);
+}));
 function updateScoreMissingFilters(){state.stockScoreFilter=$('#stock-score-filter').value;state.callScoreFilter=$('#call-score-filter').value;state.mode='overview';state.selectedOnly=false;setMode('overview')}
 $('#stock-score-filter').addEventListener('change',updateScoreMissingFilters);$('#call-score-filter').addEventListener('change',updateScoreMissingFilters);
 const viewScroll = new Map();
