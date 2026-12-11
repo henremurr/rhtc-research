@@ -654,6 +654,24 @@ class OptionsRoutesTest(unittest.TestCase):
         remaining = self.request("GET", watchlist).json()["rows"]
         self.assertEqual([row["account"] for row in remaining], accounts[1:3])
 
+    def test_opportunities_can_filter_multiple_accounts_without_duplicate_tickers(self):
+        symbols = [
+            {"symbol": "MU", "peak": "AI/I", "quantity": 100, "account": "Fidelity Brokerage"},
+            {"symbol": "MU", "peak": "AI/I", "quantity": 200, "account": "Fidelity IRA"},
+            {"symbol": "AMD", "peak": "AI/I", "quantity": 100, "account": "Fidelity IRA"},
+            {"symbol": "NVDA", "peak": "AI/I", "quantity": 100, "account": "Schwab PRCA"},
+            {"symbol": "ARM", "peak": "AI/I", "quantity": 0, "account": "Fidelity IRA"},
+        ]
+        with patch.dict(os.environ, {"RHTC_WATCHLIST_ADMIN_TOKEN": "", "TRADIER_API_TOKEN": ""}, clear=False):
+            saved = self.request("PUT", "/options/api/watchlist", json={"rows": symbols})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            response = self.request(
+                "GET", "/options/api/opportunities",
+                params={"accounts": ["Fidelity Brokerage", "Fidelity IRA"], "stock_only": "true"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertCountEqual([row["symbol"] for row in response.json()["rows"]], ["MU", "AMD"])
+
     def test_watchlist_updates_persist_across_requests_and_drive_dashboard_scan(self):
         symbols = [
             {"symbol": "NEWCO", "peak": "Other", "share_price": None, "quantity": 4, "account": None, "lt_call": "260", "lt_expy": "280616", "lt_qty": 1, "lt_premium": 20.5, "pg": "PRJ"},

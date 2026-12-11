@@ -2528,3 +2528,37 @@ body.news-mode .income-timeline { display: none; }
 
 .income-timeline-months td.timeline-negative { color: #a12531; }
 :root[data-theme="dark"] .income-timeline-months td.timeline-negative { color: #ff6b6b; }
+
+.peak-filter-control { position: relative; min-width: 0; }
+.peak-filter-control summary {
+  cursor: pointer;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: .85rem;
+}
+.peak-filter-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: min(19rem, calc(100vw - 3rem));
+  padding: .5rem;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+[data-theme="dark"] .peak-filter-menu { color-scheme: dark; }
+.peak-filter-choices { max-height: min(50vh, 24rem); overflow: auto; }
+.peak-filter-choices label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding-inline: .25rem;
+  cursor: pointer;
+}
+.peak-filter-choices input { flex: none; margin: 0; }
+#peak-filter-apply { min-height: 40px; margin-top: .25rem; }

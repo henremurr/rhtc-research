@@ -3484,8 +3484,13 @@ async def opportunities(
     expiration_set: int = Query(default=1, ge=1, le=11),
     holdings_only: bool = False,
     stock_only: bool = False,
+    accounts: Annotated[list[str] | None, Query()] = None,
     max_last: float | None = Query(default=None, ge=0),
 ):
+    account_filters = set(accounts or ())
+    if account:
+        account_filters.add(account)
+    account_families = account_filters & {"Fidelity", "Schwab", "Vanguard"}
     universe = read_watchlist()
     selected = []
     seen_symbols: set[str] = set()
@@ -3493,18 +3498,14 @@ async def opportunities(
         if peak != "All Peaks" and item["peak"] != peak:
             continue
         item_account = str(item.get("account") or "")
-        if account == "No account" and item_account:
+        if account_filters and not (
+            (item_account or "No account") in account_filters
+            or (item_account and item_account.startswith(tuple(account_families)))
+        ):
             continue
-        if account and account != "No account":
-            # Preserve legacy family filters while supporting exact Watchlist Manager accounts.
-            if account in {"Fidelity", "Schwab", "Vanguard"}:
-                if not item_account.startswith(account):
-                    continue
-            elif item_account != account:
-                continue
         if q.upper() not in item["symbol"]:
             continue
-        if holdings_only or account:
+        if holdings_only or account_filters:
             try:
                 if float(item.get("quantity") or 0) <= 0:
                     continue
