@@ -1,6 +1,6 @@
 # RHTC weekly review follow-up · December 11, 2026
 
-The reviewed production revision was `a0d71d0` ([production smoke](https://github.com/henremurr/rhtc-research/actions/runs/48837522648)). Its [regression run](https://github.com/henremurr/rhtc-research/actions/runs/48837409902) failed on a dashboard default-filter assertion after the multi-select control replaced the single-select menu. The follow-up updates the assertion and adds reporting checks to CI.
+The reviewed production revision was `a0d71d0` ([production smoke](https://github.com/henremurr/rhtc-research/actions/runs/48837522648)). Its [regression run](https://github.com/henremurr/rhtc-research/actions/runs/48837409902) failed on a dashboard default-filter assertion after the multi-select control replaced the single-select menu. The follow-up updates the assertion and adds reporting checks to CI. It also restores the news publication test by supplying the passkey challenge and approval fixture now required by the workflow.
 
 | Item | Evidence in the follow-up | Production evidence still needed |
 | --- | --- | --- |
