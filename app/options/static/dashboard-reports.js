@@ -30,6 +30,19 @@
  });
  const isWeekly=()=>reportMode==='weekly-income'||reportMode==='weekly-detail';
  const allIncomeAccounts='__all_income_accounts__';
+ const incomeAccountPicker=get('income-account-picker'),incomeAccountOptions=get('income-account-options');
+ const selectedIncomeAccounts=()=>[...incomeAccountOptions.querySelectorAll('input:checked')].map(input=>input.value);
+ function updateIncomeAccounts(){
+   const count=selectedIncomeAccounts().length;
+   incomeAccountPicker.querySelector('summary').textContent=count?'Accounts · '+count+' selected':'Select accounts';
+   years(year.value);
+ }
+ incomeAccountOptions.addEventListener('change',updateIncomeAccounts);
+ function reportQuery({accounts=[],...params}){
+   const query=new URLSearchParams(params);
+   for(const id of accounts)query.append('accounts',id);
+   return query;
+ }
  let reportAccountLabels={};
  const reportAccountLabel=id=>id===allIncomeAccounts?'All':(Object.hasOwn(reportAccountLabels,id)?reportAccountLabels[id]:id);
  const reportTitle=()=>get('trade-title').textContent;
@@ -43,7 +56,7 @@
  }
  function updatePreviewButton(){
    clearListingFilters.disabled=reportMode!=='trade'||!account.value;
-   previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!account.value||(isCash()?!broker.value:!year.value)||(tickerInput.required&&!tickerInput.value);
+   previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!(isWeekly()?selectedIncomeAccounts().length:account.value)||(isCash()?!broker.value:!year.value)||(tickerInput.required&&!tickerInput.value);
  }
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
  function showReport(results, params, message, hasRows){
@@ -63,7 +76,10 @@
      title.textContent=/^Weekly\s/i.test(title.textContent)
        ?title.textContent.replace(/^Weekly/i,view):title.textContent+' ('+view+')';
    }
-   const caption=document.createElement('p');caption.textContent=isCash()?params.broker+' · Account '+reportAccountLabel(params.account)+' · All dates':'Account '+reportAccountLabel(params.account)+' · '+(params.year==='0'?(reportMode==='open-tax'?'Latest available':'All years'):params.year)+(isWeekly()?' · All tickers':params.ticker?' · '+(params.account===allIncomeAccounts&&reportMode==='trade'?tradeTicker.selectedOptions[0]?.text:'Ticker '+params.ticker):'');
+   const accountCaption=params.accounts
+     ?'Accounts '+params.accounts.map(reportAccountLabel).join(', ')
+     :'Account '+reportAccountLabel(params.account);
+   const caption=document.createElement('p');caption.textContent=isCash()?params.broker+' · Account '+reportAccountLabel(params.account)+' · All dates':accountCaption+' · '+(params.year==='0'?(reportMode==='open-tax'?'Latest available':'All years'):params.year)+(isWeekly()?' · All tickers':params.ticker?' · '+(params.account===allIncomeAccounts&&reportMode==='trade'?tradeTicker.selectedOptions[0]?.text:'Ticker '+params.ticker):'');
    const note=document.createElement('p');note.textContent=params.transaction_types?message+' Types: '+params.transaction_types.split(',').join(', ')+'.':message;
    pages.replaceChildren(logo,title,caption,note,results);
    pages.hidden=false;
@@ -71,7 +87,7 @@
    previewDownload.hidden=!hasRows;
    printButton.hidden=combinedPdfAction&&hasRows;
    if(hasRows){
-     const pdfUrl='/options/api/'+reportRoute()+'/pdf?'+new URLSearchParams({...params,title:title.textContent});
+     const pdfUrl='/options/api/'+reportRoute()+'/pdf?'+reportQuery({...params,title:title.textContent});
      previewDownload.href=pdfUrl+'&download=true';
      previewDownload.download=pdfFilename();
      if(appleMobile)setInlinePrintPdf(pdfUrl);
@@ -129,7 +145,18 @@
    tickerInput.replaceChildren(new Option('Select ticker',''),...(data.tickers||[]).map(ticker=>new Option(ticker,ticker)));
   }catch(error){if(dialog.open&&placeholder===tickerInput.firstElementChild)status.textContent=error.message;}
  }
- function years(selectedYear){clear();year.replaceChildren(...(isWeekly()&&periods.length?[new Option("All","0")]:[]),...[...new Set(periods.filter(p=>account.value===allIncomeAccounts||p[0]===account.value).map(p=>p[1]))].sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value)),...(!isWeekly()?[new Option("All","0")]:[]));if(selectedYear!==undefined)year.value=selectedYear;if(reportMode==='trade')loadListingTickers();else loadTickers();}
+ function years(selectedYear){
+   clear();
+   const selected=isWeekly()?selectedIncomeAccounts():[account.value];
+   const matchingPeriods=periods.filter(([id])=>selected.includes(allIncomeAccounts)||selected.includes(id));
+   const options=[...new Set(matchingPeriods.map(([,value])=>value))]
+     .sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value));
+   if(isWeekly()&&matchingPeriods.length)options.unshift(new Option('All','0'));
+   if(!isWeekly())options.push(new Option('All','0'));
+   year.replaceChildren(...options);
+   if(options.some(option=>option.value===selectedYear))year.value=selectedYear;
+   if(reportMode==='trade')loadListingTickers();else loadTickers();
+ }
  function cashAccounts(){
    clear();
    account.replaceChildren(...periods.filter(([type])=>type===broker.value).map(([,id])=>new Option(reportAccountLabel(id),id)).sort((a,b)=>a.text.localeCompare(b.text)));
@@ -148,6 +175,10 @@
   get('trade-ticker-controls').hidden=mode!=='trade';listingTickerPicker.open=false;
   listingTickers.replaceChildren();listingTickerStatus.hidden=true;updateListingTickerLabel();
   get('trade-broker-filter').hidden=!isCash();broker.required=isCash();broker.replaceChildren();
+  get('trade-account-filter').hidden=isWeekly();account.required=!isWeekly();
+  incomeAccountPicker.hidden=!isWeekly();incomeAccountPicker.open=false;
+  incomeAccountPicker.querySelector('summary').textContent='Select accounts';
+  incomeAccountOptions.replaceChildren();
   get('trade-year-filter').hidden=isCash();year.required=!isCash();
   get('trade-ticker-filter').hidden=reportMode!=='ticker-tax';tickerInput.required=reportMode==='ticker-tax';tickerInput.value='';
   get('guide-menu').hidden=true;get('guide-menu-toggle').setAttribute('aria-expanded','false');
@@ -162,7 +193,15 @@
    }
    const choices=[...new Set(periods.map(p=>p[0]))].map(value=>new Option(value,value));
    if(isCash()){broker.replaceChildren(...choices);cashAccounts();}
-   else{account.replaceChildren(...((isWeekly()||mode==='trade')&&choices.length?[new Option('All',allIncomeAccounts)]:[]),...choices.map(choice=>new Option(reportAccountLabel(choice.value),choice.value)).sort((a,b)=>a.text.localeCompare(b.text)));if(mode==='trade'&&choices.length)account.selectedIndex=1;years();}
+   else if(isWeekly()){
+     for(const id of choices.map(choice=>choice.value).sort((a,b)=>reportAccountLabel(a).localeCompare(reportAccountLabel(b)))){
+       const label=document.createElement('label'),check=document.createElement('input');
+       check.type='checkbox';check.value=id;
+       label.append(check,reportAccountLabel(id));incomeAccountOptions.append(label);
+     }
+     years();
+   }
+   else{account.replaceChildren(...((mode==='trade')&&choices.length?[new Option('All',allIncomeAccounts)]:[]),...choices.map(choice=>new Option(reportAccountLabel(choice.value),choice.value)).sort((a,b)=>a.text.localeCompare(b.text)));if(mode==='trade'&&choices.length)account.selectedIndex=1;years();}
    status.textContent=periods.length?'Select your filters, then choose Preview report.':'Import trading history to view a report.';}catch(e){if(next===sequence)status.textContent=e.message;}
  }
  get('open-trade-report').addEventListener('click',event=>openReport('trade',event.currentTarget.textContent.trim()));
@@ -186,7 +225,7 @@
    printStatus.textContent='Loading '+incomeGrouping.selectedOptions[0].text.toLowerCase()+' view…';
    const isCurrent=()=>preview.open&&incomeParams===previous;
    try{
-     const data=await request('?'+new URLSearchParams(params));
+     const data=await request('?'+reportQuery(params));
      if(isCurrent()){
        showIncomeReport(document.createElement('div'),params,data);
        incomeGrouping.focus();
@@ -284,6 +323,9 @@
    tradeTicker.hidden=true;
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
    const title=document.createElement('h2');title.id='preview-title';title.textContent=(isTradeSheet?'Trade Sheet for ':'Holdings Report for ')+snapshot.account;
+   const accountCaption=params.accounts
+     ?'Accounts '+params.accounts.map(reportAccountLabel).join(', ')
+     :'Account '+reportAccountLabel(params.account);
    const caption=document.createElement('p');caption.textContent='As of '+snapshot.timestamp;
    const summary=document.createElement('p');summary.textContent=snapshot.rows.length?snapshot.summary:'No holdings for this account.';
    const results=document.createElement('div');
@@ -775,10 +817,18 @@
      if(types.length)params.transaction_types=types.join(',');
      if(tickers.length)params.tickers=tickers.join(',');
    }
-   if(isWeekly())params.weekly_income='true';
+   if(isWeekly()){
+     const selected=selectedIncomeAccounts();
+     params.account=selected[0];
+     if(selected.length>1){
+       delete params.account;
+       params.accounts=selected;
+     }
+     params.weekly_income='true';
+   }
    if(reportMode==='weekly-detail')params.weekly_detail='true';
    if(reportMode==='ticker-tax')params.ticker=tickerInput.value.trim().toUpperCase();
-   const data=await request('?'+new URLSearchParams(reportMode==='trade'?{...params,selection:'true'}:params));if(next!==sequence||!dialog.open)return;
+   const data=await request('?'+reportQuery(reportMode==='trade'?{...params,selection:'true'}:params));if(next!==sequence||!dialog.open)return;
    if(isCash()){
     const labels=['Date','Transaction','Ticker','Description','Amount'];
     const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});

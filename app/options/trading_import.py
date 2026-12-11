@@ -10,8 +10,9 @@ from contextlib import closing
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
+from typing import Annotated
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from .trade_pdf import build_cash_activity_report, build_report
 from .account_policy import account_name, account_display, ACCOUNT_TYPES, account_status, import_status, status_label
@@ -639,7 +640,9 @@ def register(app, database_path):
                                  "Cache-Control": "private, no-store"})
 
     @app.get("/api/tax-lot-report")
-    def tax_lot_report(account: str = "", year: int = 0, ticker: str = "", weekly_income: bool = False, weekly_detail: bool = False, metadata_only: bool = False, grouping: str = "weekly", raw_lots: bool = False):
+    def tax_lot_report(account: str = "", year: int = 0, ticker: str = "", weekly_income: bool = False, weekly_detail: bool = False, metadata_only: bool = False, grouping: str = "weekly", raw_lots: bool = False, accounts: Annotated[list[str] | None, Query()] = None):
+        if accounts and (account or not weekly_income):
+            raise HTTPException(422, "Select multiple accounts only for income reports, using the accounts filter.")
         with closing(sqlite3.connect(database_path())) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone():
                 return {"periods": [], "lots": [], "tickers": [], "summary": tax_lot_summary([])}
@@ -648,19 +651,26 @@ def register(app, database_path):
             tickers = sorted({value for (symbol,) in symbols if (value := tax_lot_ticker(symbol)) and re.fullmatch(r"[A-Z0-9./-]{1,16}", value)})
             if metadata_only:
                 return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "tickers": tickers}
-            if account == "__all_income_accounts__":
+            if accounts:
+                if not set(accounts).issubset({p[0] for p in periods if p[0]}):
+                    raise HTTPException(422, "Select valid income report accounts.")
+                account_ids = sorted(set(accounts))
+            elif account == "__all_income_accounts__":
                 if not weekly_income:
                     raise HTTPException(422, "All accounts is available only for income reports.")
-                lots = [lot for account_id in sorted({p[0] for p in periods if p[0]})
-                        for lot in tax_lot_rows(db, account_id, year)] if 0 <= year <= 9998 else []
+                account_ids = sorted({p[0] for p in periods if p[0]})
             else:
-                lots = tax_lot_rows(db, account, year) if account and 0 <= year <= 9998 else []
+                account_ids = [account] if account else []
+            lots = [lot for account_id in account_ids for lot in tax_lot_rows(db, account_id, year)] if 0 <= year <= 9998 else []
+            status_account = account
+            if accounts:
+                status_account = account_ids[0] if len(account_ids) == 1 else "__all_income_accounts__"
             ticker = ticker.strip().upper()
             if ticker:
                 if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", ticker):
                     raise HTTPException(422, "Enter a valid ticker symbol.")
                 lots = [lot for lot in lots if lot.get("ticker", "").upper() == ticker]
-            if weekly_income and account and not raw_lots:
+            if weekly_income and (account or accounts) and not raw_lots:
                 if not 0 <= year <= 9998:
                     raise HTTPException(422, "Select a valid tax year or All.")
                 if grouping not in INCOME_PERIOD_HEADINGS:
@@ -669,26 +679,33 @@ def register(app, database_path):
                     lots, year, include_details=weekly_detail, grouping=grouping, drill_down=weekly_detail,
                 )
                 row_key = "weeks" if grouping == "weekly" else "income_periods"
-                return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, row_key: rows, "totals": weekly_income_totals(rows), "account_status": report_status(db, account)}
-            return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "lots": lots, "tickers": tickers, "summary": tax_lot_summary(lots), "account_status": report_status(db, account)}
+                return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, row_key: rows, "totals": weekly_income_totals(rows), "account_status": report_status(db, status_account)}
+            return {"periods": periods, "account_labels": {p[0]: account_display(p[0]) for p in periods}, "lots": lots, "tickers": tickers, "summary": tax_lot_summary(lots), "account_status": report_status(db, status_account)}
 
     @app.get("/api/tax-lot-report/pdf")
-    def tax_lot_pdf(account: str, year: int, ticker: str = "", weekly_income: bool = False, download: bool = False, weekly_detail: bool = False, title: str = "", grouping: str = "weekly"):
+    def tax_lot_pdf(account: str | None = None, *, year: int, ticker: str = "", weekly_income: bool = False, download: bool = False, weekly_detail: bool = False, title: str = "", grouping: str = "weekly", accounts: Annotated[list[str] | None, Query()] = None):
+        if account is None and not accounts:
+            raise HTTPException(422, "Select an account.")
+        account = account or ""
         if weekly_income and not 0 <= year <= 9998:
             raise HTTPException(422, "Select a valid tax year or All.")
         if weekly_income and grouping not in INCOME_PERIOD_HEADINGS:
             raise HTTPException(422, "Choose weekly, monthly, or quarterly.")
-        report = tax_lot_report(account, year, ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, grouping=grouping, raw_lots=True)
+        report = tax_lot_report(account, year, ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, grouping=grouping, raw_lots=True, accounts=accounts)
         if not report["lots"]:
             raise HTTPException(404, "No completed tax lots for this account, ticker, and tax year.")
         disposition = "attachment" if download else "inline"
         ticker = ticker.strip().upper()
+        account_label = account_display(account)
+        if accounts:
+            account_label = ", ".join(sorted({account_display(id) for id in accounts}, key=str.casefold))
         if weekly_income:
-            filename = f"RHTC_{grouping.title()}_Income_{'Detail' if weekly_detail else 'Summary'}_Report_{year or 'All'}_{account}.pdf"
+            account_suffix = "selected_accounts" if accounts else account
+            filename = f"RHTC_{grouping.title()}_Income_{'Detail' if weekly_detail else 'Summary'}_Report_{year or 'All'}_{account_suffix}.pdf"
         else:
             ticker_suffix = f"_{ticker}" if ticker else ""
             filename = f"RHTC_Form_8949_{year or 'All'}{ticker_suffix}_{account}.pdf"
-        return Response(build_tax_lot_report(account_display(account), year or "All years", report["lots"], ticker=ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, title=title, account_classification=status_label(report["account_status"]), grouping=grouping), media_type="application/pdf",
+        return Response(build_tax_lot_report(account_label, year or "All years", report["lots"], ticker=ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, title=title, account_classification=status_label(report["account_status"]), grouping=grouping), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
 

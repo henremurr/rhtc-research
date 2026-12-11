@@ -414,10 +414,14 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
  .trade-toolbar #trade-close{justify-self:start}
 }
 :is(#trade-transaction-filter,#trade-ticker-controls){grid-column:1/-1;flex:1 0 100%;min-width:0}
-:is(#trade-transaction-filter,#trade-ticker-picker) summary{width:fit-content;padding:.5rem .7rem;cursor:pointer;border:1px solid #847450;border-radius:.4rem}
+:is(#trade-transaction-filter,#trade-ticker-picker,#income-account-picker) summary{width:fit-content;padding:.5rem .7rem;cursor:pointer;border:1px solid #847450;border-radius:.4rem}
 :is(#trade-transaction-types,#trade-listing-tickers){display:flex;flex-wrap:wrap;gap:.25rem .9rem;padding-top:.35rem}
 :is(#trade-transaction-types,#trade-listing-tickers) label{display:flex;flex:0 0 auto;align-items:center;min-height:32px;gap:.3rem}
-#trade-report-dialog[open]:has(:is(#trade-transaction-filter,#trade-ticker-picker)[open]){overflow-y:auto}
+#trade-report-dialog[open]:has(:is(#trade-transaction-filter,#trade-ticker-picker,#income-account-picker)[open]){overflow-y:auto}
+#income-account-picker summary{box-sizing:border-box;min-height:2.5rem}
+#income-account-options{display:grid;gap:.15rem;padding:.25rem 0}
+#income-account-options label{display:flex;align-items:center;min-height:44px;gap:.45rem}
+#income-account-options input{margin:0}
 #trade-ticker-controls{position:relative}
 #trade-ticker-controls summary{max-width:calc(100% - 8rem);box-sizing:border-box}
 #trade-clear-listing-filters{position:absolute;top:0;right:0}
@@ -537,10 +541,10 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <dialog id="trade-report-dialog" aria-labelledby="trade-title" style="width:min(60rem,94vw);max-height:88vh;box-sizing:border-box;background:#171c21;color:#eef2f5;border:1px solid #847450;border-radius:12px;padding:1rem">
 <div class="trade-toolbar">
 <h2 id="trade-title">Trade Report</h2>
-<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label>Account <select id="trade-account" required></select></label><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
+<form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-broker-filter" hidden>Account type <select id="trade-broker"></select></label><label id="trade-account-filter">Account <select id="trade-account" required></select></label><details id="income-account-picker" hidden><summary>Select accounts</summary><div id="income-account-options" role="group" aria-label="Income report accounts"></div></details><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
-<script src="/options/static/dashboard-reports.js?v=trade-sheet-negative-1"></script>
+<script src="/options/static/dashboard-reports.js?v=income-account-multi-1"></script>
 <script src="/options/static/dashboard-actions.js?v=csp-1"></script>
 </body>
 </html>
