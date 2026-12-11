@@ -64,7 +64,19 @@ function matchesStockScoreFilter(r){const filter=state.stockScoreFilter;if(filte
 function callScoreValue(r){if(r.call_score===null||r.call_score===undefined||String(r.call_score).trim()==='')return null;const score=Number(r.call_score);return Number.isFinite(score)&&score>=0&&score<=5?score:null}
 function isMissingCallScore(r){return callScoreValue(r)===null}
 function matchesCallScoreFilter(r){const filter=state.callScoreFilter;if(filter==='all')return true;if(filter==='missing')return isMissingCallScore(r);const score=callScoreValue(r);if(score===null)return false;const minimum=Number(filter);return Number.isFinite(minimum)&&score>=minimum}
-function combinedRhtcScore(r){const stock=Number(r.stock_score),call=r.call_score===null||r.call_score===undefined||r.call_score===''?null:Number(r.call_score);if(!Number.isInteger(stock)||stock<1||stock>5||call===null||!Number.isFinite(call)||call<0||call>5)return null;const a=r.forward_intelligence,now=Date.now();const fresh=a&&[a.as_of,a.reviewed_at].every(t=>{const age=now-Date.parse(t);return Number.isFinite(age)&&age>=0&&age<=43200000});const adj=fresh&&a.review_approved===true&&a.fis>=75&&a.review_note&&[-.25,.25].includes(a.adjustment)?a.adjustment:0;return Math.round(Math.max(0,Math.min(10,stock+call+adj))*100)/100}
+function combinedRhtcScore(row) {
+  const stock = typeof row.stock_score === 'boolean' ? NaN : Number(row.stock_score);
+  const call = typeof row.call_score === 'boolean' ? null : callScoreValue(row);
+  if (!Number.isInteger(stock) || stock < 1 || stock > 5 || call === null) return null;
+  const assessment = row.forward_intelligence;
+  const now = Date.now();
+  const fresh = assessment?.adjustment_eligible === true && [assessment.as_of, assessment.reviewed_at].every(timestamp => {
+    const age = now - Date.parse(timestamp);
+    return Number.isFinite(age) && age >= 0 && age <= 43200000;
+  });
+  const adjustment = fresh && [-.25, .25].includes(assessment.adjustment) ? assessment.adjustment : 0;
+  return Math.round(Math.max(0, Math.min(10, stock + call + adjustment)) * 100) / 100;
+}
 function fisMarkup(r){const a=r.forward_intelligence;if(!a)return '';const score=a.fis==null?'Incomplete':Number(a.fis).toFixed(1)+'/100';const expired=!Number.isFinite(Date.parse(a.as_of))||Date.now()-Date.parse(a.as_of)>43200000;const status=expired?'Expired':a.status||'Pending review';return '<button type="button" class="secondary" style="font-size:0.78rem;padding:3px 6px;white-space:normal" data-dashboard-action="openFisReview" data-dashboard-symbol="'+safe(r.symbol)+'" aria-label="Review forward intelligence for '+safe(r.symbol)+'">FIS '+safe(score)+' · '+safe(status)+'</button>'}
 function openFisReview(symbol){const r=[...(state.watchlist||[]),...(state.rows||[])].find(x=>x.symbol===symbol&&x.forward_intelligence);if(!r)return;const a=r.forward_intelligence;let dialog=document.getElementById('fis-review-dialog');if(!dialog){dialog=document.createElement('dialog');dialog.id='fis-review-dialog';dialog.style.cssText='width:min(92vw,620px);max-height:85vh;overflow:auto;background:var(--panel,#202020);color:inherit;border:1px solid #777;border-radius:12px;padding:20px';document.body.appendChild(dialog)}dialog.innerHTML='<h2>'+safe(symbol)+' · Forward Intelligence</h2><p><b>FIS:</b> '+safe(a.fis==null?'Incomplete':String(a.fis))+' · '+safe(a.status||'Pending')+'</p><p><b>Event:</b> '+safe(a.event||'')+'</p><p><b>Direction:</b> '+safe(a.direction||'')+'</p><p>'+safe(a.rationale||'')+'</p><p><b>Evidence source:</b> <span style="overflow-wrap:anywhere">'+safe(a.source_url||'')+'</span></p><p><b>Snapshot:</b> '+safe(a.as_of||'')+'</p><p><b>Factors (0–1)</b></p>'+Object.entries(a.factors||{}).map(([k,v])=>'<p>'+safe(k.replace(/_/g,' '))+': '+safe(v==null?'Unknown':String(v))+'</p>').join('')+'<p>Approval attests that you independently checked the cited evidence, materiality and absence of double counting. The adjustment expires after 12 hours from the snapshot.</p><label for="fis-review-note">Review rationale</label><textarea id="fis-review-note" rows="3" maxlength="1000" style="width:100%">'+safe(a.review_note||'')+'</textarea><p id="fis-review-status" role="status"></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="fis-approve">Approve</button><button id="fis-reject" class="secondary">Reject</button><button id="fis-close" class="secondary">Close</button></div>';dialog.querySelector('#fis-close').onclick=()=>dialog.close();dialog.querySelector('#fis-approve').disabled=!a.report_id||a.fis==null||a.fis<75||Date.now()-Date.parse(a.as_of)>43200000;dialog.querySelector('#fis-approve').onclick=()=>submitFisReview(symbol,a.report_id,true,dialog);dialog.querySelector('#fis-reject').onclick=()=>submitFisReview(symbol,a.report_id,false,dialog);if(!dialog.open)dialog.showModal()}
 async function submitFisReview(symbol,reportId,approved,dialog){const note=dialog.querySelector('#fis-review-note').value.trim(),status=dialog.querySelector('#fis-review-status');if(approved&&!note){status.textContent='A review rationale is required.';return}const buttons=[...dialog.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);try{const response=await fetch('/options/api/forward-intelligence/'+encodeURIComponent(symbol)+'/review',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({report_id:reportId,approved,note})});const data=await response.json();if(!response.ok)throw Error(data.detail||'Review failed');for(const row of [...(state.rows||[]),...(state.watchlist||[])])if(row.symbol===symbol)row.forward_intelligence=data;dialog.close();renderSymbolList();renderRows()}catch(e){status.textContent=e.message;buttons.forEach(b=>b.disabled=false)}}
@@ -250,13 +262,14 @@ function renderIncomeTimeline(columns) {
   for (let start = 0; start < incomeTimelineEntries.length; start += incomeMonthsPerLine) {
     const entries = incomeTimelineEntries.slice(start, start + incomeMonthsPerLine);
     const dates = entries.map(([month]) => {
-      const label = incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
-      return `<th scope="col"><time datetime="${month}">${label}</time></th>`;
+      const label = callExpirationLabel(month);
+      return month === '9999-99' ? `<th scope="col">${label}</th>`
+        : `<th scope="col"><time datetime="${month}">${label}</time></th>`;
     }).join('');
     const amountRow = (label, amount, longPosition = false) => `<tr><th scope="row">${safe(label)}</th>${
       entries.map(([, totals]) => {
         const cents = amount(totals);
-        if (cents === undefined) return '<td>—</td>';
+        if (cents == null) return '<td>—</td>';
         const displayedCents = longPosition ? -Math.abs(cents) : cents;
         const negative = displayedCents < 0;
         return `<td${negative ? ' class="timeline-negative"' : ''}>${negative ? '−' : ''}${screenerDollars(Math.abs(displayedCents))}</td>`;
@@ -282,23 +295,55 @@ const incomeTimelineObserver = new ResizeObserver(() => {
 });
 incomeTimelineObserver.observe(incomeTimelineMonths);
 
+function callExpirationMonth(expiry) {
+  return /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(expiry)?.[1] ?? '9999-99';
+}
+
+function callExpirationLabel(month) {
+  return month === '9999-99' ? 'Expiration unavailable'
+    : incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
+}
+
+function grossAssignmentCents({row, quantity}) {
+  if (quantity <= 0) return row.recordedCall ? null : 0;
+  const strike = Number(row.strike);
+  return Number.isFinite(strike) && strike > 0 ? Math.round(strike * quantity * 100 * 100) : null;
+}
+
+function screenerReportHoldings() {
+  const accountsBySymbol = new Map(state.rows.map(row => [row.symbol, row.screenerAccounts]));
+  const holdings = new Map();
+  for (const item of state.watchlist) {
+    if (!hasPositiveQuantity(item) || Number(item.quantity) <= 0 || !matchesScreenerAccounts(item, accountsBySymbol.get(item.symbol) ?? state.accounts)) continue;
+    if (!holdings.has(item.symbol)) holdings.set(item.symbol, new Map());
+    holdings.get(item.symbol).set(item.account || '', item);
+  }
+  return holdings;
+}
+
+function screenerReportHolding(row, positions) {
+  const account = row.recordedCall?.account ?? row.savedPin?.account;
+  if (account != null) return positions?.get(account);
+  return positions?.get('') ?? (positions?.size === 1 ? positions.values().next().value : undefined);
+}
+
 function updateIncomeTimeline(calls) {
   const months = new Map();
-  for (const {row, quantity, incomeCents, costCents} of calls) {
-    const expiry = /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(row.expiry);
-    if (!expiry || quantity <= 0) continue;
-    const month = expiry[1];
+  const holdings = screenerReportHoldings();
+  for (const call of calls) {
+    const {row, quantity, incomeCents, costCents} = call;
+    if (quantity <= 0 && !row.recordedCall) continue;
+    const month = callExpirationMonth(row.expiry);
     if (!months.has(month)) months.set(month, {premium: 0, assignment: 0, costs: new Map()});
     const totals = months.get(month);
-    const account = row.recordedCall?.account || row.savedPin?.account || 'No account';
-    totals.costs.set(account, (totals.costs.get(account) ?? 0) + costCents);
+    const holding = screenerReportHolding(row, holdings.get(row.symbol));
+    const account = row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account';
+    const priorCost = totals.costs.get(account);
+    const hasQuote = Number.isFinite(Number(row.price)) && Number(row.price) > 0;
+    totals.costs.set(account, quantity <= 0 || !hasQuote || priorCost === null ? null : (priorCost ?? 0) + costCents);
     totals.premium += incomeCents;
-    const strike = Number(row.strike);
-    if (totals.assignment !== undefined) {
-      totals.assignment = Number.isFinite(strike) && strike > 0
-        ? totals.assignment + Math.round(strike * 100 * quantity * 100)
-        : undefined;
-    }
+    const gross = grossAssignmentCents(call);
+    totals.assignment = totals.assignment === null || gross === null ? null : totals.assignment + gross;
   }
   $('#income-timeline-empty').hidden = months.size > 0;
   $('#income-timeline-note').hidden = months.size === 0;
@@ -311,26 +356,20 @@ function updateCheckedCallTotals() {
   const {costCents, incomeCents} = totalScreenerCalls(calls);
   $('#checked-call-cost').textContent = screenerDollars(costCents);
   $('#checked-call-income').textContent = screenerDollars(incomeCents);
-  $('#trade-sheet-open').disabled = calls.length === 0;
+  $('#trade-sheet-open').disabled = !calls.some(({row, quantity}) => quantity > 0 || row.recordedCall);
   updateIncomeTimeline(calls);
 }
 
 function tradeSheetSnapshot() {
-  const calls = selectedScreenerCalls();
+  const calls = selectedScreenerCalls().filter(({row, quantity}) => quantity > 0 || row.recordedCall);
+  const holdings = screenerReportHoldings();
   const orderedCalls = calls.map(call => ({
     call,
-    month: /^(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}$/.exec(call.row.expiry)?.[1] ?? '9999-99'
+    month: callExpirationMonth(call.row.expiry)
   })).sort((left, right) => left.month.localeCompare(right.month)
     || left.call.row.symbol.localeCompare(right.call.row.symbol, 'en')
     || String(left.call.row.expiry ?? '').localeCompare(String(right.call.row.expiry ?? '')));
   const months = new Map();
-  const accountsBySymbol = new Map(state.rows.map(row => [row.symbol, row.screenerAccounts]));
-  const holdings = new Map();
-  for (const item of state.watchlist) {
-    if (!hasPositiveQuantity(item) || Number(item.quantity) <= 0 || !matchesScreenerAccounts(item, accountsBySymbol.get(item.symbol) ?? state.accounts)) continue;
-    if (!holdings.has(item.symbol)) holdings.set(item.symbol, new Map());
-    holdings.get(item.symbol).set(item.account || '', item);
-  }
   for (const {month, call} of orderedCalls) {
     if (!months.has(month)) months.set(month, new Map());
     const groups = months.get(month);
@@ -339,38 +378,23 @@ function tradeSheetSnapshot() {
     groups.get(symbol).push(call);
   }
   const totals = group => {
-    let costCents = 0;
-    let incomeCents = 0;
-    let missingCost = false;
-    let grossAssignmentCents = 0;
-    let missingStrike = false;
+    let costCents = 0, incomeCents = 0, assignmentCents = 0;
+    let missingCost = false, missingStrike = false;
     for (const call of group) {
       const {row, quantity} = call;
-      const positions = holdings.get(row.symbol);
-      const callAccount = row.recordedCall?.account ?? row.savedPin?.account;
-      const holding = callAccount != null ? positions?.get(callAccount)
-        : positions?.get('') ?? (positions?.size === 1 ? positions.values().next().value : undefined);
+      const holding = screenerReportHolding(row, holdings.get(row.symbol));
       incomeCents += call.incomeCents;
-      const strike = Number(row.strike);
-      if (quantity > 0) {
-        if (Number.isFinite(strike) && strike > 0) {
-          grossAssignmentCents += Math.round(strike * quantity * 100 * 100);
-        } else {
-          missingStrike = true;
-        }
-      }
-      if (!positions) {
-        costCents += call.costCents;
-      } else if (quantity > 0) {
-        const recordedPrice = Number(holding?.share_price);
-        if (Number.isFinite(recordedPrice) && recordedPrice > 0) {
-          costCents += Math.round(recordedPrice * quantity * 100 * 100);
-        } else {
-          missingCost = true;
-        }
+      const gross = grossAssignmentCents(call);
+      if (gross === null) missingStrike = true;
+      else assignmentCents += gross;
+      const price = Number(holdings.has(row.symbol) ? holding?.share_price : row.price);
+      if (quantity > 0 && Number.isFinite(price) && price > 0) {
+        costCents += Math.round(price * quantity * 100 * 100);
+      } else {
+        missingCost = true;
       }
     }
-    const assignedCents = missingStrike || missingCost ? null : grossAssignmentCents - costCents;
+    const assignedCents = missingStrike || missingCost ? null : assignmentCents - costCents;
     return [
       missingCost ? '—' : screenerDollars(costCents), screenerDollars(incomeCents),
       !missingCost && costCents > 0 ? fmt(100 * incomeCents / costCents) + '%' : '—',
@@ -386,19 +410,20 @@ function tradeSheetSnapshot() {
     rows.push([label, '', '', '', '', '', '', ...totals(group)]);
   };
   for (const [month, groups] of months) {
-    const label = month === '9999-99' ? 'Expiration unavailable'
-      : incomeMonthLabel.format(new Date(month + '-01T00:00:00Z'));
+    const label = callExpirationLabel(month);
     monthRows.push(rows.length);
     rows.push([label, ...Array(11).fill('')]);
     for (const [symbol, group] of groups) {
-      const positions = holdings.get(symbol);
-      const shares = positions && [...positions.values()].reduce((sum, item) => sum + Number(item.quantity), 0);
+      const displayedHoldings = new Set();
       group.forEach((call, index) => {
         const {row, quantity} = call;
+        const holding = screenerReportHolding(row, holdings.get(row.symbol));
+        const showShares = holding && !displayedHoldings.has(holding);
+        if (showShares) displayedHoldings.add(holding);
         rows.push([
           index === 0 ? symbol : '',
-          row.recordedCall?.account || row.savedPin?.account || 'No account',
-          index === 0 ? (shares == null ? '—' : shares.toLocaleString('en-US', {maximumFractionDigits: 8})) : '',
+          row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account',
+          showShares ? Number(holding.quantity).toLocaleString('en-US', {maximumFractionDigits: 8}) : holding ? '' : '—',
           index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
           contractLabel(row), fmt(quantity, 0),
           row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call])
@@ -4423,7 +4448,8 @@ function infrastructureInventoryMarkup(data){
   const release=data?.release||{};
   const releaseVersion=release.version||'Not reported';
   const releaseStatus=release.status||'unverified';
-  const releaseCommit=release.commit?String(release.commit).slice(0,7):'commit not reported';
+  const deployedCommit=data?.deployment?.commit || release.commit;
+  const releaseCommit=deployedCommit?String(deployedCommit).slice(0,7):'commit not reported';
   const generated=data?.generated_at?new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(new Date(data.generated_at))+' PT':'Not checked';
   const source=data?.data_source==='tradier_sandbox'?'Tradier sandbox':data?.data_source==='tradier'?'Tradier production':'Demo / no Tradier token';
   const packageRows=[
@@ -4461,7 +4487,7 @@ function infrastructureInventoryMarkup(data){
   const checks=data?.source_checks||{status:'not_requested',results:[]};
   const freshSources=(checks.results||[]).map(item=>'<article class="infra-source"><a href="'+safe(item.url)+'" target="_blank" rel="noopener noreferrer">'+safe(item.title)+' ↗</a>'+(item.date?'<time>'+safe(item.date)+'</time>':'')+(item.snippet?'<div class="infra-source-snippet">'+renderInfraSnippet(item.snippet)+'</div>':'')+'</article>').join('');
   const sourceSection='<section class="infra-fresh-checks"><div class="infra-results-head"><h3>Fresh provider documentation check</h3><span>'+(checks.status==='complete'?(checks.results||[]).length+' sources returned':checks.status==='not_configured'?'Perplexity key not detected':checks.status==='unavailable'?'Search temporarily unavailable':'Not run')+'</span></div><p>Each audit sends five current pricing, API, quota, and deprecation queries in one Perplexity Fast Search request. Current listed rate: about $0.001 per successful audit request; no token fee.</p>'+(freshSources||'<div class="infra-source-empty">No current source results are available. Use the official documentation links in each product card.</div>')+'</section>';
-  return '<div class="infra-stats"><article class="infra-stat"><div class="infra-stat-label">Stable release</div><div class="infra-stat-value">'+safe(releaseVersion)+'</div><div class="infra-stat-note">'+safe(releaseStatus)+' · '+safe(release.released_on||'date not reported')+' · '+safe(releaseCommit)+'</div></article><article class="infra-stat"><div class="infra-stat-label">Products inventoried</div><div class="infra-stat-value">'+infrastructureProducts.length+'</div><div class="infra-stat-note">Application and external services</div></article><article class="infra-stat"><div class="infra-stat-label">Core credentials</div><div class="infra-stat-value">'+present+' / '+credentialNames.length+'</div><div class="infra-stat-note">Presence only · secret values never returned</div></article><article class="infra-stat"><div class="infra-stat-label">Production runtime</div><div class="infra-stat-value">Python '+safe(runtime)+'</div><div class="infra-stat-note">'+safe(source)+'</div></article><article class="infra-stat"><div class="infra-stat-label">Last inventory check</div><div class="infra-stat-value">'+safe(generated)+'</div><div class="infra-stat-note">Storage: '+safe(location)+'</div></article></div>'+predictionHealthMarkup(data)+newsSection+products+sourceSection+'<div class="infra-note"><b>Stable baseline:</b> '+safe(releaseVersion)+' is the approved production baseline. The short commit shown above identifies the deployed Railway build when the platform supplies it. <b>Account and billing visibility:</b> the app can confirm runtime versions and whether named secrets exist, but it cannot read provider account owners, billing plans, trial status, balances, or invoices. Pricing and lifecycle notes above were reviewed October 4, 2026; use the linked official product pages to confirm later changes. <b>API tokens are never displayed.</b></div>';
+  return '<div class="infra-stats"><article class="infra-stat"><div class="infra-stat-label">Stable release</div><div class="infra-stat-value">'+safe(releaseVersion)+'</div><div class="infra-stat-note">'+safe(releaseStatus)+' · '+safe(release.released_on||'date not reported')+'</div></article><article class="infra-stat"><div class="infra-stat-label">Products inventoried</div><div class="infra-stat-value">'+infrastructureProducts.length+'</div><div class="infra-stat-note">Application and external services</div></article><article class="infra-stat"><div class="infra-stat-label">Core credentials</div><div class="infra-stat-value">'+present+' / '+credentialNames.length+'</div><div class="infra-stat-note">Presence only · secret values never returned</div></article><article class="infra-stat"><div class="infra-stat-label">Production runtime</div><div class="infra-stat-value">Python '+safe(runtime)+'</div><div class="infra-stat-note">'+safe(source)+' · Deployed commit '+safe(releaseCommit)+'</div></article><article class="infra-stat"><div class="infra-stat-label">Last inventory check</div><div class="infra-stat-value">'+safe(generated)+'</div><div class="infra-stat-note">Storage: '+safe(location)+'</div></article></div>'+predictionHealthMarkup(data)+newsSection+products+sourceSection+'<div class="infra-note"><b>Stable baseline:</b> '+safe(releaseVersion)+' is the approved production baseline. Production runtime shows the deployed Railway commit. Backup and restore evidence is verified separately in Railway. <b>Account and billing visibility:</b> the app can confirm runtime versions and whether named secrets exist, but it cannot read provider account owners, billing plans, trial status, balances, or invoices. Pricing and lifecycle notes above were reviewed October 4, 2026; use the linked official product pages to confirm later changes. <b>API tokens are never displayed.</b></div>';
 }
 async function runInfrastructureInventory(){
   const button=$('#infra-refresh');

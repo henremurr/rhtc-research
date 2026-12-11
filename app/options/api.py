@@ -1889,6 +1889,7 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
         news_source_health = await asyncio.to_thread(news_sources)
     except Exception:
         news_source_health = {"sources": [], "note": "News telemetry unavailable"}
+    deployed_commit = os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip()
     return {
         "news_source_health": news_source_health,
         "prediction_health": prediction_health,
@@ -1897,8 +1898,9 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
             "version": OPTIONS_RELEASE_VERSION,
             "status": "stable",
             "released_on": OPTIONS_RELEASE_DATE,
-            "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip(),
+            "commit": deployed_commit,
         },
+        "deployment": {"commit": deployed_commit},
         "python_version": platform.python_version(),
         "packages": packages,
         "credential_status": credential_status,

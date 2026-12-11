@@ -56,6 +56,21 @@ class NewsPublicationRegressionTest(unittest.TestCase):
                 ":x_published,:x_post_id,:x_post_url,:x_published_at)", values,
             )
 
+    def test_custom_topic_survives_story_refresh(self):
+        url = "https://example.com/contract-topic"
+        self.insert_story(url)
+        result = asyncio.run(news.update_news_topic(news.NewsTopicInput(url=url, topic="  Contract   Watch ")))
+        self.assertEqual(result["topic"], "Contract Watch")
+        asyncio.run(news.add_news_content(news.NewsContentInput(
+            url=url, title="Updated contract story",
+            content="The agency released a revised award schedule for the infrastructure contract.",
+        )))
+        with news.connect_db() as connection:
+            row = connection.execute("SELECT topic, topic_override FROM news_items WHERE url=?", (url,)).fetchone()
+            self.assertEqual(tuple(row), ("Contract Watch", "Contract Watch"))
+            self.assertEqual(connection.execute("SELECT topic FROM news_custom_topics WHERE topic_key=?",
+                                                ("contract watch",)).fetchone()[0], "Contract Watch")
+
     def test_fact_check_persists_evidence_and_reuses_saved_result(self):
         for source_url, expected in (
             ("https://agency.gov/contract", "High"),

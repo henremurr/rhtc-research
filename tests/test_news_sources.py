@@ -583,8 +583,8 @@ class NewsSourceManagerTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]/"app/options"
         template = (root/"templates/index.html").read_text()
         script = (root/"static/app.js").read_text()
-        self.assertIn('<option value="Holdings" selected>Holdings only', template)
-        self.assertIn("costOnly:true, accountFilter:'all'", script)
+        self.assertIn('<input type="checkbox" value="Holdings" checked> Holdings only', template)
+        self.assertIn("costOnly:true, accounts:[]", script)
         self.assertIn("holdings_only:String(state.costOnly)", script)
 
     def test_latest_scan_status_shared_across_origins(self):

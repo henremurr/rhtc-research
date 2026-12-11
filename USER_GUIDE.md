@@ -111,7 +111,7 @@ The screener estimates covered-call candidates for symbols in the watchlist.
 | **Refresh quotes** | Reloads the watchlist screen and updates the displayed quote timestamp. The regular button also requests an updated research note. |
 | **Auto reload** | Refreshes the screen every 30 seconds, 1, 3, 5, 10, or 30 minutes. **Off** disables automatic refresh. The choice is remembered in this browser. |
 | **Search ticker** | Filters the screener by ticker text. |
-| **Peak / watchlist filter** | Shows all watchlist symbols, holdings, one of the three peaks, or Outside the Peaks. |
+| **Peak / watchlist filter** | Defaults to holdings across all accounts. Select one or more account or peak filters. A holding that matches multiple selected filters appears once. |
 | **Stock / 5** and **Call / 5** | Choose **Missing** to focus on rows without a stock or call rating; **All** includes rated and unrated rows. |
 | **Rows** | Limits the number of rows rendered: 10, 30, 60, 90, or All. |
 | **Invest** | Sets the approximate maximum dollars allocated per 100-share call position. The suggested quantity is the whole-number count of 100-share units under Invest divided by the stock price. |
@@ -132,6 +132,20 @@ Use the **DTE dropdown** between **Previous** and **Next** to jump to any of the
 - **Volume** and **OI/Vol** help assess option activity and liquidity.
 
 Use the **Analyze stocks** and **Analyze calls** buttons above the table to analyze all currently displayed symbols or calls. These batch actions use current-source research and OpenAI API credits. Progress and per-symbol errors appear beside the buttons.
+
+### Compare the Income Timeline and Trade Sheet
+
+Use the selected calls in the Options screener to build both reports. Saved contracts are included automatically when visible. The reports group calls by expiration month and use the saved premium for recorded calls or the displayed bid/ask midpoint for quoted calls.
+
+| Measure | How to reconcile it |
+| --- | --- |
+| **Premiums** in the timeline and **Income** on the Trade Sheet | Compare the same selected calls and expiration month. Both add the same premium amounts across accounts. |
+| **If Assigned** in the timeline | Gross proceeds equal strike × contracts × 100 for standard contracts. |
+| **Assigned** on the Trade Sheet | Gross assignment proceeds less Trade Sheet cost. **Maximum** adds premium income to Assigned. |
+| **Cost** on the Trade Sheet | Recorded Watchlist price × contracts × 100 for a matched holding. An unheld stock uses the last price. Shares held are shown for each matched account. |
+| **Account rows** in the timeline | Current quoted value of the shares covering the selected calls, shown as a negative amount. |
+
+When a saved contract has premium but lacks quantity or a usable quote, the premium remains visible and dependent amounts show a dash. Calls without a usable expiration month appear under **Expiration unavailable**. Open **Trade Sheet** for the report preview, then use its PDF controls. If your session expires while preparing the PDF, sign in and use the retry action in the preview.
 
 ## Analyze stocks and calls
 
@@ -155,7 +169,7 @@ The Watchlist Manager includes saved Buffett-quality and CEO-risk scores and rep
 
 ### Covered-call detail dialog
 
-Use the expiration-window controls to inspect available candidate calls. **Analyze call** evaluates the displayed call screen, returns a cited research assessment when available, and stores the call score in the shared list.
+Use the expiration-window controls to inspect available candidate calls. Choose a holding account, then use **Select best call** for the highest weekly net bid or **Select highest premium** for the highest gross bid per contract among eligible calls. **Pin call** adds the selected call to that ticker in the screener, **Unpin call** removes the pin, and **Return to dashboard** closes the quote panel. **Analyze call** evaluates the displayed call screen, returns a cited research assessment when available, and stores the call score in the shared list.
 
 ### Deep ticker analysis
 
@@ -351,7 +365,7 @@ Open **Reporting → Ticker tax lot report · Form 8949** and select an account,
 
 ## Weekly income reports
 
-Both reports select an **account and tax year** and group **completed tax lots by closing week**. These are realized-lot measures and should not be equated automatically with the cash premium received on the date an option was written.
+Choose an **account type**, one or more **accounts**, and a **tax year**. Both reports group **completed tax lots by closing week**. These are realized-lot measures and should not be equated automatically with the cash premium received on the date an option was written.
 
 ### Weekly Income Summary Report
 
