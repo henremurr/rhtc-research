@@ -323,9 +323,6 @@
    tradeTicker.hidden=true;
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
    const title=document.createElement('h2');title.id='preview-title';title.textContent=(isTradeSheet?'Trade Sheet for ':'Holdings Report for ')+snapshot.account;
-   const accountCaption=params.accounts
-     ?'Accounts '+params.accounts.map(reportAccountLabel).join(', ')
-     :'Account '+reportAccountLabel(params.account);
    const caption=document.createElement('p');caption.textContent='As of '+snapshot.timestamp;
    const summary=document.createElement('p');summary.textContent=snapshot.rows.length?snapshot.summary:'No holdings for this account.';
    const results=document.createElement('div');
