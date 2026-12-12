@@ -825,15 +825,15 @@ function coveredCallCoverageMessage(holding){
   return holding.account+' has '+coverage.shares.toLocaleString('en-US')+' shares. Saved calls reserve '+coverage.reserved.toLocaleString('en-US')+' shares, leaving '+Math.max(0,coverage.shares-coverage.reserved).toLocaleString('en-US')+' available. A new standard covered call needs 100 available shares in this account.';
 }
 
-function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare, highestPremium=false){
+function eligibleHoldingCalls(calls, holding, quote, annualRate, financedPerShare){
   const valuation=earningsValuation(quote,quote.prior_earnings,quote.next_earnings);
   const last=Number(quote.price);
   const basis=Number(holding.share_price);
   const nextDate=Date.parse(quote.next_earnings?.date);
   const splitDate=quote.upcoming_split?.date;
   const available=coveredCallAvailability(holding).available;
-  if(available<1||!(last>0)||!(basis>0))return null;
-  let best=null,bestScore=-Infinity;
+  if(available<1||!(last>0)||!(basis>0))return [];
+  const alternatives=[];
   for(const call of calls){
     const {bid,ask,strike,dte,expiry}=call;
     if(!(dte>0&&bid>0&&ask>=bid&&strike>=Math.max(last,basis))|| (splitDate&&splitDate<=expiry))continue;
@@ -844,17 +844,49 @@ function rankHoldingCalls(calls, holding, quote, annualRate, financedPerShare, h
     const netBid=bid-interest;
     const assignmentProceeds=strike+netBid;
     if(strike<forecast||netBid<=0||assignmentProceeds+1e-8<basis)continue;
-    const weeklyNet=netBid/weeks;
-    const score=highestPremium?bid:weeklyNet;
-    if(best&&(score<bestScore||score===bestScore&&dte>=best.call.dte))continue;
-    bestScore=score;
-    best={call,contracts:Math.min(available,Number(call.bid_size)||available),recorded_share_price:basis,
+    alternatives.push({call,contracts:Math.min(available,Number(call.bid_size)||available),recorded_share_price:basis,
       forecast_share_price:forecast,earnings_target:valuation?.central??null,
       margin_apr:annualRate,financed_per_share:financedPerShare,interest_per_share:interest,
-      weekly_net_per_share:weeklyNet,assignment_proceeds_per_share:assignmentProceeds,
-      scenario_pl_per_share:Math.min(strike,forecast)+netBid-basis};
+      weekly_net_per_share:netBid/weeks,assignment_proceeds_per_share:assignmentProceeds,
+      scenario_pl_per_share:Math.min(strike,forecast)+netBid-basis});
   }
-  return best;
+  return alternatives;
+}
+
+function bestHoldingCall(alternatives,highestPremium){
+  const score=entry=>highestPremium?entry.call.bid:entry.weekly_net_per_share;
+  return alternatives.reduce((best,entry)=>{
+    if(!best||score(entry)>score(best)||score(entry)===score(best)&&entry.call.dte<best.call.dte)return entry;
+    return best;
+  },null);
+}
+
+function holdingCallMatrixMarkup(alternatives,metric,selectedPin){
+  if(!alternatives.length)return '<p>No positively quoted calls meet the strike, forecast, and net premium requirements.</p>';
+  const expiries=new Map(), strikes=new Map();
+  alternatives.forEach(({call},index)=>{
+    expiries.set(call.expiry,call.dte);
+    if(!strikes.has(call.strike))strikes.set(call.strike,new Map());
+    strikes.get(call.strike).set(call.expiry,index);
+  });
+  const columns=[...expiries].sort(([a],[b])=>a.localeCompare(b));
+  const headings=columns.map(([expiry,dte])=>'<th scope="col">'+Number(dte)+' DTE<small>'+safe(expiry)+'</small></th>').join('');
+  const rows=[...strikes].sort(([a],[b])=>a-b).map(([strike,quotes])=>{
+    const cells=columns.map(([expiry,dte])=>{
+      const index=quotes.get(expiry);
+      if(index===undefined)return '<td>—</td>';
+      const entry=alternatives[index];
+      const premium=entry.call.bid*100;
+      const value=metric==='income'?'$'+fmt(entry.contracts*premium):
+        metric==='yield'?fmt(100*premium/(100*entry.recorded_share_price))+'%':'$'+fmt(premium);
+      const selected=selectedPin?.strike===strike&&selectedPin.expiry===expiry;
+      return '<td><button type="button" class="refresh-btn" data-call-alternative="'+index+'" aria-pressed="'+String(selected)+'" aria-label="'+
+        safe(value+' '+metric+', '+dte+' DTE, expires '+expiry+', $'+fmt(strike)+' strike')+'">'+value+'</button></td>';
+    }).join('');
+    return '<tr><th scope="row">$'+fmt(strike)+'</th>'+cells+'</tr>';
+  }).join('');
+  return '<table aria-label="Covered call '+metric+' by strike and days to expiration"><thead><tr><th scope="col">Strike</th>'+
+    headings+'</tr></thead><tbody>'+rows+'</tbody></table>';
 }
 
 function setupHoldingCallPicker(symbol,quote,accounts,view){
@@ -865,7 +897,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   const savedCalls=()=>recordedCallRows({...quote,symbol},holdings);
   const saved=savedCalls();
   panel.hidden=false;
-  panel.innerHTML='<h3>Covered call for your holding</h3><form class="stock-analysis-actions">'+
+  panel.innerHTML='<h3>Covered call for your holding</h3><form id="holding-call-controls" class="stock-analysis-actions">'+
     '<label>Holding account <select name="account">'+(availableHoldings.length?'':'<option value="" selected>No available holdings</option>')+holdings.map((row,index)=>{
       const available=availableHoldings.includes(row);
       return '<option value="'+index+'"'+(available?'':' disabled')+'>'+safe(row.account||'No account')+(Number(row.share_price)>0?' · $'+fmt(row.share_price)+'/share':'')+(available?'':' · Unavailable')+'</option>';
@@ -882,9 +914,19 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     ).join('')+'</select></label>':'')+
     (saved.length?'<button type="button" name="useSavedCall" class="refresh-btn">Use saved call</button>':'')+'</form>'+
     '<p class="detail-quote-source" data-pin-status role="status" hidden></p>'+
-    '<p class="detail-quote-source" role="status"></p>';
+    '<p class="detail-quote-source" role="status"></p>'+
+    '<fieldset class="covered-call-matrix"><legend>Call alternatives</legend>'+
+    '<div class="covered-call-matrix-actions"><button type="submit" form="holding-call-controls" name="browseCalls" class="refresh-btn">Load alternatives</button>'+
+    '<div class="covered-call-matrix-metrics" role="group" aria-label="Matrix cell value">'+
+    '<button type="button" class="refresh-btn" data-call-metric="premium" aria-pressed="true">Premium</button>'+
+    '<button type="button" class="refresh-btn" data-call-metric="income" aria-pressed="false">Income</button>'+
+    '<button type="button" class="refresh-btn" data-call-metric="yield" aria-pressed="false">Yield</button></div>'+
+    '<span data-call-metric-note>Bid premium per 100-share contract</span></div>'+
+    '<div class="covered-call-matrix-scroll" role="region" aria-label="Call alternatives matrix" tabindex="0" hidden></div></fieldset>';
   const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]:not([data-pin-status])'),fields=form.elements;
   const pinStatus=panel.querySelector('[data-pin-status]');
+  const matrix=panel.querySelector('.covered-call-matrix');
+  const matrixScroll=panel.querySelector('.covered-call-matrix-scroll');
   const coverageChoices=[...$('#detail-holding-prices').querySelectorAll('[name="holding-cover-choice"]')];
   function disableCoverageChoices(disabled){
     coverageChoices.forEach(choice=>{choice.disabled=disabled||!availableHoldings.some(holding=>holding.account===choice.value);});
@@ -898,12 +940,64 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     });
   }
   let selectedPin=null;
-  let chainPromise=null,chainRequestedAt=0;
+  let chainPromise=null,chainRequestedAt=0,chainData=null;
+  let alternatives=[],matrixMetric='premium';
   const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
   const currentPin=()=>{
     const pin=pinnedCalls.get(symbol);
     return pin&&(pin.account===selectedHolding()?.account||holdings.some(row=>row.account===pin.account&&!availableHoldings.includes(row)))?pin:null;
   };
+  const financing=()=>[fields.apr.disabled?0:Number(fields.apr.value),fields.financed.disabled?0:Number(fields.financed.value)];
+  function renderAlternatives(){
+    if(!matrixScroll.hidden)matrixScroll.innerHTML=holdingCallMatrixMarkup(alternatives,matrixMetric,selectedPin);
+  }
+  matrix.querySelector('.covered-call-matrix-metrics').addEventListener('click',event=>{
+    const button=event.target.closest('[data-call-metric]');
+    if(!button||matrix.disabled)return;
+    matrixMetric=button.dataset.callMetric;
+    for(const toggle of matrix.querySelectorAll('[data-call-metric]')){
+      toggle.setAttribute('aria-pressed',String(toggle===button));
+    }
+    matrix.querySelector('[data-call-metric-note]').textContent={
+      premium:'Bid premium per 100-share contract',
+      income:'Bid premium × available quoted contracts',
+      yield:'Bid premium ÷ recorded cost of 100 shares',
+    }[matrixMetric];
+    renderAlternatives();
+  });
+  function updateAlternatives(){
+    const holding=selectedHolding();
+    matrixScroll.hidden=!chainData||!holding||!form.checkValidity();
+    if(matrixScroll.hidden){alternatives=[];return;}
+    alternatives=eligibleHoldingCalls(chainData.calls,holding,quote,...financing());
+    renderAlternatives();
+  }
+  function selectAlternative(entry,reason,label){
+    const holding=selectedHolding();
+    const {call,...economics}=entry;
+    const expirations=chainData.expirations;
+    const expirationWindow={first:expirations[0],last:expirations.at(-1)};
+    renderChainPage({...call,source:chainData.source,holding_recommendation:{...economics,account:holding.account},expirationWindow},label);
+    selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
+    fields.pinCall.disabled=false;
+    pinStatus.hidden=true;
+    for(const button of matrixScroll.querySelectorAll('[data-call-alternative]')){
+      button.setAttribute('aria-pressed',String(alternatives[Number(button.dataset.callAlternative)]===entry));
+    }
+    status.textContent=(chainData.source==='tradier_sandbox'?'Delayed quotes · ':'')+
+      '$'+fmt(call.strike)+' call · '+call.expiry+' · '+entry.contracts+' contract(s) · '+
+      (entry.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(entry.forecast_share_price)+
+      ' · Gross premium $'+fmt(call.bid*100)+'/contract'+
+      ' · Interest $'+fmt(entry.interest_per_share)+'/share · Net weekly premium $'+fmt(entry.weekly_net_per_share*100)+'/contract'+
+      ' · Net assignment proceeds $'+fmt(entry.assignment_proceeds_per_share)+'/share'+
+      ' · Scenario P/L $'+fmt(entry.scenario_pl_per_share*100)+'/contract. '+reason+' Shares retain downside risk.';
+  }
+  matrixScroll.addEventListener('click',event=>{
+    const button=event.target.closest('[data-call-alternative]');
+    if(!button||matrix.disabled||view!==expectedMoveView||!form.reportValidity())return;
+    const entry=alternatives[Number(button.dataset.callAlternative)];
+    if(entry)selectAlternative(entry,'Selected from call alternatives.','Selected call');
+  });
   function updateInputs(){
     selectedPin=null;
     fields.pinCall.disabled=true;
@@ -912,6 +1006,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const holding=selectedHolding();
     coverageChoices.forEach(choice=>{choice.checked=choice.value===holding?.account;});
     for(const button of form.querySelectorAll('[type="submit"]'))button.disabled=!holding;
+    fields.browseCalls.disabled=!holding;
     window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
     window.stockQuoteContext.holdingCoverageUnavailable=!holding;
     const margin=holding?.account==='Fidelity Brokerage';
@@ -922,6 +1017,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
     if(state.chainRows?.length)renderChainPage();
     else renderExpectedMove();
+    updateAlternatives();
     status.textContent=!holding?'No holding in this view has 100 confirmed available shares.':(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
   }
   form.addEventListener('input',event=>{if(event.target!==fields.savedCall)updateInputs();});
@@ -934,6 +1030,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const controls=Array.from(fields).filter(field=>!field.disabled);
     controls.forEach(field=>{field.disabled=true});
     disableCoverageChoices(true);
+    matrix.disabled=true;
     try{
       if(call.error){
         status.textContent='Loading saved call quote…';
@@ -942,6 +1039,8 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
         call=savedCalls()[index];
       }
       selectedPin=null;
+      const selectedCell=matrixScroll.querySelector('[aria-pressed="true"]');
+      selectedCell?.setAttribute('aria-pressed','false');
       pinStatus.hidden=true;
       const holding=holdings.find(row=>row.account===call.recordedCall.account);
       window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
@@ -952,6 +1051,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }finally{
       controls.forEach(field=>{field.disabled=false});
       fields.pinCall.disabled=!selectedPin;
+      matrix.disabled=false;
       disableCoverageChoices(false);
     }
   });
@@ -960,6 +1060,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const controls=Array.from(fields).filter(field=>!field.disabled);
     controls.forEach(field=>{field.disabled=true});
     disableCoverageChoices(true);
+    matrix.disabled=true;
     pinStatus.hidden=false;
     pinStatus.textContent=remove?'Removing pinned call…':'Saving pinned call…';
     try{
@@ -982,6 +1083,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       pinStatus.textContent=error.message;
     }finally{
       controls.forEach(field=>{field.disabled=false});
+      matrix.disabled=false;
       disableCoverageChoices(false);
       fields.unpinCall.disabled=!currentPin();
     }
@@ -990,11 +1092,8 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   fields.unpinCall.addEventListener('click',()=>changePin(currentPin(),true));
   form.addEventListener('submit',async event=>{
     event.preventDefault();
+    const browse=event.submitter===fields.browseCalls;
     const highestPremium=event.submitter===fields.highestPremium;
-    selectedPin=null;
-    fields.pinCall.disabled=true;
-    pinStatus.hidden=true;
-    const controls=Array.from(fields).filter(field=>!field.disabled);
     const holding=selectedHolding();
     if(!holding)return;
     const coverageMessage=coveredCallCoverageMessage(holding);
@@ -1002,50 +1101,53 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       status.textContent=coverageMessage;
       return;
     }
-    const annualRate=fields.apr.disabled?0:Number(fields.apr.value);
-    const financed=fields.financed.disabled?0:Number(fields.financed.value);
+    selectedPin=null;
+    fields.pinCall.disabled=true;
+    pinStatus.hidden=true;
+    matrixScroll.hidden=true;
+    const controls=Array.from(fields).filter(field=>!field.disabled);
     controls.forEach(field=>{field.disabled=true});
     disableCoverageChoices(true);
+    matrix.disabled=true;
     status.textContent='Checking all listed standard calls…';
+    let loaded=false;
     try{
-      if(Date.now()-chainRequestedAt>60000)chainPromise=null;
+      if(browse||Date.now()-chainRequestedAt>60000)chainPromise=null;
       if(!chainPromise)chainRequestedAt=Date.now();
       chainPromise??=fetch('/options/api/chain/'+encodeURIComponent(symbol)+'?all_calls=true').then(async response=>{
         if(!response.ok)throw Error('Full option chain is temporarily unavailable.');
-        return response.json();
+        const data=await response.json();
+        if(data.source==='demo')throw Error('Call alternatives require market option quotes.');
+        const calls=[...new Map(data.rows.flatMap(row=>[row,...(row.alternative_calls||[])])
+          .filter(row=>!row.error).map(call=>[call.expiry+' '+call.strike,call])).values()];
+        return {source:data.source,calls,expirations:[...new Set(calls.map(call=>call.expiry))].sort()};
       });
       const data=await chainPromise;
       if(view!==expectedMoveView)return;
-      if(data.source==='demo')throw Error('A recommendation requires market option quotes.');
-      const calls=[...new Map(data.rows.flatMap(row=>[row,...(row.alternative_calls||[])])
-        .filter(row=>!row.error).map(call=>[call.expiry+' '+call.strike,call])).values()];
-      const best=rankHoldingCalls(calls,holding,quote,annualRate,financed,highestPremium);
-      if(!best){
-        status.textContent='No covered call met the $'+fmt(holding.share_price)+' minimum strike, forecast, and net premium requirements.';
-        return;
-      }
-      const {call,...economics}=best;
-      const recommendation={...economics,account:holding.account};
-      const expirations=calls.map(({expiry})=>expiry).sort();
-      const expirationWindow={first:expirations[0],last:expirations.at(-1)};
-      renderChainPage({...call,source:data.source,holding_recommendation:recommendation,expirationWindow});
-      selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
-      fields.pinCall.disabled=false;
-      status.textContent=(data.source==='tradier_sandbox'?'Delayed quotes · ':'')+
-        '$'+fmt(call.strike)+' call · '+call.expiry+' · '+best.contracts+' contract(s) · '+
-        (best.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(best.forecast_share_price)+
-        (highestPremium?' · Gross premium $'+fmt(call.bid*100)+'/contract':'')+
-        ' · Interest $'+fmt(best.interest_per_share)+'/share · Net weekly premium $'+fmt(best.weekly_net_per_share*100)+'/contract'+
-        ' · Net assignment proceeds $'+fmt(best.assignment_proceeds_per_share)+'/share'+
-        ' · Scenario P/L $'+fmt(best.scenario_pl_per_share*100)+'/contract. '+
-        (highestPremium?'Highest bid per contract':'Highest weekly net bid')+
-        ' among calls meeting the strike and cost floors. Shares retain downside risk.';
+      chainData=data;
+      loaded=true;
     }catch(error){
       chainPromise=null;
+      chainData=null;
       if(view===expectedMoveView)status.textContent=error.message;
     }finally{
       controls.forEach(field=>{field.disabled=false});
+      matrix.disabled=false;
       disableCoverageChoices(false);
+    }
+    if(!loaded)return;
+    fields.browseCalls.textContent='Refresh premiums';
+    updateAlternatives();
+    const best=bestHoldingCall(alternatives,highestPremium);
+    if(!best){
+      status.textContent='No eligible covered calls for this holding and financing.';
+      return;
+    }
+    if(browse){
+      status.textContent='Choose a premium to view and pin its call.';
+    }else{
+      selectAlternative(best,(highestPremium?'Highest bid per contract':'Highest weekly net bid')+
+        ' among calls meeting the strike and cost floors.');
     }
   });
 }
@@ -1134,7 +1236,7 @@ async function loadExpiryMove(symbol,expiry,savedStrike,view){
   }
 }
 
-function renderChainPage(recommendedCall){
+function renderChainPage(recommendedCall,callLabel='Recommended call'){
   let x=recommendedCall||state.chainRows[state.chainIndex];
   if(!x)return;
   const floor=window.stockQuoteContext?.holdingStrikeFloor;
@@ -1151,7 +1253,7 @@ function renderChainPage(recommendedCall){
   }
   renderExpectedMove(x);
   void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
-  $('#chain-page').textContent=x.recordedCall?'Saved call':recommendedCall?'Recommended call':DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
+  $('#chain-page').textContent=x.recordedCall?'Saved call':recommendedCall?callLabel:DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
   $('#chain-prev').disabled=Boolean(x.recordedCall)||(!recommendedCall&&state.chainIndex===0);
   $('#chain-next').disabled=Boolean(x.recordedCall)||(!recommendedCall&&state.chainIndex===state.chainRows.length-1);
   if(x.error){
