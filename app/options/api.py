@@ -2906,10 +2906,9 @@ async def buffett_screen(data: BuffettScreenInput):
             "required": ["ticker", "metrics", "criteria"],
             "additionalProperties": False,
         }
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
-            tools=[{"type":"web_search"}], reasoning={"effort":"low"}, instructions=instructions + "\n" + POLICY + " Use market context solely to identify independent research questions about competitive advantage, pricing power, durable demand and structural risk. Never treat it as a criterion pass/fail input; only independently verified business evidence may affect the existing 13 criteria.",
-            input=json.dumps({
+        response = await request_analysis_with_web_search(
+            client, instructions=instructions + "\n" + POLICY + " Use market context solely to identify independent research questions about competitive advantage, pricing power, durable demand and structural risk. Never treat it as a criterion pass/fail input; only independently verified business evidence may affect the existing 13 criteria.",
+            prompt=json.dumps({
                 "ticker": symbol,
                 "prediction_market_context": prediction,
                 "criteria": names,
@@ -2922,7 +2921,8 @@ async def buffett_screen(data: BuffettScreenInput):
                 "instructions": "Review all saved stock analysis reports from newest to oldest and their sources first. Compare rating, quote and thesis changes across reports. Use SEC Company Facts XBRL for filed cash facts, then Finnhub for remaining financial gaps; search only for remaining gaps.",
             }, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": "buffett_screen", "strict": True, "schema": response_schema}},
-            max_output_tokens=6500, max_tool_calls=8, store=False,
+            workflow="Buffett screen", fallback_variable="RHTC_BUFFETT_FALLBACK_MODEL",
+            max_output_tokens=6500, max_tool_calls=8,
         )
         raw = (response.output_text or "").strip()
         first_json, last_json = raw.find("{"), raw.rfind("}")
@@ -5358,7 +5358,7 @@ async def delete_all_stock_analysis_reports(symbol: str):
 
 async def request_analysis_with_web_search(
     client: Any, instructions: str, prompt: str, *, workflow: str,
-    fallback_variable: str, max_output_tokens: int, max_tool_calls: int,
+    fallback_variable: str, max_output_tokens: int, max_tool_calls: int, **response_options: Any,
 ) -> Any:
     primary = os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini"
     fallback = os.getenv(fallback_variable, "gpt-4.1-mini").strip()
@@ -5377,6 +5377,7 @@ async def request_analysis_with_web_search(
                 max_output_tokens=max_output_tokens,
                 max_tool_calls=max_tool_calls,
                 store=False,
+                **response_options,
             )
         except Exception as exc:
             status = getattr(exc, "status_code", None)

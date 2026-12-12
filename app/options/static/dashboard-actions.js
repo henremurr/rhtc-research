@@ -27,6 +27,7 @@ const dashboardActions = Object.freeze({
   analyzeStockQuote: () => analyzeStockQuote(),
   viewCurrentStockReports: () => viewCurrentStockReports(),
   viewCurrentCeoRisk: () => viewCurrentCeoRisk(),
+  viewCurrentBuffettReport: () => viewCurrentBuffettReport(),
   printTickerReport: () => printTickerReport(),
   searchTickerNews: () => searchTickerNews(),
   analyzeCallQuote: () => analyzeCallQuote(),
