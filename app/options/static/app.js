@@ -911,7 +911,7 @@ const coveredCallSortColumns={
   scenario:{label:'Scenario P/L / contract',value:entry=>entry.scenario_pl_per_share*100},
 };
 
-function coveredCallComparisonMarkup(entries,sort){
+function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
   const [baseline,...alternatives]=entries;
   const sortColumn=coveredCallSortColumns[sort.key];
   if(sortColumn){
@@ -941,10 +941,14 @@ function coveredCallComparisonMarkup(entries,sort){
       cashDelta(weekly-baseline.weekly_net_per_share*100,'net weekly premium'),
       cashDelta(scenario-baseline.scenario_pl_per_share*100,'scenario P/L'),
     ].join('. ')+'.';
+    const key=callComparisonKey(call);
+    const pinned=pinnedCall&&key===callComparisonKey(pinnedCall);
+    const pinButton='<button type="button" class="refresh-btn" data-pin-comparison="'+safe(key)+
+      '"'+(pinPending?' disabled':'')+(pinned?' aria-disabled="true"':'')+'>'+(pinned?'Pinned':'Pin call')+'</button>';
     return '<tr><th scope="row"><span>'+(index===0?'Selected call':'Alternative '+index)+'</span><strong>'+
       money(call.strike)+' · '+safe(call.expiry)+'</strong>'+
-      (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(callComparisonKey(call))+
-        '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+
+      (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(key)+
+        '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+pinButton+
       '</th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
       money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
       money(entry.interest_per_share*100)+'</td><td>'+money(weekly)+'</td><td>'+
@@ -1009,6 +1013,8 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   const comparisonStatus=panel.querySelector('[data-comparison-status]');
   const comparisonPanel=$('#covered-call-comparison');
   const comparisonContent=$('#covered-call-comparison-content');
+  const comparisonPinStatus=$('#covered-call-comparison-pin-status');
+  comparisonPinStatus.textContent='';
   const analysisPanel=$('#selected-call-analysis');
   const coverageChoices=[...$('#detail-holding-prices').querySelectorAll('[name="holding-cover-choice"]')];
   function disableCoverageChoices(disabled){
@@ -1022,7 +1028,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       updateInputs();
     });
   }
-  let selectedPin=null,financingHolding=null;
+  let selectedPin=null,financingHolding=null,pinPending=false;
   let chainPromise=null,chainRequestedAt=0,chainData=null;
   let alternatives=[],matrixMetric='premium',choosingComparisons=false;
   const comparisonKeys=new Set();
@@ -1056,6 +1062,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   function closeComparison(){
     comparisonPanel.hidden=true;
     comparisonContent.replaceChildren();
+    comparisonPinStatus.textContent='';
     analysisPanel.hidden=false;
   }
   function updateComparisonControls(){
@@ -1084,7 +1091,9 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const entries=alternatives.filter(({call})=>comparisonKeys.has(callComparisonKey(call)));
     if(!baseline||!entries.length){closeComparison();return false;}
     const scrollLeft=comparisonContent.querySelector('.covered-call-comparison-scroll')?.scrollLeft??0;
-    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort);
+    const pin=currentPin();
+    const accountPin=pin?.account===selectedHolding()?.account?pin:null;
+    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort,accountPin,pinPending);
     comparisonContent.querySelector('.covered-call-comparison-scroll').scrollLeft=scrollLeft;
     analysisPanel.hidden=true;
     comparisonPanel.hidden=false;
@@ -1105,7 +1114,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     orderComparison(event.target.value,false);
     comparisonContent.querySelector('[data-call-order]').focus({preventScroll:true});
   };
-  comparisonContent.onclick=event=>{
+  comparisonContent.onclick=async event=>{
     const header=event.target.closest('[data-call-sort]');
     const reverse=event.target.closest('[data-reverse-call-order]');
     if(header||reverse){
@@ -1113,6 +1122,18 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       orderComparison(key,key===comparisonSort.key);
       const selector=header?'[data-call-sort="'+key+'"]':'[data-reverse-call-order]';
       comparisonContent.querySelector(selector).focus({preventScroll:true});
+      return;
+    }
+    const pinButton=event.target.closest('[data-pin-comparison]');
+    if(pinButton){
+      const holding=selectedHolding();
+      const entry=alternatives.find(({call})=>callComparisonKey(call)===pinButton.dataset.pinComparison);
+      if(!holding||!entry||pinButton.getAttribute('aria-disabled')==='true'||matrix.disabled)return;
+      await changePin({account:holding.account,expiry:entry.call.expiry,strike:entry.call.strike},false);
+      if(view===expectedMoveView&&!comparisonPanel.hidden){
+        [...comparisonContent.querySelectorAll('[data-pin-comparison]')]
+          .find(button=>button.dataset.pinComparison===pinButton.dataset.pinComparison)?.focus({preventScroll:true});
+      }
       return;
     }
     const button=event.target.closest('[data-remove-comparison]');
@@ -1260,13 +1281,19 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
   });
   async function changePin(pin,remove){
-    if(!pin)return;
+    if(!pin||matrix.disabled)return;
+    pinPending=true;
+    comparisonContent.querySelectorAll('[data-pin-comparison]').forEach(button=>{button.disabled=true;});
+    const showPinStatus=message=>{
+      pinStatus.textContent=message;
+      if(view===expectedMoveView&&!comparisonPanel.hidden)comparisonPinStatus.textContent=message;
+    };
     const controls=Array.from(fields).filter(field=>!field.disabled);
     controls.forEach(field=>{field.disabled=true});
     disableCoverageChoices(true);
     matrix.disabled=true;
     pinStatus.hidden=false;
-    pinStatus.textContent=remove?'Removing pinned call…':'Saving pinned call…';
+    showPinStatus(remove?'Removing pinned call…':'Saving pinned call…');
     try{
       const response=await fetch('/options/api/pinned-calls/'+encodeURIComponent(symbol),{
         method:remove?'DELETE':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
@@ -1282,14 +1309,16 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
         void refreshPinnedQuotes();
       }
       renderRows();
-      pinStatus.textContent=remove?'Call unpinned for '+symbol+'.':'Pinned to the first row for '+symbol+'.';
+      showPinStatus(remove?'Call unpinned for '+symbol+'.':'Pinned to the first row for '+symbol+'.');
     }catch(error){
-      pinStatus.textContent=error.message;
+      showPinStatus(error.message);
     }finally{
+      pinPending=false;
       controls.forEach(field=>{field.disabled=false});
       matrix.disabled=false;
       disableCoverageChoices(false);
       fields.unpinCall.disabled=!currentPin();
+      if(view===expectedMoveView&&!comparisonPanel.hidden)renderComparison();
     }
   }
   fields.focusCall.addEventListener('click',()=>revealSelectedAlternative(true));
