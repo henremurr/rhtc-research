@@ -2592,6 +2592,7 @@ async function viewChain(symbol){
   const accounts=state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
   renderQuoteHoldings(symbol,accounts);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content');
+  modal.querySelectorAll('.stock-details-group, .stock-details-section').forEach(section=>{section.open=false});
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
   document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: accounts.length===1?accounts[0]:'all'}}));
   $('#detail-subtitle').textContent='Loading stock quote…';
