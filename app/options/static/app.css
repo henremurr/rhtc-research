@@ -188,7 +188,7 @@ th,td{white-space:normal;overflow-wrap:anywhere}
 }
 .stock-details-group > summary:focus-visible,
 .stock-details-section > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.stock-details-group > #detail-subtitle { margin: 0 0 10px; }
+.stock-details-section > #detail-subtitle { margin: 0 0 10px; }
 .stock-details-group .company-overview { margin-block-end: 10px; }
 .stock-details-group .earnings-events { margin-block: 0 10px; }
 .stock-details-group .earnings-events > h3 { display: none; }
