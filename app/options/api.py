@@ -49,8 +49,8 @@ from app.options.x_publish import router as x_router
 from app.options.user_guide import router as user_guide_router
 
 BASE = Path(__file__).parent
-OPTIONS_RELEASE_VERSION = "v2026.11.22"
-OPTIONS_RELEASE_DATE = "2026-11-22"
+OPTIONS_RELEASE_VERSION = "v2026.12.12"
+OPTIONS_RELEASE_DATE = "2026-12-12"
 
 app = FastAPI(title="RHTC Options Dashboard", version=OPTIONS_RELEASE_VERSION,
               docs_url=None, redoc_url=None, openapi_url=None)
@@ -1889,6 +1889,7 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
         news_source_health = await asyncio.to_thread(news_sources)
     except Exception:
         news_source_health = {"sources": [], "note": "News telemetry unavailable"}
+    deployed_commit = os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip()
     return {
         "news_source_health": news_source_health,
         "prediction_health": prediction_health,
@@ -1897,8 +1898,9 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
             "version": OPTIONS_RELEASE_VERSION,
             "status": "stable",
             "released_on": OPTIONS_RELEASE_DATE,
-            "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip(),
+            "commit": deployed_commit,
         },
+        "deployment": {"commit": deployed_commit},
         "python_version": platform.python_version(),
         "packages": packages,
         "credential_status": credential_status,

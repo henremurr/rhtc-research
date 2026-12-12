@@ -1,0 +1,115 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+test('reports reconcile premium and assignment across accounts, with distinct cost bases', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/options/static/app.js'), 'utf8');
+  const controls = new Map();
+  const accounts = ['Fidelity Brokerage', 'Fidelity IRA'];
+  const state = {
+    accounts, peaks: [], rows: [],
+    watchlist: [
+      {symbol: 'ABC', account: accounts[0], quantity: 200, share_price: 10},
+      {symbol: 'ABC', account: accounts[1], quantity: 100, share_price: 20},
+      {symbol: 'ABC', account: 'Schwab PRCA', quantity: 900, share_price: 40},
+    ],
+  };
+  const call = (account, quantity, premium, expiry = '2026-12-18') => ({
+    row: {symbol: 'ABC', expiry, strike: 25, bid: 1, ask: 2, price: 22, recordedCall: {account}},
+    quantity, incomeCents: premium, costCents: 220000 * quantity,
+  });
+  const calls = [call(accounts[0], 2, 10001), call(accounts[1], 1, 5002)];
+  const context = vm.createContext({
+    state, calls, fmt: (value, digits = 2) => Number(value).toFixed(digits), safe: String,
+    $: selector => {
+      if (!controls.has(selector)) controls.set(selector, {clientWidth: 270});
+      return controls.get(selector);
+    },
+    ResizeObserver: class { observe() {} },
+    contractLabel: row => row.expiry,
+    selectedScreenerCalls: () => calls,
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('function hasPositiveQuantity('), source.indexOf('function belongsToAccountGroup(')) +
+    source.slice(source.indexOf('function screenerDollars('), source.indexOf("$('#rows').addEventListener('change'")),
+    context,
+  );
+
+  vm.runInContext('updateIncomeTimeline(calls)', context);
+  const timeline = controls.get('#income-timeline-months').innerHTML;
+  assert.match(timeline, /Premiums<\/th><td>\$150\.03/);
+  assert.match(timeline, /If Assigned<\/th><td>\$7500\.00/);
+  assert.match(timeline, /Fidelity Brokerage<\/th><td class="timeline-negative">−\$4400\.00/);
+  assert.match(timeline, /Fidelity IRA<\/th><td class="timeline-negative">−\$2200\.00/);
+  const sheet = context.tradeSheetSnapshot();
+  assert.equal(sheet.rows.find(row => row[1] === accounts[0])[2], '200');
+  assert.equal(sheet.rows.find(row => row[1] === accounts[1])[2], '100');
+  assert.equal(sheet.rows.at(-1).slice(7).join(' '), '$4000.00 $150.03 3.75% $3500.00 $3650.03');
+
+  calls.push(call(accounts[0], 0, 3000, null));
+  context.updateIncomeTimeline(calls);
+  assert.match(controls.get('#income-timeline-months').innerHTML, /Expiration unavailable/);
+  assert.match(controls.get('#income-timeline-months').innerHTML, /Premiums<\/th><td>\$30\.00/);
+  assert.equal(context.tradeSheetSnapshot().rows.at(-1).slice(7).join(' '), '— $180.03 — — —');
+});
+
+test('composite score uses the server-verified FIS eligibility and expires in the browser', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/options/static/app.js'), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(
+    source.split('\n').find(line => line.startsWith('function callScoreValue(')) + '\n' +
+    source.slice(source.indexOf('function combinedRhtcScore('), source.indexOf('function fisMarkup(')),
+    context,
+  );
+  const now = new Date().toISOString();
+  const assessment = {fis: 90, as_of: now, reviewed_at: now, review_approved: true,
+    review_note: 'Evidence reviewed', adjustment: 0.25};
+  const row = {stock_score: 4, call_score: 3.5, forward_intelligence: assessment};
+  assert.equal(context.combinedRhtcScore(row), 7.5);
+  assessment.adjustment_eligible = true;
+  assert.equal(context.combinedRhtcScore(row), 7.75);
+  assessment.as_of = new Date(Date.now() - 13 * 3600000).toISOString();
+  assert.equal(context.combinedRhtcScore(row), 7.5);
+  assert.equal(context.combinedRhtcScore({...row, call_score: ' '}), null);
+});
+
+test('PDF preview retries the same snapshot after sign-in on Apple mobile', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/options/static/dashboard-reports.js'), 'utf8');
+  const requests = [];
+  let inlinePdf;
+  const context = vm.createContext({
+    AbortController,
+    appleMobile: true,
+    printRequest: undefined,
+    printStatus: {replaceChildren(...children) { this.children = children; }},
+    printButton: {},
+    preparedPdfUrl: undefined,
+    previewDownload: {},
+    document: {createElement: () => ({})},
+    URL: {createObjectURL: () => 'blob:retry-pdf'},
+    setInlinePrintPdf: url => { inlinePdf = url; },
+    fetch: async (url, options) => {
+      requests.push({url, body: options.body, credentials: options.credentials});
+      return requests.length === 1 ? {status: 401} : {
+        status: 200, ok: true, headers: new Headers({'Content-Type': 'application/pdf'}),
+        blob: async () => new Blob(['%PDF-']),
+      };
+    },
+  });
+  vm.runInContext(source.slice(source.indexOf(' async function prepareTablePdf('),
+    source.indexOf('\n }', source.indexOf(' async function prepareTablePdf(')) + 3), context);
+  const snapshot = {account: 'Fidelity IRA', rows: [['ABC']]};
+  await context.prepareTablePdf(snapshot, 'trade-sheet');
+  const [, signIn, , retry] = context.printStatus.children;
+  assert.equal(signIn.href, '/options/login');
+  assert.equal(retry.textContent, 'Retry PDF');
+  assert.equal(context.previewDownload.hidden, true);
+  retry.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(context.previewDownload.hidden, false);
+  assert.equal(inlinePdf, 'blob:retry-pdf');
+});

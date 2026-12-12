@@ -1,9 +1,9 @@
 # RHTC Three Peaks Research Platform — User Guide
 
 **For:** RHTC internal research users<br>
-**Stable release:** v2026.11.22<br>
-**Last checked against source:** November 28, 2026, through PR #306<br>
-**Documentation update:** November 28, 2026<br>
+**Stable release:** v2026.12.12<br>
+**Last checked against source:** December 12, 2026, through PR #602<br>
+**Documentation update:** December 12, 2026<br>
 **Application:** Covered Call Screener / Income Engine and RHTC News Feed
 
 ## Table of contents
@@ -48,9 +48,9 @@ The header shows the watchlist universe size, calls to review, median bid yield,
 
 ## Stable release baseline
 
-**v2026.11.22** is the current approved stable production baseline. The previous stable release **v2026.11.15** remains preserved for historical comparison. It covers the deployed Income Engine, shared watchlist and saved reports, stock and call scoring, Buffett and CEO-risk reports, earnings and split-aware price scenarios, news analysis, YouTube/X publishing controls, mobile layouts, comprehensive HTML/PDF reports, and the Infrastructure Audit.
+**v2026.12.12** is the December 12 stable production baseline. It includes the reconciled Income Timeline and Trade Sheet, multi-account income reports, covered-call selection and navigation, and server-verified Forward Intelligence Score adjustments.
 
-The Git reference `stable/v2026.11.22` identifies the current stable source baseline, including the reporting and menu enhancements documented below. The historical reference `stable/v2026.11.15` remains unchanged. Future changes should be compared with the current stable branch before promotion. Application data remains outside Git and must be backed up separately. Application data remains in the configured persistent Railway volume and is not stored inside the source baseline.
+The source baseline is `stable/v2026.12.12`. The November baselines remain available at `stable/v2026.11.22` and `stable/v2026.11.15`. Infrastructure Audit identifies the approved baseline and the running Railway commit. Application data is stored separately on the persistent Railway volume.
 
 ## Sign in and navigate
 
@@ -111,7 +111,7 @@ The screener estimates covered-call candidates for symbols in the watchlist.
 | **Refresh quotes** | Reloads the watchlist screen and updates the displayed quote timestamp. The regular button also requests an updated research note. |
 | **Auto reload** | Refreshes the screen every 30 seconds, 1, 3, 5, 10, or 30 minutes. **Off** disables automatic refresh. The choice is remembered in this browser. |
 | **Search ticker** | Filters the screener by ticker text. |
-| **Peak / watchlist filter** | Shows all watchlist symbols, holdings, one of the three peaks, or Outside the Peaks. |
+| **Peak / watchlist filter** | Defaults to holdings across all accounts. Select one or more account or peak filters. A holding that matches multiple selected filters appears once. |
 | **Stock / 5** and **Call / 5** | Choose **Missing** to focus on rows without a stock or call rating; **All** includes rated and unrated rows. |
 | **Rows** | Limits the number of rows rendered: 10, 30, 60, 90, or All. |
 | **Invest** | Sets the approximate maximum dollars allocated per 100-share call position. The suggested quantity is the whole-number count of 100-share units under Invest divided by the stock price. |
@@ -132,6 +132,20 @@ Use the **DTE dropdown** between **Previous** and **Next** to jump to any of the
 - **Volume** and **OI/Vol** help assess option activity and liquidity.
 
 Use the **Analyze stocks** and **Analyze calls** buttons above the table to analyze all currently displayed symbols or calls. These batch actions use current-source research and OpenAI API credits. Progress and per-symbol errors appear beside the buttons.
+
+### Compare the Income Timeline and Trade Sheet
+
+Use the selected calls in the Options screener to build both reports. Saved contracts are included automatically when visible. The reports group calls by expiration month and use the saved premium for recorded calls or the displayed bid/ask midpoint for quoted calls.
+
+| Measure | How to reconcile it |
+| --- | --- |
+| **Premiums** in the timeline and **Income** on the Trade Sheet | Compare the same selected calls and expiration month. Both add the same premium amounts across accounts. |
+| **If Assigned** in the timeline | Gross proceeds equal strike × contracts × 100 for standard contracts. |
+| **Assigned** on the Trade Sheet | Gross assignment proceeds less Trade Sheet cost. **Maximum** adds premium income to Assigned. |
+| **Cost** on the Trade Sheet | Recorded Watchlist price × contracts × 100 for a matched holding. An unheld stock uses the last price. Shares held are shown for each matched account. |
+| **Account rows** in the timeline | Current quoted value of the shares covering the selected calls, shown as a negative amount. |
+
+When a saved contract has premium but lacks quantity or a usable quote, the premium remains visible and dependent amounts show a dash. Calls without a usable expiration month appear under **Expiration unavailable**. Open **Trade Sheet** for the report preview, then use its PDF controls. If your session expires while preparing the PDF, sign in and use the retry action in the preview.
 
 ## Analyze stocks and calls
 
@@ -155,7 +169,7 @@ The Watchlist Manager includes saved Buffett-quality and CEO-risk scores and rep
 
 ### Covered-call detail dialog
 
-Use the expiration-window controls to inspect available candidate calls. **Analyze call** evaluates the displayed call screen, returns a cited research assessment when available, and stores the call score in the shared list.
+Use the expiration-window controls to inspect available candidate calls. Choose a holding account, then use **Select best call** for the highest weekly net bid or **Select highest premium** for the highest gross bid per contract among eligible calls. **Pin call** adds the selected call to that ticker in the screener, **Unpin call** removes the pin, and **Return to dashboard** closes the quote panel. **Analyze call** evaluates the displayed call screen, returns a cited research assessment when available, and stores the call score in the shared list.
 
 ### Deep ticker analysis
 
@@ -351,7 +365,7 @@ Open **Reporting → Ticker tax lot report · Form 8949** and select an account,
 
 ## Weekly income reports
 
-Both reports select an **account and tax year** and group **completed tax lots by closing week**. These are realized-lot measures and should not be equated automatically with the cash premium received on the date an option was written.
+Choose an **account type**, one or more **accounts**, and a **tax year**. Both reports group **completed tax lots by closing week**. These are realized-lot measures and should not be equated automatically with the cash premium received on the date an option was written.
 
 ### Weekly Income Summary Report
 
@@ -399,14 +413,14 @@ All reporting results are derived from imported CSV records and application calc
 
 ### Release discipline
 
-The current stable release is **v2026.11.22** at Git reference **`stable/v2026.11.22`**. The earlier **v2026.11.15** baseline remains available at **`stable/v2026.11.15`**. Promotion of future code requires a separate release decision and validation.
+See [Stable release baseline](#stable-release-baseline) for the current source reference. The [technical release record](https://github.com/henremurr/rhtc-research/blob/stable/v2026.12.12/docs/stable-release-2026-12-12.md) describes release validation and recovery evidence.
 
 
 ## Prediction Market Intelligence
 
 ### Dual-provider extension — Kalshi (PR #294)
 
-PR #294 is deployed; subsequent PRs #295–297 added health refresh, throughput and telemetry. The approved stable baseline remains v2026.11.22. The proposed catalog optimization below requires separate validation.
+PR #294 is deployed; subsequent PRs #295–297 added health refresh, throughput and telemetry. Live validation of the catalog optimization is tracked in the technical release record.
 
 - Choose All providers, Polymarket or Kalshi on the Prediction Market Intelligence screen. Refresh markets requests the selected provider(s). Text filtering examines only contract titles and descriptions. Provider attribution remains visible. Volume and liquidity sorts group providers rather than compare incompatible units directly.
 - Kalshi uses its public read-only market-data API, without trading credentials. Only active binary markets are ingested; unavailable or invalid quotes do not produce probabilities. A two-sided quote midpoint is an indicative probability, not an independent forecast.
@@ -420,7 +434,7 @@ PR #294 is deployed; subsequent PRs #295–297 added health refresh, throughput 
 **Validation:** Regression tests and CI workflow changes are included in PR #294; live connectivity, catalog performance, mobile behavior, scoring thresholds and production deployment remain subject to verification.
 
 
-Introduced on November 27, 2026, and extended through PRs #263–276. This supplement describes the main development branch, including features deployed after the v2026.11.22 stable baseline. It does not promote a new stable release.
+Introduced on November 27, 2026, and extended through PRs #263–276. These features were added after the November 22 baseline and are included in the December 12 baseline.
 
 ### Purpose and model influence
 
@@ -517,7 +531,7 @@ The existing RHTC Infrastructure Audit reports provider connectivity, completed 
 
 PR #276 adds execution fixtures for News Summary, The Long Game, Stock Analysis, Buffett, CEO Risk, Covered Call Analysis and Composite Score. These run in a separate process at startup and no more often than hourly, with temporary databases, simulated provider responses and no production API credentials. GitHub Actions runs the regression suites and the execution fixture on pull requests. The fixture exercises application logic, not live inference quality; the Long Game fixture checks checkpoint creation in memory rather than production crash recovery. Mobile interaction, live inference quality and production performance measurements remain distinct validation activities.
 
-**Validation status (November 27, 2026):** PR #275 passed automated regression checks and deployed successfully. PR #276 passed the seven execution fixture checks in GitHub Actions (run 46086169517) and merged; production audit execution must be verified separately. The stable release remains v2026.11.22 until explicitly promoted after validation. See [PR #275](https://github.com/henremurr/rhtc-research/pull/275), [PR #276](https://github.com/henremurr/rhtc-research/pull/276) and [the successful regression run](https://github.com/henremurr/rhtc-research/actions/runs/46086169517).
+**Validation status (November 27, 2026):** PR #275 passed automated regression checks and deployed successfully. PR #276 passed the seven execution fixture checks in GitHub Actions (run 46086169517) and merged; production audit execution must be verified separately. See [PR #275](https://github.com/henremurr/rhtc-research/pull/275), [PR #276](https://github.com/henremurr/rhtc-research/pull/276) and [the successful regression run](https://github.com/henremurr/rhtc-research/actions/runs/46086169517).
 
 
 ### Dual-provider catalog optimization and recovery
@@ -530,4 +544,3 @@ PR #276 adds execution fixtures for News Summary, The Long Game, Stock Analysis,
 - The daily AI budget remains 100 requests and a 1,000,000-token threshold. Default batch size is 16. Actual yield and token efficiency are measured when research resumes.
 - Production baseline observed November 28: 153,940 Polymarket and 191,447 Kalshi contracts; combined count 345,387 before deduplication. Storage including sidecars: 880.78 and 454.83 MiB respectively. Indexed 100-row storage reads: 6.14 and 61.49 ms respectively. These are pre-optimization observations, not post-release performance claims.
 - The recovery release throttles background index backfill and exposes catalog indexing and paused-research state. During recovery, check live provider ingestion progress, checkpoint status, index completeness, and worker state in Infrastructure Audit. The audit’s 100-row indexed storage sample excludes end-to-end dashboard latency.
-- The approved stable release remains **v2026.11.22**.

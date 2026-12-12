@@ -9,6 +9,10 @@ A Railway-ready FastAPI service that:
 - optionally generates a branded PDF report.
 - serves an options screening dashboard at `/options` with an RHTC research watchlist, Tradier quotes when configured, and clearly marked illustrative preview data otherwise.
 
+## Stable baseline
+
+The December 12, 2026 baseline is [`stable/v2026.12.12`](https://github.com/henremurr/rhtc-research/tree/stable/v2026.12.12). See the [User Guide](USER_GUIDE.md), [technical release record](docs/stable-release-2026-12-12.md), and [weekly review evidence](docs/weekly-review-2026-12-11.md).
+
 ## Options dashboard
 
 Run `uvicorn main:app --reload` and open `http://127.0.0.1:8000/options/`.
@@ -35,11 +39,10 @@ Bid yield is option bid divided by the underlying share price. The scan chooses 
 
 ## Railway deployment
 
-1. Upload all files to the root of your `rhtc-research` GitHub repository.
-2. Keep `PERPLEXITY_API_KEY` in Railway Variables.
-3. Railway will redeploy automatically.
-4. Open `/health` to confirm the service is running.
-5. Sign in to the dashboard over HTTPS on the host serving the API.
+1. Merge the validated release into `main`. Railway automatically deploys the GitHub revision.
+2. Verify the Railway deployment and the **Production dashboard smoke** workflow for that revision.
+3. Publish the stable branch at the deployed revision.
+4. Sign in over HTTPS and use **Infrastructure Audit** to compare the baseline version with the running commit.
 
 ## Test request
 

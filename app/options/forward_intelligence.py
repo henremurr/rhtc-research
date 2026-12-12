@@ -230,6 +230,8 @@ def forward_score(factors):
     return round(sum(FIS_WEIGHTS[k]*factors[k] for k in FIS_WEIGHTS),1)
 
 def composite_score(stock,call,assessment=None):
+    if isinstance(stock, bool) or isinstance(call, bool):
+        return None
     try:
         stock,call=float(stock),float(call)
     except (TypeError,ValueError):
@@ -311,6 +313,7 @@ def latest_fis():
             item["stale"]=not timedelta(0)<=age<=timedelta(hours=12)
         except (ValueError,TypeError,KeyError):
             item["stale"]=True
+        item["adjustment_eligible"] = eligible_adjustment(item)
         item["report_id"]=row["report_id"]
         result[row["symbol"]]=item
     return result
@@ -334,7 +337,8 @@ def review_fis(symbol,report_id,approved,note):
             raise HTTPException(409,"Approval requires fresh complete FIS of at least 75 and a review note")
         item.update(review_approved=approved,review_note=note.strip()[:1000],reviewed_at=datetime.now(timezone.utc).isoformat(),status="approved" if approved else "rejected")
         db.execute("UPDATE forward_assessments SET payload=? WHERE report_id=?",(json.dumps(item),report_id))
-    return item | {"report_id":report_id,"stale":not timedelta(0)<=age<=timedelta(hours=12)}
+    return item | {"report_id":report_id,"stale":not timedelta(0)<=age<=timedelta(hours=12),
+                   "adjustment_eligible":eligible_adjustment(item)}
 
 
 def eligible_adjustment(assessment):

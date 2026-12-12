@@ -48,5 +48,7 @@ jobs:
       - run: node --check app/options/static/prediction_markets.js
       - run: node --check app/options/static/app.js
       - run: python -m app.options.prediction_execution_audit
+      - name: Dashboard browser logic regression
+        run: node --test tests/test_screener_reports.cjs tests/test_report_publish.cjs
       - name: Full test suite
         run: python -m pytest -q tests

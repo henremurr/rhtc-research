@@ -107,6 +107,61 @@ class DashboardSecurityTests(unittest.TestCase):
         client.cookies.set(DASHBOARD_SESSION_COOKIE, copied)
         self.assertEqual(client.get("/holdings").status_code, 401)
 
+    def test_authenticated_trade_sheet_recovers_after_session_revocation(self):
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        route = "/options/api/trade-sheet/pdf"
+        snapshot = {
+            "account": "Fidelity Brokerage", "timestamp": "Dec 11, 2026",
+            "headings": ["Ticker", "Account", "Shares held", "Last", "Call contract", "Contracts",
+                         "Bid / Ask", "Cost", "Income", "Return %", "Assigned", "Maximum"],
+            "rows": [["ABC", "Fidelity Brokerage", "100", "$25.00", "20261218-30", "1",
+                      "$9.80 / $10.80", "$2,000.00", "$1,030.00", "51.50%", "$1,000.00", "$2,030.00"]],
+            "summary": "Selected calls", "total_rows": [],
+        }
+        self.assertEqual(client.post(route, json=snapshot).status_code, 401)
+        for _ in range(2):
+            self.assertEqual(client.post("/options/auth/login", json={"password": self.password}).status_code, 200)
+            self.assertIn('id="trade-sheet-open"', client.get("/options/").text)
+            response = client.post(route, json=snapshot)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["content-type"], "application/pdf")
+            self.assertEqual(response.headers["cache-control"], "private, no-store")
+            self.assertTrue(response.content.startswith(b"%PDF-"))
+            self.assertEqual(client.post("/options/auth/logout").status_code, 200)
+            self.assertEqual(client.post(route, json=snapshot).status_code, 401)
+
+    def test_long_game_history_and_checkpoint_survive_an_isolated_backup_restore(self):
+        import sqlite3
+        from contextlib import closing
+        from app.options.api import long_game_storage
+        from app.options.long_game_storage import LongGameStorage
+
+        client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
+        storage = long_game_storage()
+        storage.save_state("interrupted", {"status": "running", "activity": ["Started"]})
+        storage.save_inputs("interrupted", {"as_of": "Dec 11, 2026"})
+        storage.save_checkpoint("interrupted", "overview", "Already completed.")
+        storage.save_state("finished", {"status": "completed", "as_of": "Dec 11, 2026",
+                                         "analysis": "# Long Game\n\nSaved portfolio analysis."})
+        target = self.directory / "restored.sqlite3"
+        with storage.connection() as source, closing(sqlite3.connect(target)) as backup:
+            source.backup(backup)
+            self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+        route = "/options/api/long-game-report"
+        self.assertEqual(client.get(route + "/history").status_code, 401)
+        self.assertEqual(client.post("/options/auth/login", json={"password": self.password}).status_code, 200)
+        with patch("app.options.api.long_game_storage", return_value=LongGameStorage(target, retain_reports=True)):
+            self.assertEqual(client.get(route + "/history").json()["reports"][0]["job_id"], "finished")
+            preview = client.get(route + "/pdf/finished")
+            self.assertTrue(preview.headers["content-disposition"].startswith("inline"))
+            self.assertTrue(preview.content.startswith(b"%PDF-"))
+            interrupted = client.get(route + "/analyze/interrupted").json()
+            self.assertTrue(interrupted["resumable"])
+            self.assertEqual(interrupted["status"], "failed")
+        self.assertEqual(LongGameStorage(target).load_work("interrupted"),
+                         ({"as_of": "Dec 11, 2026"}, {"overview": "Already completed."}))
+
     def test_passkey_enrollment_and_required_mode(self):
         domain = "https://dashboard.rhtc2025.com"
         client = TestClient(app, base_url=domain)
