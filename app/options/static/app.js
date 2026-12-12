@@ -906,8 +906,6 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
     '<button type="submit" class="refresh-btn">Select best call</button>'+
     '<button type="submit" name="highestPremium" class="refresh-btn">Select highest premium</button>'+
-    '<button type="button" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
-    '<button type="button" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
     '<button type="button" class="refresh-btn" data-dashboard-action="hideDetail">Return to dashboard</button>'+
     (saved.length>1?'<label>Saved call <select name="savedCall">'+saved.map((call,index)=>
       '<option value="'+index+'">'+safe(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+safe(call.expiry)+'</option>'
@@ -921,7 +919,11 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     '<button type="button" class="refresh-btn" data-call-metric="premium" aria-pressed="true">Premium</button>'+
     '<button type="button" class="refresh-btn" data-call-metric="income" aria-pressed="false">Income</button>'+
     '<button type="button" class="refresh-btn" data-call-metric="yield" aria-pressed="false">Yield</button></div>'+
-    '<span data-call-metric-note>Bid premium per 100-share contract</span></div>'+
+    '<span data-call-metric-note>Bid premium per 100-share contract</span>'+
+    '<div role="group" aria-label="Call pinning" style="display:flex;gap:10px;margin-left:auto">'+
+    '<button type="button" form="holding-call-controls" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
+    '<button type="button" form="holding-call-controls" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
+    '</div></div>'+
     '<div class="covered-call-matrix-scroll" role="region" aria-label="Call alternatives matrix" tabindex="0" hidden></div></fieldset>';
   const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]:not([data-pin-status])'),fields=form.elements;
   const pinStatus=panel.querySelector('[data-pin-status]');
