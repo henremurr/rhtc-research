@@ -861,7 +861,10 @@ function bestHoldingCall(alternatives,highestPremium){
   },null);
 }
 
-function holdingCallMatrixMarkup(alternatives,metric,selectedPin){
+const callComparisonKey=call=>call.expiry+' '+call.strike;
+const callComparisonLimit=4;
+
+function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,choosingComparisons){
   if(!alternatives.length)return '<p>No positively quoted calls meet the strike, forecast, and net premium requirements.</p>';
   const expiries=new Map(), strikes=new Map();
   alternatives.forEach(({call},index)=>{
@@ -880,13 +883,46 @@ function holdingCallMatrixMarkup(alternatives,metric,selectedPin){
       const value=metric==='income'?'$'+fmt(entry.contracts*premium):
         metric==='yield'?fmt(100*premium/(100*entry.recorded_share_price))+'%':'$'+fmt(premium);
       const selected=selectedPin?.strike===strike&&selectedPin.expiry===expiry;
-      return '<td><button type="button" class="refresh-btn" data-call-alternative="'+index+'" aria-pressed="'+String(selected)+'" aria-label="'+
-        safe(value+' '+metric+', '+dte+' DTE, expires '+expiry+', $'+fmt(strike)+' strike')+'">'+value+'</button></td>';
+      const comparison=comparisonKeys.has(callComparisonKey(entry.call));
+      const label=value+' '+metric+', '+dte+' DTE, expires '+expiry+', $'+fmt(strike)+' strike'+
+        (comparison?' · comparison alternative':'')+(choosingComparisons&&selected?' · selected call':'');
+      return '<td><button type="button" class="refresh-btn" data-call-alternative="'+index+'" data-comparison-alternative="'+String(comparison)+
+        '" aria-pressed="'+String(selected||choosingComparisons&&comparison)+'" aria-label="'+safe(label)+'">'+value+'</button></td>';
     }).join('');
     return '<tr><th scope="row">$'+fmt(strike)+'</th>'+cells+'</tr>';
   }).join('');
   return '<table aria-label="Covered call '+metric+' by strike and days to expiration"><thead><tr><th scope="col">Strike</th>'+
     headings+'</tr></thead><tbody>'+rows+'</tbody></table>';
+}
+
+function coveredCallComparisonMarkup(entries){
+  const baseline=entries[0];
+  const money=value=>(value<0?'−':'')+'$'+fmt(Math.abs(value));
+  const yieldOnCost=entry=>fmt(100*entry.call.bid/entry.recorded_share_price)+'%';
+  const cashDelta=(delta,metric)=>Math.abs(delta)<.005?'Same '+metric:
+    money(Math.abs(delta))+(delta>0?' higher ':' lower ')+metric;
+  const rows=entries.map((entry,index)=>{
+    const {call,contracts}=entry;
+    const weekly=entry.weekly_net_per_share*100;
+    const scenario=entry.scenario_pl_per_share*100;
+    const days=call.dte-baseline.call.dte;
+    const opinion=index===0?'Selected call. Reference for the alternatives.':[
+      days===0?'Same time to expiration':Math.abs(days)+' days '+(days<0?'shorter':'longer'),
+      cashDelta(weekly-baseline.weekly_net_per_share*100,'net weekly premium'),
+      cashDelta(scenario-baseline.scenario_pl_per_share*100,'scenario P/L'),
+    ].join('. ')+'.';
+    return '<tr><th scope="row"><span>'+(index===0?'Selected call':'Alternative '+index)+'</span><strong>'+
+      money(call.strike)+' · '+safe(call.expiry)+'</strong></th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
+      money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+yieldOnCost(entry)+'</td><td>'+
+      money(entry.interest_per_share*100)+'</td><td>'+money(weekly)+'</td><td>'+
+      money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
+  }).join('');
+  return '<p>Based on the displayed quotes and financing inputs. Opinion compares each call with the selected call.</p>'+
+    '<div class="covered-call-comparison-scroll" role="region" aria-label="Covered-call comparison table" tabindex="0">'+
+    '<table aria-label="Covered-call comparison"><thead><tr>'+
+    ['Contract','DTE','Contracts','Premium / contract','Gross income','Gross yield','Interest / contract',
+      'Net weekly / contract','Net assignment / contract','Scenario P/L / contract','Opinion'].map(label=>'<th scope="col">'+label+'</th>').join('')+
+    '</tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 
 function setupHoldingCallPicker(symbol,quote,accounts,view){
@@ -921,15 +957,21 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     '<button type="button" class="refresh-btn" data-call-metric="yield" aria-pressed="false">Yield</button></div>'+
     '<span data-call-metric-note>Bid premium per 100-share contract</span>'+
     '<div class="covered-call-matrix-selection-actions" role="group" aria-label="Selected call actions">'+
+    '<button type="button" form="holding-call-controls" name="chooseComparisons" class="refresh-btn" aria-pressed="false" disabled>Select alternatives</button>'+
+    '<button type="button" form="holding-call-controls" name="compareCalls" class="refresh-btn covered-call-compare-button" disabled>Compare</button>'+
     '<button type="button" form="holding-call-controls" name="focusCall" class="refresh-btn" disabled>Focus selected call</button>'+
     '<button type="button" form="holding-call-controls" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
     '<button type="button" form="holding-call-controls" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
-    '</div></div>'+
+    '</div></div><p class="detail-quote-source" data-comparison-status role="status" hidden></p>'+
     '<div class="covered-call-matrix-scroll" role="region" aria-label="Call alternatives matrix" tabindex="0" hidden></div></fieldset>';
   const form=panel.querySelector('form'),status=panel.querySelector('[role="status"]:not([data-pin-status])'),fields=form.elements;
   const pinStatus=panel.querySelector('[data-pin-status]');
   const matrix=panel.querySelector('.covered-call-matrix');
   const matrixScroll=panel.querySelector('.covered-call-matrix-scroll');
+  const comparisonStatus=panel.querySelector('[data-comparison-status]');
+  const comparisonPanel=$('#covered-call-comparison');
+  const comparisonContent=$('#covered-call-comparison-content');
+  const analysisPanel=$('#selected-call-analysis');
   const coverageChoices=[...$('#detail-holding-prices').querySelectorAll('[name="holding-cover-choice"]')];
   function disableCoverageChoices(disabled){
     coverageChoices.forEach(choice=>{choice.disabled=disabled||!availableHoldings.some(holding=>holding.account===choice.value);});
@@ -944,7 +986,8 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   }
   let selectedPin=null,financingHolding=null;
   let chainPromise=null,chainRequestedAt=0,chainData=null;
-  let alternatives=[],matrixMetric='premium';
+  let alternatives=[],matrixMetric='premium',choosingComparisons=false;
+  const comparisonKeys=new Set();
   const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
   const currentPin=()=>{
     const pin=pinnedCalls.get(symbol);
@@ -952,7 +995,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   };
   const financing=()=>[fields.apr.disabled?0:Number(fields.apr.value),fields.financed.disabled?0:Number(fields.financed.value)];
   function revealSelectedAlternative(focus=false){
-    const button=matrixScroll.querySelector('[data-call-alternative][aria-pressed="true"]');
+    const button=matrixScroll.querySelector('[data-call-alternative][data-comparison-alternative="false"][aria-pressed="true"]');
     if(!button||matrixScroll.hidden)return;
     const bounds=matrixScroll.getBoundingClientRect();
     const cell=button.getBoundingClientRect();
@@ -966,11 +1009,53 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     if(cell.top<top||cell.bottom>bottom)matrixScroll.scrollTop+=(cell.top+cell.bottom-top-bottom)/2;
     if(focus)button.focus({preventScroll:true});
   }
-  function renderAlternatives(){
+  function renderAlternatives(reveal=true){
     if(matrixScroll.hidden)return;
-    matrixScroll.innerHTML=holdingCallMatrixMarkup(alternatives,matrixMetric,selectedPin);
-    revealSelectedAlternative();
+    matrixScroll.innerHTML=holdingCallMatrixMarkup(alternatives,matrixMetric,selectedPin,comparisonKeys,choosingComparisons);
+    if(reveal)revealSelectedAlternative();
   }
+  function closeComparison(){
+    comparisonPanel.hidden=true;
+    comparisonContent.replaceChildren();
+    analysisPanel.hidden=false;
+  }
+  function updateComparisonControls(){
+    fields.chooseComparisons.disabled=!selectedPin;
+    fields.chooseComparisons.setAttribute('aria-pressed',String(choosingComparisons));
+    fields.compareCalls.disabled=!selectedPin||!comparisonKeys.size;
+    fields.compareCalls.textContent=comparisonKeys.size?'Compare ('+comparisonKeys.size+')':'Compare';
+    comparisonStatus.hidden=!choosingComparisons&&!comparisonKeys.size;
+    comparisonStatus.textContent=comparisonKeys.size+' of '+callComparisonLimit+' alternatives selected.'+
+      (choosingComparisons?' Tap a cell to add or remove it.':'');
+  }
+  function clearComparison(){
+    choosingComparisons=false;
+    comparisonKeys.clear();
+    closeComparison();
+    updateComparisonControls();
+  }
+  fields.chooseComparisons.addEventListener('click',()=>{
+    choosingComparisons=!choosingComparisons;
+    updateComparisonControls();
+    renderAlternatives(false);
+  });
+  fields.compareCalls.addEventListener('click',()=>{
+    if(!selectedPin)return;
+    const baseline=alternatives.find(({call})=>callComparisonKey(call)===callComparisonKey(selectedPin));
+    const entries=alternatives.filter(({call})=>comparisonKeys.has(callComparisonKey(call)));
+    if(!baseline||!entries.length)return;
+    choosingComparisons=false;
+    updateComparisonControls();
+    renderAlternatives(false);
+    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries]);
+    analysisPanel.hidden=true;
+    comparisonPanel.hidden=false;
+    comparisonPanel.querySelector('h3').focus();
+  });
+  $('#close-call-comparison').onclick=()=>{
+    closeComparison();
+    fields.compareCalls.focus();
+  };
   matrix.querySelector('.covered-call-matrix-metrics').addEventListener('click',event=>{
     const button=event.target.closest('[data-call-metric]');
     if(!button||matrix.disabled)return;
@@ -1002,9 +1087,10 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     fields.pinCall.disabled=false;
     fields.focusCall.disabled=false;
     pinStatus.hidden=true;
-    for(const button of matrixScroll.querySelectorAll('[data-call-alternative]')){
-      button.setAttribute('aria-pressed',String(alternatives[Number(button.dataset.callAlternative)]===entry));
-    }
+    comparisonKeys.delete(callComparisonKey(call));
+    closeComparison();
+    updateComparisonControls();
+    renderAlternatives(false);
     status.textContent=(chainData.source==='tradier_sandbox'?'Delayed quotes · ':'')+
       '$'+fmt(call.strike)+' call · '+call.expiry+' · '+entry.contracts+' contract(s) · '+
       (entry.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(entry.forecast_share_price)+
@@ -1018,10 +1104,28 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const button=event.target.closest('[data-call-alternative]');
     if(!button||matrix.disabled||view!==expectedMoveView||!form.reportValidity())return;
     const entry=alternatives[Number(button.dataset.callAlternative)];
-    if(entry)selectAlternative(entry,'Selected from call alternatives.');
+    if(!entry)return;
+    if(!choosingComparisons){
+      selectAlternative(entry,'Selected from call alternatives.');
+      return;
+    }
+    const key=callComparisonKey(entry.call);
+    if(key===callComparisonKey(selectedPin))return;
+    if(!comparisonKeys.delete(key)){
+      if(comparisonKeys.size===callComparisonLimit){
+        comparisonStatus.textContent='Four alternatives selected. Remove one to add another.';
+        return;
+      }
+      comparisonKeys.add(key);
+    }
+    closeComparison();
+    updateComparisonControls();
+    renderAlternatives(false);
+    matrixScroll.querySelector('[data-call-alternative="'+Number(button.dataset.callAlternative)+'"]')?.focus({preventScroll:true});
   });
   function updateInputs(){
     selectedPin=null;
+    clearComparison();
     fields.pinCall.disabled=true;
     fields.focusCall.disabled=true;
     pinStatus.hidden=true;
@@ -1064,8 +1168,8 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
         call=savedCalls()[index];
       }
       selectedPin=null;
-      const selectedCell=matrixScroll.querySelector('[aria-pressed="true"]');
-      selectedCell?.setAttribute('aria-pressed','false');
+      clearComparison();
+      renderAlternatives(false);
       pinStatus.hidden=true;
       const holding=holdings.find(row=>row.account===call.recordedCall.account);
       window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
@@ -1078,6 +1182,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       controls.forEach(field=>{field.disabled=false});
       fields.pinCall.disabled=!selectedPin;
       fields.focusCall.disabled=!selectedPin;
+      updateComparisonControls();
       matrix.disabled=false;
       disableCoverageChoices(false);
     }
@@ -1130,6 +1235,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       return;
     }
     selectedPin=null;
+    clearComparison();
     fields.pinCall.disabled=true;
     fields.focusCall.disabled=true;
     pinStatus.hidden=true;
@@ -1272,6 +1378,9 @@ function renderSelectedCall(call){
   if(context)context.call=x;
   const details=$('#selected-call-details');
   details.hidden=!x;
+  $('#covered-call-comparison').hidden=true;
+  $('#covered-call-comparison-content').replaceChildren();
+  $('#selected-call-analysis').hidden=false;
   $('#call-analyze-btn').disabled=!x;
   $('#call-analyze-btn').textContent='✦ Analyze call';
   $('#call-analysis-status').textContent=x?'Uses current-source research and OpenAI API credits.':'';
