@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null, chainDescription:''};
+const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
 const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
@@ -974,12 +974,12 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     alternatives=eligibleHoldingCalls(chainData.calls,holding,quote,...financing());
     renderAlternatives();
   }
-  function selectAlternative(entry,reason,label){
+  function selectAlternative(entry,reason){
     const holding=selectedHolding();
     const {call,...economics}=entry;
     const expirations=chainData.expirations;
     const expirationWindow={first:expirations[0],last:expirations.at(-1)};
-    renderChainPage({...call,source:chainData.source,holding_recommendation:{...economics,account:holding.account},expirationWindow},label);
+    renderSelectedCall({...call,source:chainData.source,holding_recommendation:{...economics,account:holding.account},expirationWindow});
     selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
     fields.pinCall.disabled=false;
     pinStatus.hidden=true;
@@ -998,7 +998,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const button=event.target.closest('[data-call-alternative]');
     if(!button||matrix.disabled||view!==expectedMoveView||!form.reportValidity())return;
     const entry=alternatives[Number(button.dataset.callAlternative)];
-    if(entry)selectAlternative(entry,'Selected from call alternatives.','Selected call');
+    if(entry)selectAlternative(entry,'Selected from call alternatives.');
   });
   function updateInputs(){
     selectedPin=null;
@@ -1010,15 +1010,13 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     for(const button of form.querySelectorAll('[type="submit"]'))button.disabled=!holding;
     fields.browseCalls.disabled=!holding;
     window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
-    window.stockQuoteContext.holdingCoverageUnavailable=!holding;
     const margin=holding?.account==='Fidelity Brokerage';
     for(const field of panel.querySelectorAll('[data-margin]'))field.hidden=!margin;
     for(const input of [fields.apr,fields.financed]){
       input.disabled=!margin;
       input.required=margin;
     }
-    if(state.chainRows?.length)renderChainPage();
-    else renderExpectedMove();
+    renderSelectedCall();
     updateAlternatives();
     status.textContent=!holding?'No holding in this view has 100 confirmed available shares.':(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
   }
@@ -1046,10 +1044,11 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       pinStatus.hidden=true;
       const holding=holdings.find(row=>row.account===call.recordedCall.account);
       window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
-      renderChainPage(call);
+      renderSelectedCall(call);
       status.textContent='Saved call · '+(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+call.expiry+
         (call.recordedCall.quantity==null?'':' · '+call.recordedCall.quantity+' contract(s)')+
-        (call.recordedCall.premium==null?'':' · Recorded premium $'+fmt(call.recordedCall.premium));
+        (call.recordedCall.premium==null?'':' · Recorded premium $'+fmt(call.recordedCall.premium))+
+        (call.error?' · '+call.error:'');
     }finally{
       controls.forEach(field=>{field.disabled=false});
       fields.pinCall.disabled=!selectedPin;
@@ -1107,6 +1106,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     fields.pinCall.disabled=true;
     pinStatus.hidden=true;
     matrixScroll.hidden=true;
+    renderSelectedCall();
     const controls=Array.from(fields).filter(field=>!field.disabled);
     controls.forEach(field=>{field.disabled=true});
     disableCoverageChoices(true);
@@ -1238,44 +1238,39 @@ async function loadExpiryMove(symbol,expiry,savedStrike,view){
   }
 }
 
-function renderChainPage(recommendedCall,callLabel='Recommended call'){
-  let x=recommendedCall||state.chainRows[state.chainIndex];
-  if(!x)return;
-  const floor=window.stockQuoteContext?.holdingStrikeFloor;
-  if(!x.recordedCall&&window.stockQuoteContext?.holdingCoverageUnavailable){
-    x={expiry:x.expiry,error:'No holding in this view has 100 confirmed available shares.'};
-  }else if(!x.recordedCall&&floor&&!x.error&&Number(x.strike)<floor){
-    x={expiry:x.expiry,error:'No call loaded at or above the recorded cost of $'+fmt(floor)+' per share in this view. Use Select best call to scan all listed strikes.'};
-  }
-  if(window.stockQuoteContext)window.stockQuoteContext.call=x.error?null:x;
-  const savedStrike=x.recordedCall?x.strike:null;
-  if(!x.error&&x.expiry&&Number(x.dte)!==0&&
-    (expiryMove?.expiry!==x.expiry||expiryMove.savedStrike!==savedStrike||expiryMove.data?.error)){
-    void loadExpiryMove(window.stockQuoteContext.symbol,x.expiry,savedStrike,expectedMoveView);
-  }
-  renderExpectedMove(x);
-  void loadOptionsFlow(window.stockQuoteContext?.symbol, x.expiry);
-  $('#chain-page').textContent=x.recordedCall?'Saved call':recommendedCall?callLabel:DTE_WINDOWS[state.chainIndex]||x.dte_window||'';
-  $('#chain-prev').disabled=Boolean(x.recordedCall)||(!recommendedCall&&state.chainIndex===0);
-  $('#chain-next').disabled=Boolean(x.recordedCall)||(!recommendedCall&&state.chainIndex===state.chainRows.length-1);
-  if(x.error){
-    $('#call-analyze-btn').disabled=true;
-    $('#call-analysis-status').textContent='No covered call is available to analyze.';
-    $('#call-analysis-results').hidden=true;
-    $('#detail-subtitle').textContent='';
-    $('#detail-content').innerHTML='<p class="error-text">'+safe(x.error)+'</p>';
+function renderSelectedCall(call){
+  const x=hasAnalyzableCallData(call)?call:null;
+  const context=window.stockQuoteContext;
+  if(context)context.call=x;
+  const details=$('#selected-call-details');
+  details.hidden=!x;
+  $('#call-analyze-btn').disabled=!x;
+  $('#call-analyze-btn').textContent='✦ Analyze call';
+  $('#call-analysis-status').textContent=x?'Uses current-source research and OpenAI API credits.':'';
+  $('#call-analysis-results').hidden=true;
+  $('#call-analysis-details').replaceChildren();
+  $('#call-analysis-sources').replaceChildren();
+  if(!x){
+    expiryMove=null;
+    $('#detail-expected-move').replaceChildren();
+    $('#detail-content').replaceChildren();
+    $('#detail-option-source').replaceChildren();
+    const flow=$('#detail-options-flow-content');
+    if(flow){
+      delete flow.dataset.scope;
+      flow.textContent='Select a call to see options volume at its expiration.';
+    }
     return;
   }
-  const context=window.stockQuoteContext||{};
-  context.call=x;
-  window.stockQuoteContext=context;
-  $('#call-analyze-btn').disabled=false;
-  $('#call-analyze-btn').textContent='✦ Analyze call';
-  $('#call-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
-  $('#call-analysis-results').hidden=true;
-  $('#call-analysis-details').innerHTML='';
-  $('#call-analysis-sources').innerHTML='';
-  $('#detail-subtitle').textContent='';
+  const savedStrike=x.recordedCall?x.strike:null;
+  if(Number(x.dte)!==0&&(expiryMove?.expiry!==x.expiry||expiryMove.savedStrike!==savedStrike||expiryMove.data?.error)){
+    void loadExpiryMove(context.symbol,x.expiry,savedStrike,expectedMoveView);
+  }
+  renderExpectedMove(x);
+  void loadOptionsFlow(context.symbol,x.expiry);
+  const source=x.source||context.quote?.source;
+  $('#detail-option-source').textContent=source==='tradier_sandbox'?'Tradier sandbox option quote · May be delayed':
+    source==='demo'?'Illustrative option quote':'Tradier option quote';
   $('#detail-content').innerHTML=
     '<div class="detail-call-block">'+
       '<div><small>Call strike</small><b>$'+fmt(x.strike)+'</b></div>'+
@@ -1289,7 +1284,7 @@ function renderChainPage(recommendedCall,callLabel='Recommended call'){
       '<div><small>Delta / IV</small><b>'+fmt(x.delta,2)+' / '+fmt(x.iv,1)+'%</b></div>'+
       '<div><small>Bid / ask size</small><b>'+Number(x.bid_size||0).toLocaleString()+' / '+Number(x.ask_size||0).toLocaleString()+'</b></div>'+
       '<div><small>Open interest / volume</small><b>'+Number(x.open_interest||0).toLocaleString()+' / '+Number(x.volume||0).toLocaleString()+'</b></div>'+
-      '<div><small>Quote timestamp</small><b>'+safe(x.quote_time||'Unavailable')+'</b></div>'+
+      '<div><small>Quote timestamp</small><b>'+safe(quoteTimestamp(x.quote_time))+'</b></div>'+
     '</div>';
 }
 function metricDot(status='neutral'){
@@ -1900,7 +1895,7 @@ async function analyzeCallQuote(){
   const context=window.stockQuoteContext||{},call=context.call||{},symbol=context.symbol;
   const button=$('#call-analyze-btn'),status=$('#call-analysis-status'),results=$('#call-analysis-results');
   if(!symbol||!call.strike){status.textContent='Load a covered-call quote before analyzing.';return}
-  const row={...(state.rows.find(item=>item.symbol===symbol)||{}),...call,symbol,price:context.quote?.price,change:context.quote?.change,change_pct:context.quote?.change_pct,source:call.source||state.chainSource||context.quote?.source};
+  const row={...(state.rows.find(item=>item.symbol===symbol)||{}),...call,symbol,price:context.quote?.price,change:context.quote?.change,change_pct:context.quote?.change_pct,source:call.source||context.quote?.source};
   const screen=analysisScreenForRow(row);
   if(call.holding_recommendation){
     screen.holding_recommendation=call.holding_recommendation;
@@ -2119,7 +2114,8 @@ async function printTickerReport(){
   $('#detail-print-status').textContent='Loading ticker data and current-source research. Slow requests time out after 90 seconds.';
   let ready=false;
   try{
-    const call=context.call&&hasAnalyzableCallData(context.call)?{...context.call,symbol,price:context.quote.price,change:context.quote.change,change_pct:context.quote.change_pct,source:context.call.source||state.chainSource||context.quote.source}:null;
+    const call=context.call&&hasAnalyzableCallData(context.call)?{...context.call,symbol,price:context.quote.price,change:context.quote.change,change_pct:context.quote.change_pct,source:context.call.source||context.quote.source}:null;
+    const callDetails=call?$('#detail-content').innerHTML+$('#detail-option-source').outerHTML:'';
     const requests=[
       getOrCreateStockReport(symbol,context.quote).then(data=>({data})).catch(error=>({error})),
       getOrCreateCeoRiskReport(symbol).then(data=>({data})).catch(error=>({error})),
@@ -2127,10 +2123,9 @@ async function printTickerReport(){
       call?reportJson('/options/api/symbol-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,screen:analysisScreenForRow(call)})}).then(data=>({data})).catch(error=>({error})):Promise.resolve({error:new Error('No covered-call contract is selected.')})
     ];
     const [stock,ceo,news,callReport]=await Promise.all(requests);
-    const callDetails=$('#detail-content').innerHTML;
     const overview=$('#detail-company-overview').innerHTML;
     const quoteData=$('#detail-quote-content').innerHTML;
-    const quoteSource=$('#detail-option-source').innerHTML;
+    const quoteSource='<p class="detail-quote-source">'+safe(stockQuoteSource(context.quote))+'</p>';
     const earnings=$('#detail-stock-earnings').innerHTML;
     const stockReport=stock.data||{};
     const stockText=stockReport.analysis||[stockReport.summary,stockReport.details].filter(Boolean).join('\n\n');
@@ -2358,7 +2353,7 @@ function showStockMarketContext(symbol,grid){
   const borrow=document.createElement('div');
   const flow=document.createElement('div');
   flow.id='detail-options-flow-content';
-  marketContextLine(flow,'Loading traded options volume…');
+  marketContextLine(flow,'Select a call to see options volume at its expiration.');
   const backlog=document.createElement('div');
   const search=marketContextLine(backlog,'Check issuer filings','button');
   search.type='button';
@@ -2379,44 +2374,41 @@ function showStockMarketContext(symbol,grid){
   void loadMarketContext(symbol,'stock-borrow',borrow,renderStockBorrow,'','GET',true);
 }
 
+function quoteTimestamp(value){
+  if(!value)return 'Unavailable';
+  return Number.isFinite(Number(value))&&Number(value)>0?new Date(Number(value)).toLocaleString():String(value);
+}
+
+function stockQuoteSource(quote){
+  const label=quote.source==='demo'?'Illustrative demo values · Not live market data':
+    quote.source==='tradier_sandbox'?'Tradier sandbox stock quote · May be delayed':'Tradier stock quote';
+  return label+' · Quote time: '+quoteTimestamp(quote.quote_time);
+}
+
 async function viewChain(symbol){
   const view=++expectedMoveView;
   $('#holding-call-picker').hidden=true;
   expiryMove=null;
   const accounts=state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
   renderQuoteHoldings(symbol,accounts);
-  const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content'),detail=$('#detail-content');
+  const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content');
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
   document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: accounts.length===1?accounts[0]:'all'}}));
-  $('#detail-subtitle').textContent='Loading stock quote and listed call candidates…';
-  $('#detail-description').hidden=true;
+  $('#detail-subtitle').textContent='Loading stock quote…';
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
-  $('#detail-option-source').innerHTML='';
   $('#detail-stock-earnings').replaceChildren();
-  state.chainRows=[];
-  state.chainIndex=0;
-  $('#chain-prev').disabled=true;
-  $('#chain-next').disabled=true;
-  $('#chain-page').textContent='';
   window.stockQuoteContext=null;
-  renderExpectedMove();
+  renderSelectedCall();
   $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
   $('#stock-analyze-btn').disabled=true;$('#stock-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
     $('#stock-analysis-results').hidden=true;$('#stock-analysis-summary').innerHTML='';$('#stock-analysis-details').innerHTML='';$('#stock-analysis-sources').innerHTML='';
   $('#ticker-news-btn').disabled=true;$('#ticker-news-progress').hidden=true;$('#ticker-news-status').textContent='';$('#ticker-news-results').hidden=true;$('#ticker-news-content').innerHTML='';$('#ticker-news-sources').innerHTML='';
-  $('#call-analyze-btn').disabled=true;$('#call-analyze-btn').textContent='✦ Analyze call';$('#call-analysis-status').textContent='Uses current-source research and OpenAI API credits.';$('#call-analysis-results').hidden=true;$('#call-analysis-details').innerHTML='';$('#call-analysis-sources').innerHTML='';
   quoteBox.innerHTML='<div class="loading">Retrieving stock quote…</div>';
-  detail.innerHTML='<div class="loading">Retrieving covered-call data…</div>';
   openFullscreenModal(modal,modal.querySelector('.detail-modal'),$('#detail-fullscreen-toggle'));
   try{
-    const [stockResult,chainResult]=await Promise.allSettled([
-      fetchQuoteData('/options/api/quote/'+encodeURIComponent(symbol)),
-      fetchQuoteData('/options/api/chain/'+encodeURIComponent(symbol))
-    ]);
+    const quote=await fetchQuoteData('/options/api/quote/'+encodeURIComponent(symbol));
     if(view!==expectedMoveView)return;
-    if(stockResult.status==='rejected')throw stockResult.reason;
-    const quote=stockResult.value;
     window.stockQuoteContext={symbol,quote};
     $('#detail-stock-earnings').innerHTML=renderEarningsEvents(quote);
     const stockReportCount=Number(((state.rows||[]).find(row=>row.symbol===symbol)||(state.watchlist||[]).find(row=>row.symbol===symbol))?.stock_report_count)||0;
@@ -2424,14 +2416,11 @@ async function viewChain(symbol){
     $('#stock-analyze-btn').disabled=false;
     $('#detail-ceo-risk-btn').disabled=false;
     $('#ticker-news-btn').disabled=false;
-    const sourceLabel=quote.source==='demo'?'Illustrative demo values · Not live market data':quote.source==='tradier_sandbox'?'Tradier sandbox quote · May be delayed':'Tradier stock quote';
     $('#detail-title').textContent=quote.description?symbol+' · '+quote.description:symbol+' stock quote and covered-call screen';
-    $('#detail-subtitle').textContent=sourceLabel;
+    $('#detail-subtitle').textContent=stockQuoteSource(quote);
     const companyProfile=quote.company_profile&&typeof quote.company_profile==='object'?quote.company_profile:{};
     if(!companyProfile.description){companyProfile.description_pending=true;quote.company_profile=companyProfile;void loadCompanyWebsiteProfile(symbol,quote.description)}
     $('#detail-company-overview').innerHTML=renderCompanyOverview(companyProfile,symbol,quote.description);
-    const rawTime=quote.quote_time;
-    const quoteTime=rawTime&&Number.isFinite(Number(rawTime))&&Number(rawTime)>0?new Date(Number(rawTime)).toLocaleString():rawTime?String(rawTime):'Quote timestamp unavailable';
     quoteBox.innerHTML='<div class="detail-quote-stats">'+[
       quoteCell('Last',quote.price),
       quoteCell('Change',quote.change,'change'),
@@ -2462,32 +2451,10 @@ async function viewChain(symbol){
     quoteGrid.append(shortSales);
     showStockMarketContext(symbol,quoteGrid);
     void loadShortSales(symbol,shortSales);
-    $('#detail-option-source').innerHTML='<p class="detail-quote-source">'+sourceLabel+' · Quote time: '+safe(quoteTime)+'</p>';
-    if(chainResult.status==='rejected'){
-      const error=chainResult.reason;
-      detail.innerHTML='<p class="detail-quote-error">'+(error.status===401?quoteSignInLink:safe(error.message))+'</p>';
-      return;
-    }
-    const chainData=chainResult.value;
-    state.chainRows=chainData.rows||[];
-    state.chainSource=chainData.source||'demo';
-    state.chainDescription=chainData.description||quote.description||'';
-    state.chainIndex=0;
-    if(!state.chainRows.length){
-      void loadOptionsFlow(symbol,null);
-      detail.innerHTML='<div class="empty">No covered-call rows were returned for this symbol.</div>';
-    }
     setupHoldingCallPicker(symbol,quote,accounts,view);
-    if($('#holding-call-picker').hidden)renderChainPage();
-    const description=$('#detail-description');
-    description.textContent=state.chainDescription;
-    const titleText=$('#detail-title').textContent.trim().toLocaleLowerCase();
-    const descriptionText=String(state.chainDescription||'').trim().toLocaleLowerCase();
-    description.hidden=!descriptionText||titleText.includes(descriptionText);
   }catch(error){
     if(view!==expectedMoveView)return;
     $('#detail-company-overview').replaceChildren();
-    detail.textContent='Covered-call details are unavailable.';
     const signedOut=error.status===401;
     quoteBox.innerHTML='<p class="detail-quote-error">'+(signedOut?quoteSignInLink:safe(error.message))+'</p>';
     $('#detail-subtitle').textContent=signedOut?'Your dashboard session has expired.':'Quote details may be incomplete.';
@@ -2948,7 +2915,6 @@ async function runBuffettScreen(){
     renderSymbolList();const averageScore=scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:0;status.textContent='Complete: '+scores.length+' tickers scored · average '+averageScore.toFixed(1)+'% · '+errors.length+' research errors.'+(errors.length?' First errors: '+errors.slice(0,3).join(' | '):'');status.title=errors.join('\n');
   }finally{button.disabled=false;button.textContent='Buffett'}
 }
-function pageChain(delta){if(window.stockQuoteContext?.call?.holding_recommendation){renderChainPage();return}const next=state.chainIndex+delta;if(next<0||next>=state.chainRows.length)return;state.chainIndex=next;renderChainPage()}
 function newsDate(value){if(!value)return 'Date unavailable';const raw=String(value),dateOnly=/^\d{4}-\d{2}-\d{2}$/.test(raw),d=dateOnly?new Date(Number(raw.slice(0,4)),Number(raw.slice(5,7))-1,Number(raw.slice(8,10))):new Date(raw);return Number.isNaN(d.getTime())?raw:new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:dateOnly?undefined:'America/Los_Angeles'}).format(d)}
 function newsTimestamp(value){if(!value)return 'Time unavailable';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles',timeZoneName:'short'}).format(d)}
 function newsPeakChip(peak){const cls=peak==='AI/I'?'ai':peak==='EFM/I'?'efm':peak==='DS/I'?'defense':peak==='Cross-Peak'?'other':'other';return `<span class="peak-chip ${cls}"><i class="mini-dot"></i>${safe(peak||'Other')}</span>`}
@@ -4641,7 +4607,7 @@ function hideInfrastructureInventory(){
 
 $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#infra-refresh').addEventListener('click',runInfrastructureInventory);
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
-$('#chain-prev').addEventListener('click',()=>pageChain(-1));$('#chain-next').addEventListener('click',()=>pageChain(1));$('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
+$('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
 const screenerFilter=$('#peak-filter');
 const screenerFilterChoices=[...screenerFilter.querySelectorAll('input')];
 let appliedTickerFilters=['Holdings'];
