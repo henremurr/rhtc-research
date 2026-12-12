@@ -947,9 +947,10 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
       '"'+(pinPending?' disabled':'')+(pinned?' aria-disabled="true"':'')+'>'+(pinned?'Pinned':'Pin call')+'</button>';
     return '<tr><th scope="row"><span>'+(index===0?'Selected call':'Alternative '+index)+'</span><strong>'+
       money(call.strike)+' · '+safe(call.expiry)+'</strong>'+
+      '<div class="covered-call-row-actions">'+pinButton+
       (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(key)+
-        '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+pinButton+
-      '</th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
+        '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+
+      '</div></th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
       money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
       money(entry.interest_per_share*100)+'</td><td>'+
       money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
