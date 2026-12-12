@@ -3384,13 +3384,13 @@ async def assess_ceo_risk(data: BuffettScreenInput):
             "Do not assume a succession plan exists unless evidence supports it. Unknown evidence should be described as unknown, not stated as fact; use a neutral score of 2 for a dimension with little evidence and reduce confidence. "
             "Discuss sudden temporary absence, permanent departure, and a damaging event such as scandal or loss of credibility. Separate documented facts from inference. Keep evidence concise and specific; do not invent source details."
         )
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
-            tools=[{"type": "web_search"}], reasoning={"effort": "low"}, instructions=instructions + "\n" + POLICY + " Investigate company-specific leadership, succession, governance and regulatory leads. No speculation about personal health or misconduct as fact; score the six existing dimensions on independently verified evidence only. Summarize any material lead and verification status in monitor_signals.",
-            input=json.dumps({"ticker": symbol, "peak": row["peak"], "risk_dimensions": dimensions,
+        response = await request_analysis_with_web_search(
+            client, instructions=instructions + "\n" + POLICY + " Investigate company-specific leadership, succession, governance and regulatory leads. No speculation about personal health or misconduct as fact; score the six existing dimensions on independently verified evidence only. Summarize any material lead and verification status in monitor_signals.",
+            prompt=json.dumps({"ticker": symbol, "peak": row["peak"], "risk_dimensions": dimensions,
                               "prediction_market_context": prediction, "recent_saved_stock_analysis": [dict(item) for item in saved]}, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": "ceo_risk_assessment", "strict": True, "schema": schema}},
-            max_output_tokens=5000, max_tool_calls=8, store=False,
+            workflow="CEO Risk", fallback_variable="RHTC_CEO_RISK_FALLBACK_MODEL",
+            max_output_tokens=5000, max_tool_calls=8,
         )
         result = json.loads((response.output_text or "{}").strip())
         factors = sorted(result.get("factors", []), key=lambda item: int(item.get("id", 0)))
@@ -3399,15 +3399,7 @@ async def assess_ceo_risk(data: BuffettScreenInput):
         weights = [20, 20, 15, 15, 15, 15]
         risk_score = round(sum(max(0, min(4, int(factor["risk_score"]))) / 4 * weight for factor, weight in zip(factors, weights)), 1)
         risk_rating = "Low" if risk_score < 20 else "Moderate" if risk_score < 40 else "Elevated" if risk_score < 60 else "High" if risk_score < 80 else "Critical"
-        citations, seen = [], set()
-        for output_item in getattr(response, "output", []) or []:
-            for content_item in getattr(output_item, "content", []) or []:
-                for annotation in getattr(content_item, "annotations", []) or []:
-                    cite = getattr(annotation, "url_citation", None)
-                    url = getattr(cite, "url", "") if cite else ""
-                    if url.startswith("http") and url not in seen:
-                        citations.append({"title": getattr(cite, "title", "") or url, "url": url})
-                        seen.add(url)
+        citations = analysis_web_citations(response)
         created_at = datetime.now(timezone.utc).isoformat()
         report = {**result, "prediction_market_context": prediction, "risk_score": risk_score, "risk_rating": risk_rating,
                   "scoring_scale": "Weighted 0–100 key-person risk; higher means greater exposure",
