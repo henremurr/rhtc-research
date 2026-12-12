@@ -862,7 +862,7 @@ function bestHoldingCall(alternatives,highestPremium){
 }
 
 const callComparisonKey=call=>call.expiry+' '+call.strike;
-const callComparisonLimit=4;
+const callComparisonLimit=24;
 
 function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,choosingComparisons){
   if(!alternatives.length)return '<p>No positively quoted calls meet the strike, forecast, and net premium requirements.</p>';
@@ -1129,7 +1129,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
     if(key===callComparisonKey(selectedPin))return;
     if(comparisonKeys.size===callComparisonLimit){
-      comparisonStatus.textContent='Four alternatives selected. Open Compare to remove one.';
+      comparisonStatus.textContent=callComparisonLimit+' alternatives selected. Open Compare to remove one.';
       return;
     }
     comparisonKeys.add(key);
