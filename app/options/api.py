@@ -5356,9 +5356,12 @@ async def delete_all_stock_analysis_reports(symbol: str):
     return {"symbol": symbol, "deleted_count": int(deleted or 0), "report_count": 0}
 
 
-async def request_stock_analysis(client: Any, instructions: str, prompt: str) -> Any:
+async def request_analysis_with_web_search(
+    client: Any, instructions: str, prompt: str, *, workflow: str,
+    fallback_variable: str, max_output_tokens: int, max_tool_calls: int,
+) -> Any:
     primary = os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini"
-    fallback = os.getenv("RHTC_STOCK_ANALYSIS_FALLBACK_MODEL", "gpt-4.1-mini").strip()
+    fallback = os.getenv(fallback_variable, "gpt-4.1-mini").strip()
     models = [primary]
     if fallback and fallback != primary:
         models.append(fallback)
@@ -5371,20 +5374,37 @@ async def request_stock_analysis(client: Any, instructions: str, prompt: str) ->
                 **({"reasoning": {"effort": "low"}} if model.startswith(("gpt-5", "o")) else {}),
                 instructions=instructions,
                 input=prompt,
-                max_output_tokens=7000,
-                max_tool_calls=6,
+                max_output_tokens=max_output_tokens,
+                max_tool_calls=max_tool_calls,
                 store=False,
             )
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             logging.getLogger(__name__).warning(
-                "Stock analysis provider failure: model=%r status=%s error_type=%s request_id=%s",
-                model, status, type(exc).__name__, getattr(exc, "request_id", None),
+                "%s provider failure: model=%r status=%s error_type=%s request_id=%s",
+                workflow, model, status, type(exc).__name__, getattr(exc, "request_id", None),
             )
             retryable = status == 404 or (isinstance(status, int) and 500 <= status < 600)
             if not retryable or index == len(models) - 1:
                 raise
-    raise RuntimeError("No stock analysis model was attempted.")
+    raise RuntimeError("No analysis model was attempted.")
+
+
+def analysis_web_citations(response: Any) -> list[dict[str, str]]:
+    citations: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    for item in getattr(response, "output", []) or []:
+        for content in getattr(item, "content", []) or []:
+            for annotation in getattr(content, "annotations", []) or []:
+                if getattr(annotation, "type", "") != "url_citation":
+                    continue
+                citation = getattr(annotation, "url_citation", None) or annotation
+                url = getattr(citation, "url", "") if citation else ""
+                title = getattr(citation, "title", "") if citation else ""
+                if url.startswith("https://") and url not in seen_urls:
+                    citations.append({"title": title or url, "url": url})
+                    seen_urls.add(url)
+    return citations
 
 
 @app.post("/api/stock-analysis")
@@ -5455,23 +5475,15 @@ async def analyze_stock(data: StockAnalysisInput):
     try:
         from openai import AsyncOpenAI
         async with AsyncOpenAI(api_key=key, timeout=75, max_retries=0) as client:
-            response = await request_stock_analysis(client, instructions + "\n" + ANALYSIS_POLICY, prompt)
+            response = await request_analysis_with_web_search(
+                client, instructions + "\n" + ANALYSIS_POLICY, prompt,
+                workflow="Stock analysis", fallback_variable="RHTC_STOCK_ANALYSIS_FALLBACK_MODEL",
+                max_output_tokens=7000, max_tool_calls=6,
+            )
     except Exception as exc:
         raise HTTPException(502, openai_error_message(exc)) from exc
 
-    citations: list[dict[str, str]] = []
-    seen_urls: set[str] = set()
-    for item in getattr(response, "output", []) or []:
-        for content in getattr(item, "content", []) or []:
-            for annotation in getattr(content, "annotations", []) or []:
-                if getattr(annotation, "type", "") != "url_citation":
-                    continue
-                citation = getattr(annotation, "url_citation", None) or annotation
-                url = getattr(citation, "url", "") if citation else ""
-                title = getattr(citation, "title", "") if citation else ""
-                if url.startswith("https://") and url not in seen_urls:
-                    citations.append({"title": title or url, "url": url})
-                    seen_urls.add(url)
+    citations = analysis_web_citations(response)
     analysis = (getattr(response, "output_text", "") or "").strip()
     if not analysis:
         raise HTTPException(502, "The stock analysis returned no readable text. Please try again.")
@@ -5536,36 +5548,19 @@ async def search_ticker_news(data: TickerNewsInput):
     )
     try:
         from openai import AsyncOpenAI
-        client = AsyncOpenAI(api_key=key, timeout=75, max_retries=0)
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
-            tools=[{"type": "web_search"}],
-            reasoning={"effort": "low"},
-            instructions=(
+        async with AsyncOpenAI(api_key=key, timeout=75, max_retries=0) as client:
+            response = await request_analysis_with_web_search(
+                client,
                 "You are a current-news researcher. Use web search to find current, verifiable company-specific "
-                "news. Do not fabricate dates, events, or sources. Keep the response brief and cite material claims."
-            ),
-            input=prompt,
-            max_output_tokens=2400,
-            max_tool_calls=5,
-            store=False,
-        )
+                "news. Do not fabricate dates, events, or sources. Keep the response brief and cite material claims.",
+                prompt,
+                workflow="Ticker news", fallback_variable="RHTC_TICKER_NEWS_FALLBACK_MODEL",
+                max_output_tokens=2400, max_tool_calls=5,
+            )
     except Exception as exc:
         raise HTTPException(502, openai_error_message(exc)) from exc
 
-    citations: list[dict[str, str]] = []
-    seen_urls: set[str] = set()
-    for item in getattr(response, "output", []) or []:
-        for content in getattr(item, "content", []) or []:
-            for annotation in getattr(content, "annotations", []) or []:
-                if getattr(annotation, "type", "") != "url_citation":
-                    continue
-                citation = getattr(annotation, "url_citation", None)
-                url = getattr(citation, "url", "") if citation else ""
-                title = getattr(citation, "title", "") if citation else ""
-                if url.startswith("https://") and url not in seen_urls:
-                    citations.append({"title": title or url, "url": url})
-                    seen_urls.add(url)
+    citations = analysis_web_citations(response)
     summary = (getattr(response, "output_text", "") or "").strip()
     if not summary:
         raise HTTPException(502, "The ticker news search returned no readable results. Please try again.")
