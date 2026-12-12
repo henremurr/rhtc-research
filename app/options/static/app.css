@@ -2698,4 +2698,4 @@ body.news-mode .income-timeline { display: none; }
   cursor: pointer;
 }
 .peak-filter-choices input { flex: none; margin: 0; }
-#peak-filter-apply { min-height: 40px; margin-top: .25rem; }
+#peak-filter-apply { min-height: 40px; margin-bottom: .25rem; }
