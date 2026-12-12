@@ -4,6 +4,68 @@ import httpx
 from app.options.prediction_markets import discover, normalize
 
 class PredictionMarketTests(unittest.TestCase):
+    def test_semantic_research_retries_model_404_with_a_budgeted_fallback(self):
+        import json
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock, patch
+
+        from openai import NotFoundError
+        from app.options import prediction_markets as pm
+
+        old_model = "gpt-5-mini"
+        fallback_model = "gpt-4.1-mini"
+        market = {"id": "1", "title": "Will the reactor receive approval?",
+                  "description": "An agency announcement settles the market.", "review_aliases": []}
+        rejected = NotFoundError(
+            "Unavailable", response=httpx.Response(404, request=httpx.Request("POST", "https://api.openai.com/v1/responses")),
+            body={"code": "model_not_found"},
+        )
+        completed = SimpleNamespace(status="completed", output_text=json.dumps({"items": [{"id": "1", "relevance": 6}]}))
+        create = AsyncMock(side_effect=[rejected, completed, completed])
+        client = AsyncMock()
+        client.__aenter__.return_value.responses.create = create
+        reserve = Mock(side_effect=["primary-request", "fallback-request", "next-cycle-request"])
+        failure = Mock()
+        saved = Mock(side_effect=lambda records, *args: records)
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict("os.environ", {
+                "OPENAI_API_KEY": "test", "RHTC_PREDICTION_AI_BATCHES": "2",
+                "RHTC_PREDICTION_RESEARCH_MODEL": old_model,
+                "RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL": fallback_model,
+            }))
+            stack.enter_context(patch("openai.AsyncOpenAI", return_value=client))
+            stack.enter_context(patch("app.options.api.read_watchlist", return_value=[]))
+            stack.enter_context(patch("app.options.kalshi_ingestion.add_history"))
+            stack.enter_context(patch("app.options.prediction_health.request_refresh"))
+            stack.enter_context(patch.object(pm.prediction_exclusions, "predicate", return_value=lambda _: False))
+            overrides = {
+                "_research_fallback_for": None, "daily_usage": Mock(return_value={
+                    "requests": 0, "request_limit": 10, "input_tokens": 0, "output_tokens": 0, "token_limit": 10000,
+                }),
+                "bounded_research_candidates": Mock(return_value=({"stamp": "test"}, [market])),
+                "attach_research": Mock(return_value=[market]),
+                "review_candidates": Mock(return_value=([market], {})), "save_screening": Mock(),
+                "add_history": Mock(), "prioritize_pending": Mock(return_value=[market]),
+                "research_status": Mock(), "reserve_request": reserve, "record_request_failure": failure,
+                "record_usage": Mock(), "save_research_batch": saved, "mark_research_saved": Mock(),
+            }
+            for name, value in overrides.items():
+                stack.enter_context(patch.object(pm, name, value))
+            stack.enter_context(patch.object(pm.asyncio, "sleep", new_callable=AsyncMock))
+            asyncio.run(pm.enrich_pending())
+            asyncio.run(pm.enrich_pending())
+
+        calls = [call.kwargs for call in create.await_args_list]
+        self.assertEqual([call["model"] for call in calls], [old_model, fallback_model, fallback_model])
+        self.assertEqual(calls[0]["input"], calls[1]["input"])
+        self.assertEqual(calls[0]["reasoning"], {"effort": "low"})
+        self.assertNotIn("reasoning", calls[1])
+        self.assertEqual(reserve.call_count, 3)
+        failure.assert_called_once_with("primary-request", rejected)
+        self.assertEqual(saved.call_count, 2)
+
     def test_review_screening_keeps_distinct_deadlines_and_skips_sports(self):
         from app.options import prediction_markets as pm
 

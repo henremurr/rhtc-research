@@ -37,6 +37,8 @@ For an individual Tradier account, find the sandbox token under [Tradier API Set
 
 Bid yield is option bid divided by the underlying share price. The scan chooses the nearest listed expiration and closest out-of-the-money call for each symbol; it does not account for existing contracts, share coverage, fees, or tax. Snapshot history is stored only in the current browser.
 
+Prediction-market semantic research can use its own Responses API model via `RHTC_PREDICTION_RESEARCH_MODEL`. After a provider HTTP 404, the worker can retry with `RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL` (default `gpt-4.1-mini`) within the existing request limits. A blank fallback disables the alternate model. Runtime logs identify the attempted model and whether validated reviews were saved.
+
 ## Railway deployment
 
 1. Merge the validated release into `main`. Railway automatically deploys the GitHub revision.
