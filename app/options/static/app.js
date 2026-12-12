@@ -950,8 +950,25 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     return pin&&(pin.account===selectedHolding()?.account||holdings.some(row=>row.account===pin.account&&!availableHoldings.includes(row)))?pin:null;
   };
   const financing=()=>[fields.apr.disabled?0:Number(fields.apr.value),fields.financed.disabled?0:Number(fields.financed.value)];
+  function revealSelectedAlternative(focus=false){
+    const button=matrixScroll.querySelector('[data-call-alternative][aria-pressed="true"]');
+    if(!button||matrixScroll.hidden)return;
+    const bounds=matrixScroll.getBoundingClientRect();
+    const cell=button.getBoundingClientRect();
+    const header=matrixScroll.querySelector('thead');
+    const left=bounds.left+matrixScroll.clientLeft+header.rows[0].cells[0].offsetWidth;
+    const top=bounds.top+matrixScroll.clientTop+header.offsetHeight;
+    const right=bounds.left+matrixScroll.clientLeft+matrixScroll.clientWidth;
+    const bottom=bounds.top+matrixScroll.clientTop+matrixScroll.clientHeight;
+    // Scroll this grid alone, allowing for its sticky strike and expiration headers.
+    if(cell.left<left||cell.right>right)matrixScroll.scrollLeft+=(cell.left+cell.right-left-right)/2;
+    if(cell.top<top||cell.bottom>bottom)matrixScroll.scrollTop+=(cell.top+cell.bottom-top-bottom)/2;
+    if(focus)button.focus({preventScroll:true});
+  }
   function renderAlternatives(){
-    if(!matrixScroll.hidden)matrixScroll.innerHTML=holdingCallMatrixMarkup(alternatives,matrixMetric,selectedPin);
+    if(matrixScroll.hidden)return;
+    matrixScroll.innerHTML=holdingCallMatrixMarkup(alternatives,matrixMetric,selectedPin);
+    revealSelectedAlternative();
   }
   matrix.querySelector('.covered-call-matrix-metrics').addEventListener('click',event=>{
     const button=event.target.closest('[data-call-metric]');
@@ -993,6 +1010,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       ' · Interest $'+fmt(entry.interest_per_share)+'/share · Net weekly premium $'+fmt(entry.weekly_net_per_share*100)+'/contract'+
       ' · Net assignment proceeds $'+fmt(entry.assignment_proceeds_per_share)+'/share'+
       ' · Scenario P/L $'+fmt(entry.scenario_pl_per_share*100)+'/contract. '+reason+' Shares retain downside risk.';
+    revealSelectedAlternative(true);
   }
   matrixScroll.addEventListener('click',event=>{
     const button=event.target.closest('[data-call-alternative]');
