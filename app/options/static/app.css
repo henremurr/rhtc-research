@@ -1157,7 +1157,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 
 
-body.news-mode .workspace-toolbar :is(.ask-masthead, #manage-symbols) {
+body.news-mode .workspace-toolbar #manage-symbols {
   display: none;
 }
 
