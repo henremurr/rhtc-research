@@ -1354,7 +1354,7 @@ class Tradier:
                     "open_interest": int(parse_number(selected.get("open_interest"))),
                     "volume": int(parse_number(selected.get("volume"))),
                     "bid_size": int(parse_number(selected.get("bidsize"))), "ask_size": int(parse_number(selected.get("asksize"))),
-                    "quote_time": quote.get("trade_date") or quote.get("ask_date") or "provider timestamp unavailable",
+                    "quote_time": selected.get("bid_date") or selected.get("ask_date") or selected.get("trade_date"),
                     "contract": format_option_contract(expiry, selected.get("strike")),
                     "source": "tradier",
                 }
