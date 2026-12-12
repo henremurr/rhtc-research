@@ -853,8 +853,14 @@ function eligibleHoldingCalls(calls, holding, quote, annualRate, financedPerShar
   return alternatives;
 }
 
-function bestHoldingCall(alternatives,highestPremium){
-  const score=entry=>highestPremium?entry.call.bid:entry.weekly_net_per_share;
+const holdingCallYieldOnCost=entry=>100*entry.call.bid/entry.recorded_share_price;
+const holdingCallRankings={
+  weekly:{score:entry=>entry.weekly_net_per_share,description:'Highest weekly net bid'},
+  premium:{score:entry=>entry.call.bid,description:'Highest bid per contract'},
+  yield:{score:holdingCallYieldOnCost,description:'Highest gross bid yield on recorded share cost'},
+};
+
+function bestHoldingCall(alternatives,score){
   return alternatives.reduce((best,entry)=>{
     if(!best||score(entry)>score(best)||score(entry)===score(best)&&entry.call.dte<best.call.dte)return entry;
     return best;
@@ -881,7 +887,7 @@ function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,
       const entry=alternatives[index];
       const premium=entry.call.bid*100;
       const value=metric==='income'?'$'+fmt(entry.contracts*premium):
-        metric==='yield'?fmt(100*premium/(100*entry.recorded_share_price))+'%':'$'+fmt(premium);
+        metric==='yield'?fmt(holdingCallYieldOnCost(entry))+'%':'$'+fmt(premium);
       const selected=selectedPin?.strike===strike&&selectedPin.expiry===expiry;
       const comparison=comparisonKeys.has(callComparisonKey(entry.call));
       const label=value+' '+metric+', '+dte+' DTE, expires '+expiry+', $'+fmt(strike)+' strike'+
@@ -899,7 +905,7 @@ const coveredCallSortColumns={
   dte:{label:'DTE',value:entry=>entry.call.dte,ascending:true},
   premium:{label:'Premium / contract',value:entry=>entry.call.bid*100},
   income:{label:'Gross income',value:entry=>entry.call.bid*100*entry.contracts},
-  yield:{label:'Gross yield',value:entry=>100*entry.call.bid/entry.recorded_share_price},
+  yield:{label:'Gross yield',value:holdingCallYieldOnCost},
   interest:{label:'Interest / contract',value:entry=>entry.interest_per_share*100,ascending:true},
   assignment:{label:'Net assignment / contract',value:entry=>entry.assignment_proceeds_per_share*100},
   scenario:{label:'Scenario P/L / contract',value:entry=>entry.scenario_pl_per_share*100},
@@ -923,7 +929,6 @@ function coveredCallComparisonMarkup(entries,sort){
     '<option value="'+key+'"'+(sort.key===key?' selected':'')+'>'+label+'</option>').join('');
 
   const money=value=>(value<0?'−':'')+'$'+fmt(Math.abs(value));
-  const yieldOnCost=entry=>fmt(100*entry.call.bid/entry.recorded_share_price)+'%';
   const cashDelta=(delta,metric)=>Math.abs(delta)<.005?'Same '+metric:
     money(Math.abs(delta))+(delta>0?' higher ':' lower ')+metric;
   const rows=[baseline,...alternatives].map((entry,index)=>{
@@ -941,7 +946,7 @@ function coveredCallComparisonMarkup(entries,sort){
       (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(callComparisonKey(call))+
         '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+
       '</th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
-      money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+yieldOnCost(entry)+'</td><td>'+
+      money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
       money(entry.interest_per_share*100)+'</td><td>'+money(weekly)+'</td><td>'+
       money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
   }).join('');
@@ -972,8 +977,9 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }).join('')+'</select></label>'+
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="50% of recorded share price"></label>'+
-    '<button type="submit" class="refresh-btn">Select best call</button>'+
-    '<button type="submit" name="highestPremium" class="refresh-btn">Select highest premium</button>'+
+    '<button type="submit" name="ranking" value="weekly" class="refresh-btn">Best call</button>'+
+    '<button type="submit" name="ranking" value="premium" class="refresh-btn">Best premium</button>' +
+    '<button type="submit" name="ranking" value="yield" class="refresh-btn">Best yield</button>'+
     '<button type="button" class="refresh-btn" data-dashboard-action="hideDetail">Return to dashboard</button>'+
     (saved.length>1?'<label>Saved call <select name="savedCall">'+saved.map((call,index)=>
       '<option value="'+index+'">'+safe(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+safe(call.expiry)+'</option>'
@@ -1292,7 +1298,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     const browse=event.submitter===fields.browseCalls;
-    const highestPremium=event.submitter===fields.highestPremium;
+    const ranking=holdingCallRankings[event.submitter?.value]??holdingCallRankings.weekly;
     const holding=selectedHolding();
     if(!holding)return;
     const coverageMessage=coveredCallCoverageMessage(holding);
@@ -1340,7 +1346,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     if(!loaded)return;
     fields.browseCalls.textContent='Refresh premiums';
     updateAlternatives();
-    const best=bestHoldingCall(alternatives,highestPremium);
+    const best=bestHoldingCall(alternatives,ranking.score);
     if(!best){
       status.textContent='No eligible covered calls for this holding and financing.';
       return;
@@ -1348,7 +1354,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     if(browse){
       status.textContent='Choose a premium to view and pin its call.';
     }else{
-      selectAlternative(best,(highestPremium?'Highest bid per contract':'Highest weekly net bid')+
+      selectAlternative(best,ranking.description+
         ' among calls meeting the strike and cost floors.');
     }
   });
