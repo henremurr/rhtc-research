@@ -2587,8 +2587,8 @@ body.news-mode .checked-call-toolbar { display: none; }
 .covered-call-comparison td::before { content: none; }
 .covered-call-comparison tbody th { position: sticky; inset-inline-start: 0; background: var(--bg); }
 .covered-call-comparison tbody th span { display: block; margin-bottom: 4px; }
-.covered-call-comparison tbody th button { margin-top: 6px; padding: 5px 8px; }
-.covered-call-comparison tbody th button + button { margin-inline-start: 6px; }
+.covered-call-row-actions { display: flex; gap: 6px; width: max-content; margin-top: 6px; }
+.covered-call-row-actions button { padding: 5px 8px; }
 .covered-call-comparison [data-pin-comparison][aria-disabled="true"] { opacity: .65; cursor: default; }
 /* Use an opaque fill so the sticky contract cell stays readable while scrolling. */
 .covered-call-comparison tbody tr:first-child > :is(th, td) { background: #f7efd9; }
