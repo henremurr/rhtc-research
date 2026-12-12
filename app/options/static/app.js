@@ -2643,6 +2643,10 @@ async function viewChain(symbol){
   renderSelectedCall();
   $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
+  $('#detail-buffett-btn').disabled=true;
+  $('#detail-buffett-results').hidden=true;
+  $('#detail-buffett-status').textContent='';
+  $('#detail-buffett-content').replaceChildren();
   $('#stock-analyze-btn').disabled=true;$('#stock-analysis-status').textContent='Uses current-source research and OpenAI API credits.';
     $('#stock-analysis-results').hidden=true;$('#stock-analysis-summary').innerHTML='';$('#stock-analysis-details').innerHTML='';$('#stock-analysis-sources').innerHTML='';
   $('#ticker-news-btn').disabled=true;$('#ticker-news-progress').hidden=true;$('#ticker-news-status').textContent='';$('#ticker-news-results').hidden=true;$('#ticker-news-content').innerHTML='';$('#ticker-news-sources').innerHTML='';
@@ -2652,6 +2656,7 @@ async function viewChain(symbol){
     const quote=await fetchQuoteData('/options/api/quote/'+encodeURIComponent(symbol));
     if(view!==expectedMoveView)return;
     window.stockQuoteContext={symbol,quote};
+    $('#detail-buffett-btn').disabled=false;
     $('#detail-stock-earnings').innerHTML=renderEarningsEvents(quote);
     const stockReportCount=Number(((state.rows||[]).find(row=>row.symbol===symbol)||(state.watchlist||[]).find(row=>row.symbol===symbol))?.stock_report_count)||0;
     updateStockReportsButton(symbol,stockReportCount);
@@ -2743,6 +2748,79 @@ async function analyzeSymbol(symbol){activeNewsStory=null;activeAnalysisCitation
   }catch(error){body.textContent=error.message.includes('OPENAI_API_KEY')?'ChatGPT analysis is not enabled on the server yet. Add OPENAI_API_KEY to Railway Variables, then redeploy.':error.message;status.textContent='Analysis unavailable';}
 }
 let activeBuffettReportSymbol='',activeBuffettReportOffset=0,activeBuffettReportCount=0,activeBuffettReportId=null;
+async function createBuffettReport(symbol){
+  const response=await fetch('/options/api/buffett-screen',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
+  const created=await response.json();if(!response.ok)throw Error(created.detail||'Could not create a Buffett report for '+symbol+'.');
+  const score=Number(created.buffett_score??created.score_percent),criteria=Array.isArray(created.criteria)?created.criteria:[];
+  for(const row of state.watchlist||[])if(String(row.symbol||'').toUpperCase()===symbol){
+    row.buffett_pass=created.buffett_pass;row.buffett_score=Number.isFinite(score)?score:null;row.buffett_updated_at=created.buffett_updated_at;row.buffett_report_count=Number(created.report_count)||1;
+    row.buffett_criteria_json=JSON.stringify({buffett_pass:created.buffett_pass,buffett_score:row.buffett_score,score_percent:row.buffett_score,criteria:criteria,metrics:created.metrics,citations:created.citations});
+  }
+  renderSymbolList();
+  return created;
+}
+function buffettReportMarkup(report){
+  const reportCriteria=report.criteria||[],criteriaPassed=reportCriteria.filter(item=>Number(item.score)===4||item.pass).length,criteriaTotal=Number(report.criteria_total)||reportCriteria.length||13;
+  const scoreValue=Number(report.score_percent),scorePercent=Number.isFinite(scoreValue)?scoreValue:(criteriaPassed/criteriaTotal*100);
+  const ratingLabel=String(report.rating_label||((scorePercent<25)?'Avoid':(scorePercent<45)?'Sell':(scorePercent<65)?'Watch':(scorePercent<80)?'Buy':'Bargain'));
+  const scoreMarkup='<div class="buffett-overall-score score rating-'+safe(ratingLabel.toLowerCase())+'"><b>'+safe(ratingLabel.toUpperCase())+' · '+scorePercent.toFixed(1)+'/100</b></div>';
+  const metrics=report.metrics||{};
+  const labels={market_cap_usd:'Market capitalization',cash_and_short_term_investments_usd:'Cash and short-term investments',total_interest_bearing_debt_usd:'Interest-bearing debt',operating_cash_required_usd:'Operating cash reserve',normalized_annual_net_income_usd:'Normalized annual net income',annual_dividend_per_share_usd:'Annual dividend per share',share_price_usd:'Share price',dividend_yield_percent:'Dividend yield',dividend_coverage_earnings:'Dividend coverage · earnings',dividend_coverage_free_cash_flow:'Dividend coverage · free cash flow',gross_margin_percent:'Gross margin',return_on_equity_percent:'Return on equity',net_profit_margin_percent:'Net profit margin',cash_available_after_essential_expenses_severe_drop_usd:'Cash after severe-drop essential expenses',annual_cash_needs_severe_drop_usd:'Annual cash needs · severe-drop case'};
+  const metricsMarkup=Object.entries(labels).map(([key,label])=>{const value=metrics[key];let shown='Unavailable';if(value!==null&&value!==undefined&&Number.isFinite(Number(value))){const n=Number(value);shown=key.endsWith('_usd')?'$'+n.toLocaleString('en-US',{maximumFractionDigits:2}):key.endsWith('_percent')?n.toFixed(2)+'%':n.toLocaleString('en-US',{maximumFractionDigits:3})}return '<div class="buffett-metric"><span>'+safe(label)+'</span><b>'+safe(shown)+'</b></div>'}).join('');
+  const savedAnalysis=report.saved_stock_analysis||{},sourceReview=report.source_review||[],finnhubStatus=report.finnhub_data_status||{},finnhubFields=report.finnhub_filled_fields||[],secStatus=report.sec_data_status||{};
+  const savedReports=Array.isArray(savedAnalysis.reports)?savedAnalysis.reports:(savedAnalysis.found?[savedAnalysis]:[]);
+  let reviewHtml=savedAnalysis.found?'<p class="buffett-source-summary">Reviewed '+safe(String(savedAnalysis.report_count||savedReports.length||1))+' saved stock analysis report'+((Number(savedAnalysis.report_count||savedReports.length||1)===1)?'':'s')+' from newest to oldest:</p><ol class="buffett-stock-report-history">'+savedReports.map(item=>'<li>Report '+safe(String(item.report_id||''))+' · '+safe(newsTimestamp(item.created_at))+' · '+safe(item.rating_label||'Unrated')+'</li>').join('')+'</ol>':'<p class="buffett-source-summary">No saved stock analysis was available for this ticker.</p>';
+  const secAvailable=Array.isArray(secStatus.available_fields)?secStatus.available_fields:[],secFilled=Array.isArray(secStatus.filled_fields)?secStatus.filled_fields:[];
+  const fieldLabel=value=>String(value).replace(/_usd$/,'').replace(/_percent$/,'%').replaceAll('_',' ');
+  const secLine='SEC Company Facts: '+safe(secStatus.status||'unavailable')+(secStatus.form?' · '+safe(secStatus.form)+' period ended '+safe(secStatus.period_end||'')+' (filed '+safe(secStatus.filed_date||'')+')':'')+(secStatus.annual_period_end?' · annual statements through '+safe(secStatus.annual_period_end):'')+(secAvailable.length?' · extracted '+safe(String(secAvailable.length))+' fields':'')+(secFilled.length?' · applied: '+safe(secFilled.map(fieldLabel).join(', ')):'')+(secStatus.detail?' · '+safe(secStatus.detail):'');
+  reviewHtml+='<p class="buffett-source-summary">'+secLine+'</p>';
+  const finnhubLine='Finnhub data: '+safe(finnhubStatus.status||'unavailable')+' · '+safe(String(finnhubStatus.annual_periods||0))+' annual and '+safe(String(finnhubStatus.quarterly_periods||0))+' quarterly periods'+(finnhubFields.length?' · filled missing fields: '+safe(finnhubFields.map(x=>String(x).replace(/_usd$/,'').replace(/_percent$/,'%').replaceAll('_',' ')).join(', ')):'');
+  reviewHtml+='<p class="buffett-source-summary">'+finnhubLine+'</p>';
+  if(finnhubStatus.detail)reviewHtml+='<p class="buffett-source-summary">'+safe(finnhubStatus.detail)+'</p>';
+  reviewHtml+=sourceReview.length?'<div class="buffett-source-review-list">'+sourceReview.map(item=>'<a class="buffett-source-review-item '+(item.status==='reviewed'?'reviewed':'unavailable')+'" href="'+safeCitationHref(item.url)+'" target="_blank" rel="noopener noreferrer" aria-label="Open source: '+safe(item.title||item.url)+'"><span class="buffett-source-link-title">'+safe(item.title||item.url)+'</span><span>'+(item.status==='reviewed'?(item.truncated?'Reviewed first 750 KB':'Fetched and reviewed'):'Could not fetch')+(item.characters?' · '+safe(String(item.characters))+' chars':'')+'</span>'+(item.detail?'<small>'+safe(item.detail)+'</small>':'')+'</a>').join('')+'</div>':'<p class="buffett-source-summary">No source links were stored in the saved analysis.</p>';
+  const sourceReviewMarkup=reviewHtml;
+
+  const criterionGrades=['DEFICIENT','WEAK','MIXED','STRONG','FULL STANDARD'];
+  const criteriaMarkup=(report.criteria||[]).slice().sort((a,b)=>Number(a.id)-Number(b.id)).map(item=>{const rawScore=Number(item.score),criterionScore=Number.isFinite(rawScore)?Math.max(0,Math.min(4,Math.round(rawScore))):(item.pass?4:0);return '<li class="buffett-criterion '+(criterionScore>=3?'pass':'fail')+' score-'+criterionScore+'"><div><b>'+safe(String(item.id)+'. '+(item.name||''))+'</b><span>'+criterionGrades[criterionScore]+' · '+criterionScore+'/4</span></div><p>'+safe(item.evidence||'No supporting detail was saved.')+'</p></li>'}).join('');
+  const citationsMarkup=(report.citations||[]).map(cite=>'<li><a href="'+safeCitationHref(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a><small> · '+safe(cite.origin||'Source')+(cite.review_status?' · '+safe(cite.review_status):'')+'</small></li>').join('');
+  return {score:scoreMarkup,metrics:metricsMarkup,'source-review':sourceReviewMarkup,
+    criteria:criteriaMarkup,citations:citationsMarkup};
+}
+async function viewCurrentBuffettReport(){
+  const context=window.stockQuoteContext;
+  if(!context?.symbol)return;
+  const {symbol}=context,button=$('#detail-buffett-btn'),panel=$('#detail-buffett-results');
+  const status=$('#detail-buffett-status'),content=$('#detail-buffett-content');
+  button.disabled=true;
+  panel.hidden=false;
+  status.textContent='Checking for a saved Buffett report…';
+  content.replaceChildren();
+  try{
+    const response=await fetch('/options/api/buffett-screen/reports/'+encodeURIComponent(symbol)+'?offset=0',{cache:'no-store'});
+    let report;
+    if(response.status===404){
+      if(window.stockQuoteContext!==context)return;
+      status.textContent='Researching and creating a Buffett report…';
+      report=await createBuffettReport(symbol);
+    }else{
+      const data=await response.json();
+      if(!response.ok)throw Error(data.detail||'Saved Buffett report is unavailable.');
+      report=data.report;
+    }
+    if(window.stockQuoteContext!==context)return;
+    const sections=buffettReportMarkup(report);
+    content.innerHTML=sections.score+
+      '<h4>Financial metrics</h4><div class="buffett-report-metrics">'+sections.metrics+'</div>'+
+      '<h4>Criteria</h4><ol class="buffett-report-criteria">'+sections.criteria+'</ol>'+
+      '<h4>Source review</h4>'+sections['source-review']+
+      '<h4>Sources</h4><ol class="analysis-sources">'+sections.citations+'</ol>';
+    status.textContent=report.created_at?'Report from '+newsTimestamp(report.created_at):'';
+  }catch(error){
+    if(window.stockQuoteContext===context)status.textContent=error.message;
+  }finally{
+    if(window.stockQuoteContext===context)button.disabled=false;
+  }
+}
 async function viewBuffettReports(symbol,offset=0){
   const modal=$('#buffett-report-modal'),status=$('#buffett-report-status');
   activeBuffettReportSymbol=symbol;activeBuffettReportId=null;modal.classList.add('open');status.textContent='Checking for a saved Buffett report…';
@@ -2754,14 +2832,7 @@ async function viewBuffettReports(symbol,offset=0){
     let data=await response.json();
     if(response.status===404&&offset===0){
       status.textContent='No saved Buffett report for '+symbol+'. Creating one now…';
-      response=await fetch('/options/api/buffett-screen',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
-      const created=await response.json();if(!response.ok)throw Error(created.detail||'Could not create a Buffett report for '+symbol+'.');
-      const score=Number(created.buffett_score??created.score_percent),criteria=Array.isArray(created.criteria)?created.criteria:[];
-      for(const row of state.watchlist||[])if(String(row.symbol||'').toUpperCase()===symbol){
-        row.buffett_pass=created.buffett_pass;row.buffett_score=Number.isFinite(score)?score:null;row.buffett_updated_at=created.buffett_updated_at;row.buffett_report_count=Number(created.report_count)||1;
-        row.buffett_criteria_json=JSON.stringify({buffett_pass:created.buffett_pass,buffett_score:row.buffett_score,score_percent:row.buffett_score,criteria:criteria,metrics:created.metrics,citations:created.citations});
-      }
-      renderSymbolList();
+      await createBuffettReport(symbol);
       status.textContent='Buffett report created. Loading saved report…';
       response=await fetch('/options/api/buffett-screen/reports/'+encodeURIComponent(symbol)+'?offset=0',{credentials:'same-origin',cache:'no-store'});
       data=await response.json();
@@ -2770,29 +2841,10 @@ async function viewBuffettReports(symbol,offset=0){
     const report=data.report||{};activeBuffettReportOffset=Number(data.offset)||0;activeBuffettReportCount=Number(data.report_count)||0;activeBuffettReportId=Number(report.report_id)||null;
     $('#buffett-report-delete').disabled=!activeBuffettReportId;$('#buffett-report-delete-all').disabled=activeBuffettReportCount<1;
     $('#buffett-report-meta').textContent='Report '+(activeBuffettReportOffset+1)+' of '+activeBuffettReportCount+' · '+newsTimestamp(report.created_at);
-    const reportCriteria=report.criteria||[],criteriaPassed=reportCriteria.filter(item=>Number(item.score)===4||item.pass).length,criteriaTotal=Number(report.criteria_total)||reportCriteria.length||13;
-    const scoreValue=Number(report.score_percent),scorePercent=Number.isFinite(scoreValue)?scoreValue:(criteriaPassed/criteriaTotal*100);
-    const ratingLabel=String(report.rating_label||((scorePercent<25)?'Avoid':(scorePercent<45)?'Sell':(scorePercent<65)?'Watch':(scorePercent<80)?'Buy':'Bargain'));
-    $('#buffett-report-score').innerHTML='<div class="buffett-overall-score score rating-'+safe(ratingLabel.toLowerCase())+'"><b>'+safe(ratingLabel.toUpperCase())+' · '+scorePercent.toFixed(1)+'/100</b></div>';
-    const metrics=report.metrics||{};
-    const labels={market_cap_usd:'Market capitalization',cash_and_short_term_investments_usd:'Cash and short-term investments',total_interest_bearing_debt_usd:'Interest-bearing debt',operating_cash_required_usd:'Operating cash reserve',normalized_annual_net_income_usd:'Normalized annual net income',annual_dividend_per_share_usd:'Annual dividend per share',share_price_usd:'Share price',dividend_yield_percent:'Dividend yield',dividend_coverage_earnings:'Dividend coverage · earnings',dividend_coverage_free_cash_flow:'Dividend coverage · free cash flow',gross_margin_percent:'Gross margin',return_on_equity_percent:'Return on equity',net_profit_margin_percent:'Net profit margin',cash_available_after_essential_expenses_severe_drop_usd:'Cash after severe-drop essential expenses',annual_cash_needs_severe_drop_usd:'Annual cash needs · severe-drop case'};
-    $('#buffett-report-metrics').innerHTML=Object.entries(labels).map(([key,label])=>{const value=metrics[key];let shown='Unavailable';if(value!==null&&value!==undefined&&Number.isFinite(Number(value))){const n=Number(value);shown=key.endsWith('_usd')?'$'+n.toLocaleString('en-US',{maximumFractionDigits:2}):key.endsWith('_percent')?n.toFixed(2)+'%':n.toLocaleString('en-US',{maximumFractionDigits:3})}return '<div class="buffett-metric"><span>'+safe(label)+'</span><b>'+safe(shown)+'</b></div>'}).join('');
-    const savedAnalysis=report.saved_stock_analysis||{},sourceReview=report.source_review||[],finnhubStatus=report.finnhub_data_status||{},finnhubFields=report.finnhub_filled_fields||[],secStatus=report.sec_data_status||{};
-    const savedReports=Array.isArray(savedAnalysis.reports)?savedAnalysis.reports:(savedAnalysis.found?[savedAnalysis]:[]);
-    let reviewHtml=savedAnalysis.found?'<p class="buffett-source-summary">Reviewed '+safe(String(savedAnalysis.report_count||savedReports.length||1))+' saved stock analysis report'+((Number(savedAnalysis.report_count||savedReports.length||1)===1)?'':'s')+' from newest to oldest:</p><ol class="buffett-stock-report-history">'+savedReports.map(item=>'<li>Report '+safe(String(item.report_id||''))+' · '+safe(newsTimestamp(item.created_at))+' · '+safe(item.rating_label||'Unrated')+'</li>').join('')+'</ol>':'<p class="buffett-source-summary">No saved stock analysis was available for this ticker.</p>';
-    const secAvailable=Array.isArray(secStatus.available_fields)?secStatus.available_fields:[],secFilled=Array.isArray(secStatus.filled_fields)?secStatus.filled_fields:[];
-    const fieldLabel=value=>String(value).replace(/_usd$/,'').replace(/_percent$/,'%').replaceAll('_',' ');
-    const secLine='SEC Company Facts: '+safe(secStatus.status||'unavailable')+(secStatus.form?' · '+safe(secStatus.form)+' period ended '+safe(secStatus.period_end||'')+' (filed '+safe(secStatus.filed_date||'')+')':'')+(secStatus.annual_period_end?' · annual statements through '+safe(secStatus.annual_period_end):'')+(secAvailable.length?' · extracted '+safe(String(secAvailable.length))+' fields':'')+(secFilled.length?' · applied: '+safe(secFilled.map(fieldLabel).join(', ')):'')+(secStatus.detail?' · '+safe(secStatus.detail):'');
-    reviewHtml+='<p class="buffett-source-summary">'+secLine+'</p>';
-    const finnhubLine='Finnhub data: '+safe(finnhubStatus.status||'unavailable')+' · '+safe(String(finnhubStatus.annual_periods||0))+' annual and '+safe(String(finnhubStatus.quarterly_periods||0))+' quarterly periods'+(finnhubFields.length?' · filled missing fields: '+safe(finnhubFields.map(x=>String(x).replace(/_usd$/,'').replace(/_percent$/,'%').replaceAll('_',' ')).join(', ')):'');
-    reviewHtml+='<p class="buffett-source-summary">'+finnhubLine+'</p>';
-    if(finnhubStatus.detail)reviewHtml+='<p class="buffett-source-summary">'+safe(finnhubStatus.detail)+'</p>';
-    reviewHtml+=sourceReview.length?'<div class="buffett-source-review-list">'+sourceReview.map(item=>'<a class="buffett-source-review-item '+(item.status==='reviewed'?'reviewed':'unavailable')+'" href="'+safe(item.url)+'" target="_blank" rel="noopener noreferrer" aria-label="Open source: '+safe(item.title||item.url)+'"><span class="buffett-source-link-title">'+safe(item.title||item.url)+'</span><span>'+(item.status==='reviewed'?(item.truncated?'Reviewed first 750 KB':'Fetched and reviewed'):'Could not fetch')+(item.characters?' · '+safe(String(item.characters))+' chars':'')+'</span>'+(item.detail?'<small>'+safe(item.detail)+'</small>':'')+'</a>').join('')+'</div>':'<p class="buffett-source-summary">No source links were stored in the saved analysis.</p>';
-    $('#buffett-report-source-review').innerHTML=reviewHtml;
-
-    const criterionGrades=['DEFICIENT','WEAK','MIXED','STRONG','FULL STANDARD'];
-    $('#buffett-report-criteria').innerHTML=(report.criteria||[]).slice().sort((a,b)=>Number(a.id)-Number(b.id)).map(item=>{const rawScore=Number(item.score),criterionScore=Number.isFinite(rawScore)?Math.max(0,Math.min(4,Math.round(rawScore))):(item.pass?4:0);return '<li class="buffett-criterion '+(criterionScore>=3?'pass':'fail')+' score-'+criterionScore+'"><div><b>'+safe(String(item.id)+'. '+(item.name||''))+'</b><span>'+criterionGrades[criterionScore]+' · '+criterionScore+'/4</span></div><p>'+safe(item.evidence||'No supporting detail was saved.')+'</p></li>'}).join('');
-    $('#buffett-report-citations').innerHTML=(report.citations||[]).map(cite=>'<li><a href="'+safeCitationHref(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a><small> · '+safe(cite.origin||'Source')+(cite.review_status?' · '+safe(cite.review_status):'')+'</small></li>').join('');
+    const sections=buffettReportMarkup(report);
+    for(const [section,markup] of Object.entries(sections)){
+      $('#buffett-report-'+section).innerHTML=markup;
+    }
     $('#buffett-report-previous').disabled=activeBuffettReportOffset>=activeBuffettReportCount-1;
     $('#buffett-report-next').disabled=activeBuffettReportOffset<=0;status.textContent='';
   }catch(error){status.textContent=error.message;$('#buffett-report-previous').disabled=true;$('#buffett-report-next').disabled=true;$('#buffett-report-delete').disabled=true;$('#buffett-report-delete-all').disabled=true}

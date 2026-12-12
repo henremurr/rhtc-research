@@ -79,7 +79,7 @@ class DashboardSecurityTests(unittest.TestCase):
         self.assertNotIn("unsafe-inline", dashboard.headers["content-security-policy"])
         self.assertNotIn("content-security-policy-report-only", dashboard.headers)
         self.assertNotRegex(dashboard.text, r"<script\s*>|\son(?:click|cancel)=['\"]")
-        self.assertIn('src="/options/static/dashboard-actions.js?v=csp-1"', dashboard.text)
+        self.assertRegex(dashboard.text, r'src="/options/static/dashboard-actions\.js\?v=[\w-]+"')
 
     def test_public_logo_supports_normal_byte_ranges(self):
         client = TestClient(app, base_url="https://dashboard.rhtc2025.com")
