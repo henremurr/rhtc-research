@@ -419,6 +419,16 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   width: min(100%, 480px);
   margin-inline: auto;
 }
+.detail-modal > .ask-masthead {
+  grid-column: 1 / -1;
+  margin: 0 0 12px;
+}
+.detail-modal > .ask-masthead .mobile-mountains {
+  display: block;
+  width: 100%;
+  height: clamp(52px, 11vw, 95px);
+  margin-block-end: -8px;
+}
 .ask-masthead-rule {
   display: flex;
   align-items: center;
@@ -429,7 +439,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   flex: 1 1 0;
   border-top: 1px solid var(--gold);
 }
-.workspace-toolbar-heading .masthead-button {
+:is(.workspace-toolbar-heading, .ask-masthead) .masthead-button {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
@@ -447,7 +457,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
     grid-template-columns: var(--mountain-width, 40vw) minmax(max-content, 1fr) auto;
     min-height: max(34px, calc(var(--mountain-button-top, 0px) + 36px));
   }
-  .ask-masthead {
+  .workspace-toolbar-heading .ask-masthead {
     position: absolute;
     inset-block-start: var(--mountain-button-top, 0px);
     inset-inline-start: 0;
@@ -484,7 +494,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   }
 }
 @media (forced-colors: active) {
-  .header-mountains, .mobile-mountains { display: none; }
+  .header-mountains, .mobile-mountains, .detail-modal > .ask-masthead .mobile-mountains { display: none; }
   .topbar > .top-actions { inset-block-start: auto; }
 }
 .options-toolbar-filters{width:100%;flex:none;justify-content:flex-start;margin-bottom:12px}
