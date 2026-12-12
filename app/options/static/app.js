@@ -2053,7 +2053,7 @@ async function analyzeStockQuote(){
     updateStockReportsButton(symbol,Number(data.report_count)||1);
     renderRows();
     const summary=$('#stock-analysis-summary');
-    summary.innerHTML='<div class="stock-rating stock-rating-'+(Number.isFinite(rating)?rating:0)+'"><span>RHTC rating</span><b>'+(Number.isFinite(rating)?rating+' · ':'')+safe(label)+'</b></div><div class="stock-ranking-scale" aria-label="Rating scale">1 Avoid · 2 Sell · 3 Watch · 4 Grow · 5 Bargain</div><div class="stock-summary-copy">'+renderAnalysis(data.summary||'Summary was not returned.')+'</div>';
+    summary.innerHTML='<div class="stock-rating stock-rating-'+(Number.isFinite(rating)?rating:0)+'"><span>RHTC rating</span><b>'+(Number.isFinite(rating)?rating+' · ':'')+safe(label)+'</b></div><div class="stock-ranking-scale" aria-label="Rating scale">1 Avoid · 2 Sell · 3 Watch · 4 Grow · 5 Bargain</div>'+renderAnalysisSummary(data.summary||'Summary was not returned.');
     const detailText=String(data.details||'Detailed analysis was not returned.');
     const detailedHeading=/^\s*#{1,3}\s*Detailed analysis\b[^\n]*\n/im.exec(detailText);
     const details=detailedHeading?detailText.slice(detailedHeading.index+detailedHeading[0].length).trim():detailText;
@@ -2081,23 +2081,29 @@ function viewCurrentCeoRisk(){
   const symbol=window.stockQuoteContext?.symbol;
   if(symbol)viewCeoRiskReports(symbol);
 }
+function renderAnalysisSummary(text){
+  return '<section class="analysis-summary-card" aria-label="Summary"><h3>Summary</h3>'
+    +renderAnalysis(text)+'</section>';
+}
 function renderImpactAnalysis(text,{includeSummary=false}={}){
   const sections=String(text||'').replace(/\r/g,'').split(
-    /^\s*(?:#{1,6}\s+)?(?:\d+[.)]\s+)?\[ *(Positive|Negative|Neutral) *\] +([^\n]+)$/gim
+    /^[ \t]*(?:#{1,6}[ \t]+)?(?:(?:\d+[.)]|[-*])[ \t]+)?(\*\*|__)?\[ *(Positive|Negative|Neutral) *\](?:\1)?[ \t]+([^\n]+)$/gim
   );
   const intro=sections[0];
   const summary=includeSummary&&intro.match(/^[ \t]*(?:#{1,6}[ \t]+)?\[Summary\][ \t]*$/im);
   const summaryText=summary?intro.slice(summary.index+summary[0].length).trim():'';
   const html=summaryText?[
     renderAnalysis(intro.slice(0,summary.index)),
-    '<section class="ticker-news-summary" aria-label="News summary"><h3>Summary</h3>'
-    +renderAnalysis(summaryText)+'</section>'
+    renderAnalysisSummary(summaryText)
   ]:[renderAnalysis(summary?intro.slice(0,summary.index):intro)];
-  for(let index=1;index<sections.length;index+=3){
-    const impact=sections[index].toLowerCase();
+  for(let index=1;index<sections.length;index+=4){
+    const marker=sections[index];
+    const impact=sections[index+1].toLowerCase();
+    const heading=sections[index+2].trimEnd();
+    const title=marker&&heading.endsWith(marker)?heading.slice(0,-marker.length):heading;
     const label=impact[0].toUpperCase()+impact.slice(1);
     html.push('<h3 class="analysis-impact-heading"><span class="analysis-impact-label '+impact+'">'+label+'</span> '
-      +analysisInline(sections[index+1])+'</h3>'+renderAnalysis(sections[index+2]));
+      +analysisInline(title)+'</h3>'+renderAnalysis(sections[index+3]));
   }
   return html.join('');
 }
