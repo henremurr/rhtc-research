@@ -920,7 +920,8 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     '<button type="button" class="refresh-btn" data-call-metric="income" aria-pressed="false">Income</button>'+
     '<button type="button" class="refresh-btn" data-call-metric="yield" aria-pressed="false">Yield</button></div>'+
     '<span data-call-metric-note>Bid premium per 100-share contract</span>'+
-    '<div role="group" aria-label="Call pinning" style="display:flex;gap:10px;margin-left:auto">'+
+    '<div class="covered-call-matrix-selection-actions" role="group" aria-label="Selected call actions">'+
+    '<button type="button" form="holding-call-controls" name="focusCall" class="refresh-btn" disabled>Focus selected call</button>'+
     '<button type="button" form="holding-call-controls" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
     '<button type="button" form="holding-call-controls" name="unpinCall" class="refresh-btn" disabled>Unpin call</button>'+
     '</div></div>'+
@@ -999,6 +1000,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     renderSelectedCall({...call,source:chainData.source,holding_recommendation:{...economics,account:holding.account},expirationWindow});
     selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
     fields.pinCall.disabled=false;
+    fields.focusCall.disabled=false;
     pinStatus.hidden=true;
     for(const button of matrixScroll.querySelectorAll('[data-call-alternative]')){
       button.setAttribute('aria-pressed',String(alternatives[Number(button.dataset.callAlternative)]===entry));
@@ -1021,6 +1023,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   function updateInputs(){
     selectedPin=null;
     fields.pinCall.disabled=true;
+    fields.focusCall.disabled=true;
     pinStatus.hidden=true;
     fields.unpinCall.disabled=!currentPin();
     const holding=selectedHolding();
@@ -1074,6 +1077,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }finally{
       controls.forEach(field=>{field.disabled=false});
       fields.pinCall.disabled=!selectedPin;
+      fields.focusCall.disabled=!selectedPin;
       matrix.disabled=false;
       disableCoverageChoices(false);
     }
@@ -1111,6 +1115,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       fields.unpinCall.disabled=!currentPin();
     }
   }
+  fields.focusCall.addEventListener('click',()=>revealSelectedAlternative(true));
   fields.pinCall.addEventListener('click',()=>changePin(selectedPin,false));
   fields.unpinCall.addEventListener('click',()=>changePin(currentPin(),true));
   form.addEventListener('submit',async event=>{
@@ -1126,6 +1131,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
     selectedPin=null;
     fields.pinCall.disabled=true;
+    fields.focusCall.disabled=true;
     pinStatus.hidden=true;
     matrixScroll.hidden=true;
     renderSelectedCall();

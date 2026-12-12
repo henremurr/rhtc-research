@@ -2444,6 +2444,7 @@ body.news-mode .checked-call-toolbar { display: none; }
   margin-block-end: 8px;
   color: var(--muted);
 }
+.covered-call-matrix-selection-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-inline-start: auto; }
 .covered-call-matrix-metrics { display: flex; flex-wrap: wrap; gap: 4px; }
 .covered-call-matrix-metrics button { min-height: 36px; }
 .covered-call-matrix-scroll {
