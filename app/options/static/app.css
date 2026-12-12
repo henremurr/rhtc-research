@@ -2496,12 +2496,14 @@ body.news-mode .checked-call-toolbar { display: none; }
 .covered-call-matrix button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
 .covered-call-matrix-scroll > p { padding-inline: 10px; }
 
-.covered-call-matrix button[data-comparison-alternative="true"] {
+.covered-call-matrix button[data-comparison-alternative="true"],
+.covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"] {
   color: #a7ddff;
   background: #204363;
   border-color: #70b9ed;
 }
-.covered-call-matrix button[data-comparison-alternative="true"]:hover { background: #2b5377; }
+.covered-call-matrix button[data-comparison-alternative="true"]:hover,
+.covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
 .covered-call-matrix .covered-call-compare-button {
   background: #204363;
   border-color: #d6b967;
