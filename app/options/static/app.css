@@ -207,8 +207,6 @@ th,td{white-space:normal;overflow-wrap:anywhere}
 .analysis-modal .analysis-modal-controls{height:44px;margin-bottom:12px}
 @media(max-width:600px){.analysis-modal.is-fullscreen .analysis-modal-controls{align-self:flex-end;justify-self:end;width:max-content;margin:-6px -5px 12px auto}}
 
-/* Keep stock-quote popup controls above, not over, the ticker title. */
-.detail-modal .detail-modal-controls{height:44px;margin:0 0 12px auto}
 
 /* Compact dashboard summary and controls into one horizontal strip. */
 .page-head{margin-bottom:12px}
@@ -419,15 +417,33 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
   width: min(100%, 480px);
   margin-inline: auto;
 }
+.detail-modal { align-content: start; }
+.detail-modal > .detail-modal-controls {
+  grid-row: 1;
+  align-self: start;
+  height: 44px;
+  margin: 0 0 0 auto;
+}
 .detail-modal > .ask-masthead {
-  grid-column: 1 / -1;
-  margin: 0 0 12px;
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(480px, calc(100% - 108px));
+  min-height: 44px;
+  margin: 0;
 }
 .detail-modal > .ask-masthead .mobile-mountains {
   display: block;
-  width: 100%;
-  height: clamp(52px, 11vw, 95px);
-  margin-block-end: -8px;
+  flex: 0 1 190px;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+}
+.detail-modal > .ask-masthead .ask-masthead-rule { width: auto; flex: 1 0 auto; }
+.detail-modal > h2 { margin-block: 6px 8px; }
+@media (max-width: 759px) {
+  .detail-modal > .detail-modal-controls { margin-block-end: -44px; }
 }
 .ask-masthead-rule {
   display: flex;
