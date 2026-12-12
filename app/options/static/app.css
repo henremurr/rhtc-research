@@ -156,7 +156,6 @@ th,td{white-space:normal;overflow-wrap:anywhere}
 
 /* Keep the stock details popup inside the viewport and place About with stock details. */
 .detail-modal{max-height:calc(100vh - 32px);max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 32px);overflow-y:auto;overscroll-behavior:contain}
-.detail-modal>#detail-company-overview{grid-column:1;min-width:0}
 .detail-modal>.modal-close{position:sticky;grid-column:1/-1;top:0;justify-self:end;z-index:6;display:grid;place-items:center;width:40px;height:40px;margin-bottom:-40px;background:#fff;border:1px solid #e2e6ea;border-radius:50%}
 :root[data-theme="dark"] .detail-modal>.modal-close{background:#202a35;border-color:#465260;color:#e0e6ed}
 
@@ -170,8 +169,29 @@ th,td{white-space:normal;overflow-wrap:anywhere}
   margin-block-start: 16px;
 }
 
-/* Use the full popup width for the company overview beneath both detail panes. */
-.detail-modal>#detail-company-overview{grid-column:1/-1;min-width:0;width:100%}
+/* Keep the nested stock disclosures on a full-width row. */
+.detail-modal > .stock-details-group { grid-column: 1 / -1; min-width: 0; }
+.stock-details-group,
+.stock-details-section {
+  margin-block: 0 10px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.stock-details-group > summary,
+.stock-details-section > summary {
+  min-height: 44px;
+  padding-block: 12px;
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+.stock-details-group > summary:focus-visible,
+.stock-details-section > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.stock-details-group > #detail-subtitle { margin: 0 0 10px; }
+.stock-details-group .company-overview { margin-block-end: 10px; }
+.stock-details-group .earnings-events { margin-block: 0 10px; }
+.stock-details-group .earnings-events > h3 { display: none; }
 
 .analysis-scorecard{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.analysis-score-token{display:inline-flex;align-items:center;padding:1px 5px;border:1px solid;border-radius:999px;font:700 .95em/1.3 var(--mono);white-space:nowrap}
 
@@ -326,8 +346,7 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 :root[data-theme="dark"] #stock-analysis-summary a,:root[data-theme="dark"] #stock-analysis-details a{color:#ead28b!important}
 
 /* The stock quote modal is a two-column grid; give analysis the full row. */
-.detail-modal>.stock-analysis-actions,.detail-modal>#stock-analysis-results,.detail-modal>#ticker-news-results{grid-column:1/-1;width:100%;min-width:0}
-.detail-modal>#stock-analysis-results .stock-analysis-summary,.detail-modal>#stock-analysis-results .stock-analysis-details{min-width:0}
+#stock-analysis-results .stock-analysis-summary,#stock-analysis-results .stock-analysis-details{min-width:0}
 
 
 .stock-score-pill{display:inline-flex;align-items:center;padding:3px 7px;border:1px solid;border-radius:999px;font:700 10px/1.2 var(--sans);white-space:nowrap}
