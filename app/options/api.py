@@ -49,8 +49,8 @@ from app.options.x_publish import router as x_router
 from app.options.user_guide import router as user_guide_router
 
 BASE = Path(__file__).parent
-OPTIONS_RELEASE_VERSION = "v2026.11.22"
-OPTIONS_RELEASE_DATE = "2026-11-22"
+OPTIONS_RELEASE_VERSION = "v2026.12.12"
+OPTIONS_RELEASE_DATE = "2026-12-12"
 
 app = FastAPI(title="RHTC Options Dashboard", version=OPTIONS_RELEASE_VERSION,
               docs_url=None, redoc_url=None, openapi_url=None)
