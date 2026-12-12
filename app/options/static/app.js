@@ -951,7 +951,7 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
         '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+pinButton+
       '</th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
       money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
-      money(entry.interest_per_share*100)+'</td><td>'+money(weekly)+'</td><td>'+
+      money(entry.interest_per_share*100)+'</td><td>'+
       money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
   }).join('');
   return '<p>Based on the displayed quotes and financing inputs. Opinion compares each call with the selected call.</p>'+
@@ -962,7 +962,7 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
     '<div class="covered-call-comparison-scroll" role="region" aria-label="Covered-call comparison table" tabindex="0">'+
     '<table aria-label="Covered-call comparison"><thead><tr><th scope="col">Contract</th>'+sortHeader('dte')+
     '<th scope="col">Contracts</th>'+['premium','income','yield','interest'].map(sortHeader).join('')+
-    '<th scope="col">Net weekly / contract</th>'+sortHeader('assignment')+sortHeader('scenario')+
+    sortHeader('assignment')+sortHeader('scenario')+
     '<th scope="col">Opinion</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 
