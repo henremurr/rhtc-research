@@ -2477,6 +2477,48 @@ body.news-mode .checked-call-toolbar { display: none; }
 .covered-call-matrix button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
 .covered-call-matrix-scroll > p { padding-inline: 10px; }
 
+.covered-call-matrix button[data-comparison-alternative="true"] {
+  color: #a7ddff;
+  background: #204363;
+  border-color: #70b9ed;
+}
+.covered-call-matrix button[data-comparison-alternative="true"]:hover { background: #2b5377; }
+.covered-call-matrix .covered-call-compare-button {
+  background: #204363;
+  border-color: #d6b967;
+  color: #f6dc89;
+}
+.covered-call-matrix .covered-call-compare-button:not(:disabled):hover { background: #2b5377; }
+.covered-call-matrix .covered-call-compare-button:focus-visible { outline: 2px solid #d6b967; outline-offset: 2px; }
+.covered-call-comparison {
+  margin-block: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.covered-call-comparison-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.covered-call-comparison-heading h3 { margin: 0; }
+.covered-call-comparison-scroll { max-width: 100%; overflow-x: auto; }
+.covered-call-comparison table { display: table; width: 100%; min-width: 1040px; table-layout: auto; }
+.covered-call-comparison thead { display: table-header-group; position: static; }
+.covered-call-comparison tbody { display: table-row-group; width: auto; }
+.covered-call-comparison tr { display: table-row; border: 0; background: transparent; }
+.covered-call-comparison :is(th, td) {
+  display: table-cell;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  text-align: start;
+  white-space: nowrap;
+}
+.covered-call-comparison thead th { background: var(--bg); white-space: normal; }
+.covered-call-comparison td::before { content: none; }
+.covered-call-comparison tbody th { position: sticky; inset-inline-start: 0; background: var(--bg); }
+.covered-call-comparison tbody th span { display: block; margin-bottom: 4px; }
+.covered-call-comparison tbody tr:first-child th span { color: var(--gold-dark); }
+:root[data-theme="dark"] .covered-call-comparison tbody tr:first-child th span { color: var(--gold); }
+.covered-call-comparison td:last-child { min-width: 200px; white-space: normal; line-height: 1.5; }
+
 .expiration-timeline {
   margin-block: 10px 16px;
   padding-block-end: 12px;
