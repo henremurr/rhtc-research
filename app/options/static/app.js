@@ -1254,7 +1254,6 @@ function renderSelectedCall(call){
     expiryMove=null;
     $('#detail-expected-move').replaceChildren();
     $('#detail-content').replaceChildren();
-    $('#detail-option-source').replaceChildren();
     const flow=$('#detail-options-flow-content');
     if(flow){
       delete flow.dataset.scope;
@@ -1269,7 +1268,7 @@ function renderSelectedCall(call){
   renderExpectedMove(x);
   void loadOptionsFlow(context.symbol,x.expiry);
   const source=x.source||context.quote?.source;
-  $('#detail-option-source').textContent=source==='tradier_sandbox'?'Tradier sandbox option quote · May be delayed':
+  const sourceLabel=source==='tradier_sandbox'?'Tradier sandbox option quote · May be delayed':
     source==='demo'?'Illustrative option quote':'Tradier option quote';
   $('#detail-content').innerHTML=
     '<div class="detail-call-block">'+
@@ -1278,13 +1277,11 @@ function renderSelectedCall(call){
       '<div><small>Days to expiration</small><b>'+Number(x.dte)+' days</b></div>'+
       '<div><small>Call bid / ask</small><b>$'+fmt(x.bid)+' / $'+fmt(x.ask)+'</b></div>'+
       '<div><small>Bid yield</small><b>'+fmt(x.premium_yield)+'%</b></div>'+
-    '</div>'+
-    '<div class="detail-grid">'+
-
       '<div><small>Delta / IV</small><b>'+fmt(x.delta,2)+' / '+fmt(x.iv,1)+'%</b></div>'+
       '<div><small>Bid / ask size</small><b>'+Number(x.bid_size||0).toLocaleString()+' / '+Number(x.ask_size||0).toLocaleString()+'</b></div>'+
       '<div><small>Open interest / volume</small><b>'+Number(x.open_interest||0).toLocaleString()+' / '+Number(x.volume||0).toLocaleString()+'</b></div>'+
       '<div><small>Quote timestamp</small><b>'+safe(quoteTimestamp(x.quote_time))+'</b></div>'+
+      '<p class="detail-quote-source">'+safe(sourceLabel)+'</p>'+
     '</div>';
 }
 function metricDot(status='neutral'){
@@ -2115,7 +2112,7 @@ async function printTickerReport(){
   let ready=false;
   try{
     const call=context.call&&hasAnalyzableCallData(context.call)?{...context.call,symbol,price:context.quote.price,change:context.quote.change,change_pct:context.quote.change_pct,source:context.call.source||context.quote.source}:null;
-    const callDetails=call?$('#detail-content').innerHTML+$('#detail-option-source').outerHTML:'';
+    const callDetails=call?$('#detail-content').innerHTML:'';
     const requests=[
       getOrCreateStockReport(symbol,context.quote).then(data=>({data})).catch(error=>({error})),
       getOrCreateCeoRiskReport(symbol).then(data=>({data})).catch(error=>({error})),
