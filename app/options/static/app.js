@@ -1072,7 +1072,9 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     fields.compareCalls.disabled=!selectedPin||!comparisonKeys.size;
     fields.compareCalls.textContent=comparisonKeys.size?'Compare ('+comparisonKeys.size+')':'Compare';
     comparisonStatus.hidden=!choosingComparisons&&!comparisonKeys.size;
-    comparisonStatus.textContent=comparisonKeys.size+' of '+callComparisonLimit+' alternatives selected.'+
+    const count=comparisonKeys.size>callComparisonLimit?String(comparisonKeys.size):
+      comparisonKeys.size+' of '+callComparisonLimit;
+    comparisonStatus.textContent=count+' alternatives selected.'+
       (choosingComparisons?' Tap an unmarked cell to add it, or a blue cell to make it the selected call.':'');
   }
   function clearComparison(){
@@ -1130,7 +1132,16 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       const holding=selectedHolding();
       const entry=alternatives.find(({call})=>callComparisonKey(call)===pinButton.dataset.pinComparison);
       if(!holding||!entry||pinButton.getAttribute('aria-disabled')==='true'||matrix.disabled)return;
-      await changePin({account:holding.account,expiry:entry.call.expiry,strike:entry.call.strike},false);
+      const previousPin=currentPin();
+      const saved=await changePin({account:holding.account,expiry:entry.call.expiry,strike:entry.call.strike},false);
+      if(!saved||view!==expectedMoveView)return;
+      if(callComparisonKey(entry.call)!== (selectedPin&&callComparisonKey(selectedPin))){
+        if(previousPin?.account===holding.account&&alternatives.some(({call})=>callComparisonKey(call)===callComparisonKey(previousPin))){
+          comparisonKeys.add(callComparisonKey(previousPin));
+        }
+        selectAlternative(entry,'Pinned from the call comparison.',true);
+        pinStatus.hidden=false;
+      }
       if(view===expectedMoveView&&!comparisonPanel.hidden){
         [...comparisonContent.querySelectorAll('[data-pin-comparison]')]
           .find(button=>button.dataset.pinComparison===pinButton.dataset.pinComparison)?.focus({preventScroll:true});
@@ -1193,7 +1204,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       ' · Interest $'+fmt(entry.interest_per_share)+'/share · Net weekly premium $'+fmt(entry.weekly_net_per_share*100)+'/contract'+
       ' · Net assignment proceeds $'+fmt(entry.assignment_proceeds_per_share)+'/share'+
       ' · Scenario P/L $'+fmt(entry.scenario_pl_per_share*100)+'/contract. '+reason+' Shares retain downside risk.';
-    revealSelectedAlternative(true);
+    revealSelectedAlternative(!keepComparison);
   }
   matrixScroll.addEventListener('click',event=>{
     const button=event.target.closest('[data-call-alternative]');
@@ -1207,7 +1218,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       return;
     }
     if(key===callComparisonKey(selectedPin))return;
-    if(comparisonKeys.size===callComparisonLimit){
+    if(comparisonKeys.size>=callComparisonLimit){
       comparisonStatus.textContent=callComparisonLimit+' alternatives selected. Open Compare to remove one.';
       return;
     }
@@ -1311,8 +1322,10 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       }
       renderRows();
       showPinStatus(remove?'Call unpinned for '+symbol+'.':'Pinned to the first row for '+symbol+'.');
+      return true;
     }catch(error){
       showPinStatus(error.message);
+      return false;
     }finally{
       pinPending=false;
       controls.forEach(field=>{field.disabled=false});
