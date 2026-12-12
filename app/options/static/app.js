@@ -895,13 +895,38 @@ function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,
     headings+'</tr></thead><tbody>'+rows+'</tbody></table>';
 }
 
-function coveredCallComparisonMarkup(entries){
-  const baseline=entries[0];
+const coveredCallSortColumns={
+  dte:{label:'DTE',value:entry=>entry.call.dte,ascending:true},
+  premium:{label:'Premium / contract',value:entry=>entry.call.bid*100},
+  income:{label:'Gross income',value:entry=>entry.call.bid*100*entry.contracts},
+  yield:{label:'Gross yield',value:entry=>100*entry.call.bid/entry.recorded_share_price},
+  interest:{label:'Interest / contract',value:entry=>entry.interest_per_share*100,ascending:true},
+  assignment:{label:'Net assignment / contract',value:entry=>entry.assignment_proceeds_per_share*100},
+  scenario:{label:'Scenario P/L / contract',value:entry=>entry.scenario_pl_per_share*100},
+};
+
+function coveredCallComparisonMarkup(entries,sort){
+  const [baseline,...alternatives]=entries;
+  const sortColumn=coveredCallSortColumns[sort.key];
+  if(sortColumn){
+    const direction=sort.ascending?1:-1;
+    alternatives.sort((a,b)=>direction*(sortColumn.value(a)-sortColumn.value(b)));
+  }
+  const sortHeader=key=>{
+    const active=sort.key===key;
+    const direction=sort.ascending?'ascending':'descending';
+    const indicator=active?(sort.ascending?'↑':'↓'):'↕';
+    return '<th scope="col"'+(active?' aria-sort="'+direction+'"':'')+'><button type="button" data-call-sort="'+key+'">'+
+      coveredCallSortColumns[key].label+' <span aria-hidden="true">'+indicator+'</span></button></th>';
+  };
+  const sortOptions=Object.entries(coveredCallSortColumns).map(([key,{label}])=>
+    '<option value="'+key+'"'+(sort.key===key?' selected':'')+'>'+label+'</option>').join('');
+
   const money=value=>(value<0?'−':'')+'$'+fmt(Math.abs(value));
   const yieldOnCost=entry=>fmt(100*entry.call.bid/entry.recorded_share_price)+'%';
   const cashDelta=(delta,metric)=>Math.abs(delta)<.005?'Same '+metric:
     money(Math.abs(delta))+(delta>0?' higher ':' lower ')+metric;
-  const rows=entries.map((entry,index)=>{
+  const rows=[baseline,...alternatives].map((entry,index)=>{
     const {call,contracts}=entry;
     const weekly=entry.weekly_net_per_share*100;
     const scenario=entry.scenario_pl_per_share*100;
@@ -921,11 +946,15 @@ function coveredCallComparisonMarkup(entries){
       money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
   }).join('');
   return '<p>Based on the displayed quotes and financing inputs. Opinion compares each call with the selected call.</p>'+
+    '<div class="covered-call-comparison-order"><label for="covered-call-order">Order by</label><select id="covered-call-order" data-call-order>'+
+    '<option value="">Chain order</option>'+sortOptions+'</select>'+
+    '<button type="button" class="refresh-btn" data-reverse-call-order'+(sortColumn?'':' disabled')+'>'+
+    (sortColumn?(sort.ascending?'Low to high ↑':'High to low ↓'):'Sort direction')+'</button></div>'+
     '<div class="covered-call-comparison-scroll" role="region" aria-label="Covered-call comparison table" tabindex="0">'+
-    '<table aria-label="Covered-call comparison"><thead><tr>'+
-    ['Contract','DTE','Contracts','Premium / contract','Gross income','Gross yield','Interest / contract',
-      'Net weekly / contract','Net assignment / contract','Scenario P/L / contract','Opinion'].map(label=>'<th scope="col">'+label+'</th>').join('')+
-    '</tr></thead><tbody>'+rows+'</tbody></table></div>';
+    '<table aria-label="Covered-call comparison"><thead><tr><th scope="col">Contract</th>'+sortHeader('dte')+
+    '<th scope="col">Contracts</th>'+['premium','income','yield','interest'].map(sortHeader).join('')+
+    '<th scope="col">Net weekly / contract</th>'+sortHeader('assignment')+sortHeader('scenario')+
+    '<th scope="col">Opinion</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 
 function setupHoldingCallPicker(symbol,quote,accounts,view){
@@ -991,6 +1020,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   let chainPromise=null,chainRequestedAt=0,chainData=null;
   let alternatives=[],matrixMetric='premium',choosingComparisons=false;
   const comparisonKeys=new Set();
+  let comparisonSort={key:'',ascending:true};
   const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
   const currentPin=()=>{
     const pin=pinnedCalls.get(symbol);
@@ -1034,6 +1064,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   function clearComparison(){
     choosingComparisons=false;
     comparisonKeys.clear();
+    comparisonSort={key:'',ascending:true};
     closeComparison();
     updateComparisonControls();
   }
@@ -1046,7 +1077,9 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const baseline=alternatives.find(({call})=>selectedPin&&callComparisonKey(call)===callComparisonKey(selectedPin));
     const entries=alternatives.filter(({call})=>comparisonKeys.has(callComparisonKey(call)));
     if(!baseline||!entries.length){closeComparison();return false;}
-    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries]);
+    const scrollLeft=comparisonContent.querySelector('.covered-call-comparison-scroll')?.scrollLeft??0;
+    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort);
+    comparisonContent.querySelector('.covered-call-comparison-scroll').scrollLeft=scrollLeft;
     analysisPanel.hidden=true;
     comparisonPanel.hidden=false;
     return true;
@@ -1057,7 +1090,25 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     renderAlternatives(false);
     if(renderComparison())comparisonPanel.querySelector('h3').focus();
   });
+  function orderComparison(key,reverse){
+    comparisonSort={key,ascending:reverse?!comparisonSort.ascending:Boolean(coveredCallSortColumns[key]?.ascending)};
+    renderComparison();
+  }
+  comparisonContent.onchange=event=>{
+    if(!event.target.matches('[data-call-order]'))return;
+    orderComparison(event.target.value,false);
+    comparisonContent.querySelector('[data-call-order]').focus({preventScroll:true});
+  };
   comparisonContent.onclick=event=>{
+    const header=event.target.closest('[data-call-sort]');
+    const reverse=event.target.closest('[data-reverse-call-order]');
+    if(header||reverse){
+      const key=header?.dataset.callSort??comparisonSort.key;
+      orderComparison(key,key===comparisonSort.key);
+      const selector=header?'[data-call-sort="'+key+'"]':'[data-reverse-call-order]';
+      comparisonContent.querySelector(selector).focus({preventScroll:true});
+      return;
+    }
     const button=event.target.closest('[data-remove-comparison]');
     if(!button||!comparisonKeys.delete(button.dataset.removeComparison))return;
     updateComparisonControls();

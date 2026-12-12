@@ -2498,6 +2498,16 @@ body.news-mode .checked-call-toolbar { display: none; }
 }
 .covered-call-comparison-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .covered-call-comparison-heading h3 { margin: 0; }
+.covered-call-comparison-order { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 10px; }
+.covered-call-comparison-order select {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--bg);
+}
 .covered-call-comparison-scroll { max-width: 100%; overflow-x: auto; }
 .covered-call-comparison table { display: table; width: 100%; min-width: 1040px; table-layout: auto; }
 .covered-call-comparison thead { display: table-header-group; position: static; }
@@ -2512,6 +2522,19 @@ body.news-mode .checked-call-toolbar { display: none; }
   white-space: nowrap;
 }
 .covered-call-comparison thead th { background: var(--bg); white-space: normal; }
+.covered-call-comparison thead button {
+  padding: 4px 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.covered-call-comparison thead button:hover,
+.covered-call-comparison th[aria-sort] button { text-decoration: underline; }
+.covered-call-comparison thead button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .covered-call-comparison td::before { content: none; }
 .covered-call-comparison tbody th { position: sticky; inset-inline-start: 0; background: var(--bg); }
 .covered-call-comparison tbody th span { display: block; margin-bottom: 4px; }
