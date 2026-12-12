@@ -2077,9 +2077,43 @@ function viewCurrentStockReports(){
   const symbol=window.stockQuoteContext?.symbol;
   if(symbol)viewStockReports(symbol);
 }
-function viewCurrentCeoRisk(){
-  const symbol=window.stockQuoteContext?.symbol;
-  if(symbol)viewCeoRiskReports(symbol);
+async function viewCurrentCeoRisk(){
+  const context=window.stockQuoteContext;
+  if(!context?.symbol)return;
+  const {symbol}=context,button=$('#detail-ceo-risk-btn'),panel=$('#detail-ceo-risk-results');
+  const status=$('#detail-ceo-risk-status'),content=$('#detail-ceo-risk-content');
+  button.disabled=true;
+  panel.hidden=false;
+  status.textContent='Researching CEO risk…';
+  content.replaceChildren();
+  try{
+    const response=await fetch('/options/api/ceo-risk',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})
+    });
+    const report=await response.json();
+    if(!response.ok)throw Error(typeof report.detail==='string'?report.detail:'CEO Risk research failed.');
+    for(const row of state.watchlist||[]){
+      if(String(row.symbol||'').toUpperCase()!==symbol)continue;
+      row.ceo_risk_score=report.risk_score;
+      row.ceo_risk_rating=report.risk_rating;
+      row.ceo_risk_updated_at=report.created_at;
+      row.ceo_risk_report_count=report.report_count;
+    }
+    renderSymbolList();
+    if(window.stockQuoteContext!==context)return;
+    const parts=ceoRiskScreenMarkup(report,symbol);
+    content.innerHTML=parts.score+
+      '<h4>CEO and company</h4><div class="buffett-report-metrics">'+parts.profile+'</div>'+
+      '<h4>Risk factors</h4><ol class="buffett-report-criteria">'+parts.factors+'</ol>'+
+      '<h4>Departure and disruption scenarios</h4><ul>'+parts.scenarios+'</ul>'+
+      '<h4>Monitor signals</h4><ul>'+parts.signals+'</ul>'+
+      (parts.citations?'<h4>Sources</h4><ol class="analysis-sources">'+parts.citations+'</ol>':'');
+    status.textContent=report.created_at?'Assessment saved · '+newsTimestamp(report.created_at):'Assessment saved.';
+  }catch(error){
+    if(window.stockQuoteContext===context)status.textContent=error.message;
+  }finally{
+    if(window.stockQuoteContext===context)button.disabled=false;
+  }
 }
 function renderAnalysisSummary(text){
   return '<section class="analysis-summary-card" aria-label="Summary"><h3>Summary</h3>'
@@ -2643,6 +2677,9 @@ async function viewChain(symbol){
   renderSelectedCall();
   $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
+  $('#detail-ceo-risk-results').hidden=true;
+  $('#detail-ceo-risk-status').textContent='';
+  $('#detail-ceo-risk-content').replaceChildren();
   $('#detail-buffett-btn').disabled=true;
   $('#detail-buffett-results').hidden=true;
   $('#detail-buffett-status').textContent='';
@@ -3143,6 +3180,18 @@ async function analyzeDisplayedStocks(){
 }
 
 let activeCeoRiskSymbol='',activeCeoRiskOffset=0,activeCeoRiskCount=0,activeCeoRiskId=null;
+function ceoRiskScreenMarkup(report,symbol){
+  const rating=String(report.risk_rating||'Unrated');
+  const scoreMarkup='<div class="buffett-overall-score score ceo-risk-rating-'+safe(rating.toLowerCase())+'"><b>'+safe(rating.toUpperCase())+' CEO RISK · '+Number(report.risk_score||0).toFixed(1)+'/100</b><span>Confidence '+safe(String(report.confidence??'—'))+'%</span></div>';
+  const profileMarkup='<div class="buffett-metric"><span>Company</span><b>'+safe(report.company_name||symbol)+'</b></div><div class="buffett-metric"><span>CEO</span><b>'+safe(report.ceo_name||'Not identified')+'</b></div><div class="buffett-metric"><span>Assessment date</span><b>'+safe(report.as_of||'Not specified')+'</b></div><p class="ceo-risk-summary">'+safe(report.summary||'')+'</p>';
+  const grades=['LOW','LIMITED','MODERATE','HIGH','SEVERE'];
+  const factorsMarkup=(report.factors||[]).map(item=>{const score=Math.max(0,Math.min(4,Number(item.risk_score)||0));return '<li class="buffett-criterion '+(score>=3?'fail':'pass')+'"><div><b>'+safe(item.name||'Risk factor')+'</b><span>'+grades[score]+' · '+score+'/4</span></div><p>'+safe(item.evidence||'No supporting evidence was saved.')+'</p></li>'}).join('');
+  const scenariosMarkup=(report.scenarios||[]).map(item=>'<li class="ceo-risk-scenario"><b>'+safe(item.event||'Scenario')+'</b><p><strong>Likely effect:</strong> '+safe(item.likely_effect||'')+'</p><p><strong>Recovery path:</strong> '+safe(item.recovery_path||'')+'</p></li>').join('');
+  const signalsMarkup=(report.monitor_signals||[]).map(item=>'<li>'+safe(item)+'</li>').join('');
+  const citationsMarkup=(report.citations||[]).map(cite=>'<li><a href="'+safeCitationHref(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a></li>').join('');
+  return {score:scoreMarkup,profile:profileMarkup,factors:factorsMarkup,
+    scenarios:scenariosMarkup,signals:signalsMarkup,citations:citationsMarkup};
+}
 async function viewCeoRiskReports(symbol,offset=0){
   const modal=$('#ceo-risk-report-modal'),status=$('#ceo-risk-report-status');
   activeCeoRiskSymbol=symbol;activeCeoRiskId=null;modal.classList.add('open');status.textContent='Loading saved CEO Risk assessment…';
@@ -3153,11 +3202,10 @@ async function viewCeoRiskReports(symbol,offset=0){
     if(response.status===404&&offset===0){status.textContent='No saved CEO Risk report for '+symbol+'. Creating one now…';response=await fetch('/options/api/ceo-risk',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});const created=await response.json();if(!response.ok)throw Error(created.detail||'Could not create a CEO Risk report for '+symbol+'.');for(const row of state.watchlist||[])if(String(row.symbol||'').toUpperCase()===symbol){row.ceo_risk_score=created.risk_score;row.ceo_risk_rating=created.risk_rating;row.ceo_risk_updated_at=created.created_at;row.ceo_risk_report_count=created.report_count}renderSymbolList();status.textContent='CEO Risk report created. Loading saved report…';response=await fetch('/options/api/ceo-risk/reports/'+encodeURIComponent(symbol)+'?offset=0',{credentials:'same-origin',cache:'no-store'});data=await response.json()}
     if(!response.ok)throw Error(data.detail||'Saved CEO Risk report is unavailable.');const report=data.report||{};activeCeoRiskOffset=Number(data.offset)||0;activeCeoRiskCount=Number(data.report_count)||0;activeCeoRiskId=Number(report.report_id)||null;
     $('#ceo-risk-report-delete').disabled=!activeCeoRiskId;$('#ceo-risk-report-purge').disabled=activeCeoRiskCount<1;$('#ceo-risk-report-meta').textContent='Report '+(activeCeoRiskOffset+1)+' of '+activeCeoRiskCount+' · '+newsTimestamp(report.created_at);
-    for(const row of state.watchlist||[])if(String(row.symbol||'').toUpperCase()===symbol){row.ceo_risk_score=Number(report.risk_score);row.ceo_risk_rating=report.risk_rating;row.ceo_risk_updated_at=report.created_at;row.ceo_risk_report_count=activeCeoRiskCount}const rating=String(report.risk_rating||'Unrated');$('#ceo-risk-report-score').innerHTML='<div class="buffett-overall-score score ceo-risk-rating-'+safe(rating.toLowerCase())+'"><b>'+safe(rating.toUpperCase())+' CEO RISK · '+Number(report.risk_score||0).toFixed(1)+'/100</b><span>Confidence '+safe(String(report.confidence??'—'))+'%</span></div>';
-    $('#ceo-risk-report-profile').innerHTML='<div class="buffett-metric"><span>Company</span><b>'+safe(report.company_name||symbol)+'</b></div><div class="buffett-metric"><span>CEO</span><b>'+safe(report.ceo_name||'Not identified')+'</b></div><div class="buffett-metric"><span>Assessment date</span><b>'+safe(report.as_of||'Not specified')+'</b></div><p class="ceo-risk-summary">'+safe(report.summary||'')+'</p>';
-    const grades=['LOW','LIMITED','MODERATE','HIGH','SEVERE'];$('#ceo-risk-report-factors').innerHTML=(report.factors||[]).map(item=>{const score=Math.max(0,Math.min(4,Number(item.risk_score)||0));return '<li class="buffett-criterion '+(score>=3?'fail':'pass')+'"><div><b>'+safe(item.name||'Risk factor')+'</b><span>'+grades[score]+' · '+score+'/4</span></div><p>'+safe(item.evidence||'No supporting evidence was saved.')+'</p></li>'}).join('');
-    $('#ceo-risk-report-scenarios').innerHTML=(report.scenarios||[]).map(item=>'<li class="ceo-risk-scenario"><b>'+safe(item.event||'Scenario')+'</b><p><strong>Likely effect:</strong> '+safe(item.likely_effect||'')+'</p><p><strong>Recovery path:</strong> '+safe(item.recovery_path||'')+'</p></li>').join('');
-    $('#ceo-risk-report-signals').innerHTML=(report.monitor_signals||[]).map(item=>'<li>'+safe(item)+'</li>').join('');$('#ceo-risk-report-citations').innerHTML=(report.citations||[]).map(cite=>'<li><a href="'+safeCitationHref(cite.url)+'" target="_blank" rel="noopener noreferrer">'+safe(cite.title||cite.url)+'</a></li>').join('');
+    for(const row of state.watchlist||[])if(String(row.symbol||'').toUpperCase()===symbol){row.ceo_risk_score=Number(report.risk_score);row.ceo_risk_rating=report.risk_rating;row.ceo_risk_updated_at=report.created_at;row.ceo_risk_report_count=activeCeoRiskCount}
+    for(const [part,markup] of Object.entries(ceoRiskScreenMarkup(report,symbol))){
+      $('#ceo-risk-report-'+part).innerHTML=markup;
+    }
     $('#ceo-risk-report-previous').disabled=activeCeoRiskOffset>=activeCeoRiskCount-1;$('#ceo-risk-report-next').disabled=activeCeoRiskOffset<=0;status.textContent='';
   }catch(error){status.textContent=error.message;$('#ceo-risk-report-previous').disabled=true;$('#ceo-risk-report-next').disabled=true;$('#ceo-risk-report-delete').disabled=true;$('#ceo-risk-report-purge').disabled=true}
 }
