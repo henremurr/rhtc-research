@@ -903,7 +903,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       return '<option value="'+index+'"'+(available?'':' disabled')+'>'+safe(row.account||'No account')+(Number(row.share_price)>0?' · $'+fmt(row.share_price)+'/share':'')+(available?'':' · Unavailable')+'</option>';
     }).join('')+'</select></label>'+
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
-    '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="Enter amount"></label>'+
+    '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="50% of recorded share price"></label>'+
     '<button type="submit" class="refresh-btn">Select best call</button>'+
     '<button type="submit" name="highestPremium" class="refresh-btn">Select highest premium</button>'+
     '<button type="button" class="refresh-btn" data-dashboard-action="hideDetail">Return to dashboard</button>'+
@@ -941,7 +941,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       updateInputs();
     });
   }
-  let selectedPin=null;
+  let selectedPin=null,financingHolding=null;
   let chainPromise=null,chainRequestedAt=0,chainData=null;
   let alternatives=[],matrixMetric='premium';
   const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
@@ -1011,6 +1011,10 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     fields.browseCalls.disabled=!holding;
     window.stockQuoteContext.holdingStrikeFloor=Number(holding?.share_price)||0;
     const margin=holding?.account==='Fidelity Brokerage';
+    if(margin&&financingHolding!==holding){
+      fields.financed.value=String(Number(holding.share_price)/2);
+      financingHolding=holding;
+    }
     for(const field of panel.querySelectorAll('[data-margin]'))field.hidden=!margin;
     for(const input of [fields.apr,fields.financed]){
       input.disabled=!margin;
@@ -1018,7 +1022,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
     renderSelectedCall();
     updateAlternatives();
-    status.textContent=!holding?'No holding in this view has 100 confirmed available shares.':(margin?'Enter your actual borrowed amount per share, or 0 for a cash-funded holding. 12.5% is the saved planning APR.':'Cash account. No margin interest is included.');
+    status.textContent=!holding?'No holding in this view has 100 confirmed available shares.':(margin?'Borrowed per share defaults to 50% of the recorded share price. Edit it to use a different amount, or enter 0 for cash funding. The planning APR defaults to 12.5%.':'Cash account. No margin interest is included.');
   }
   form.addEventListener('input',event=>{if(event.target!==fields.savedCall)updateInputs();});
   disableCoverageChoices(false);
