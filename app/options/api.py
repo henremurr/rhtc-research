@@ -7,6 +7,7 @@ from io import BytesIO
 import importlib.metadata as package_metadata
 import platform
 import json
+import logging
 import os
 import random
 import math
@@ -4079,6 +4080,10 @@ def openai_error_message(exc: Exception) -> str:
         return "OpenAI API billing or credits are unavailable. Add an API payment method or prepaid credits, then try again."
     if status == 429:
         return "OpenAI is temporarily rate limiting requests. Wait briefly and try again."
+    if status == 404:
+        return "OpenAI could not find the requested model. Check the project model access and analysis model settings."
+    if isinstance(status, int) and 500 <= status < 600:
+        return "OpenAI is temporarily unable to process the analysis. Try again in a moment."
     if status == 403:
         return "This OpenAI project does not have permission to use the requested model or web search."
     if status == 400:
@@ -5351,6 +5356,37 @@ async def delete_all_stock_analysis_reports(symbol: str):
     return {"symbol": symbol, "deleted_count": int(deleted or 0), "report_count": 0}
 
 
+async def request_stock_analysis(client: Any, instructions: str, prompt: str) -> Any:
+    primary = os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini"
+    fallback = os.getenv("RHTC_STOCK_ANALYSIS_FALLBACK_MODEL", "gpt-4.1-mini").strip()
+    models = [primary]
+    if fallback and fallback != primary:
+        models.append(fallback)
+
+    for index, model in enumerate(models):
+        try:
+            return await client.responses.create(
+                model=model,
+                tools=[{"type": "web_search"}],
+                **({"reasoning": {"effort": "low"}} if model.startswith(("gpt-5", "o")) else {}),
+                instructions=instructions,
+                input=prompt,
+                max_output_tokens=7000,
+                max_tool_calls=6,
+                store=False,
+            )
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            logging.getLogger(__name__).warning(
+                "Stock analysis provider failure: model=%r status=%s error_type=%s request_id=%s",
+                model, status, type(exc).__name__, getattr(exc, "request_id", None),
+            )
+            retryable = status == 404 or (isinstance(status, int) and 500 <= status < 600)
+            if not retryable or index == len(models) - 1:
+                raise
+    raise RuntimeError("No stock analysis model was attempted.")
+
+
 @app.post("/api/stock-analysis")
 @metric_workflow("Stock Analysis")
 async def analyze_stock(data: StockAnalysisInput):
@@ -5418,17 +5454,8 @@ async def analyze_stock(data: StockAnalysisInput):
     )
     try:
         from openai import AsyncOpenAI
-        client = AsyncOpenAI(api_key=key, timeout=75, max_retries=0)
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
-            tools=[{"type": "web_search"}],
-            reasoning={"effort": "low"},
-            instructions=instructions + "\n" + ANALYSIS_POLICY,
-            input=prompt,
-            max_output_tokens=7000,
-            max_tool_calls=6,
-            store=False,
-        )
+        async with AsyncOpenAI(api_key=key, timeout=75, max_retries=0) as client:
+            response = await request_stock_analysis(client, instructions + "\n" + ANALYSIS_POLICY, prompt)
     except Exception as exc:
         raise HTTPException(502, openai_error_message(exc)) from exc
 
@@ -5439,7 +5466,7 @@ async def analyze_stock(data: StockAnalysisInput):
             for annotation in getattr(content, "annotations", []) or []:
                 if getattr(annotation, "type", "") != "url_citation":
                     continue
-                citation = getattr(annotation, "url_citation", None)
+                citation = getattr(annotation, "url_citation", None) or annotation
                 url = getattr(citation, "url", "") if citation else ""
                 title = getattr(citation, "title", "") if citation else ""
                 if url.startswith("https://") and url not in seen_urls:

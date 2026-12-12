@@ -56,7 +56,16 @@ async def run():
             if marker not in str(kwargs.get("input","")):
                 raise AssertionError("Prediction context missing from provider input")
             return SimpleNamespace(output_text=outputs[active],status="completed",output=[SimpleNamespace(content=[SimpleNamespace(annotations=[citation])])])
-        client=SimpleNamespace(responses=SimpleNamespace(create=create))
+        class FixtureClient:
+            responses = SimpleNamespace(create=create)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_exc):
+                return None
+
+        client=FixtureClient()
         stack.enter_context(patch("openai.AsyncOpenAI",return_value=client))
         async def execute(name,fn,validate):
             nonlocal active
