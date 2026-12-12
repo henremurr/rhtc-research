@@ -885,7 +885,7 @@ function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,
       const selected=selectedPin?.strike===strike&&selectedPin.expiry===expiry;
       const comparison=comparisonKeys.has(callComparisonKey(entry.call));
       const label=value+' '+metric+', '+dte+' DTE, expires '+expiry+', $'+fmt(strike)+' strike'+
-        (comparison?' · comparison alternative':'')+(choosingComparisons&&selected?' · selected call':'');
+        (comparison?' · comparison alternative, select to make primary':'')+(choosingComparisons&&selected?' · selected call':'');
       return '<td><button type="button" class="refresh-btn" data-call-alternative="'+index+'" data-comparison-alternative="'+String(comparison)+
         '" aria-pressed="'+String(selected||choosingComparisons&&comparison)+'" aria-label="'+safe(label)+'">'+value+'</button></td>';
     }).join('');
@@ -912,7 +912,10 @@ function coveredCallComparisonMarkup(entries){
       cashDelta(scenario-baseline.scenario_pl_per_share*100,'scenario P/L'),
     ].join('. ')+'.';
     return '<tr><th scope="row"><span>'+(index===0?'Selected call':'Alternative '+index)+'</span><strong>'+
-      money(call.strike)+' · '+safe(call.expiry)+'</strong></th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
+      money(call.strike)+' · '+safe(call.expiry)+'</strong>'+
+      (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(callComparisonKey(call))+
+        '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+
+      '</th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
       money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+yieldOnCost(entry)+'</td><td>'+
       money(entry.interest_per_share*100)+'</td><td>'+money(weekly)+'</td><td>'+
       money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
@@ -1026,7 +1029,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     fields.compareCalls.textContent=comparisonKeys.size?'Compare ('+comparisonKeys.size+')':'Compare';
     comparisonStatus.hidden=!choosingComparisons&&!comparisonKeys.size;
     comparisonStatus.textContent=comparisonKeys.size+' of '+callComparisonLimit+' alternatives selected.'+
-      (choosingComparisons?' Tap a cell to add or remove it.':'');
+      (choosingComparisons?' Tap an unmarked cell to add it, or a blue cell to make it the selected call.':'');
   }
   function clearComparison(){
     choosingComparisons=false;
@@ -1039,19 +1042,29 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     updateComparisonControls();
     renderAlternatives(false);
   });
-  fields.compareCalls.addEventListener('click',()=>{
-    if(!selectedPin)return;
-    const baseline=alternatives.find(({call})=>callComparisonKey(call)===callComparisonKey(selectedPin));
+  function renderComparison(){
+    const baseline=alternatives.find(({call})=>selectedPin&&callComparisonKey(call)===callComparisonKey(selectedPin));
     const entries=alternatives.filter(({call})=>comparisonKeys.has(callComparisonKey(call)));
-    if(!baseline||!entries.length)return;
-    choosingComparisons=false;
-    updateComparisonControls();
-    renderAlternatives(false);
+    if(!baseline||!entries.length){closeComparison();return false;}
     comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries]);
     analysisPanel.hidden=true;
     comparisonPanel.hidden=false;
-    comparisonPanel.querySelector('h3').focus();
+    return true;
+  }
+  fields.compareCalls.addEventListener('click',()=>{
+    choosingComparisons=false;
+    updateComparisonControls();
+    renderAlternatives(false);
+    if(renderComparison())comparisonPanel.querySelector('h3').focus();
   });
+  comparisonContent.onclick=event=>{
+    const button=event.target.closest('[data-remove-comparison]');
+    if(!button||!comparisonKeys.delete(button.dataset.removeComparison))return;
+    updateComparisonControls();
+    renderAlternatives(false);
+    if(renderComparison())comparisonContent.querySelector('[data-remove-comparison]').focus();
+    else fields.chooseComparisons.focus();
+  };
   $('#close-call-comparison').onclick=()=>{
     closeComparison();
     fields.compareCalls.focus();
@@ -1077,8 +1090,10 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     alternatives=eligibleHoldingCalls(chainData.calls,holding,quote,...financing());
     renderAlternatives();
   }
-  function selectAlternative(entry,reason){
+  function selectAlternative(entry,reason,swap=false){
     const holding=selectedHolding();
+    const previous=selectedPin;
+    const keepComparison=swap&&!comparisonPanel.hidden;
     const {call,...economics}=entry;
     const expirations=chainData.expirations;
     const expirationWindow={first:expirations[0],last:expirations.at(-1)};
@@ -1088,9 +1103,10 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     fields.focusCall.disabled=false;
     pinStatus.hidden=true;
     comparisonKeys.delete(callComparisonKey(call));
-    closeComparison();
+    if(swap&&previous)comparisonKeys.add(callComparisonKey(previous));
     updateComparisonControls();
     renderAlternatives(false);
+    if(keepComparison)renderComparison();
     status.textContent=(chainData.source==='tradier_sandbox'?'Delayed quotes · ':'')+
       '$'+fmt(call.strike)+' call · '+call.expiry+' · '+entry.contracts+' contract(s) · '+
       (entry.earnings_target===null?'Current-price reference $':'Earnings-based expiry scenario $')+fmt(entry.forecast_share_price)+
@@ -1105,19 +1121,18 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     if(!button||matrix.disabled||view!==expectedMoveView||!form.reportValidity())return;
     const entry=alternatives[Number(button.dataset.callAlternative)];
     if(!entry)return;
-    if(!choosingComparisons){
-      selectAlternative(entry,'Selected from call alternatives.');
+    const key=callComparisonKey(entry.call);
+    const swap=comparisonKeys.has(key);
+    if(swap||!choosingComparisons){
+      selectAlternative(entry,swap?'Swapped with the previously selected call.':'Selected from call alternatives.',swap);
       return;
     }
-    const key=callComparisonKey(entry.call);
     if(key===callComparisonKey(selectedPin))return;
-    if(!comparisonKeys.delete(key)){
-      if(comparisonKeys.size===callComparisonLimit){
-        comparisonStatus.textContent='Four alternatives selected. Remove one to add another.';
-        return;
-      }
-      comparisonKeys.add(key);
+    if(comparisonKeys.size===callComparisonLimit){
+      comparisonStatus.textContent='Four alternatives selected. Open Compare to remove one.';
+      return;
     }
+    comparisonKeys.add(key);
     closeComparison();
     updateComparisonControls();
     renderAlternatives(false);
