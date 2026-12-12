@@ -2515,6 +2515,7 @@ body.news-mode .checked-call-toolbar { display: none; }
 .covered-call-comparison td::before { content: none; }
 .covered-call-comparison tbody th { position: sticky; inset-inline-start: 0; background: var(--bg); }
 .covered-call-comparison tbody th span { display: block; margin-bottom: 4px; }
+.covered-call-comparison tbody th button { margin-top: 6px; padding: 5px 8px; }
 .covered-call-comparison tbody tr:first-child th span { color: var(--gold-dark); }
 :root[data-theme="dark"] .covered-call-comparison tbody tr:first-child th span { color: var(--gold); }
 .covered-call-comparison td:last-child { min-width: 200px; white-space: normal; line-height: 1.5; }
