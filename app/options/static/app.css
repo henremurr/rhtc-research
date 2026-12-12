@@ -2427,6 +2427,54 @@ body.news-mode .checked-call-toolbar { display: none; }
   border-radius: 5px;
 }
 
+.covered-call-matrix {
+  min-inline-size: 0;
+  margin: 14px 0 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.covered-call-matrix legend { padding-inline-end: 8px; font-weight: 700; }
+.covered-call-matrix-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block-end: 8px;
+  color: var(--muted);
+}
+.covered-call-matrix-metrics { display: flex; flex-wrap: wrap; gap: 4px; }
+.covered-call-matrix-metrics button { min-height: 36px; }
+.covered-call-matrix-scroll {
+  max-height: min(45vh, 420px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.covered-call-matrix-scroll[hidden] { display: none; }
+.covered-call-matrix table { display: table; width: max-content; min-width: 100%; table-layout: auto; border-spacing: 0; }
+.covered-call-matrix thead { display: table-header-group; position: static; }
+.covered-call-matrix tbody { display: table-row-group; width: auto; }
+.covered-call-matrix tr { display: table-row; background: transparent; border: 0; }
+.covered-call-matrix td::before { content: none; }
+.covered-call-matrix :is(th, td) {
+  display: table-cell;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  white-space: nowrap;
+}
+.covered-call-matrix th { position: sticky; background: var(--bg); }
+.covered-call-matrix thead th { top: 0; z-index: 2; }
+.covered-call-matrix th:first-child { left: 0; }
+.covered-call-matrix thead th:first-child { z-index: 3; }
+.covered-call-matrix tbody th { z-index: 1; }
+.covered-call-matrix th small { display: block; color: var(--muted); font-weight: 400; }
+.covered-call-matrix td { color: var(--muted); }
+.covered-call-matrix td button { width: 100%; min-height: 44px; white-space: nowrap; }
+.covered-call-matrix button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.covered-call-matrix-scroll > p { padding-inline: 10px; }
+
 .expiration-timeline {
   margin-block: 10px 16px;
   padding-block-end: 12px;
