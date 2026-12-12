@@ -2075,7 +2075,7 @@ function updateStockReportsButton(symbol,count){
 }
 function viewCurrentStockReports(){
   const symbol=window.stockQuoteContext?.symbol;
-  if(symbol)viewStockReports(symbol);
+  if(symbol)viewStockReports(symbol,0,true);
 }
 async function viewCurrentCeoRisk(){
   const context=window.stockQuoteContext;
@@ -2124,7 +2124,7 @@ function renderImpactAnalysis(text,{includeSummary=false}={}){
     /^[ \t]*(?:#{1,6}[ \t]+)?(?:(?:\d+[.)]|[-*])[ \t]+)?(\*\*|__)?\[ *(Positive|Negative|Neutral) *\](?:\1)?[ \t]+([^\n]+)$/gim
   );
   const intro=sections[0];
-  const summary=includeSummary&&intro.match(/^[ \t]*(?:#{1,6}[ \t]+)?\[Summary\][ \t]*$/im);
+  const summary=includeSummary&&intro.match(/^[ \t]*(?:#{1,6}[ \t]+)?(?:\*{1,2}|_{1,2})?\[?Summary\]?(?:\*{1,2}|_{1,2})?[: \t]*$/im);
   const summaryText=summary?intro.slice(summary.index+summary[0].length).trim():'';
   const html=summaryText?[
     renderAnalysis(intro.slice(0,summary.index)),
@@ -2662,6 +2662,7 @@ function stockQuoteSource(quote){
 
 async function viewChain(symbol){
   const view=++expectedMoveView;
+  if(stockReportIsInline())closeStockReportViewer();
   $('#holding-call-picker').hidden=true;
   expiryMove=null;
   const accounts=state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
@@ -2918,7 +2919,7 @@ function closeBuffettReportViewer(){$('#buffett-report-modal').classList.remove(
 
 let activeStockReportSymbol='',activeStockReportOffset=0,activeStockReportCount=0,activeStockReportId=null;
 
-let stockReportContext;
+let stockReportContext,stockReportLoad;
 
 function openStockReportContext(symbol){
   const context={symbol};
@@ -2973,12 +2974,30 @@ $('#stock-report-load-news').addEventListener('click',async event=>{
   }
 });
 
-async function viewStockReports(symbol,offset=0){
+function stockReportIsInline(){
+  return $('#stock-report-content').parentElement===$('#detail-stock-reports');
+}
+async function viewStockReports(symbol,offset=0,inline=false){
   const modal=$('#stock-report-modal'),status=$('#stock-report-status');
   if(stockReportContext?.symbol!==symbol)openStockReportContext(symbol);
+  const load={};
+  stockReportLoad=load;
   activeStockReportSymbol=symbol;
-  modal.classList.add('open');
-  modal.querySelector('.stock-report-modal').scrollTop=0;
+  activeStockReportId=null;
+  activeStockReportCount=0;
+  $('#stock-report-previous').disabled=true;
+  $('#stock-report-next').disabled=true;
+  const viewer=modal.querySelector('.stock-report-modal'),section=$('#detail-stock-reports');
+  const content=$('#stock-report-content');
+  if(inline){
+    section.append(content);
+    section.hidden=false;
+  }else{
+    viewer.append(content);
+    section.hidden=true;
+    modal.classList.add('open');
+    viewer.scrollTop=0;
+  }
   status.textContent='Loading saved stock analysis…';
   $('#stock-report-delete').disabled=true;$('#stock-report-delete-all').disabled=true;
   $('#stock-report-title').textContent=symbol+' · Stock analysis';
@@ -2990,20 +3009,24 @@ async function viewStockReports(symbol,offset=0){
   try{
     let response=await fetch('/options/api/stock-analysis/reports/'+encodeURIComponent(symbol)+'?offset='+encodeURIComponent(offset),{credentials:'same-origin',cache:'no-store'});
     let data=await response.json();
+    if(stockReportLoad!==load)return;
     if(response.status===404&&offset===0){
       status.textContent='No saved stock analysis for '+symbol+'. Creating one now…';
       const quoteResponse=await fetch('/options/api/quote/'+encodeURIComponent(symbol),{credentials:'same-origin'});
       const quote=await quoteResponse.json();
+      if(stockReportLoad!==load)return;
       if(!quoteResponse.ok)throw Error(quote.detail||'Could not load a quote for '+symbol+'.');
       response=await fetch('/options/api/stock-analysis',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,quote})});
       const created=await response.json();
       if(!response.ok)throw Error(created.detail||'Could not create a stock analysis for '+symbol+'.');
       for(const row of state.watchlist||[])if(String(row.symbol||'').toUpperCase()===symbol){row.stock_report_count=Number(created.report_count)||1;row.stock_score=created.rating??null;row.stock_rating_label=created.rating_label??null}
       renderSymbolList();
+      if(stockReportLoad!==load)return;
       status.textContent='Stock analysis created. Loading saved report…';
       response=await fetch('/options/api/stock-analysis/reports/'+encodeURIComponent(symbol)+'?offset=0',{credentials:'same-origin',cache:'no-store'});
       data=await response.json();
     }
+    if(stockReportLoad!==load)return;
     if(!response.ok)throw Error(data.detail||'Saved stock analysis is unavailable.');
     const report=data.report||{};
     activeStockReportOffset=Number(data.offset)||0;
@@ -3025,6 +3048,7 @@ async function viewStockReports(symbol,offset=0){
     $('#stock-report-delete-all').disabled=activeStockReportCount<1;
     status.textContent='';
   }catch(error){
+    if(stockReportLoad!==load)return;
     status.textContent=error.message;
     $('#stock-report-previous').disabled=true;
     $('#stock-report-next').disabled=true;
@@ -3036,7 +3060,7 @@ function navigateStockReport(direction){
   if(!activeStockReportSymbol)return;
   const nextOffset=activeStockReportOffset+direction;
   if(nextOffset<0||nextOffset>=activeStockReportCount)return;
-  viewStockReports(activeStockReportSymbol,nextOffset);
+  viewStockReports(activeStockReportSymbol,nextOffset,stockReportIsInline());
 }
 async function deleteStockReport(){
   if(!activeStockReportSymbol||!activeStockReportId)return;
@@ -3050,7 +3074,7 @@ async function deleteStockReport(){
     for(const row of state.watchlist||[])if(row.symbol===symbol){row.stock_report_count=Number(data.report_count)||0;row.stock_score=data.rating??null;row.stock_rating_label=data.rating_label??null}
     updateStockReportsButton(symbol,Number(data.report_count)||0);
     renderRows();renderSymbolList();
-    if(Number(data.report_count)>0)await viewStockReports(symbol,Math.min(activeStockReportOffset,Number(data.report_count)-1));
+    if(Number(data.report_count)>0)await viewStockReports(symbol,Math.min(activeStockReportOffset,Number(data.report_count)-1),stockReportIsInline());
     else{closeStockReportViewer();toast('Deleted the stock analysis report. No saved reports remain for '+symbol+'.')}
   }catch(error){status.textContent=error.message;button.disabled=false}
 }
@@ -3070,8 +3094,11 @@ async function deleteAllStockReports(){
 }
 function closeStockReportViewer(){
   stockReportContext=undefined;
-  const backdrop=$('#stock-report-modal');
-  resetFullscreenModal(backdrop,backdrop.querySelector('.stock-report-modal'),$('#stock-report-fullscreen'));
+  stockReportLoad=undefined;
+  const backdrop=$('#stock-report-modal'),viewer=backdrop.querySelector('.stock-report-modal');
+  viewer.append($('#stock-report-content'));
+  $('#detail-stock-reports').hidden=true;
+  resetFullscreenModal(backdrop,viewer,$('#stock-report-fullscreen'));
 }
 $('#stock-report-fullscreen').addEventListener('click',event=>{
   const backdrop=$('#stock-report-modal');
