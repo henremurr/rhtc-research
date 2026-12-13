@@ -1,4 +1,4 @@
-"""Fidelity account history import for the authenticated options dashboard."""
+"""CSV account history import for the authenticated options dashboard."""
 import csv
 import hashlib
 import io
@@ -10,7 +10,9 @@ from contextlib import closing
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
-from typing import Annotated
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
 
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
@@ -39,24 +41,103 @@ FORMATS = {
 }
 
 
+TRANSACTION_FIELDS = COLUMNS.split(",")
+REQUIRED_FORMAT_FIELDS = {"trade_date", "action", "amount"}
+DATE_FORMATS = {"MDY": "%m/%d/%Y", "DMY": "%d/%m/%Y", "ISO": "%Y-%m-%d"}
+DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t"}
+
+
+class CustomTransactionFormat(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    columns: dict[str, str]
+    delimiter: Literal["comma", "semicolon", "tab"] = "comma"
+    date_order: Literal["MDY", "DMY", "ISO"] = "MDY"
+    decimal_style: Literal["dot", "comma"] = "dot"
+
+
+def custom_format_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS trading_csv_formats (
+        name_key TEXT PRIMARY KEY, name TEXT NOT NULL, configuration TEXT NOT NULL
+    )""")
+
+
+def custom_format(db, name):
+    custom_format_table(db)
+    row = db.execute("SELECT configuration FROM trading_csv_formats WHERE name_key=? AND name=?",
+                     (name.casefold(), name)).fetchone()
+    return CustomTransactionFormat.model_validate_json(row[0]) if row else None
+
+
+def known_format(db, name):
+    return name in FORMATS or custom_format(db, name) is not None
+
+
+def csv_reader(payload, delimiter=","):
+    return csv.reader(io.StringIO(payload.decode("utf-8-sig"), newline=""), delimiter=delimiter, strict=True)
+
+
+def preview_csv_columns(payload, delimiter, header_row):
+    for index, row in enumerate(csv_reader(payload, DELIMITERS[delimiter]), 1):
+        if index == header_row:
+            headers = [cell.strip() for cell in row if cell.strip()]
+            if not headers or len(headers) > 200 or len(headers) != len(set(headers)):
+                raise ValueError("Choose a header row with 1–200 unique column names.")
+            return headers
+    raise ValueError("The selected header row was not found.")
+
+
+async def read_csv_upload(request):
+    if request.headers.get("content-type", "").split(";")[0] != "text/csv":
+        raise HTTPException(415, "Select a CSV file.")
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > LIMIT:
+            raise HTTPException(413, "Choose a CSV under 8 MB.")
+        payload.extend(chunk)
+    return payload
+
+
+def custom_csv_decimal(value, decimal_style):
+    value = value.strip()
+    if value.startswith("(") and value.endswith(")"):
+        value = "-" + value[1:-1]
+    value = re.sub(r"^([+-]?)\$", r"\1", value)
+    decimal, grouping = (".", ",") if decimal_style == "dot" else (",", ".")
+    fraction, separator = re.escape(decimal), re.escape(grouping)
+    if not re.fullmatch(rf"[+-]?(?:[0-9]+|[0-9]{{1,3}}(?:{separator}[0-9]{{3}})+)(?:{fraction}[0-9]+)?", value):
+        raise ValueError("Invalid CSV number")
+    return Decimal(value.replace(grouping, "").replace(decimal, "."))
+
+
 def import_history(path, account, payload, broker="Fidelity"):
-    if broker not in FORMATS:
-        raise ValueError("Choose Fidelity, Fidelity IRA, Schwab, or Vanguard.")
-    mapping = FORMATS[broker]
+    date_format = DATE_FORMATS["MDY"]
+    delimiter = ","
+    definition = None
+    mapping = FORMATS.get(broker)
+    if mapping is None:
+        with closing(sqlite3.connect(path, timeout=20)) as db:
+            definition = custom_format(db, broker)
+        if definition is None:
+            raise ValueError("Choose a saved transaction file format.")
+        mapping = [definition.columns.get(field) for field in TRANSACTION_FIELDS]
+        date_format = DATE_FORMATS[definition.date_order]
+        delimiter = DELIMITERS[definition.delimiter]
     embedded = broker == "Fidelity IRA"
-    reader = csv.reader(io.StringIO(payload.decode("utf-8-sig")), strict=True)
+    reader = csv_reader(payload, delimiter)
     for header in reader:
         header = [name.strip() for name in header]
         if all(name in header for name in mapping if name) and (not embedded or "Account Number" in header):
             break
     else:
         raise ValueError(f"The file does not contain the expected {broker} transaction-history columns. Check the selected format.")
+    if broker not in FORMATS and any(header.count(name) != 1 for name in mapping if name):
+        raise ValueError("A mapped heading appears more than once in the file.")
     positions = [header.index(name) if name else None for name in mapping]
     account_column = header.index("Account Number") if embedded else None
     counts = Counter()
     records = []
     for row in reader:
-        if not row or (len(row) == 1 and not re.match(r"^\d", row[0])):
+        if not row or (broker not in FORMATS and not any(cell.strip() for cell in row)) or (len(row) == 1 and not re.match(r"^\d", row[0])):
             continue
         if len(row) != len(header):
             raise ValueError(f"Unexpected column count at line {reader.line_num}.")
@@ -75,17 +156,21 @@ def import_history(path, account, payload, broker="Fidelity"):
                 # Schwab appends "as of MM/DD/YYYY" to some cash activity dates.
                 # The leading date is the transaction date used in the report.
                 trade_date = re.split(r"\s+as\s+of\s+", trade_date, maxsplit=1, flags=re.I)[0].strip()
-            row[0] = datetime.strptime(trade_date, "%m/%d/%Y").date().isoformat()
+            if broker not in FORMATS and (not row[1] or not row[10]):
+                raise ValueError()
+            row[0] = datetime.strptime(trade_date, date_format).date().isoformat()
             if row[12]:
-                row[12] = datetime.strptime(row[12], "%m/%d/%Y").date().isoformat()
+                row[12] = datetime.strptime(row[12], date_format).date().isoformat()
             for i in range(5, 11):
                 if row[i]:
-                    number = Decimal(row[i].replace(",", "").replace("$", "").replace("(", "-").replace(")", ""))
+                    number = (custom_csv_decimal(row[i], definition.decimal_style) if definition else
+                              Decimal(row[i].replace(",", "").replace("$", "").replace("(", "-").replace(")", "")))
                     if not number.is_finite():
                         raise ValueError()
                     row[i] = format(number.normalize(), "f")
         except (ValueError, InvalidOperation):
-            raise ValueError(f"Invalid date or number at line {reader.line_num}.") from None
+            message = "Invalid date or number" if broker in FORMATS else "Invalid date or number, or missing action or amount"
+            raise ValueError(f"{message} at line {reader.line_num}.") from None
         # Balance and settlement status can change between exports. Occurrence
         # counts preserve separate identical fills in the same account history.
         key = hashlib.sha256(json.dumps(row[:11] if broker in ("Fidelity", "Fidelity IRA") else [broker, *row[:11]], ensure_ascii=False).encode()).hexdigest()
@@ -744,9 +829,9 @@ def register(app, database_path):
 
     @app.get("/api/cash-activity-report")
     def cash_activity_report(broker: str = "", account: str = ""):
-        if broker and broker not in FORMATS:
-            raise HTTPException(422, "Choose an account type.")
         with closing(sqlite3.connect(database_path(), timeout=20)) as db:
+            if broker and not known_format(db, broker):
+                raise HTTPException(422, "Choose an account type.")
             columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
             if not columns:
                 return {"accounts": [], "groups": []}
@@ -779,7 +864,7 @@ def register(app, database_path):
         return PAGE.replace("Import CSV files", escape(title.strip()[:300] or "Import CSV files"))
 
     def transaction_count(db, broker, account):
-        if broker not in FORMATS or not re.fullmatch(r"[A-Z0-9_-]{1,40}", account):
+        if not known_format(db, broker) or not re.fullmatch(r"[A-Z0-9_-]{1,40}", account):
             raise HTTPException(422, "Choose a file format and enter an account ID.")
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_transactions'").fetchone()
         if not exists:
@@ -788,11 +873,50 @@ def register(app, database_path):
             db.execute("ALTER TABLE trading_transactions ADD COLUMN broker TEXT NOT NULL DEFAULT 'Fidelity'")
         return db.execute("SELECT COUNT(*) FROM trading_transactions WHERE broker=? AND account=?", (broker, account)).fetchone()[0]
 
+    @app.get("/api/trading-import/formats")
+    def list_transaction_formats():
+        with closing(sqlite3.connect(database_path(), timeout=20)) as db:
+            custom_format_table(db)
+            return {"formats": [row[0] for row in db.execute("SELECT name FROM trading_csv_formats ORDER BY name_key")]}
+
+    @app.post("/api/trading-import/formats/columns")
+    async def get_transaction_format_columns(
+        request: Request, delimiter: Literal["comma", "semicolon", "tab"] = "comma",
+        header_row: int = Query(default=1, ge=1, le=100),
+    ):
+        payload = await read_csv_upload(request)
+        try:
+            headers = await run_in_threadpool(preview_csv_columns, payload, delimiter, header_row)
+        except (ValueError, csv.Error) as exc:
+            raise HTTPException(422, str(exc)) from None
+        return {"headers": headers}
+
+    @app.post("/api/trading-import/formats")
+    def save_transaction_format(data: CustomTransactionFormat):
+        name = " ".join(data.name.split())
+        if not name or name.casefold() in {builtin.casefold() for builtin in FORMATS}:
+            raise HTTPException(422, "Enter a unique name for the format.")
+        columns = {field: heading.strip() for field, heading in data.columns.items() if heading.strip()}
+        if not REQUIRED_FORMAT_FIELDS <= columns.keys() <= set(TRANSACTION_FIELDS):
+            raise HTTPException(422, "Map the trade date, action, and net amount to CSV columns.")
+        if len(set(columns.values())) != len(columns) or any(len(heading) > 300 for heading in columns.values()):
+            raise HTTPException(422, "Assign a different CSV column to each field.")
+        definition = data.model_copy(update={"name": name, "columns": columns})
+        with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
+            custom_format_table(db)
+            inserted = db.execute(
+                "INSERT OR IGNORE INTO trading_csv_formats(name_key, name, configuration) VALUES (?, ?, ?)",
+                (name.casefold(), name, definition.model_dump_json()),
+            )
+            if not inserted.rowcount:
+                raise HTTPException(409, "A format already uses that name.")
+        return {"name": name}
+
     @app.get("/api/trading-import/accounts")
     def list_import_accounts(broker: str):
-        if broker not in FORMATS:
-            raise HTTPException(422, "Choose a file format.")
         with closing(sqlite3.connect(database_path(), timeout=20)) as db:
+            if not known_format(db, broker):
+                raise HTTPException(422, "Choose a file format.")
             columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
             if "account" not in columns:
                 return {"accounts": []}
@@ -827,16 +951,10 @@ def register(app, database_path):
 
     @app.post("/api/trading-import")
     async def trading_import(request: Request, account: str, broker: str = "Fidelity"):
-        if request.headers.get("content-type", "").split(";")[0] != "text/csv":
-            raise HTTPException(415, "Select a CSV file.")
         account = account.strip().upper()
         if (account or broker != "Fidelity IRA") and not re.fullmatch(r"[A-Z0-9_-]{1,40}", account):
             raise HTTPException(422, "Enter a consistent account ID using letters, digits, underscores or hyphens.")
-        payload = bytearray()
-        async for chunk in request.stream():
-            if len(payload) + len(chunk) > LIMIT:
-                raise HTTPException(413, "Choose a CSV under 8 MB.")
-            payload.extend(chunk)
+        payload = await read_csv_upload(request)
         try:
             return await run_in_threadpool(import_history, database_path(), account, payload, broker)
         except (ValueError, csv.Error) as exc:
@@ -844,7 +962,32 @@ def register(app, database_path):
 
 
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Import CSV files</title><style>body{color-scheme:dark;background:#11171c;color:#edf1f4;font:16px system-ui;margin:auto;max-width:36rem;padding:2rem 1rem}label,input{display:block;margin:1rem 0}input,button{padding:.65rem;max-width:95%;font:inherit}a{color:#e2c778}button{background:#e2c778;color:#141414;border:0;border-radius:.4rem}</style>
-<a href="/options/">Back to dashboard</a><h1>Import CSV files</h1><p>Select the broker that produced your account history CSV. Use the same account ID for future imports.</p>
-<form><label>File format<select id="broker" style="display:block;padding:.65rem;font:inherit"><option>Fidelity</option><option>Fidelity IRA</option><option>Schwab</option><option>Vanguard</option></select></label><p id="format-help" aria-live="polite"></p><label>History CSV<input id="file" type="file" accept=".csv,text/csv" required></label><label for="saved-account">Existing account</label><select id="saved-account" style="padding:.65rem;font:inherit;max-width:100%"><option value="">Select an account</option></select><label>Account ID<input id="account" required maxlength="40" pattern="[A-Za-z0-9_\\-]+" autocomplete="off"></label><button>Import transactions</button></form><hr><button type="button" id="purge" style="background:#a32c32;color:white">Purge selected account</button><p role="status"></p>
-<script src="/options/static/trading-import.js?v=csp-1"></script></html>"""
+<title>Import CSV files</title><style>body{color-scheme:dark;background:#11171c;color:#edf1f4;font:16px system-ui;margin:auto;max-width:36rem;padding:2rem 1rem}label,input{display:block;margin:1rem 0}input,button{padding:.65rem;max-width:95%;font:inherit}select{max-width:100%;font:inherit}details{margin-block:1rem}summary{cursor:pointer;color:#e2c778}a{color:#e2c778}button{background:#e2c778;color:#141414;border:0;border-radius:.4rem}</style>
+<a href="/options/">Back to dashboard</a><h1>Import CSV files</h1><p>Select a format for your account history CSV. Use the same account ID for future imports.</p>
+<details id="custom-format-editor">
+  <summary>Add file format</summary>
+  <form id="custom-format-form">
+    <label>Format name<input id="custom-format-name" maxlength="80" required></label>
+    <label>Sample CSV<input id="custom-format-file" type="file" accept=".csv,text/csv" required></label>
+    <label>Column separator <select id="custom-format-delimiter">
+      <option value="comma">Comma</option><option value="semicolon">Semicolon</option><option value="tab">Tab</option>
+    </select></label>
+    <label>Header row <input id="custom-format-header" type="number" min="1" max="100" value="1" required></label>
+    <button id="read-format-columns" type="button">Read columns</button>
+    <fieldset id="custom-format-mapping" hidden>
+      <legend>Map CSV columns</legend><p>For buys and sells, map the ticker, quantity, and price when the file provides them.</p>
+      <label>Date order <select id="custom-format-date">
+        <option value="MDY">Month/day/year</option><option value="DMY">Day/month/year</option><option value="ISO">Year-month-day</option>
+      </select></label>
+      <label>Decimal separator <select id="custom-format-decimal">
+        <option value="dot">Period (1,234.56)</option><option value="comma">Comma (1.234,56)</option>
+      </select></label>
+      <div id="custom-format-columns"></div>
+      <button type="submit">Save format</button>
+    </fieldset>
+    <p id="custom-format-status" role="status"></p>
+  </form>
+</details>
+<form id="history-import-form"><label>File format<select id="broker" style="display:block;padding:.65rem;font:inherit"><option>Fidelity</option><option>Fidelity IRA</option><option>Schwab</option><option>Vanguard</option></select></label><p id="format-help" aria-live="polite"></p><label>History CSV<input id="file" type="file" accept=".csv,text/csv" required></label><label for="saved-account">Existing account</label><select id="saved-account" style="padding:.65rem;font:inherit;max-width:100%"><option value="">Select an account</option></select><label>Account ID<input id="account" required maxlength="40" pattern="[A-Za-z0-9_\\-]+" autocomplete="off"></label><button>Import transactions</button></form><hr><button type="button" id="purge" style="background:#a32c32;color:white">Purge selected account</button><p id="import-status" role="status"></p>
+
+<script src="/options/static/trading-import.js?v=custom-csv-1"></script></html>"""
