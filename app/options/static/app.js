@@ -590,7 +590,12 @@ function renderRows(){
   }
   visibleScreenerCalls.clear();
   if(!rows.length){
-    $('#rows').innerHTML=`<tr><td colspan="14" class="empty">${state.mode==='history'?'No saved snapshots on this browser yet. Refresh quotes to start a local history.':'No symbols match the selected filters.'}</td></tr>`;checkedScreenerCalls.clear();updateCheckedCallTotals();$('#showing').textContent='0 rows';return}
+    $('#rows').innerHTML='<tr><td colspan="14" class="empty">'+screenerEmptyMarkup()+'</td></tr>';
+    checkedScreenerCalls.clear();
+    updateCheckedCallTotals();
+    $('#showing').textContent='0 rows';
+    return;
+  }
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;
   const limitedRows=orderedRows.slice(0,Number(state.displayLimit)||300);
   const showGroupedRows=state.mode!=='history'&&(state.accounts.length!==1||state.peaks.length>0);
@@ -652,14 +657,30 @@ function ensureScreenerLoaded(){
   if(!screenRequested)void loadRows();
 }
 
+function screenerEmptyMarkup(){
+  if(state.mode==='history')return 'No saved snapshots on this browser yet. Refresh quotes to start a local history.';
+  const symbol=state.query.trim().toUpperCase();
+  if(state.mode==='overview'&&validTicker(symbol)){
+    if(state.watchlist.some(row=>row.symbol===symbol)){
+      return safe(symbol)+' is already on the watchlist. No rows match the current filters.';
+    }
+    if(state.editingEnabled){
+      return 'No symbols match the selected filters. <button type="button" class="refresh-btn" data-add-searched-ticker>Add '+safe(symbol)+' to watchlist…</button>';
+    }
+  }
+  return 'No symbols match the selected filters.';
+}
+
 function screenerRequests(){
   const peaks=state.accounts.length||!state.peaks.length?Object.keys(peakMeta):state.peaks;
   const spend=parseMaxSpend($('#max-spend').value);
+  const exactTicker=state.query.trim().toUpperCase();
+  const explicitWatchlistSearch=state.watchlist.some(row=>row.symbol===exactTicker);
   function request(peak, accounts){
     const query=new URLSearchParams({peak,q:state.query,sort:state.sort==='rhtc_score'?'income':state.sort,
       limit:'200',stock_only:'true',holdings_only:String(state.costOnly)});
     for(const account of accounts)query.append('accounts',account);
-    if(!state.costOnly&&!accounts.length&&Number.isFinite(spend))query.set('max_last',String(spend/100));
+    if(!explicitWatchlistSearch&&!state.costOnly&&!accounts.length&&Number.isFinite(spend))query.set('max_last',String(spend/100));
     return {url:'/options/api/opportunities?'+query,accounts};
   }
   const requests=peaks.filter(peak=>!state.accounts.length||state.peaks.includes(peak)).map(peak=>request(peak,[]));
@@ -5001,23 +5022,35 @@ const quotedTickerTier=$('#quoted-ticker-tier');
 const quotedTickerCancel=$('#quoted-ticker-cancel');
 let searchTimer,quoteLookupTimer,quoteLookupController,quotedTicker;
 
-async function checkUnlistedTicker(){
+async function checkUnlistedTicker(showStatus=false){
   const symbol=tickerSearch.value.trim().toUpperCase();
   if(!state.editingEnabled||state.mode!=='overview'||!validTicker(symbol)||
       state.watchlist.some(row=>row.symbol===symbol)||quotedTickerDialog.open)return;
   quoteLookupController?.abort();
   const controller=new AbortController();
+  const status=$('#screener-ticker-lookup-status');
+  const currentSearch=()=>!controller.signal.aborted&&tickerSearch.value.trim().toUpperCase()===symbol;
+  if(showStatus)status.textContent='Checking the last price for '+symbol+'…';
   quoteLookupController=controller;
   try{
     const response=await fetch('/options/api/quote/'+encodeURIComponent(symbol)+'?last_only=true',{
       signal:controller.signal
     });
-    if(!response.ok)return;
+    if(!response.ok){
+      if(showStatus&&currentSearch())status.textContent=response.status===404
+        ?'No last price was available for '+symbol+'.'
+        :'Could not retrieve the last price for '+symbol+'. Try again.';
+      return;
+    }
     const quote=await response.json();
-    if(controller.signal.aborted||tickerSearch.value.trim().toUpperCase()!==symbol||
+    if(!currentSearch()||
         state.mode!=='overview'||state.watchlist.some(row=>row.symbol===symbol)||
-        quotedTickerDialog.open||quote.symbol!==symbol||quote.source==='demo'||
-        !Number.isFinite(quote.price)||quote.price<=0)return;
+        quotedTickerDialog.open)return;
+    if(quote.symbol!==symbol||quote.source==='demo'||!Number.isFinite(quote.price)||quote.price<=0){
+      if(showStatus)status.textContent='No last price was available for '+symbol+'.';
+      return;
+    }
+    status.textContent='';
     quotedTicker={symbol,price:quote.price};
     $('#quoted-ticker-price').textContent=symbol+' · Last price $'+
       quote.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:8});
@@ -5025,12 +5058,16 @@ async function checkUnlistedTicker(){
     $('#quoted-ticker-status').textContent='';
     quotedTickerDialog.showModal();
   }catch{
-    // Searches without a usable quote continue to show the screener results.
+    if(showStatus&&currentSearch())status.textContent='Could not retrieve the last price for '+symbol+'. Try again.';
   }finally{
     if(quoteLookupController===controller)quoteLookupController=null;
   }
 }
+$('#rows').addEventListener('click',event=>{
+  if(event.target.closest('[data-add-searched-ticker]'))void checkUnlistedTicker(true);
+});
 tickerSearch.addEventListener('input',()=>{
+  $('#screener-ticker-lookup-status').textContent='';
   clearTimeout(searchTimer);
   clearTimeout(quoteLookupTimer);
   quoteLookupController?.abort();
