@@ -1706,31 +1706,6 @@ async function openWeeklyTargetPath(button){
   }catch(error){content.innerHTML='<p class="target-path-error">'+safe(error.message)+'</p>';status.textContent='Could not build the weekly target path.'}
 }
 function closeWeeklyTargetPath(){$('#target-path-modal').classList.remove('open')}
-function ensureEarningsInvestmentFilter(){
-  let controls=$('#earnings-report-controls');
-  if(controls)return controls;
-  controls=document.createElement('div');
-  controls.id='earnings-report-controls';
-  controls.className='earnings-report-controls';
-  let saved='',savedEps='all';
-  try{saved=localStorage.getItem('rhtc-earnings-investment')||'';savedEps=localStorage.getItem('rhtc-earnings-eps-filter')||'all'}catch(error){}
-  const mainSpend=$('#max-spend')?.value||'$10,000';
-  controls.innerHTML='<label class="max-last-control" for="earnings-max-spend"><span>Invest</span><input id="earnings-max-spend" type="text" inputmode="numeric" value="'+safe(saved||mainSpend)+'" aria-label="Maximum investment for a 100-share position"></label><label class="earnings-eps-filter" for="earnings-eps-sign"><span>EPS</span><select id="earnings-eps-sign" aria-label="Filter by estimated EPS sign"><option value="all">All EPS</option><option value="negative">Negative</option><option value="nonnegative">Not negative</option></select></label><button class="refresh-btn" type="button">Apply</button><small>Maximum cost for 100 shares</small>';
-  $('#earnings-report-modal .earnings-report-header').insertAdjacentElement('afterend',controls);
-  const epsSelect=controls.querySelector('#earnings-eps-sign');
-  epsSelect.value=['all','negative','nonnegative'].includes(savedEps)?savedEps:'all';
-  controls.querySelector('button').addEventListener('click',applyEarningsInvestmentFilter);
-  controls.querySelector('input').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();applyEarningsInvestmentFilter()}});
-  epsSelect.addEventListener('change',applyEarningsInvestmentFilter);
-  return controls;
-}
-function applyEarningsInvestmentFilter(){
-  const input=$('#earnings-max-spend'),investment=parseMaxSpend(input?.value),epsSign=$('#earnings-eps-sign')?.value||'all';
-  if(!Number.isFinite(investment)||investment<=0){toast('Enter an investment amount greater than $0.');input?.focus();return}
-  input.value=formatMaxSpend(investment);
-  try{localStorage.setItem('rhtc-earnings-investment',input.value);localStorage.setItem('rhtc-earnings-eps-filter',epsSign)}catch(error){}
-  void showEarningsReport();
-}
 const earningsMonthFormat=new Intl.DateTimeFormat('en-US',{month:'long',timeZone:'UTC'});
 const earningsMonthTitle=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
 const earningsMonthSelect=$('#earnings-month'),earningsYearInput=$('#earnings-year');
@@ -1817,15 +1792,11 @@ async function showEarningsReport(){
   modal.classList.add('open');
   earningsEvents=null;
   updateEarningsView();
-  ensureEarningsInvestmentFilter();
-  const investment=parseMaxSpend($('#earnings-max-spend')?.value);
-  const epsSign=$('#earnings-eps-sign')?.value||'all';
-  const params=new URLSearchParams();
-  if(Number.isFinite(investment)&&investment>0)params.set('max_investment',String(investment));
-  params.set('eps_sign',epsSign);
-  status.textContent='Loading saved upcoming earnings and current prices…';content.innerHTML='';
+  status.hidden=false;
+  status.textContent='Loading saved upcoming earnings and current prices…';
+  content.replaceChildren();
   try{
-    const response=await fetch('/options/api/earnings-report?'+params.toString(),{credentials:'same-origin',cache:'no-store'});
+    const response=await fetch('/options/api/earnings-report?include_prices=true',{credentials:'same-origin',cache:'no-store'});
     const data=await response.json();
     if(!response.ok)throw Error(data.detail||'Could not load the earnings report.');
     const events=(Array.isArray(data.events)?data.events:[]).slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.symbol||'').localeCompare(String(b.symbol||'')));
@@ -1895,10 +1866,8 @@ async function showEarningsReport(){
     content.insertAdjacentHTML('beforeend',earningsFootnotes);
     earningsEvents=events;
     updateEarningsView();
-    const total=Number(data.total_before_filter)||events.length;
-    const investmentText=Number.isFinite(investment)&&investment>0?' fitting '+formatMaxSpend(investment)+' for 100 shares':'';
-    const epsText=epsSign==='negative'?' · negative EPS':epsSign==='nonnegative'?' · EPS not negative':'';
-    status.textContent=events.length+' of '+total+' upcoming ticker'+(total===1?'':'s')+investmentText+epsText;
+    status.textContent='';
+    status.hidden=true;
   }catch(error){status.textContent=error.message}
 }
 let earningsReportPdfUrl='';

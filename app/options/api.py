@@ -5284,6 +5284,7 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
 async def get_earnings_report(
     max_investment: float | None = Query(default=None, gt=0),
     eps_sign: str = Query(default="all", pattern="^(all|negative|nonnegative)$"),
+    include_prices: bool = False,
 ):
     today = date.today()
     holding_symbols = {
@@ -5358,7 +5359,7 @@ async def get_earnings_report(
             elif eps_sign == "nonnegative" and float(estimate) >= 0:
                 filtered_events.append(event)
         events = filtered_events
-    if max_investment is not None and events:
+    if events and (include_prices or max_investment is not None):
         symbols = sorted({str(event.get("symbol") or "").upper() for event in events if event.get("symbol")})
         prices: dict[str, float] = {}
         token = os.getenv("TRADIER_API_TOKEN", "").strip()
@@ -5392,12 +5393,13 @@ async def get_earnings_report(
                 prices[symbol] = parse_number(demo_row(symbol, peaks.get(symbol, "Other"), seed_offset=index).get("price"))
         for event in events:
             event["last_price"] = prices.get(str(event.get("symbol") or "").upper())
-        events = [
-            event for event in events
-            if isinstance(event.get("last_price"), (int, float))
-            and math.isfinite(float(event["last_price"]))
-            and float(event["last_price"]) * 100 <= max_investment
-        ]
+        if max_investment is not None:
+            events = [
+                event for event in events
+                if isinstance(event.get("last_price"), (int, float))
+                and math.isfinite(float(event["last_price"]))
+                and float(event["last_price"]) * 100 <= max_investment
+            ]
     events.sort(key=lambda event: (event["date"], event["symbol"]))
     return {
         "as_of": today.isoformat(), "events": events, "count": len(events),
