@@ -41,7 +41,8 @@ class LongGameStorage:
     def latest_job_id(self):
         with self.connection() as db:
             row = db.execute(
-                "SELECT id FROM long_game_jobs ORDER BY CASE WHEN json_extract(state, '$.status') = 'running' "
+                "SELECT id FROM long_game_jobs WHERE json_extract(state, '$.status') != 'cancelled' "
+                "ORDER BY CASE WHEN json_extract(state, '$.status') = 'running' "
                 "OR json_extract(state, '$.resumable') = 1 THEN 0 ELSE 1 END, updated_at DESC LIMIT 1"
             ).fetchone()
         return row[0] if row else None
@@ -49,8 +50,9 @@ class LongGameStorage:
     def completed_reports(self):
         with self.connection() as db:
             rows = db.execute(
-                "SELECT id, json_extract(state, '$.as_of'), json_extract(state, '$.resumable') "
-                "FROM long_game_jobs WHERE json_extract(state, '$.status') = 'completed' "
+                "SELECT id, json_extract(state, '$.as_of'), "
+                "(json_extract(state, '$.resumable') = 1 OR json_extract(state, '$.status') = 'cancelled') "
+                "FROM long_game_jobs WHERE json_extract(state, '$.status') IN ('completed', 'cancelled') "
                 "AND length(json_extract(state, '$.analysis')) > 0 ORDER BY updated_at DESC"
             ).fetchall()
         return [{"job_id": row[0], "as_of": row[1], "partial": bool(row[2])} for row in rows]
