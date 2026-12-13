@@ -1781,6 +1781,7 @@ function updateEarningsView(){
   $('#earnings-view-calendar').setAttribute('aria-pressed',String(!earningsListView));
   $('#earnings-report-content').hidden=!earningsListView||!earningsEvents;
   $('#earnings-month-view').hidden=earningsListView||!earningsEvents;
+  $('.earnings-month-controls').hidden=earningsListView||!earningsEvents;
   if(!earningsListView&&earningsEvents)renderEarningsMonth();
 }
 function goToEarningsMonth(year,month){
