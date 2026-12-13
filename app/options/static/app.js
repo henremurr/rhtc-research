@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
+const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], customAccounts:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
 const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
@@ -41,7 +41,7 @@ function peakName(peak){return ({'AI/I':'AI / Infrastructure','EFM/I':'Energy / 
 function compactPeakName(peak){return ({'AI/I':'AI/I','EFM/I':'EFM/I','DS/I':'DS/I','Other':'Other'})[peak]||peak}
 function updateWatchlistCounts(){$('#count-overview').textContent=state.watchlist.length}
 function updateStorageNote(){const note=$('#symbol-storage-status');note.textContent=state.editingEnabled?'This shared list is saved on the RHTC server and appears in every browser.':'Shared editing is locked until Railway has a persistent Volume mounted at /data (RHTC_DATA_DIR=/data).';$('#import-browser-list').hidden=!(state.migrationOpen&&Array.isArray(state.legacyWatchlist)&&state.legacyWatchlist.length)}
-async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded()}
+async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;updateCustomAccounts(data.custom_accounts||[]);state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded()}
 function setSymbolError(message=''){$('#symbol-error').textContent=message}
 function hasPositiveQuantity(r){const quantity=Number(r.quantity);return r.quantity!==null&&r.quantity!==undefined&&r.quantity!==''&&Number.isFinite(quantity)}
 function hasHoldingDetails(r){return hasPositiveQuantity(r)}
@@ -198,7 +198,7 @@ function holdingsReportSnapshot(){
 }
 function peakOptions(selected){return [['','Select Peak'],['AI/I','AI / Infrastructure'],['EFM/I','Energy / Infrastructure'],['DS/I','Defense / Space'],['Other','Outside the Peaks']].map(([value,label])=>`<option value="${value}"${(selected??'')===value?' selected':''}>${label}</option>`).join('')}
 function accountStatus(account){return account==='Fidelity Brokerage'?'Taxable · Margin':['Fidelity IRA','Schwab PRCA','Vanguard 401k','Vanguard IRA-M'].includes(account)?'Non-taxable · Cash':'Tax/funding unknown'}
-function accountOptions(selected){return [['','No account'],['Fidelity Brokerage','Fidelity Brokerage'],['Fidelity IRA','Fidelity IRA'],['Schwab PRCA','Schwab PRCA'],['Vanguard 401k','Vanguard 401k'],['Vanguard IRA-M','Vanguard IRA-M']].map(([value,label])=>`<option value="${safe(value)}"${(selected||'')===value?' selected':''}>${safe(label)}</option>`).join('')}
+function accountOptions(selected){return [['','No account'],['Fidelity Brokerage','Fidelity Brokerage'],['Fidelity IRA','Fidelity IRA'],['Schwab PRCA','Schwab PRCA'],['Vanguard 401k','Vanguard 401k'],['Vanguard IRA-M','Vanguard IRA-M'],...state.customAccounts.map(name=>[name,name])].map(([value,label])=>`<option value="${safe(value)}"${(selected||'')===value?' selected':''}>${safe(label)}</option>`).join('')}
 function openFullscreenModal(backdrop,modal,toggle=null){modal.classList.add('is-fullscreen');backdrop.classList.add('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Exit full screen');toggle.title='Exit full screen';toggle.setAttribute('aria-pressed','true')}}
 function resetFullscreenModal(backdrop,modal,toggle=null){modal.classList.remove('is-fullscreen');backdrop.classList.remove('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Enter full screen');toggle.title='Enter full screen';toggle.setAttribute('aria-pressed','false')}}
 function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError();$('#symbol-filter').value='';$('#symbol-peak-filter').value='Holdings';$('#symbol-order-by').value='expy';if(prefillTicker){clearNewSymbolForm();$('#new-symbol').value=prefillTicker}renderSymbolList();const backdrop=$('#symbols-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'));if(prefillTicker)requestAnimationFrame(()=>$('#new-symbol').focus())}
@@ -4793,7 +4793,7 @@ async function saveEditedSymbol(row){
   if(await saveSymbolList(updated)){state.editingSymbol=null;renderSymbolList()}
 }
 window.showSettings=()=>{const backdrop=$('#settings-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSettings=()=>{const backdrop=$('#settings-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideDetail=()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle');resetFullscreenModal(backdrop,modal,button)};window.hideSymbols=()=>{const backdrop=$('#symbols-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSymbolAnalysis=()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle');stopAnalysisSpeech();resetFullscreenModal(backdrop,modal,button)};window.viewChain=viewChain;window.analyzeSymbol=analyzeSymbol;
-$('#analysis-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#detail-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#manage-symbols').addEventListener('click',()=>openSymbols());$('#buffett-screen-btn').addEventListener('click',runBuffettScreen);$('#buffett-purge-btn').addEventListener('click',purgeAllBuffettReports);$('#ceo-risk-screen-btn').addEventListener('click',runCeoRiskScreen);$('#ceo-risk-purge-btn').addEventListener('click',purgeAllCeoRiskReports);$('#clear-symbol-form').addEventListener('click',clearNewSymbolForm);$('#add-symbol').addEventListener('click',addSymbol);$('#new-symbol').addEventListener('keydown',e=>{if(e.key==='Enter')addSymbol()});$('#symbol-filter').addEventListener('input',renderSymbolList);$('#symbol-peak-filter').addEventListener('change',renderSymbolList);$('#symbol-order-by').addEventListener('change',renderSymbolList);$('#import-browser-list').addEventListener('click',()=>{if(state.legacyWatchlist)saveSymbolList(state.legacyWatchlist)});
+$('#analysis-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#detail-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#manage-symbols').addEventListener('click',()=>openSymbols());$('#buffett-screen-btn').addEventListener('click',runBuffettScreen);$('#buffett-purge-btn').addEventListener('click',purgeAllBuffettReports);$('#ceo-risk-screen-btn').addEventListener('click',runCeoRiskScreen);$('#ceo-risk-purge-btn').addEventListener('click',purgeAllCeoRiskReports);$('#clear-symbol-form').addEventListener('click',clearNewSymbolForm);$('#add-symbol').addEventListener('click',addSymbol);$('#new-symbol').addEventListener('keydown',e=>{if(e.key==='Enter')addSymbol()});$('#symbol-filter').addEventListener('input',renderSymbolList);$('#symbol-peak-filter').addEventListener('change',event=>{if(event.target.value!==':add-account')renderSymbolList();});$('#symbol-order-by').addEventListener('change',renderSymbolList);$('#import-browser-list').addEventListener('click',()=>{if(state.legacyWatchlist)saveSymbolList(state.legacyWatchlist)});
 $('#symbol-list').addEventListener('click',async e=>{const button=e.target.closest('button[data-action]');if(!button)return;const row=button.closest('.symbol-entry');if(!row)return;const action=button.dataset.action;setSymbolError();if(action==='stock-report'){viewStockReports(row.dataset.symbol);return}else if(action==='buffett-report'){viewBuffettReports(row.dataset.symbol);return}else if(action==='ceo-risk-report'){viewCeoRiskReports(row.dataset.symbol);return}else if(action==='edit'){state.editingSymbol=symbolAccountKey(row.dataset.symbol,row.dataset.account);renderSymbolList()}else if(action==='cancel'){state.editingSymbol=null;renderSymbolList()}else if(action==='add-call'){
   const calls=row.querySelector('.symbol-edit-calls');
   calls.insertAdjacentHTML('beforeend',editWatchlistCall({},calls.children.length));
@@ -4992,11 +4992,95 @@ $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 $('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
 const screenerFilter=$('#peak-filter');
-const screenerFilterChoices=[...screenerFilter.querySelectorAll('input')];
+const screenerFilterChoices=()=>[...screenerFilter.querySelectorAll('.peak-filter-choices input')];
+function updateCustomAccounts(accounts){
+  state.customAccounts=accounts;
+  for(const picker of [$('#new-account'),$('#symbol-peak-filter')]){
+    const previous=picker.value;
+    const addOption=picker.querySelector('[value=":add-account"]');
+    for(const option of picker.querySelectorAll('[data-custom-account]'))option.remove();
+    for(const name of accounts){
+      const option=new Option(name,picker.id==='new-account'?name:'account:'+name);
+      option.dataset.customAccount='';
+      picker.insertBefore(option,addOption);
+    }
+    picker.value=previous;
+  }
+  const firstPeak=$('#screener-first-peak');
+  const checked=new Set(screenerFilterChoices().filter(input=>input.checked).map(input=>input.value));
+  for(const label of screenerFilter.querySelectorAll('[data-custom-account]'))label.remove();
+  for(const name of accounts){
+    const input=document.createElement('input');
+    input.type='checkbox';
+    input.value='account:'+name;
+    input.checked=checked.has(input.value)||(!screenerFilter.open&&appliedTickerFilters.includes(input.value));
+    const label=document.createElement('label');
+    label.dataset.customAccount='';
+    label.append(input,' '+name);
+    firstPeak.before(label);
+  }
+}
+const accountDialog=$('#watchlist-account-dialog');
+const accountForm=$('#watchlist-account-form');
+let accountOrigin=null;
+function openAddWatchlistAccount(origin){
+  accountOrigin=origin;
+  accountForm.reset();
+  $('#watchlist-account-status').textContent='';
+  accountDialog.showModal();
+}
+$('#screener-add-account').addEventListener('click',()=>openAddWatchlistAccount(null));
+const cancelAccount=$('#watchlist-account-cancel');
+cancelAccount.addEventListener('click',()=>accountDialog.close());
+accountDialog.addEventListener('cancel',event=>{if(cancelAccount.disabled)event.preventDefault();});
+for(const picker of [$('#new-account'),$('#symbol-peak-filter')]){
+  picker.addEventListener('focus',()=>{picker.dataset.previousAccountValue=picker.value;});
+  picker.addEventListener('change',()=>{
+    if(picker.value!==':add-account'){
+      picker.dataset.previousAccountValue=picker.value;
+      return;
+    }
+    picker.value=picker.dataset.previousAccountValue??(picker.id==='new-account'?'':'Holdings');
+    openAddWatchlistAccount(picker);
+  });
+}
+accountForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const submit=event.submitter||accountForm.querySelector('[type="submit"]');
+  if(submit.disabled)return;
+  const origin=accountOrigin;
+  const status=$('#watchlist-account-status');
+  submit.disabled=true;
+  cancelAccount.disabled=true;
+  status.textContent='Saving account…';
+  try{
+    const response=await fetch('/options/api/watchlist/accounts',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:$('#watchlist-account-name').value})
+    });
+    const data=await response.json();
+    if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not save account.');
+    updateCustomAccounts(data.custom_accounts);
+    if(origin){
+      origin.value=origin.id==='new-account'?data.account:'account:'+data.account;
+      origin.dispatchEvent(new Event('change'));
+    }else if(screenerFilter.open){
+      const choice=screenerFilterChoices().find(input=>input.value==='account:'+data.account);
+      choice.checked=true;
+      choice.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    accountDialog.close();
+  }catch(error){
+    status.textContent=error.message;
+  }finally{
+    submit.disabled=false;
+    cancelAccount.disabled=false;
+  }
+});
 let appliedTickerFilters=['Holdings'];
 function applyTickerFilters(values){
   appliedTickerFilters=values.length?values:['Holdings'];
-  const selected=screenerFilterChoices.filter(input=>appliedTickerFilters.includes(input.value));
+  const selected=screenerFilterChoices().filter(input=>appliedTickerFilters.includes(input.value));
   screenerFilter.querySelector('summary').textContent=selected.length===1
     ?selected[0].parentElement.textContent.trim():selected.length+' ticker filters selected';
   state.costOnly=appliedTickerFilters.includes('Holdings');
@@ -5007,18 +5091,18 @@ function applyTickerFilters(values){
 }
 screenerFilter.addEventListener('toggle',()=>{
   if(screenerFilter.open){
-    for(const input of screenerFilterChoices)input.checked=appliedTickerFilters.includes(input.value);
+    for(const input of screenerFilterChoices())input.checked=appliedTickerFilters.includes(input.value);
   }
 });
 screenerFilter.addEventListener('change',({target})=>{
   if(!target.checked)return;
   const broad=value=>value==='All Peaks'||value==='Holdings';
-  for(const input of screenerFilterChoices){
+  for(const input of screenerFilterChoices()){
     if(input!==target&&(broad(target.value)||broad(input.value)))input.checked=false;
   }
 });
 $('#peak-filter-apply').addEventListener('click',()=>{
-  applyTickerFilters(screenerFilterChoices.filter(input=>input.checked).map(input=>input.value));
+  applyTickerFilters(screenerFilterChoices().filter(input=>input.checked).map(input=>input.value));
   screenerFilter.open=false;
   screenerFilter.querySelector('summary').focus();
 });

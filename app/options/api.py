@@ -350,6 +350,7 @@ def connect_watchlist_db() -> sqlite3.Connection:
         FROM symbols
         WHERE buffett_updated_at IS NOT NULL AND buffett_criteria_json IS NOT NULL
     """)
+    connection.execute("CREATE TABLE IF NOT EXISTS watchlist_accounts (name_key TEXT PRIMARY KEY, name TEXT NOT NULL)")
     connection.execute("CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     connection.execute("INSERT OR IGNORE INTO app_state(key, value) VALUES ('watchlist_seeded', '0')")
     seeded = connection.execute("SELECT value FROM app_state WHERE key = 'watchlist_seeded'").fetchone()
@@ -539,11 +540,24 @@ def validate_watchlist_call(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def custom_watchlist_accounts(connection: sqlite3.Connection) -> list[str]:
+    return [row["name"] for row in connection.execute("SELECT name FROM watchlist_accounts ORDER BY name_key")]
+
+
+def is_watchlist_account(account: str) -> bool:
+    if account in VALID_ACCOUNTS:
+        return True
+    with closing(connect_watchlist_db()) as connection:
+        row = connection.execute("SELECT name FROM watchlist_accounts WHERE name_key = ?", (account.casefold(),)).fetchone()
+        return row is not None and row["name"] == account
+
+
 def validate_watchlist(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if len(rows) > 300:
         raise HTTPException(400, "The watchlist can contain at most 300 symbols.")
     cleaned: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    valid_accounts = VALID_ACCOUNTS
     for item in rows:
         ticker = str(item.get("symbol", "")).strip().upper()
         peak = str(item.get("peak", "Other"))
@@ -561,7 +575,10 @@ def validate_watchlist(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ticker_account = (ticker, account)
         if not SYMBOL_PATTERN.fullmatch(ticker) or peak not in VALID_PEAKS or ticker_account in seen:
             raise HTTPException(400, "Use a unique ticker/account pair and a valid Three Peaks category.")
-        if account not in VALID_ACCOUNTS:
+        if account not in valid_accounts and valid_accounts is VALID_ACCOUNTS:
+            with closing(connect_watchlist_db()) as connection:
+                valid_accounts = VALID_ACCOUNTS.union(custom_watchlist_accounts(connection))
+        if account not in valid_accounts:
             raise HTTPException(400, "Choose a valid account or leave the account blank.")
         seen.add(ticker_account)
         cleaned.append({
@@ -1952,12 +1969,35 @@ async def get_watchlist(peak: str | None = None, q: str | None = None):
         rows = [r for r in rows if q.upper() in r["symbol"]]
     with closing(connect_watchlist_db()) as connection:
         state = connection.execute("SELECT value FROM app_state WHERE key = 'legacy_import_open'").fetchone()
+        custom_accounts = custom_watchlist_accounts(connection)
     return {
+        "custom_accounts": custom_accounts,
         "rows": rows,
         "count": len(rows),
         "migration_open": bool(state and state["value"] == "1"),
         "editing_enabled": watchlist_storage_ready(),
     }
+
+
+class WatchlistAccountCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+@app.post("/api/watchlist/accounts")
+async def add_watchlist_account(data: WatchlistAccountCreate):
+    require_watchlist_storage()
+    name = " ".join(data.name.split())
+    name_key = name.casefold()
+    reserved = {"all", "all accounts", "no account", "fidelity", "schwab", "vanguard", ":add-account"}
+    if not name or name_key in reserved or name_key in {account.casefold() for account in VALID_ACCOUNTS}:
+        raise HTTPException(400, "Enter a new account name distinct from the built-in accounts and filters.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in name):
+        raise HTTPException(400, "Account names cannot contain control characters.")
+    with closing(connect_watchlist_db()) as connection, connection:
+        connection.execute("INSERT OR IGNORE INTO watchlist_accounts(name_key, name) VALUES (?, ?)", (name_key, name))
+        saved = connection.execute("SELECT name FROM watchlist_accounts WHERE name_key = ?", (name_key,)).fetchone()
+        custom_accounts = custom_watchlist_accounts(connection)
+    return {"account": saved["name"], "custom_accounts": custom_accounts}
 
 
 @app.get("/api/watchlist/orphans")
@@ -2018,7 +2058,7 @@ async def update_watchlist(data: WatchlistUpdate):
 async def append_watchlist_call(symbol: str, data: dict[str, Any], account: str = Query(...)):
     require_watchlist_storage()
     symbol = symbol.strip().upper()
-    if not SYMBOL_PATTERN.fullmatch(symbol) or account not in VALID_ACCOUNTS:
+    if not SYMBOL_PATTERN.fullmatch(symbol) or not is_watchlist_account(account):
         raise HTTPException(400, "Use a valid ticker and account.")
     call = validate_watchlist_call(data)
     if not call["lt_call"] or not call["lt_expy"]:
@@ -2054,7 +2094,7 @@ async def append_watchlist_call(symbol: str, data: dict[str, Any], account: str 
 async def update_watchlist_holding(symbol: str, data: dict[str, Any], account: str = Query(...)):
     require_watchlist_storage()
     symbol = symbol.strip().upper()
-    if not SYMBOL_PATTERN.fullmatch(symbol) or account not in VALID_ACCOUNTS:
+    if not SYMBOL_PATTERN.fullmatch(symbol) or not is_watchlist_account(account):
         raise HTTPException(400, "Use a valid ticker and account.")
     share_price = optional_nonnegative_number(data, "share_price")
     quantity = optional_nonnegative_number(data, "quantity")
