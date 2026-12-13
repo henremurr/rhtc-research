@@ -2775,6 +2775,24 @@ body.news-mode .income-timeline { display: none; }
   width: 100%;
   overflow: auto;
 }
+.earnings-report-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background-color: inherit;
+}
+.earnings-report-header h2 { margin: 0; }
+.earnings-report-header .detail-modal-controls {
+  position: static;
+  align-self: center;
+  flex: none;
+  height: auto;
+  margin: 0;
+}
 #earnings-report-content .earnings-report-table {
   min-width: 860px;
   table-layout: auto;
