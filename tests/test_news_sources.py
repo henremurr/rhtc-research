@@ -579,12 +579,12 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn('/options/api/news/schedule', manager_script)
         self.assertIn('id="source-schedule-now"', template)
 
-    def test_dashboard_defaults_to_all_account_holdings(self):
+    def test_dashboard_defaults_to_fidelity_brokerage(self):
         root = Path(__file__).resolve().parents[1]/"app/options"
         template = (root/"templates/index.html").read_text()
         script = (root/"static/app.js").read_text()
-        self.assertIn('<input type="checkbox" value="Holdings" checked> Holdings only', template)
-        self.assertIn("costOnly:true, accounts:[]", script)
+        self.assertIn('<input type="checkbox" value="account:Fidelity Brokerage" checked> Fidelity Brokerage', template)
+        self.assertIn("costOnly:false, accounts:[defaultTickerFilter.slice(8)]", script)
         self.assertIn("holdings_only:String(state.costOnly)", script)
 
     def test_latest_scan_status_shared_across_origins(self):
