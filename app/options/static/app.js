@@ -932,15 +932,16 @@ function coveredCallPremiumPerDay({call}){
 }
 
 const coveredCallSortColumns={
+  premiumPerDay:{label:'Premium / DTE',value:coveredCallPremiumPerDay},
   dte:{label:'DTE',value:entry=>entry.call.dte,ascending:true},
   premium:{label:'Premium / contract',value:entry=>entry.call.bid*100},
   income:{label:'Gross income',value:entry=>entry.call.bid*100*entry.contracts},
   yield:{label:'Gross yield',value:holdingCallYieldOnCost},
   interest:{label:'Interest / contract',value:entry=>entry.interest_per_share*100,ascending:true},
   assignment:{label:'Net assignment / contract',value:entry=>entry.assignment_proceeds_per_share*100},
-  scenario:{label:'Scenario P/L / contract',value:entry=>entry.scenario_pl_per_share*100},
-  premiumPerDay:{label:'Premium / DTE',value:coveredCallPremiumPerDay},
 };
+
+const defaultCoveredCallSort={key:'premiumPerDay',ascending:false};
 
 function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
   const [baseline,...alternatives]=entries;
@@ -966,7 +967,6 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
   const money=value=>(value<0?'−':'')+'$'+fmt(Math.abs(value));
   const rows=[baseline,...alternatives].map((entry,index)=>{
     const {call,contracts}=entry;
-    const scenario=entry.scenario_pl_per_share*100;
     const premiumPerDay=coveredCallPremiumPerDay(entry);
     const key=callComparisonKey(call);
     const pinned=pinnedCall&&key===callComparisonKey(pinnedCall);
@@ -977,21 +977,20 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
       '<div class="covered-call-row-actions">'+pinButton+
       (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(key)+
         '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+
-      '</div></th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
+      '</div></th><td>'+(premiumPerDay===null?'—':money(premiumPerDay))+'</td><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
       money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
       money(entry.interest_per_share*100)+'</td><td>'+
-      money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+(premiumPerDay===null?'—':money(premiumPerDay))+'</td></tr>';
+      money(entry.assignment_proceeds_per_share*100)+'</td></tr>';
   }).join('');
   return '<p>Premium / DTE is the bid premium per contract divided by days to expiration.</p>'+
     '<div class="covered-call-comparison-order"><label for="covered-call-order">Order by</label><select id="covered-call-order" data-call-order>'+
-    '<option value="">Chain order</option>'+sortOptions+'</select>'+
+    sortOptions+'<option value=""'+(sort.key?'':' selected')+'>Chain order</option></select>'+
     '<button type="button" class="refresh-btn" data-reverse-call-order'+(sortColumn?'':' disabled')+'>'+
     (sortColumn?(sort.ascending?'Low to high ↑':'High to low ↓'):'Sort direction')+'</button></div>'+
     '<div class="covered-call-comparison-scroll" role="region" aria-label="Covered-call comparison table" tabindex="0">'+
-    '<table aria-label="Covered-call comparison"><thead><tr><th scope="col">Contract</th>'+sortHeader('dte')+
+    '<table aria-label="Covered-call comparison"><thead><tr><th scope="col">Contract</th>'+sortHeader('premiumPerDay')+sortHeader('dte')+
     '<th scope="col">Contracts</th>'+['premium','income','yield','interest'].map(sortHeader).join('')+
-    sortHeader('assignment')+sortHeader('scenario')+
-    sortHeader('premiumPerDay')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
+    sortHeader('assignment')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 
 function setupHoldingCallPicker(symbol,quote,accounts,view){
@@ -1063,7 +1062,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   let chainPromise=null,chainRequestedAt=0,chainData=null;
   let alternatives=[],matrixMetric='premium',choosingComparisons=false;
   const comparisonKeys=new Set();
-  let comparisonSort={key:'',ascending:true};
+  let comparisonSort=defaultCoveredCallSort;
   const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
   const currentPin=()=>{
     const pin=pinnedCalls.get(symbol);
@@ -1111,7 +1110,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   function clearComparison(){
     choosingComparisons=false;
     comparisonKeys.clear();
-    comparisonSort={key:'',ascending:true};
+    comparisonSort=defaultCoveredCallSort;
     closeComparison();
     updateComparisonControls();
   }
