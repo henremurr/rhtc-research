@@ -1027,7 +1027,10 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     '<button type="button" class="refresh-btn" data-call-metric="yield" aria-pressed="false">Yield</button></div>'+
     '<span data-call-metric-note>Bid premium per 100-share contract</span>'+
     '<div class="covered-call-matrix-selection-actions" role="group" aria-label="Selected call actions">'+
-    '<button type="button" form="holding-call-controls" name="chooseComparisons" class="refresh-btn" aria-pressed="false" disabled>Select alternatives</button>'+
+    '<div class="covered-call-alternatives-actions" role="group" aria-labelledby="covered-call-alternatives-label">'+
+    '<span id="covered-call-alternatives-label">Alternatives</span>'+
+    '<button type="button" form="holding-call-controls" name="allComparisons" class="refresh-btn" disabled>All</button>'+
+    '<button type="button" form="holding-call-controls" name="chooseComparisons" class="refresh-btn" aria-pressed="false" disabled>Select</button></div>'+
     '<button type="button" form="holding-call-controls" name="compareCalls" class="refresh-btn covered-call-compare-button" disabled>Compare</button>'+
     '<button type="button" form="holding-call-controls" name="focusCall" class="refresh-btn" disabled>Focus selected call</button>'+
     '<button type="button" form="holding-call-controls" name="pinCall" class="refresh-btn" disabled>Pin call</button>'+
@@ -1094,6 +1097,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     analysisPanel.hidden=false;
   }
   function updateComparisonControls(){
+    fields.allComparisons.disabled=!selectedPin||alternatives.length<2;
     fields.chooseComparisons.disabled=!selectedPin;
     fields.chooseComparisons.setAttribute('aria-pressed',String(choosingComparisons));
     fields.compareCalls.disabled=!selectedPin||!comparisonKeys.size;
@@ -1111,6 +1115,17 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     closeComparison();
     updateComparisonControls();
   }
+  fields.allComparisons.addEventListener('click',()=>{
+    const selectedKey=callComparisonKey(selectedPin);
+    comparisonKeys.clear();
+    for(const {call} of alternatives){
+      const key=callComparisonKey(call);
+      if(key!==selectedKey)comparisonKeys.add(key);
+    }
+    updateComparisonControls();
+    renderAlternatives(false);
+    if(!comparisonPanel.hidden)renderComparison();
+  });
   fields.chooseComparisons.addEventListener('click',()=>{
     choosingComparisons=!choosingComparisons;
     updateComparisonControls();
