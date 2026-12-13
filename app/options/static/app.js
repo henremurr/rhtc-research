@@ -1,5 +1,6 @@
 const $ = (s) => document.querySelector(s);
-const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], customAccounts:[], savedFilters:[], activeSavedFilter:null, editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
+const defaultTickerFilter = $('#peak-filter .peak-filter-choices input[checked]').value;
+const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:false, accounts:[defaultTickerFilter.slice(8)], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], customAccounts:[], savedFilters:[], activeSavedFilter:null, editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
 const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
@@ -5261,7 +5262,7 @@ accountForm.addEventListener('submit',async event=>{
     cancelAccount.disabled=false;
   }
 });
-let appliedTickerFilters=['Holdings'];
+let appliedTickerFilters=[defaultTickerFilter];
 function applyTickerFilters(values){
   appliedTickerFilters=values.length?values:['Holdings'];
   const selected=screenerFilterChoices().filter(input=>appliedTickerFilters.includes(input.value));
