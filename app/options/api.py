@@ -351,6 +351,7 @@ def connect_watchlist_db() -> sqlite3.Connection:
         WHERE buffett_updated_at IS NOT NULL AND buffett_criteria_json IS NOT NULL
     """)
     connection.execute("CREATE TABLE IF NOT EXISTS watchlist_accounts (name_key TEXT PRIMARY KEY, name TEXT NOT NULL)")
+    connection.execute("CREATE TABLE IF NOT EXISTS screener_filters (name_key TEXT PRIMARY KEY, name TEXT NOT NULL, criteria TEXT NOT NULL)")
     connection.execute("CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     connection.execute("INSERT OR IGNORE INTO app_state(key, value) VALUES ('watchlist_seeded', '0')")
     seeded = connection.execute("SELECT value FROM app_state WHERE key = 'watchlist_seeded'").fetchone()
@@ -1960,6 +1961,13 @@ async def review_forward_intelligence(symbol: str, data: ForwardReviewInput):
     return await asyncio.to_thread(review_fis,symbol,data.report_id,data.approved,data.note)
 
 
+def read_saved_screener_filters(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    return [
+        {"name": row["name"], **json.loads(row["criteria"])}
+        for row in connection.execute("SELECT name, criteria FROM screener_filters ORDER BY name_key")
+    ]
+
+
 @app.get("/api/watchlist")
 async def get_watchlist(peak: str | None = None, q: str | None = None):
     rows = read_watchlist()
@@ -1970,8 +1978,10 @@ async def get_watchlist(peak: str | None = None, q: str | None = None):
     with closing(connect_watchlist_db()) as connection:
         state = connection.execute("SELECT value FROM app_state WHERE key = 'legacy_import_open'").fetchone()
         custom_accounts = custom_watchlist_accounts(connection)
+        saved_filters = read_saved_screener_filters(connection)
     return {
         "custom_accounts": custom_accounts,
+        "saved_filters": saved_filters,
         "rows": rows,
         "count": len(rows),
         "migration_open": bool(state and state["value"] == "1"),
@@ -1998,6 +2008,42 @@ async def add_watchlist_account(data: WatchlistAccountCreate):
         saved = connection.execute("SELECT name FROM watchlist_accounts WHERE name_key = ?", (name_key,)).fetchone()
         custom_accounts = custom_watchlist_accounts(connection)
     return {"account": saved["name"], "custom_accounts": custom_accounts}
+
+
+class ScreenerFilterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    ticker: str = Field(default="", max_length=10)
+    peak: str = ""
+    account: str = Field(default="", max_length=100)
+    holdings_only: bool = False
+
+
+@app.post("/api/watchlist/filters")
+async def add_screener_filter(data: ScreenerFilterCreate):
+    require_watchlist_storage()
+    name = " ".join(data.name.split())
+    ticker = data.ticker.strip().upper()
+    if not name or any(ord(char) < 32 or ord(char) == 127 for char in name):
+        raise HTTPException(400, "Enter a filter name.")
+    if ticker and not SYMBOL_PATTERN.fullmatch(ticker):
+        raise HTTPException(400, "Enter a valid ticker.")
+    if data.peak and data.peak not in VALID_PEAKS:
+        raise HTTPException(400, "Select a valid tier.")
+    if data.account != "No account" and not is_watchlist_account(data.account):
+        raise HTTPException(400, "Select a valid account.")
+    if not (ticker or data.peak or data.account or data.holdings_only):
+        raise HTTPException(400, "Choose at least one filter criterion.")
+    criteria = data.model_dump(exclude={"name"})
+    criteria["ticker"] = ticker
+    with closing(connect_watchlist_db()) as connection, connection:
+        inserted = connection.execute(
+            "INSERT OR IGNORE INTO screener_filters(name_key, name, criteria) VALUES (?, ?, ?)",
+            (name.casefold(), name, json.dumps(criteria)),
+        )
+        if not inserted.rowcount:
+            raise HTTPException(409, "A saved filter already uses that name.")
+        saved_filters = read_saved_screener_filters(connection)
+    return {"name": name, "saved_filters": saved_filters}
 
 
 class QuotedWatchlistTicker(BaseModel):
@@ -3549,15 +3595,29 @@ async def opportunities(
     stock_only: bool = False,
     accounts: Annotated[list[str] | None, Query()] = None,
     max_last: float | None = Query(default=None, ge=0),
+    saved_filter: str = "",
 ):
     account_filters = set(accounts or ())
     if account:
         account_filters.add(account)
+    ticker = ""
+    if saved_filter:
+        with closing(connect_watchlist_db()) as connection:
+            row = connection.execute("SELECT criteria FROM screener_filters WHERE name = ?", (saved_filter,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "The saved filter was not found.")
+        criteria = json.loads(row["criteria"])
+        peak = criteria["peak"] or "All Peaks"
+        account_filters = {criteria["account"]} if criteria["account"] else set()
+        holdings_only = criteria["holdings_only"]
+        ticker = criteria["ticker"]
     account_families = account_filters & {"Fidelity", "Schwab", "Vanguard"}
     universe = read_watchlist()
     selected = []
     seen_symbols: set[str] = set()
     for item in universe:
+        if ticker and item["symbol"] != ticker:
+            continue
         if peak != "All Peaks" and item["peak"] != peak:
             continue
         item_account = str(item.get("account") or "")
@@ -3568,7 +3628,7 @@ async def opportunities(
             continue
         if q.upper() not in item["symbol"]:
             continue
-        if holdings_only or account_filters:
+        if holdings_only or (account_filters and not saved_filter):
             try:
                 if float(item.get("quantity") or 0) <= 0:
                     continue
