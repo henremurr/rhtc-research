@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], customAccounts:[], editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
+const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:true, accounts:[], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], customAccounts:[], savedFilters:[], activeSavedFilter:null, editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
 const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
@@ -41,7 +41,7 @@ function peakName(peak){return ({'AI/I':'AI / Infrastructure','EFM/I':'Energy / 
 function compactPeakName(peak){return ({'AI/I':'AI/I','EFM/I':'EFM/I','DS/I':'DS/I','Other':'Other'})[peak]||peak}
 function updateWatchlistCounts(){$('#count-overview').textContent=state.watchlist.length}
 function updateStorageNote(){const note=$('#symbol-storage-status');note.textContent=state.editingEnabled?'This shared list is saved on the RHTC server and appears in every browser.':'Shared editing is locked until Railway has a persistent Volume mounted at /data (RHTC_DATA_DIR=/data).';$('#import-browser-list').hidden=!(state.migrationOpen&&Array.isArray(state.legacyWatchlist)&&state.legacyWatchlist.length)}
-async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;updateCustomAccounts(data.custom_accounts||[]);state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded()}
+async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;updateCustomAccounts(data.custom_accounts||[]);updateSavedScreenerFilters(data.saved_filters||[]);state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded()}
 function setSymbolError(message=''){$('#symbol-error').textContent=message}
 function hasPositiveQuantity(r){const quantity=Number(r.quantity);return r.quantity!==null&&r.quantity!==undefined&&r.quantity!==''&&Number.isFinite(quantity)}
 function hasHoldingDetails(r){return hasPositiveQuantity(r)}
@@ -674,15 +674,18 @@ function screenerEmptyMarkup(){
 function screenerRequests(){
   const peaks=state.accounts.length||!state.peaks.length?Object.keys(peakMeta):state.peaks;
   const spend=parseMaxSpend($('#max-spend').value);
-  const exactTicker=state.query.trim().toUpperCase();
+  const preset=state.activeSavedFilter;
+  const exactTicker=preset?.ticker||state.query.trim().toUpperCase();
   const explicitWatchlistSearch=state.watchlist.some(row=>row.symbol===exactTicker);
   function request(peak, accounts){
     const query=new URLSearchParams({peak,q:state.query,sort:state.sort==='rhtc_score'?'income':state.sort,
       limit:'200',stock_only:'true',holdings_only:String(state.costOnly)});
     for(const account of accounts)query.append('accounts',account);
+    if(preset)query.set('saved_filter',preset.name);
     if(!explicitWatchlistSearch&&!state.costOnly&&!accounts.length&&Number.isFinite(spend))query.set('max_last',String(spend/100));
     return {url:'/options/api/opportunities?'+query,accounts};
   }
+  if(preset)return [request(preset.peak||'All Peaks',state.accounts)];
   const requests=peaks.filter(peak=>!state.accounts.length||state.peaks.includes(peak)).map(peak=>request(peak,[]));
   if(state.accounts.length)requests.push(...peaks.map(peak=>request(peak,state.accounts)));
   return requests;
@@ -5148,16 +5151,48 @@ function updateCustomAccounts(accounts){
     firstPeak.before(label);
   }
 }
+function updateSavedScreenerFilters(filters){
+  state.savedFilters=filters;
+  const checked=new Set(screenerFilterChoices().filter(input=>input.checked).map(input=>input.value));
+  for(const label of screenerFilter.querySelectorAll('[data-saved-filter]'))label.remove();
+  for(const filter of filters){
+    const input=document.createElement('input');
+    input.type='checkbox';
+    input.value='preset:'+filter.name;
+    input.checked=checked.has(input.value)||appliedTickerFilters.includes(input.value);
+    const label=document.createElement('label');
+    label.dataset.savedFilter='';
+    label.append(input,' '+filter.name);
+    $('#screener-first-peak').before(label);
+  }
+}
 const accountDialog=$('#watchlist-account-dialog');
 const accountForm=$('#watchlist-account-form');
 let accountOrigin=null;
+const filterBuilder=$('#screener-filter-builder');
+const filterCreateAccount=$('#screener-filter-create-account');
+const filterCriteria=$('#screener-filter-criteria');
+const saveAccount=accountForm.querySelector('[type="submit"]');
 function openAddWatchlistAccount(origin){
   accountOrigin=origin;
   accountForm.reset();
+  filterBuilder.hidden=Boolean(origin);
+  filterCriteria.hidden=false;
+  filterCriteria.disabled=Boolean(origin);
+  $('#watchlist-account-title').textContent=origin?'Add account':'Add filter';
+  accountForm.querySelector('label[for="watchlist-account-name"]').textContent=origin?'Account name':'Filter name';
+  saveAccount.textContent=origin?'Save account':'Save filter';
+  $('#screener-filter-tier').innerHTML=peakOptions('').replace('Select Peak','Any tier');
+  $('#screener-filter-account').innerHTML=accountOptions('')
+    .replace('>No account<','>Any account<')+'<option value="No account">No account</option>';
   $('#watchlist-account-status').textContent='';
   accountDialog.showModal();
 }
-$('#screener-add-account').addEventListener('click',()=>openAddWatchlistAccount(null));
+$('#screener-add-filter').addEventListener('click',()=>openAddWatchlistAccount(null));
+filterCreateAccount.addEventListener('change',()=>{
+  filterCriteria.hidden=filterCreateAccount.checked;
+  filterCriteria.disabled=filterCreateAccount.checked;
+});
 const cancelAccount=$('#watchlist-account-cancel');
 cancelAccount.addEventListener('click',()=>accountDialog.close());
 accountDialog.addEventListener('cancel',event=>{if(cancelAccount.disabled)event.preventDefault();});
@@ -5180,20 +5215,27 @@ accountForm.addEventListener('submit',async event=>{
   const status=$('#watchlist-account-status');
   submit.disabled=true;
   cancelAccount.disabled=true;
-  status.textContent='Saving account…';
+  const addAccount=Boolean(origin)||filterCreateAccount.checked;
+  const name=$('#watchlist-account-name').value;
+  status.textContent=addAccount?'Saving account…':'Saving filter…';
   try{
-    const response=await fetch('/options/api/watchlist/accounts',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:$('#watchlist-account-name').value})
+    const criteria=addAccount?{name}:{
+      name,ticker:$('#screener-filter-ticker').value.trim(),peak:$('#screener-filter-tier').value,
+      account:$('#screener-filter-account').value,holdings_only:$('#screener-filter-holdings').checked
+    };
+    const response=await fetch('/options/api/watchlist/'+(addAccount?'accounts':'filters'),{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(criteria)
     });
     const data=await response.json();
-    if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not save account.');
-    updateCustomAccounts(data.custom_accounts);
+    if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not save changes.');
+    if(addAccount)updateCustomAccounts(data.custom_accounts);
+    else updateSavedScreenerFilters(data.saved_filters);
     if(origin){
       origin.value=origin.id==='new-account'?data.account:'account:'+data.account;
       origin.dispatchEvent(new Event('change'));
     }else if(screenerFilter.open){
-      const choice=screenerFilterChoices().find(input=>input.value==='account:'+data.account);
+      const value=addAccount?'account:'+data.account:'preset:'+data.name;
+      const choice=screenerFilterChoices().find(input=>input.value===value);
       choice.checked=true;
       choice.dispatchEvent(new Event('change',{bubbles:true}));
     }
@@ -5211,9 +5253,13 @@ function applyTickerFilters(values){
   const selected=screenerFilterChoices().filter(input=>appliedTickerFilters.includes(input.value));
   screenerFilter.querySelector('summary').textContent=selected.length===1
     ?selected[0].parentElement.textContent.trim():selected.length+' ticker filters selected';
-  state.costOnly=appliedTickerFilters.includes('Holdings');
-  state.accounts=appliedTickerFilters.filter(value=>value.startsWith('account:')).map(value=>value.slice(8));
-  state.peaks=appliedTickerFilters.filter(value=>Object.hasOwn(peakMeta,value));
+  const preset=state.savedFilters.find(filter=>appliedTickerFilters.includes('preset:'+filter.name));
+  state.activeSavedFilter=preset||null;
+  state.costOnly=preset?preset.holdings_only:appliedTickerFilters.includes('Holdings');
+  state.accounts=preset?(preset.account?[preset.account]:[]):
+    appliedTickerFilters.filter(value=>value.startsWith('account:')).map(value=>value.slice(8));
+  state.peaks=preset?(preset.peak?[preset.peak]:[]):
+    appliedTickerFilters.filter(value=>Object.hasOwn(peakMeta,value));
   setMode('overview');
   loadRows({reuse:true});
 }
@@ -5224,7 +5270,7 @@ screenerFilter.addEventListener('toggle',()=>{
 });
 screenerFilter.addEventListener('change',({target})=>{
   if(!target.checked)return;
-  const broad=value=>value==='All Peaks'||value==='Holdings';
+  const broad=value=>value==='All Peaks'||value==='Holdings'||value.startsWith('preset:');
   for(const input of screenerFilterChoices()){
     if(input!==target&&(broad(target.value)||broad(input.value)))input.checked=false;
   }

@@ -2750,3 +2750,11 @@ body.news-mode .income-timeline { display: none; }
   border-radius: 5px;
   font: inherit;
 }
+
+.watchlist-edit-dialog .screener-filter-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.watchlist-edit-dialog .screener-filter-check input { width: auto; margin: 0; }
+#screener-filter-criteria { min-width: 0; margin-block: 10px; border: 1px solid var(--line); }
