@@ -169,7 +169,7 @@ function getFilteredSymbolRows(){const query=$('#symbol-filter').value.trim().to
 function renderSymbolList(){const query=$('#symbol-filter').value.trim().toUpperCase();const selectedFilter=$('#symbol-peak-filter').value;const sortBy=$('#symbol-order-by').value||'pg';const holdingsOnly=selectedFilter==='Holdings';const callsWritten=selectedFilter==='Show calls written';const addCalls=selectedFilter==='Add calls';const accountTracker=selectedFilter==='Account Tracker';const accountFilter=selectedFilter.startsWith('account:')?selectedFilter.slice(8):null;const symbols=getFilteredSymbolRows();
   $('#watchlist-screen-controls').hidden=symbols.length===0;
   const countLabel=holdingsOnly?'holdings with details':callsWritten?'calls written':addCalls?'add call candidates':accountTracker?'PG values':accountFilter!==null?accountFilter:selectedFilter==='All'?'symbols':`${peakName(selectedFilter)} symbols`;const sortLabel=sortBy==='buffett'?'Buffett score':sortBy==='ceo-risk'?'CEO Risk':sortBy==='rhtc-score'?'RHTC Score':sortBy==='pg'?'PG':sortBy==='tier'?'tier':sortBy==='expy'?'expiry':sortBy==='account'?'account':sortBy==='symbol-desc'?'Ticker Z-A':'Ticker A-Z';$('#symbol-count').textContent=`${symbols.length} ${countLabel} · sorted by ${sortLabel}`;
-$('#symbol-list').innerHTML=symbols.map(r=>{const accountKey=r.account||'';const editing=state.editingSymbol===symbolAccountKey(r.symbol,accountKey);if(editing)return `<div class="symbol-entry editing" data-symbol="${safe(r.symbol)}" data-account="${safe(accountKey)}"><input class="symbol-edit-ticker" aria-label="Ticker" maxlength="10" value="${safe(r.symbol)}"><select class="symbol-edit-peak" aria-label="Peak">${peakOptions(r.peak)}</select><input class="symbol-edit-price" aria-label="Share price" type="number" min="0" step="any" placeholder="Share price" value="${safe(r.share_price??'')}"><input class="symbol-edit-quantity" aria-label="Quantity" type="number" min="0" step="any" placeholder="Quantity" value="${safe(r.quantity??'')}"><select class="symbol-edit-account" aria-label="Account">${accountOptions(r.account)}</select><input class="symbol-edit-pg" aria-label="PG" placeholder="PG" type="text" maxlength="3" value="${safe(r.pg??'')}"><button type="button" data-action="save">Save</button><button type="button" class="secondary" data-action="cancel">Cancel</button><div class="symbol-edit-calls">${holdingCalls(r).map(editWatchlistCall).join('')}</div><button type="button" data-action="add-call">Add call</button></div>`;return `<div class="symbol-entry" data-position-cost="${symbolPositionCost(r)??''}" data-call-premium="${symbolCallPremium(r)??''}" data-quantity="${safe(r.quantity??'')}" data-share-price="${safe(r.share_price??'')}" data-symbol="${safe(r.symbol)}" data-account="${safe(r.account||'')}"><div class="symbol-actions symbol-delete-action"><button type="button" class="danger icon-button" data-action="delete" aria-label="Delete ${safe(r.symbol)}" title="Delete ${safe(r.symbol)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12m-10 0 1 14h6l1-14M9 7V4h6v3m-7 0h8"/></svg></button></div><small class="symbol-pg-details">${safe(r.pg||'—')}</small><button type="button" class="symbol-buffett-score" data-action="buffett-report" aria-label="Open Buffett report for ${safe(r.symbol)}" title="${Number.isFinite(Number(r.buffett_score))&&r.buffett_score!==null&&r.buffett_score!==''?'Open Buffett report · '+Number(r.buffett_score).toFixed(1)+'/100':'Open or create Buffett report'}">${Number.isFinite(Number(r.buffett_score))&&r.buffett_score!==null&&r.buffett_score!==''?Number(r.buffett_score).toFixed(1):'View'}</button><button type="button" class="symbol-ceo-risk-score" data-action="ceo-risk-report" aria-label="Open or create CEO Risk report for ${safe(r.symbol)}" title="${(r.ceo_risk_score!==null&&r.ceo_risk_score!==undefined&&r.ceo_risk_score!==''&&Number.isFinite(Number(r.ceo_risk_score)))?'CEO Risk '+Number(r.ceo_risk_score).toFixed(1)+'/100 · '+safe(r.ceo_risk_rating||''):'Open or create CEO Risk report'}">${r.ceo_risk_score!==null&&r.ceo_risk_score!==undefined&&r.ceo_risk_score!==''&&Number.isFinite(Number(r.ceo_risk_score))?Number(r.ceo_risk_score).toFixed(0):'—'}</button><small class="symbol-rhtc-score" title="RHTC composite score including eligible forward adjustment">${combinedRhtcScore(r)===null?'—':combinedRhtcScore(r).toFixed(2)}${fisMarkup(r)}</small><div class="symbol-description">${'<button type="button" class="buffett-report-ticker" data-action="stock-report" aria-label="Open stock analysis report for '+safe(r.symbol)+'" title="'+(Number(r.stock_report_count||0)>0?'Open saved stock analysis reports':'Open stock analysis screen')+'">'+safe(r.symbol)+'</button>'}<small>${safe(compactPeakName(r.peak))}</small><small class="symbol-account">${safe(r.account||'No account')} · ${safe(accountStatus(r.account))}</small><small class="symbol-holding-details">${safe(holdingDetails(r))}</small><small class="symbol-last-price">· last —</small><div class="symbol-option-details">${holdingCalls(r).map(call=>watchlistCallDetails(call,r)).join('')||'<small>—</small>'}</div></div><div class="symbol-actions"><button type="button" class="icon-button" data-action="edit" aria-label="Edit ${safe(r.symbol)}" title="Edit ${safe(r.symbol)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25Zm17.71-10.04a1 1 0 0 0 0-1.41l-2.51-2.51a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 2-1.66Z"/></svg></button></div></div>`}).join('')||'<div class="symbol-empty">No symbols match that search.</div>';updateWatchlistLastPriceDisplay();void refreshWatchlistLastPrices(symbols)}
+$('#symbol-list').innerHTML=symbols.map(r=>{const accountKey=r.account||'';const editing=state.editingSymbol===symbolAccountKey(r.symbol,accountKey);if(editing)return `<div class="symbol-entry editing" data-symbol="${safe(r.symbol)}" data-account="${safe(accountKey)}"><input class="symbol-edit-ticker" aria-label="Ticker" maxlength="10" value="${safe(r.symbol)}"><select class="symbol-edit-peak" aria-label="Peak">${peakOptions(r.peak)}</select><input class="symbol-edit-price" aria-label="Share price" type="number" min="0" step="any" placeholder="Share price" value="${safe(r.share_price??'')}"><input class="symbol-edit-quantity" aria-label="Quantity" type="number" min="0" step="any" placeholder="Quantity" value="${safe(r.quantity??'')}"><select class="symbol-edit-account" aria-label="Account">${accountOptions(r.account)}</select><input class="symbol-edit-pg" aria-label="PG" placeholder="PG" type="text" maxlength="3" value="${safe(r.pg??'')}"><button type="button" data-action="save">Save</button><button type="button" class="secondary" data-action="cancel">Cancel</button><div class="symbol-edit-calls">${holdingCalls(r).map(editWatchlistCall).join('')}</div><button type="button" data-action="add-call">Add call</button></div>`;return `<div class="symbol-entry" data-position-cost="${symbolPositionCost(r)??''}" data-call-premium="${symbolCallPremium(r)??''}" data-quantity="${safe(r.quantity??'')}" data-share-price="${safe(r.share_price??'')}" data-symbol="${safe(r.symbol)}" data-account="${safe(r.account||'')}"><div class="symbol-actions symbol-delete-action"><button type="button" class="danger icon-button" data-action="delete" aria-label="Delete ${safe(r.symbol)}" title="Delete ${safe(r.symbol)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12m-10 0 1 14h6l1-14M9 7V4h6v3m-7 0h8"/></svg></button></div><small class="symbol-pg-details">${safe(r.pg||'—')}</small><button type="button" class="symbol-buffett-score" data-action="buffett-report" aria-label="Open Buffett report for ${safe(r.symbol)}" title="${Number.isFinite(Number(r.buffett_score))&&r.buffett_score!==null&&r.buffett_score!==''?'Open Buffett report · '+Number(r.buffett_score).toFixed(1)+'/100':'Open or create Buffett report'}">${Number.isFinite(Number(r.buffett_score))&&r.buffett_score!==null&&r.buffett_score!==''?Number(r.buffett_score).toFixed(1):'View'}</button><button type="button" class="symbol-ceo-risk-score" data-action="ceo-risk-report" aria-label="Open or create CEO Risk report for ${safe(r.symbol)}" title="${(r.ceo_risk_score!==null&&r.ceo_risk_score!==undefined&&r.ceo_risk_score!==''&&Number.isFinite(Number(r.ceo_risk_score)))?'CEO Risk '+Number(r.ceo_risk_score).toFixed(1)+'/100 · '+safe(r.ceo_risk_rating||''):'Open or create CEO Risk report'}">${r.ceo_risk_score!==null&&r.ceo_risk_score!==undefined&&r.ceo_risk_score!==''&&Number.isFinite(Number(r.ceo_risk_score))?Number(r.ceo_risk_score).toFixed(0):'—'}</button><small class="symbol-rhtc-score" title="RHTC composite score including eligible forward adjustment">${combinedRhtcScore(r)===null?'—':combinedRhtcScore(r).toFixed(2)}${fisMarkup(r)}</small><div class="symbol-description">${'<button type="button" class="buffett-report-ticker" data-action="stock-details" aria-label="Open stock and call details for '+safe(r.symbol)+'" title="Open stock and call details">'+safe(r.symbol)+'</button>'}<small>${safe(compactPeakName(r.peak))}</small><small class="symbol-account">${safe(r.account||'No account')} · ${safe(accountStatus(r.account))}</small><small class="symbol-holding-details">${safe(holdingDetails(r))}</small><small class="symbol-last-price">· last —</small><div class="symbol-option-details">${holdingCalls(r).map(call=>watchlistCallDetails(call,r)).join('')||'<small>—</small>'}</div></div><div class="symbol-actions"><button type="button" class="icon-button" data-action="edit" aria-label="Edit ${safe(r.symbol)}" title="Edit ${safe(r.symbol)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25Zm17.71-10.04a1 1 0 0 0 0-1.41l-2.51-2.51a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 2-1.66Z"/></svg></button></div></div>`}).join('')||'<div class="symbol-empty">No symbols match that search.</div>';updateWatchlistLastPriceDisplay();void refreshWatchlistLastPrices(symbols)}
 function holdingsReportSnapshot(){
   const filter=$('#symbol-peak-filter').value;
   const account=filter.startsWith('account:')?filter.slice(8):null;
@@ -2214,7 +2214,7 @@ function updateStockReportsButton(symbol,count){
 }
 function viewCurrentStockReports(){
   const symbol=window.stockQuoteContext?.symbol;
-  if(symbol)viewStockReports(symbol,0,true);
+  if(symbol)viewStockReports(symbol);
 }
 async function viewCurrentCeoRisk(){
   const context=window.stockQuoteContext;
@@ -2799,9 +2799,9 @@ function stockQuoteSource(quote){
   return label+' · Quote time: '+quoteTimestamp(quote.quote_time);
 }
 
-async function viewChain(symbol,accountOverride){
+async function viewChain(symbol,accountOverride,{showReports=false}={}){
   const view=++expectedMoveView;
-  if(stockReportIsInline())closeStockReportViewer();
+  closeStockReportViewer();
   $('#holding-call-picker').hidden=true;
   expiryMove=null;
   const accounts=accountOverride ?? state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
@@ -2876,6 +2876,13 @@ async function viewChain(symbol,accountOverride){
     showStockMarketContext(symbol,quoteGrid);
     void loadShortSales(symbol,shortSales);
     setupHoldingCallPicker(symbol,quote,accounts,view);
+    if(showReports&&modal.classList.contains('open')){
+      const reports=$('#detail-stock-reports');
+      reports.closest('.stock-details-group').open=true;
+      reports.closest('.stock-details-section').open=true;
+      void viewStockReports(symbol);
+      reports.scrollIntoView({block:'nearest'});
+    }
   }catch(error){
     if(view!==expectedMoveView)return;
     $('#detail-company-overview').replaceChildren();
@@ -3113,11 +3120,8 @@ $('#stock-report-load-news').addEventListener('click',async event=>{
   }
 });
 
-function stockReportIsInline(){
-  return $('#stock-report-content').parentElement===$('#detail-stock-reports');
-}
-async function viewStockReports(symbol,offset=0,inline=false){
-  const modal=$('#stock-report-modal'),status=$('#stock-report-status');
+async function viewStockReports(symbol,offset=0){
+  const status=$('#stock-report-status');
   if(stockReportContext?.symbol!==symbol)openStockReportContext(symbol);
   const load={};
   stockReportLoad=load;
@@ -3126,17 +3130,7 @@ async function viewStockReports(symbol,offset=0,inline=false){
   activeStockReportCount=0;
   $('#stock-report-previous').disabled=true;
   $('#stock-report-next').disabled=true;
-  const viewer=modal.querySelector('.stock-report-modal'),section=$('#detail-stock-reports');
-  const content=$('#stock-report-content');
-  if(inline){
-    section.append(content);
-    section.hidden=false;
-  }else{
-    viewer.append(content);
-    section.hidden=true;
-    modal.classList.add('open');
-    viewer.scrollTop=0;
-  }
+  $('#detail-stock-reports').hidden=false;
   status.textContent='Loading saved stock analysis…';
   $('#stock-report-delete').disabled=true;$('#stock-report-delete-all').disabled=true;
   $('#stock-report-title').textContent=symbol+' · Stock analysis';
@@ -3199,7 +3193,7 @@ function navigateStockReport(direction){
   if(!activeStockReportSymbol)return;
   const nextOffset=activeStockReportOffset+direction;
   if(nextOffset<0||nextOffset>=activeStockReportCount)return;
-  viewStockReports(activeStockReportSymbol,nextOffset,stockReportIsInline());
+  viewStockReports(activeStockReportSymbol,nextOffset);
 }
 async function deleteStockReport(){
   if(!activeStockReportSymbol||!activeStockReportId)return;
@@ -3213,7 +3207,7 @@ async function deleteStockReport(){
     for(const row of state.watchlist||[])if(row.symbol===symbol){row.stock_report_count=Number(data.report_count)||0;row.stock_score=data.rating??null;row.stock_rating_label=data.rating_label??null}
     updateStockReportsButton(symbol,Number(data.report_count)||0);
     renderRows();renderSymbolList();
-    if(Number(data.report_count)>0)await viewStockReports(symbol,Math.min(activeStockReportOffset,Number(data.report_count)-1),stockReportIsInline());
+    if(Number(data.report_count)>0)await viewStockReports(symbol,Math.min(activeStockReportOffset,Number(data.report_count)-1));
     else{closeStockReportViewer();toast('Deleted the stock analysis report. No saved reports remain for '+symbol+'.')}
   }catch(error){status.textContent=error.message;button.disabled=false}
 }
@@ -3234,15 +3228,8 @@ async function deleteAllStockReports(){
 function closeStockReportViewer(){
   stockReportContext=undefined;
   stockReportLoad=undefined;
-  const backdrop=$('#stock-report-modal'),viewer=backdrop.querySelector('.stock-report-modal');
-  viewer.append($('#stock-report-content'));
   $('#detail-stock-reports').hidden=true;
-  resetFullscreenModal(backdrop,viewer,$('#stock-report-fullscreen'));
 }
-$('#stock-report-fullscreen').addEventListener('click',event=>{
-  const backdrop=$('#stock-report-modal');
-  toggleReportFullscreen(backdrop,backdrop.querySelector('.stock-report-modal'),[event.currentTarget]);
-});
 
 async function analyzeDisplayedSymbols(){
   const button=$('#analyze-displayed-btn'),stockButton=$('#analyze-displayed-stocks-btn'),progress=$('#batch-analysis-status');
@@ -4919,7 +4906,7 @@ async function saveEditedSymbol(row){
 }
 window.showSettings=()=>{const backdrop=$('#settings-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSettings=()=>{const backdrop=$('#settings-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideDetail=()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle');resetFullscreenModal(backdrop,modal,button)};window.hideSymbols=()=>{const backdrop=$('#symbols-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSymbolAnalysis=()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle');stopAnalysisSpeech();resetFullscreenModal(backdrop,modal,button)};window.viewChain=viewChain;window.analyzeSymbol=analyzeSymbol;
 $('#analysis-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#detail-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#manage-symbols').addEventListener('click',()=>openSymbols());$('#buffett-screen-btn').addEventListener('click',runBuffettScreen);$('#buffett-purge-btn').addEventListener('click',purgeAllBuffettReports);$('#ceo-risk-screen-btn').addEventListener('click',runCeoRiskScreen);$('#ceo-risk-purge-btn').addEventListener('click',purgeAllCeoRiskReports);$('#clear-symbol-form').addEventListener('click',clearNewSymbolForm);$('#add-symbol').addEventListener('click',addSymbol);$('#new-symbol').addEventListener('keydown',e=>{if(e.key==='Enter')addSymbol()});$('#symbol-filter').addEventListener('input',renderSymbolList);$('#symbol-peak-filter').addEventListener('change',event=>{if(event.target.value!==':add-account')renderSymbolList();});$('#symbol-order-by').addEventListener('change',renderSymbolList);$('#import-browser-list').addEventListener('click',()=>{if(state.legacyWatchlist)saveSymbolList(state.legacyWatchlist)});
-$('#symbol-list').addEventListener('click',async e=>{const button=e.target.closest('button[data-action]');if(!button)return;const row=button.closest('.symbol-entry');if(!row)return;const action=button.dataset.action;setSymbolError();if(action==='stock-report'){viewStockReports(row.dataset.symbol);return}else if(action==='buffett-report'){viewBuffettReports(row.dataset.symbol);return}else if(action==='ceo-risk-report'){viewCeoRiskReports(row.dataset.symbol);return}else if(action==='edit'){state.editingSymbol=symbolAccountKey(row.dataset.symbol,row.dataset.account);renderSymbolList()}else if(action==='cancel'){state.editingSymbol=null;renderSymbolList()}else if(action==='add-call'){
+$('#symbol-list').addEventListener('click',async e=>{const button=e.target.closest('button[data-action]');if(!button)return;const row=button.closest('.symbol-entry');if(!row)return;const action=button.dataset.action;setSymbolError();if(action==='stock-details'){window.hideSymbols();viewChain(row.dataset.symbol,row.dataset.account?[row.dataset.account]:[]);return}else if(action==='buffett-report'){viewBuffettReports(row.dataset.symbol);return}else if(action==='ceo-risk-report'){viewCeoRiskReports(row.dataset.symbol);return}else if(action==='edit'){state.editingSymbol=symbolAccountKey(row.dataset.symbol,row.dataset.account);renderSymbolList()}else if(action==='cancel'){state.editingSymbol=null;renderSymbolList()}else if(action==='add-call'){
   const calls=row.querySelector('.symbol-edit-calls');
   calls.insertAdjacentHTML('beforeend',editWatchlistCall({},calls.children.length));
   calls.lastElementChild.querySelector('input').focus();
