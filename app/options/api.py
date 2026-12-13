@@ -2000,6 +2000,34 @@ async def add_watchlist_account(data: WatchlistAccountCreate):
     return {"account": saved["name"], "custom_accounts": custom_accounts}
 
 
+class QuotedWatchlistTicker(BaseModel):
+    symbol: str
+    peak: str
+    price: float = Field(gt=0, allow_inf_nan=False)
+
+
+@app.post("/api/watchlist/quoted-ticker")
+async def add_quoted_watchlist_ticker(data: QuotedWatchlistTicker):
+    require_watchlist_storage()
+    symbol = data.symbol.strip().upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol) or data.peak not in VALID_PEAKS:
+        raise HTTPException(400, "Enter a valid ticker and select a tier.")
+    with closing(connect_watchlist_db()) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM symbols WHERE symbol = ?", (symbol,)).fetchone():
+            raise HTTPException(409, f"{symbol} is already on the watchlist.")
+        if connection.execute("SELECT COUNT(*) FROM symbols").fetchone()[0] >= 300:
+            raise HTTPException(400, "The watchlist can contain at most 300 entries.")
+        connection.execute(
+            "INSERT INTO symbols(position, symbol, peak, share_price) "
+            "SELECT COALESCE(MAX(position), -1) + 1, ?, ?, ? FROM symbols",
+            (symbol, data.peak, data.price),
+        )
+        connection.execute("UPDATE app_state SET value = '0' WHERE key = 'legacy_import_open'")
+    rows = read_watchlist()
+    return {"rows": rows, "count": len(rows)}
+
+
 @app.get("/api/watchlist/orphans")
 async def get_orphaned_tickers():
     with closing(connect_watchlist_db()) as connection:
@@ -3813,13 +3841,15 @@ async def market_snapshot() -> dict[str, Any]:
 
 
 @app.get("/api/quote/{symbol}")
-async def stock_quote(symbol: str):
+async def stock_quote(symbol: str, last_only: bool = False):
     symbol = symbol.upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
         raise HTTPException(404, "Invalid ticker symbol")
-    item = next((row for row in read_watchlist() if row["symbol"] == symbol), {"symbol": symbol, "peak": "Other"})
     token = os.getenv("TRADIER_API_TOKEN")
     if not token:
+        if last_only:
+            raise HTTPException(503, "A market quote is required to add a ticker from search.")
+        item = next((row for row in read_watchlist() if row["symbol"] == symbol), {"symbol": symbol, "peak": "Other"})
         row = demo_row(symbol, item["peak"])
         return {
             "symbol": symbol, "description": None, "price": row["price"],
@@ -3837,7 +3867,12 @@ async def stock_quote(symbol: str):
             quote = quote[0] if quote else {}
         if not quote or quote.get("type") == "error":
             raise HTTPException(404, f"No stock quote was returned for {symbol}.")
-        last = parse_number(quote.get("last")) or parse_number(quote.get("close"))
+        last = parse_number(quote.get("last"))
+        if last_only:
+            if quote.get("symbol") != symbol or not math.isfinite(last) or last <= 0:
+                raise HTTPException(404, f"No last price was returned for {symbol}.")
+            return {"symbol": symbol, "price": last, "source": data_source()}
+        last = last or parse_number(quote.get("close"))
         metrics = await provider.company_metrics(symbol)
         persist_ticker_earnings(symbol, metrics)
         return {
