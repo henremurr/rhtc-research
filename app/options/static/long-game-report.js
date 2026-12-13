@@ -71,18 +71,19 @@ async function requestJson(url,options){
   }
   return data;
 }
-const resume=document.getElementById('resume'),jobKey='rhtc-long-game-job';
+const resume=document.getElementById('resume'),cancel=document.getElementById('cancel'),jobKey='rhtc-long-game-job';
 const analysisUrl='/options/api/long-game-report/analyze';
-let jobId,shown=0;
+let jobId,shown=0,analyzing=false,cancelling=false;
 try{jobId=localStorage.getItem(jobKey)||sessionStorage.getItem(jobKey);}catch{}
-resume.hidden=!jobId;
+resume.hidden=cancel.hidden=!jobId;
 function rememberJob(id){
   jobId=id;
+  cancel.hidden=!id;
   try{if(id)localStorage.setItem(jobKey,id);else localStorage.removeItem(jobKey);sessionStorage.removeItem(jobKey);}catch{}
 }
 async function analyze(resuming){
-  run.disabled=true;
-  resume.disabled=true;
+  analyzing=true;
+  run.disabled=resume.disabled=cancel.disabled=true;
   resume.hidden=true;
   activityWindow.hidden=false;
   if(!resuming){activity.replaceChildren();shown=0;rememberJob(null);}
@@ -101,14 +102,17 @@ async function analyze(resuming){
     const {job_id}=await requestJson(target,{method:'POST'});
     if(jobId!==job_id)shown=0;
     rememberJob(job_id);
+    cancel.disabled=false;
     let misses=0;
-    while(true){
+    while(jobId===job_id){
       let data;
       try{
         data=await requestJson(url+'/'+encodeURIComponent(job_id),{cache:'no-store'});
+        if(jobId!==job_id)break;
         if(misses)log('Connection restored.');
         misses=0;
       }catch(error){
+        if(jobId!==job_id)break;
         if(!error.retryable||++misses>=5)throw error;
         if(misses===1)log('Connection interrupted. Retrying the status check.');
         await wait(4000);
@@ -116,6 +120,11 @@ async function analyze(resuming){
       }
       for(const line of data.activity.slice(shown))log(line);
       shown=data.activity.length;
+      if(data.status==='cancelled'){
+        rememberJob(null);
+        status.textContent='Analysis cancelled.';
+        break;
+      }
       if(data.status==='failed')throw Error(data.error);
       if(data.status==='completed'){
         setReport(job_id,data);
@@ -134,14 +143,14 @@ async function analyze(resuming){
   }finally{
     clearInterval(timer);
     tick();
-    run.disabled=false;
-    resume.disabled=false;
+    analyzing=false;
+    run.disabled=resume.disabled=cancel.disabled=cancelling;
     resume.hidden=!jobId;
   }
 }
 async function restoreSavedJob(){
   run.disabled=true;
-  resume.disabled=true;
+  resume.disabled=cancel.disabled=true;
   try{
     const latest=await requestJson(analysisUrl+'/latest',{cache:'no-store'});
     rememberJob(latest.job_id);
@@ -172,10 +181,32 @@ async function restoreSavedJob(){
     status.textContent=error.message;
   }finally{
     run.disabled=false;
-    resume.disabled=false;
+    resume.disabled=cancel.disabled=false;
     resume.hidden=!jobId;
   }
 }
 run.onclick=()=>analyze(false);
 resume.onclick=()=>analyze(true);
+cancel.onclick=async()=>{
+  if(!jobId)return;
+  cancelling=true;
+  run.disabled=cancel.disabled=resume.disabled=true;
+  try{
+    const id=jobId;
+    const data=await requestJson(analysisUrl+'/'+encodeURIComponent(id)+'/cancel',{method:'POST'});
+    if(data.status==='cancelled'){
+      rememberJob(null);
+      shown=0;
+      activityWindow.hidden=true;
+      status.textContent='Analysis cancelled.';
+    }
+  }catch(error){
+    status.textContent=error.message;
+  }finally{
+    cancelling=false;
+    cancel.disabled=false;
+    run.disabled=resume.disabled=analyzing;
+    resume.hidden=analyzing||!jobId;
+  }
+};
 void restoreSavedJob().then(()=>{ if(jobId && status.textContent.includes("running")) void analyze(true); });

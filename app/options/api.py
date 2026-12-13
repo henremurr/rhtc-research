@@ -4545,6 +4545,27 @@ async def resume_long_game_analysis(job_id: str):
     return {"job_id": job_id}
 
 
+@app.post("/api/long-game-report/analyze/{job_id}/cancel")
+async def cancel_long_game_analysis(job_id: str):
+    storage = long_game_storage()
+    active = _LONG_GAME_JOBS.get(job_id)
+    job = active if active is not None else storage.read_state(job_id)
+    if job is None:
+        raise HTTPException(404, "This analysis is no longer available.")
+    if job["status"] == "running" or job.get("resumable"):
+        job.update(status="cancelled", resumable=False)
+        job.pop("error", None)
+        job["activity"].append("Analysis cancelled.")
+        storage.save_state(job_id, job)
+    task = active.get("task") if active is not None and job["status"] == "cancelled" else None
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if _LONG_GAME_JOBS.get(job_id) is active:
+            _LONG_GAME_JOBS.pop(job_id)
+    return {"job_id": job_id, "status": job["status"]}
+
+
 @app.get("/api/long-game-report/analyze/latest")
 async def latest_long_game_analysis():
     job_id = next(iter(_LONG_GAME_JOBS), None) or long_game_storage().latest_job_id()
@@ -4612,6 +4633,8 @@ async def run_long_game_job(job_id, job, storage):
 
     try:
         result = await asyncio.wait_for(generate_long_game_analysis(job_id, job, storage, activity), timeout=900)
+        if job["status"] == "cancelled":
+            return
         job.update(status="completed", **result)
         activity("Partial report ready. Resume to retry unfinished research." if result["resumable"] else "Report ready.")
         if not result["resumable"]:
