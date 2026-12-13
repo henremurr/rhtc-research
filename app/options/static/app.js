@@ -1731,10 +1731,91 @@ function applyEarningsInvestmentFilter(){
   try{localStorage.setItem('rhtc-earnings-investment',input.value);localStorage.setItem('rhtc-earnings-eps-filter',epsSign)}catch(error){}
   void showEarningsReport();
 }
+const earningsMonthFormat=new Intl.DateTimeFormat('en-US',{month:'long',timeZone:'UTC'});
+const earningsMonthTitle=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+const earningsMonthSelect=$('#earnings-month'),earningsYearInput=$('#earnings-year');
+let earningsListView=false,earningsEvents=null,earningsMonth;
+for(let month=0;month<12;month++){
+  earningsMonthSelect.add(new Option(earningsMonthFormat.format(new Date(Date.UTC(2000,month,1))),String(month)));
+}
+function earningsTickerButton(event){
+  const ticker=safe(String(event.symbol||''));
+  return '<button type="button" class="earnings-stock-quote-btn" data-stock-symbol="'+ticker+
+    '" aria-label="Open stock and call details for '+ticker+'">'+ticker+'</button>';
+}
+function renderEarningsMonth(){
+  const year=earningsMonth.getUTCFullYear(),month=earningsMonth.getUTCMonth();
+  earningsMonthSelect.value=String(month);
+  earningsYearInput.value=String(year);
+  $('#earnings-prev-month').disabled=year===1900&&month===0;
+  $('#earnings-next-month').disabled=year===9999&&month===11;
+  $('#earnings-month-title').textContent=earningsMonthTitle.format(earningsMonth);
+  const today=new Date();
+  const days=new Map();
+  const prefix=earningsMonth.toISOString().slice(0,7)+'-';
+  for(const event of earningsEvents){
+    if(!event.date?.startsWith(prefix))continue;
+    const day=Number(event.date.slice(8,10));
+    if(!days.has(day))days.set(day,[]);
+    days.get(day).push(event);
+  }
+  const offset=(earningsMonth.getUTCDay()+6)%7;
+  const length=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+  const weeks=[];
+  for(let start=1-offset;start<=length;start+=7){
+    const cells=Array.from({length:7},(_,column)=>{
+      const day=start+column;
+      if(day<1||day>length)return '<td></td>';
+      const current=year===today.getFullYear()&&month===today.getMonth()&&day===today.getDate();
+      return '<td'+(current?' class="earnings-current-day"':'')+'><time datetime="'+prefix+
+        String(day).padStart(2,'0')+'"'+(current?' aria-current="date"':'')+'>'+day+'</time>'+
+        '<div class="earnings-day-tickers">'+(days.get(day)||[]).map(earningsTickerButton).join('')+'</div></td>';
+    });
+    weeks.push('<tr>'+cells.join('')+'</tr>');
+  }
+  $('#earnings-month-days').innerHTML=weeks.join('');
+  $('#earnings-month-empty').hidden=days.size>0;
+}
+function updateEarningsView(){
+  $('#earnings-view-list').setAttribute('aria-pressed',String(earningsListView));
+  $('#earnings-view-calendar').setAttribute('aria-pressed',String(!earningsListView));
+  $('#earnings-report-content').hidden=!earningsListView||!earningsEvents;
+  $('#earnings-month-view').hidden=earningsListView||!earningsEvents;
+  if(!earningsListView&&earningsEvents)renderEarningsMonth();
+}
+function goToEarningsMonth(year,month){
+  earningsMonth=new Date(Date.UTC(year,month,1));
+  updateEarningsView();
+}
+function showCurrentEarningsMonth(){
+  const today=new Date();
+  goToEarningsMonth(today.getFullYear(),today.getMonth());
+}
+$('#earnings-view-list').onclick=()=>{earningsListView=true;updateEarningsView();};
+$('#earnings-view-calendar').onclick=()=>{earningsListView=false;updateEarningsView();};
+$('#earnings-prev-month').onclick=()=>goToEarningsMonth(earningsMonth.getUTCFullYear(),earningsMonth.getUTCMonth()-1);
+$('#earnings-next-month').onclick=()=>goToEarningsMonth(earningsMonth.getUTCFullYear(),earningsMonth.getUTCMonth()+1);
+$('#earnings-today').onclick=showCurrentEarningsMonth;
+earningsMonthSelect.onchange=()=>goToEarningsMonth(earningsMonth.getUTCFullYear(),Number(earningsMonthSelect.value));
+earningsYearInput.onchange=()=>{
+  if(earningsYearInput.reportValidity())goToEarningsMonth(earningsYearInput.valueAsNumber,earningsMonth.getUTCMonth());
+};
+for(const selector of ['#earnings-report-content','#earnings-month-view']){
+  $(selector).addEventListener('click',event=>{
+    const button=event.target.closest('[data-stock-symbol]');
+    if(button)viewChain(button.dataset.stockSymbol,[]);
+  });
+}
 async function showEarningsReport(){
   $('#earnings-report-title').textContent=$('#open-earnings-report').textContent.trim();
   const modal=$('#earnings-report-modal'),status=$('#earnings-report-status'),content=$('#earnings-report-content');
+  if(!modal.classList.contains('open')){
+    earningsListView=false;
+    showCurrentEarningsMonth();
+  }
   modal.classList.add('open');
+  earningsEvents=null;
+  updateEarningsView();
   ensureEarningsInvestmentFilter();
   const investment=parseMaxSpend($('#earnings-max-spend')?.value);
   const epsSign=$('#earnings-eps-sign')?.value||'all';
@@ -1748,7 +1829,6 @@ async function showEarningsReport(){
     if(!response.ok)throw Error(data.detail||'Could not load the earnings report.');
     const events=(Array.isArray(data.events)?data.events:[]).slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.symbol||'').localeCompare(String(b.symbol||'')));
     $('#earnings-report-meta').textContent='Future scheduled dates · as of '+(data.as_of||new Date().toISOString().slice(0,10));
-    content.onclick=event=>{const button=event.target.closest('[data-stock-symbol]');if(button)viewChain(button.dataset.stockSymbol,[])};
   const groupedEvents=[];
   for(const event of events){
     const date=event.date?new Date(event.date+'T00:00:00Z'):null;
@@ -1793,8 +1873,7 @@ async function showEarningsReport(){
       const revenueNumber=event.revenue==null?NaN:Number(event.revenue);
       const margin=Number.isFinite(earningsNumber)&&Number.isFinite(revenueNumber)&&revenueNumber>0?earningsNumber/revenueNumber*100:NaN;
       const marginText=Number.isFinite(margin)?margin.toFixed(1)+'%':'—';
-      const ticker=String(event.symbol||'');
-      const tickerButton='<button type="button" class="earnings-stock-quote-btn" data-stock-symbol="'+safe(ticker)+'" aria-label="Open stock and call details for '+safe(ticker)+'" title="Open stock and call details">'+safe(ticker)+'</button>';
+      const tickerButton=earningsTickerButton(event);
       const holdingMarker=event.is_holding?'<span class="earnings-holding-marker"> (holding)</span>':'';
       return weekHeading+'<tr><td>'+safe(eventDate)+'</td><td data-label="Ticker">'+tickerButton+holdingMarker+'</td><td data-label="Last">'+safe(lastText)+'</td><td data-label="Shares outstanding" style="color:'+(Number(event.shares_outstanding)<0?'#d32f2f':'')+'">'+safe(sharesText)+'</td><td data-label="Revenue (TTM)" style="color:'+(revenueNumber<0?'#d32f2f':'')+'">'+safe(revenueText)+'</td><td data-label="Earnings (TTM)" style="color:'+(earningsNumber<0?'#d32f2f':'')+'">'+safe(earningsText)+'</td><td data-label="Margin (TTM)" style="color:'+(margin<0?'#d32f2f':'')+'">'+safe(marginText)+'</td><td data-label="P/E (TTM)">'+safe(peText)+'</td><td data-label="EPS (TTM)" style="color:'+ttmEpsColor+'">'+safe(ttmEpsText)+'</td><td data-label="EPS (TTM/4) average" style="color:'+ttmEpsColor+'">'+safe(ttmQuarterAvgText)+'</td><td data-label="qEPS forecast" style="color:'+epsColor+'">'+safe(eps)+'</td></tr>';
     }).join('');
@@ -1814,6 +1893,8 @@ async function showEarningsReport(){
       +'<p><b>Timing and data note:</b> TTM means trailing 12 months (historical), while the upcoming EPS estimate is forward-looking for one quarter. Financial values are drawn from the latest saved Stock Analysis snapshot, may cover different update times, and can be stale or missing. Dates and EPS estimates may change. These figures are informational and are not standalone trading signals.</p>'
       +'</section>';
     content.insertAdjacentHTML('beforeend',earningsFootnotes);
+    earningsEvents=events;
+    updateEarningsView();
     const total=Number(data.total_before_filter)||events.length;
     const investmentText=Number.isFinite(investment)&&investment>0?' fitting '+formatMaxSpend(investment)+' for 100 shares':'';
     const epsText=epsSign==='negative'?' · negative EPS':epsSign==='nonnegative'?' · EPS not negative':'';

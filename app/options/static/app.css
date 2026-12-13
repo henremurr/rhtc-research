@@ -2785,3 +2785,39 @@ body.news-mode .income-timeline { display: none; }
 #earnings-report-content .earnings-report-table :is(th, td) {
   padding-inline: 8px;
 }
+
+.earnings-view-controls, .earnings-month-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.earnings-view-controls .trade-action[aria-pressed="true"] {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.earnings-month-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.earnings-month-controls :is(select, input) {
+  min-height: 36px;
+  padding: 4px 8px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.earnings-month-controls input { width: 6em; }
+.earnings-month-scroll { overflow-x: auto; }
+.earnings-month-grid { min-width: 490px; }
+.earnings-month-grid th { text-align: center; }
+.earnings-month-grid td {
+  height: 70px;
+  padding: 6px;
+  vertical-align: top;
+  white-space: normal;
+  border: 1px solid var(--line);
+}
+.earnings-month-grid time { display: block; margin-bottom: 4px; }
+.earnings-current-day time { color: var(--gold-dark); font-weight: 700; }
+:root[data-theme="dark"] .earnings-current-day time { color: var(--gold); }
+.earnings-day-tickers { display: flex; flex-wrap: wrap; gap: 4px; }
+.earnings-day-tickers .earnings-stock-quote-btn { padding-inline: 5px; overflow-wrap: anywhere; }
