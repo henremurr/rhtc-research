@@ -2683,7 +2683,7 @@ body.news-mode .income-timeline { display: none; }
   .screener-table .screener-income-selection { max-width: 100%; flex-wrap: wrap; justify-content: end; }
 }
 
-#options-view .screener-table :is(.contract b, .number, .quote, .yield-pill, .quote-volume, .oi) {
+#options-view .screener-table :is(.peak-chip, .contract b, .number, .quote, .yield-pill, .quote-volume, .oi) {
   white-space: nowrap;
   overflow-wrap: normal;
 }
