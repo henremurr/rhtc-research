@@ -1716,7 +1716,7 @@ function ensureEarningsInvestmentFilter(){
   try{saved=localStorage.getItem('rhtc-earnings-investment')||'';savedEps=localStorage.getItem('rhtc-earnings-eps-filter')||'all'}catch(error){}
   const mainSpend=$('#max-spend')?.value||'$10,000';
   controls.innerHTML='<label class="max-last-control" for="earnings-max-spend"><span>Invest</span><input id="earnings-max-spend" type="text" inputmode="numeric" value="'+safe(saved||mainSpend)+'" aria-label="Maximum investment for a 100-share position"></label><label class="earnings-eps-filter" for="earnings-eps-sign"><span>EPS</span><select id="earnings-eps-sign" aria-label="Filter by estimated EPS sign"><option value="all">All EPS</option><option value="negative">Negative</option><option value="nonnegative">Not negative</option></select></label><button class="refresh-btn" type="button">Apply</button><small>Maximum cost for 100 shares</small>';
-  $('#earnings-report-meta').insertAdjacentElement('afterend',controls);
+  $('#earnings-report-modal .earnings-report-header').insertAdjacentElement('afterend',controls);
   const epsSelect=controls.querySelector('#earnings-eps-sign');
   epsSelect.value=['all','negative','nonnegative'].includes(savedEps)?savedEps:'all';
   controls.querySelector('button').addEventListener('click',applyEarningsInvestmentFilter);
@@ -1829,7 +1829,6 @@ async function showEarningsReport(){
     const data=await response.json();
     if(!response.ok)throw Error(data.detail||'Could not load the earnings report.');
     const events=(Array.isArray(data.events)?data.events:[]).slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.symbol||'').localeCompare(String(b.symbol||'')));
-    $('#earnings-report-meta').textContent='Future scheduled dates · as of '+(data.as_of||new Date().toISOString().slice(0,10));
   const groupedEvents=[];
   for(const event of events){
     const date=event.date?new Date(event.date+'T00:00:00Z'):null;
