@@ -4681,10 +4681,11 @@ async def generate_long_game_analysis(job_id, job, storage, activity):
     try:
         async with AsyncOpenAI(api_key=key, timeout=90, max_retries=1) as client:
             analysis, missing_batches = await analyze_long_game(
-                client, os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+                client, os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini",
                 facts, stock, ceo, news, timestamp, activity, job["checkpoint"],
                 lambda checkpoint_key, answer: storage.save_checkpoint(job_id, checkpoint_key, answer),
                 long_game_failure_reason,
+                fallback_model=os.getenv("RHTC_LONG_GAME_FALLBACK_MODEL", "gpt-4.1-mini").strip(),
             )
     except Exception as error:
         raise HTTPException(502, f"{long_game_failure_reason(error)} Choose Resume to continue.") from error

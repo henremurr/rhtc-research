@@ -129,23 +129,47 @@ class IncompleteLongGameResponse(Exception):
     """The analysis provider did not return a complete answer."""
 
 
+def model_unavailable(error):
+    return getattr(error, "status_code", None) == 404 or getattr(error, "code", None) == "model_not_found"
+
+
 from app.application_metrics import workflow as metric_workflow
 
 @metric_workflow("Long Game Report")
-async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error):
+async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error, *, fallback_model="gpt-4.1-mini"):
     semaphore = asyncio.Semaphore(4)
+    model_error = None
     held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))
 
     async def response(instructions, payload, max_tokens, *, allow_continuation=False):
+        nonlocal model, model_error
         encoded = json.dumps(payload, ensure_ascii=False)
-        key = hashlib.sha256(json.dumps([model, instructions, encoded]).encode()).hexdigest()
-        if key in checkpoint:
-            return checkpoint[key]
-        async with semaphore:
-            result = await client.responses.create(
-                model=model, instructions=instructions, input=encoded,
-                max_output_tokens=max_tokens, store=False, reasoning={"effort": "low"},
-            )
+        while True:
+            async with semaphore:
+                if model_error is not None:
+                    raise model_error
+                requested_model = model
+                key = hashlib.sha256(json.dumps([requested_model, instructions, encoded]).encode()).hexdigest()
+                if key in checkpoint:
+                    return checkpoint[key]
+                try:
+                    result = await client.responses.create(
+                        model=requested_model, instructions=instructions, input=encoded,
+                        max_output_tokens=max_tokens, store=False,
+                        **({"reasoning": {"effort": "low"}} if requested_model.startswith(("gpt-5", "o")) else {}),
+                    )
+                except Exception as error:
+                    if not model_unavailable(error):
+                        raise
+                    if requested_model != model:
+                        continue
+                    if fallback_model and fallback_model != requested_model:
+                        model = fallback_model
+                        activity(f"OpenAI could not use {requested_model}. Continuing with {model}.")
+                        continue
+                    model_error = error
+                    raise
+                break
         answer = (result.output_text or "").strip()
         reason = getattr(getattr(result, "incomplete_details", None), "reason", None)
         needs_continuation = result.status == "incomplete" and reason == "max_output_tokens"
@@ -169,6 +193,8 @@ async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, a
                 {"held_tickers": held, "records": batch}, 4500,
             )
         except Exception as error:
+            if model_unavailable(error):
+                raise
             logger.warning("Long Game research batch failed (%s)", type(error).__name__)
             activity(f"Batch {index} failed. {describe_error(error)} Retrying with shorter excerpts.")
             try:
@@ -178,6 +204,8 @@ async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, a
                     {"held_tickers": held, "records": [[compact(field, 320) for field in row] for row in batch]}, 5000,
                 )
             except Exception as retry_error:
+                if model_unavailable(retry_error):
+                    raise
                 logger.warning("Long Game research batch retry failed (%s)", type(retry_error).__name__)
                 activity(f"Batch {index} retry failed. {describe_error(retry_error)} Continuing with completed research.")
                 return None
