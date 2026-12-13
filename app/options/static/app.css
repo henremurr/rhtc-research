@@ -2762,3 +2762,26 @@ body.news-mode .income-timeline { display: none; }
 }
 .watchlist-edit-dialog .screener-filter-check input { width: auto; margin: 0; }
 #screener-filter-criteria { min-width: 0; margin-block: 10px; border: 1px solid var(--line); }
+
+#earnings-report-modal .earnings-report-modal {
+  width: min(1320px, 100%);
+  max-width: none;
+}
+#earnings-report-modal.is-fullscreen {
+  padding: 0;
+  overflow: hidden;
+}
+#earnings-report-modal .earnings-report-modal.is-fullscreen {
+  width: 100%;
+  overflow: auto;
+}
+#earnings-report-content .earnings-report-table {
+  min-width: 860px;
+  table-layout: auto;
+}
+#earnings-report-content .earnings-report-table th {
+  white-space: normal;
+}
+#earnings-report-content .earnings-report-table :is(th, td) {
+  padding-inline: 8px;
+}

@@ -1748,7 +1748,7 @@ async function showEarningsReport(){
     if(!response.ok)throw Error(data.detail||'Could not load the earnings report.');
     const events=(Array.isArray(data.events)?data.events:[]).slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.symbol||'').localeCompare(String(b.symbol||'')));
     $('#earnings-report-meta').textContent='Future scheduled dates · as of '+(data.as_of||new Date().toISOString().slice(0,10));
-    content.onclick=event=>{const button=event.target.closest('[data-stock-symbol]');if(button)viewChain(button.dataset.stockSymbol)};
+    content.onclick=event=>{const button=event.target.closest('[data-stock-symbol]');if(button)viewChain(button.dataset.stockSymbol,[])};
   const groupedEvents=[];
   for(const event of events){
     const date=event.date?new Date(event.date+'T00:00:00Z'):null;
@@ -1794,11 +1794,11 @@ async function showEarningsReport(){
       const margin=Number.isFinite(earningsNumber)&&Number.isFinite(revenueNumber)&&revenueNumber>0?earningsNumber/revenueNumber*100:NaN;
       const marginText=Number.isFinite(margin)?margin.toFixed(1)+'%':'—';
       const ticker=String(event.symbol||'');
-      const tickerButton='<button type="button" class="earnings-stock-quote-btn" data-stock-symbol="'+safe(ticker)+'" aria-label="Open stock quote for '+safe(ticker)+'" title="Open stock quote">'+safe(ticker)+'</button>';
+      const tickerButton='<button type="button" class="earnings-stock-quote-btn" data-stock-symbol="'+safe(ticker)+'" aria-label="Open stock and call details for '+safe(ticker)+'" title="Open stock and call details">'+safe(ticker)+'</button>';
       const holdingMarker=event.is_holding?'<span class="earnings-holding-marker"> (holding)</span>':'';
       return weekHeading+'<tr><td>'+safe(eventDate)+'</td><td data-label="Ticker">'+tickerButton+holdingMarker+'</td><td data-label="Last">'+safe(lastText)+'</td><td data-label="Shares outstanding" style="color:'+(Number(event.shares_outstanding)<0?'#d32f2f':'')+'">'+safe(sharesText)+'</td><td data-label="Revenue (TTM)" style="color:'+(revenueNumber<0?'#d32f2f':'')+'">'+safe(revenueText)+'</td><td data-label="Earnings (TTM)" style="color:'+(earningsNumber<0?'#d32f2f':'')+'">'+safe(earningsText)+'</td><td data-label="Margin (TTM)" style="color:'+(margin<0?'#d32f2f':'')+'">'+safe(marginText)+'</td><td data-label="P/E (TTM)">'+safe(peText)+'</td><td data-label="EPS (TTM)" style="color:'+ttmEpsColor+'">'+safe(ttmEpsText)+'</td><td data-label="EPS (TTM/4) average" style="color:'+ttmEpsColor+'">'+safe(ttmQuarterAvgText)+'</td><td data-label="qEPS forecast" style="color:'+epsColor+'">'+safe(eps)+'</td></tr>';
     }).join('');
-  content.innerHTML=events.length?'<div class="earnings-report-table-wrap"><table class="earnings-report-table"><thead><tr><th>Next earnings</th><th>Ticker</th><th>Last</th><th>Shares outstanding</th><th>Revenue (TTM)</th><th>Earnings (TTM)</th><th>Margin (TTM)</th><th>P/E (TTM)</th><th>EPS (TTM)</th><th>EPS (TTM/4) average</th><th>qEPS forecast</th></tr></thead><tbody>'+earningsRows+'</tbody></table></div>':'<p class="earnings-report-empty">No upcoming earnings have been saved yet. Run Analyze Stock on tickers to populate the report.</p>';
+  content.innerHTML=events.length?'<div class="earnings-report-table-wrap" tabindex="0" role="region" aria-label="Upcoming earnings table"><table class="earnings-report-table"><thead><tr><th>Next earnings</th><th>Ticker</th><th>Last</th><th>Shares outstanding</th><th>Revenue (TTM)</th><th>Earnings (TTM)</th><th>Margin (TTM)</th><th>P/E (TTM)</th><th>EPS (TTM)</th><th>EPS (TTM/4) average</th><th>qEPS forecast</th></tr></thead><tbody>'+earningsRows+'</tbody></table></div>':'<p class="earnings-report-empty">No upcoming earnings have been saved yet. Run Analyze Stock on tickers to populate the report.</p>';
     const earningsFootnotes='<section class="earnings-report-footnotes" aria-label="Financial definitions and interpretation">'
       +'<h3>Financial definitions and interpretation</h3>'
       +'<p><b>1. Last (share price):</b> Most recent available quoted or closing price per common share, in US dollars. It is a market price, not revenue or profit, and can change throughout the trading day. A dash or “Unavailable” means no usable quote was returned.</p>'
@@ -2013,6 +2013,10 @@ async function saveOrPrintEarningsPdf(){
   }catch(error){}
   window.open(earningsReportPdfUrl,'_blank','noopener');
 }
+$('#earnings-fullscreen-toggle').addEventListener('click',event=>{
+  const backdrop=$('#earnings-report-modal');
+  toggleReportFullscreen(backdrop,backdrop.querySelector('.earnings-report-modal'),[event.currentTarget]);
+});
 function closeEarningsReport(){$('#earnings-report-modal').classList.remove('open')}
 async function showOrphanedTickers(){
   $('#orphaned-tickers-title').textContent=$('#orphaned-tickers-btn').textContent.trim();
@@ -2745,12 +2749,12 @@ function stockQuoteSource(quote){
   return label+' · Quote time: '+quoteTimestamp(quote.quote_time);
 }
 
-async function viewChain(symbol){
+async function viewChain(symbol,accountOverride){
   const view=++expectedMoveView;
   if(stockReportIsInline())closeStockReportViewer();
   $('#holding-call-picker').hidden=true;
   expiryMove=null;
-  const accounts=state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
+  const accounts=accountOverride ?? state.rows.find(row=>row.symbol===symbol)?.screenerAccounts ?? state.accounts;
   renderQuoteHoldings(symbol,accounts);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content');
   modal.querySelectorAll('.stock-details-group, .stock-details-section').forEach(section=>{section.open=false});
