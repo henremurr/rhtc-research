@@ -2867,8 +2867,15 @@ body.news-mode .income-timeline { display: none; }
 }
 .earnings-month-controls input { width: 6em; }
 .earnings-month-scroll { overflow-x: auto; }
-.earnings-month-grid { min-width: 490px; }
+.earnings-month-grid { display: table; min-width: 490px; }
+.earnings-month-grid thead { display: table-header-group; }
+.earnings-month-grid tbody { display: table-row-group; width: auto; }
+.earnings-month-grid tbody tr { display: table-row; background: transparent; border: 0; }
+.earnings-month-grid tbody td { display: table-cell; }
+.earnings-month-grid tbody td:first-child { background: transparent; }
+.earnings-month-grid tbody td::before { content: none; }
 .earnings-month-grid th { text-align: center; }
+.earnings-month-grid th:nth-last-child(-n+2) { width: 3.5rem; }
 .earnings-month-grid td {
   height: 70px;
   padding: 6px;
