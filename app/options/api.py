@@ -4545,10 +4545,8 @@ async def resume_long_game_analysis(job_id: str):
     return {"job_id": job_id}
 
 
-@app.post("/api/long-game-report/analyze/{job_id}/cancel")
-async def cancel_long_game_analysis(job_id: str):
-    storage = long_game_storage()
-    active = _LONG_GAME_JOBS.get(job_id)
+async def cancel_report_job(job_id, storage, jobs):
+    active = jobs.get(job_id)
     job = active if active is not None else storage.read_state(job_id)
     if job is None:
         raise HTTPException(404, "This analysis is no longer available.")
@@ -4561,9 +4559,14 @@ async def cancel_long_game_analysis(job_id: str):
     if task is not None:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        if _LONG_GAME_JOBS.get(job_id) is active:
-            _LONG_GAME_JOBS.pop(job_id)
+        if jobs.get(job_id) is active:
+            jobs.pop(job_id)
     return {"job_id": job_id, "status": job["status"]}
+
+
+@app.post("/api/long-game-report/analyze/{job_id}/cancel")
+async def cancel_long_game_analysis(job_id: str):
+    return await cancel_report_job(job_id, long_game_storage(), _LONG_GAME_JOBS)
 
 
 @app.get("/api/long-game-report/analyze/latest")
@@ -4766,6 +4769,11 @@ async def resume_uncertainty_analysis(job_id: str):
     return {"job_id": job_id}
 
 
+@app.post("/api/uncertainty-report/analyze/{job_id}/cancel")
+async def cancel_uncertainty_analysis(job_id: str):
+    return await cancel_report_job(job_id, uncertainty_storage(), _UNCERTAINTY_JOBS)
+
+
 @app.get("/api/uncertainty-report/analyze/latest")
 async def latest_uncertainty_analysis():
     job_id = next(iter(_UNCERTAINTY_JOBS), None) or uncertainty_storage().latest_job_id()
@@ -4833,6 +4841,8 @@ async def run_uncertainty_job(job_id, job, storage):
 
     try:
         result = await asyncio.wait_for(generate_uncertainty_analysis(job_id, job, storage, activity), timeout=3600)
+        if job["status"] == "cancelled":
+            return
         job.update(status="completed", **result)
         activity("Partial report ready. Resume to retry unfinished research." if result["resumable"] else "Report ready.")
         if not result["resumable"]:
@@ -4901,10 +4911,11 @@ async def generate_uncertainty_analysis(job_id, job, storage, activity):
     try:
         async with AsyncOpenAI(api_key=key, timeout=90, max_retries=1) as client:
             analysis, missing_batches = await analyze_uncertainty(
-                client, os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+                client, os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini",
                 facts, stock, ceo, news, timestamp, activity, job["checkpoint"],
                 lambda checkpoint_key, answer: storage.save_checkpoint(job_id, checkpoint_key, answer),
                 uncertainty_failure_reason,
+                fallback_model=os.getenv("RHTC_UNCERTAINTY_FALLBACK_MODEL", "gpt-4.1-mini").strip(),
             )
     except Exception as error:
         raise HTTPException(502, f"{uncertainty_failure_reason(error)} Choose Resume to continue.") from error

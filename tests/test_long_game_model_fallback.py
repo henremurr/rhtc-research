@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.options.long_game import analyze_long_game
+from app.options.uncertainty import analyze_uncertainty
 
 
 class ModelUnavailable(Exception):
@@ -12,10 +13,15 @@ class ModelUnavailable(Exception):
 
 
 class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
+    workflow = staticmethod(analyze_long_game)
+    module = "app.options.long_game"
+    section_count = 3
+    final_heading = "## Rationale"
+
     async def analyze(self, create, activity, checkpoint):
         client = SimpleNamespace(responses=SimpleNamespace(create=create))
-        with patch("app.options.long_game.evidence_batches", return_value=[[["record", i]] for i in range(9)]):
-            return await analyze_long_game(
+        with patch(f"{self.module}.evidence_batches", return_value=[[["record", i]] for i in range(9)]):
+            return await self.workflow(
                 client, "gpt-5-unavailable", {"positions": []}, {}, {}, [], "as of",
                 activity.append, checkpoint, lambda *_: None, str,
             )
@@ -34,10 +40,10 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
 
         analysis, missing = await self.analyze(create, activity, checkpoint)
         self.assertEqual(missing, 0)
-        self.assertIn("## Rationale", analysis)
+        self.assertIn(self.final_heading, analysis)
         self.assertEqual(sum("Continuing with" in line for line in activity), 1)
         self.assertLessEqual(sum(r["model"] == "gpt-5-unavailable" for r in requests), 4)
-        self.assertEqual(sum(r["model"] == "gpt-4.1-mini" for r in requests), 12)
+        self.assertEqual(sum(r["model"] == "gpt-4.1-mini" for r in requests), 9 + self.section_count)
         requests.clear()
         self.assertEqual(await self.analyze(create, activity, checkpoint), (analysis, 0))
         self.assertTrue(all(r["model"] == "gpt-5-unavailable" for r in requests))
@@ -53,3 +59,10 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
             await self.analyze(create, activity, {})
         self.assertEqual([r["model"] for r in requests], ["gpt-5-unavailable", "gpt-4.1-mini"])
         self.assertFalse(any("shorter excerpts" in line for line in activity))
+
+
+class StructuralUncertaintyModelFallbackTests(LongGameModelFallbackTests):
+    workflow = staticmethod(analyze_uncertainty)
+    module = "app.options.uncertainty"
+    section_count = 12
+    final_heading = "## Governance, references and limitations"

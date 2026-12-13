@@ -1,12 +1,11 @@
 """Synthesize the Long Game plan from the dashboard's current saved records."""
 
 import asyncio
-import hashlib
 import json
 import logging
 from collections import defaultdict
 from app.options.account_policy import account_status, ANALYSIS_POLICY
-from app.options.long_game import IncompleteLongGameResponse
+from app.options.long_game import IncompleteLongGameResponse, model_unavailable, report_response
 
 logger = logging.getLogger(__name__)
 
@@ -109,31 +108,9 @@ def evidence_batches(stock, ceo, news):
 from app.application_metrics import workflow as metric_workflow
 
 @metric_workflow("Structural Uncertainty")
-async def analyze_uncertainty(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error):
-    semaphore = asyncio.Semaphore(4)
+async def analyze_uncertainty(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error, *, fallback_model="gpt-4.1-mini"):
     held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))
-
-    async def response(instructions, payload, max_tokens, *, allow_continuation=False):
-        encoded = json.dumps(payload, ensure_ascii=False)
-        key = hashlib.sha256(json.dumps([model, instructions, encoded]).encode()).hexdigest()
-        if key in checkpoint:
-            return checkpoint[key]
-        async with semaphore:
-            result = await client.responses.create(
-                model=model, instructions=instructions, input=encoded,
-                max_output_tokens=max_tokens, store=False, reasoning={"effort": "low"},
-            )
-        answer = (result.output_text or "").strip()
-        reason = getattr(getattr(result, "incomplete_details", None), "reason", None)
-        needs_continuation = result.status == "incomplete" and reason == "max_output_tokens"
-        if not answer or (result.status == "incomplete" and not (allow_continuation and needs_continuation)):
-            message = "The response reached its output limit." if reason == "max_output_tokens" else "The analysis provider returned no complete answer."
-            raise IncompleteLongGameResponse(message)
-        if allow_continuation:
-            answer = json.dumps([answer, needs_continuation])
-        save_checkpoint(key, answer)
-        checkpoint[key] = answer
-        return answer
+    response = report_response(client, model, fallback_model, activity, checkpoint, save_checkpoint)
 
     async def inspect(index, batch):
         nonlocal completed
@@ -146,7 +123,9 @@ async def analyze_uncertainty(client, model, facts, stock, ceo, news, timestamp,
                 {"held_tickers": held, "records": batch}, 4500,
             )
         except Exception as error:
-            logger.warning("Long Game research batch failed (%s)", type(error).__name__)
+            if model_unavailable(error):
+                raise
+            logger.warning("Structural Uncertainty research batch failed (%s)", type(error).__name__)
             activity(f"Batch {index} failed. {describe_error(error)} Retrying with shorter excerpts.")
             try:
                 notes = await response(
@@ -155,7 +134,9 @@ async def analyze_uncertainty(client, model, facts, stock, ceo, news, timestamp,
                     {"held_tickers": held, "records": [[compact(field, 320) for field in row] for row in batch]}, 5000,
                 )
             except Exception as retry_error:
-                logger.warning("Long Game research batch retry failed (%s)", type(retry_error).__name__)
+                if model_unavailable(retry_error):
+                    raise
+                logger.warning("Structural Uncertainty research batch retry failed (%s)", type(retry_error).__name__)
                 activity(f"Batch {index} retry failed. {describe_error(retry_error)} Continuing with completed research.")
                 return None
         completed += 1
