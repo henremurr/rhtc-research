@@ -1345,7 +1345,6 @@ body.news-mode .workspace-toolbar #manage-symbols {
 :root:not([data-theme="dark"]) .earnings-report-table .earnings-week-heading th{background:#f7f0da;color:#705622;border-top-color:#b9944a}
 .earnings-holding-marker{color:#80652e;font:700 11px/1.4 var(--sans);white-space:nowrap}
 :root[data-theme="dark"] .earnings-holding-marker{color:#f0d78d}
-.earnings-report-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0;padding:10px 12px;border:1px solid #3b4654;border-radius:8px;background:#18212b}.earnings-report-controls .max-last-control{height:auto;color:#bdab7a}.earnings-report-controls .max-last-control input{width:112px;height:36px;font:600 12px var(--mono)}.earnings-eps-filter{display:flex;align-items:center;gap:5px;color:#bdab7a;font:9px var(--mono);white-space:nowrap}.earnings-eps-filter select{height:36px;padding:0 28px 0 9px;border:1px solid #394654;border-radius:4px;background:#202b36;color:#d1dae4;font:600 11px var(--sans)}.earnings-eps-filter select:focus{border-color:#8c7541;outline:none;box-shadow:0 0 0 2px #b9944a22}.earnings-report-controls .refresh-btn{min-height:36px;padding:7px 13px}.earnings-report-controls>small{flex:1 1 180px;color:#aab5c2;font:10px/1.4 var(--sans)}@media(max-width:520px){.earnings-report-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}.earnings-report-controls .max-last-control,.earnings-eps-filter{min-width:0}.earnings-report-controls .max-last-control input{min-width:0;width:100%;flex:1}.earnings-eps-filter select{min-width:0;width:100%}.earnings-report-controls>small{grid-column:1/-1}}
 .stock-report-navigation{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #e8ebee;border-bottom:1px solid #e8ebee}
 .stock-report-navigation button{min-height:34px;padding:6px 12px;border:1px solid #d9dee5;border-radius:5px;background:#fff;color:#465467;font:600 11px var(--sans);cursor:pointer}
 .stock-report-navigation button:disabled{opacity:.4;cursor:not-allowed}
@@ -2814,12 +2813,6 @@ body.news-mode .income-timeline { display: none; }
   outline: 2px solid var(--gold);
   outline-offset: 2px;
 }
-.earnings-toolbar-calendar {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.earnings-toolbar-calendar .analysis-status { margin: 0; }
-.earnings-toolbar-calendar .earnings-month-controls { margin-top: 6px; }
 .earnings-month-controls[hidden] { display: none; }
 .earnings-month-controls label { display: inline-flex; align-items: center; gap: 6px; }
 .earnings-month-controls :is(select, input) {
