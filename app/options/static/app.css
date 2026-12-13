@@ -2026,11 +2026,11 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 
 /* Match Earnings Calendar PDF actions to the standard gold report controls. */
 .earnings-report-toolbar{border-color:#b9944a}
-.earnings-report-toolbar .refresh-btn,
+.earnings-report-toolbar > .refresh-btn,
 .earnings-report-toolbar .ticker-report-pdf-link{min-height:44px;padding:0 .8rem;border:0!important;border-radius:.4rem;background:#e2c778!important;color:#171717!important;font:600 12px var(--sans);box-shadow:none;text-decoration:none!important}
-.earnings-report-toolbar .refresh-btn:hover,
+.earnings-report-toolbar > .refresh-btn:hover,
 .earnings-report-toolbar .ticker-report-pdf-link:hover{background:#d6b85f!important;color:#171717!important}
-.earnings-report-toolbar .refresh-btn:focus-visible,
+.earnings-report-toolbar > .refresh-btn:focus-visible,
 .earnings-report-toolbar .ticker-report-pdf-link:focus-visible{outline:3px solid #fff;outline-offset:2px}
 
 /* Compact explanatory notes below the Earnings Calendar table. */
@@ -2796,6 +2796,13 @@ body.news-mode .income-timeline { display: none; }
   outline: 2px solid var(--gold);
   outline-offset: 2px;
 }
+.earnings-toolbar-calendar {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.earnings-toolbar-calendar .analysis-status { margin: 0; }
+.earnings-toolbar-calendar .earnings-month-controls { margin-top: 6px; }
+.earnings-month-controls[hidden] { display: none; }
 .earnings-month-controls label { display: inline-flex; align-items: center; gap: 6px; }
 .earnings-month-controls :is(select, input) {
   min-height: 36px;
