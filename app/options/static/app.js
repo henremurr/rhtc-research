@@ -901,6 +901,10 @@ function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,
     headings+'</tr></thead><tbody>'+rows+'</tbody></table>';
 }
 
+function coveredCallPremiumPerDay({call}){
+  return call.dte>0?call.bid*100/call.dte:null;
+}
+
 const coveredCallSortColumns={
   dte:{label:'DTE',value:entry=>entry.call.dte,ascending:true},
   premium:{label:'Premium / contract',value:entry=>entry.call.bid*100},
@@ -909,6 +913,7 @@ const coveredCallSortColumns={
   interest:{label:'Interest / contract',value:entry=>entry.interest_per_share*100,ascending:true},
   assignment:{label:'Net assignment / contract',value:entry=>entry.assignment_proceeds_per_share*100},
   scenario:{label:'Scenario P/L / contract',value:entry=>entry.scenario_pl_per_share*100},
+  premiumPerDay:{label:'Premium / DTE',value:coveredCallPremiumPerDay},
 };
 
 function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
@@ -916,7 +921,11 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
   const sortColumn=coveredCallSortColumns[sort.key];
   if(sortColumn){
     const direction=sort.ascending?1:-1;
-    alternatives.sort((a,b)=>direction*(sortColumn.value(a)-sortColumn.value(b)));
+    alternatives.sort((a,b)=>{
+      const first=sortColumn.value(a),second=sortColumn.value(b);
+      if(first===null||second===null)return Number(first===null)-Number(second===null);
+      return direction*(first-second);
+    });
   }
   const sortHeader=key=>{
     const active=sort.key===key;
@@ -929,18 +938,10 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
     '<option value="'+key+'"'+(sort.key===key?' selected':'')+'>'+label+'</option>').join('');
 
   const money=value=>(value<0?'−':'')+'$'+fmt(Math.abs(value));
-  const cashDelta=(delta,metric)=>Math.abs(delta)<.005?'Same '+metric:
-    money(Math.abs(delta))+(delta>0?' higher ':' lower ')+metric;
   const rows=[baseline,...alternatives].map((entry,index)=>{
     const {call,contracts}=entry;
-    const weekly=entry.weekly_net_per_share*100;
     const scenario=entry.scenario_pl_per_share*100;
-    const days=call.dte-baseline.call.dte;
-    const opinion=index===0?'Selected call. Reference for the alternatives.':[
-      days===0?'Same time to expiration':Math.abs(days)+' days '+(days<0?'shorter':'longer'),
-      cashDelta(weekly-baseline.weekly_net_per_share*100,'net weekly premium'),
-      cashDelta(scenario-baseline.scenario_pl_per_share*100,'scenario P/L'),
-    ].join('. ')+'.';
+    const premiumPerDay=coveredCallPremiumPerDay(entry);
     const key=callComparisonKey(call);
     const pinned=pinnedCall&&key===callComparisonKey(pinnedCall);
     const pinButton='<button type="button" class="refresh-btn" data-pin-comparison="'+safe(key)+
@@ -953,9 +954,9 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
       '</div></th><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
       money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
       money(entry.interest_per_share*100)+'</td><td>'+
-      money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+opinion+'</td></tr>';
+      money(entry.assignment_proceeds_per_share*100)+'</td><td>'+money(scenario)+'</td><td>'+(premiumPerDay===null?'—':money(premiumPerDay))+'</td></tr>';
   }).join('');
-  return '<p>Based on the displayed quotes and financing inputs. Opinion compares each call with the selected call.</p>'+
+  return '<p>Premium / DTE is the bid premium per contract divided by days to expiration.</p>'+
     '<div class="covered-call-comparison-order"><label for="covered-call-order">Order by</label><select id="covered-call-order" data-call-order>'+
     '<option value="">Chain order</option>'+sortOptions+'</select>'+
     '<button type="button" class="refresh-btn" data-reverse-call-order'+(sortColumn?'':' disabled')+'>'+
@@ -964,7 +965,7 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
     '<table aria-label="Covered-call comparison"><thead><tr><th scope="col">Contract</th>'+sortHeader('dte')+
     '<th scope="col">Contracts</th>'+['premium','income','yield','interest'].map(sortHeader).join('')+
     sortHeader('assignment')+sortHeader('scenario')+
-    '<th scope="col">Opinion</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    sortHeader('premiumPerDay')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 
 function setupHoldingCallPicker(symbol,quote,accounts,view){

@@ -2595,7 +2595,6 @@ body.news-mode .checked-call-toolbar { display: none; }
 :root[data-theme="dark"] .covered-call-comparison tbody tr:first-child > :is(th, td) { background: #373024; }
 .covered-call-comparison tbody tr:first-child th span { color: var(--gold-dark); }
 :root[data-theme="dark"] .covered-call-comparison tbody tr:first-child th span { color: var(--gold); }
-.covered-call-comparison td:last-child { min-width: 200px; white-space: normal; line-height: 1.5; }
 
 .expiration-timeline {
   margin-block: 10px 16px;
