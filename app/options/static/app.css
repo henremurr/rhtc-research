@@ -2735,9 +2735,16 @@ body.news-mode .income-timeline { display: none; }
   cursor: pointer;
 }
 .peak-filter-choices input { flex: none; margin: 0; }
-#peak-filter-apply { min-height: 40px; margin-bottom: .25rem; }
-
 .account-filter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.peak-filter-menu > .account-filter-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: .25rem;
+}
+.peak-filter-menu > .account-filter-actions > button {
+  min-height: 40px;
+  justify-content: center;
+}
 .watchlist-edit-dialog { width: min(360px, calc(100vw - 24px)); color: var(--ink); border: 1px solid var(--line); }
 .watchlist-edit-dialog::backdrop { background: rgb(0 0 0 / .55); }
 .watchlist-edit-dialog label { display: block; margin-block: 12px 6px; }
