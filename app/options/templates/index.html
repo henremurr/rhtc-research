@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=add-watchlist-accounts-1">
+  <link rel="stylesheet" href="/options/static/app.css?v=add-quoted-ticker-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=review-collapse-1">
   <script src="/options/static/catalyst-calendar.js?v=12" defer></script>
   <script src="/options/static/dashboard-review.js?v=16" defer></script>
@@ -415,7 +415,7 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
-<dialog id="watchlist-account-dialog" class="modal watchlist-account-dialog" aria-labelledby="watchlist-account-title">
+<dialog id="watchlist-account-dialog" class="modal watchlist-edit-dialog" aria-labelledby="watchlist-account-title">
   <form id="watchlist-account-form">
     <h2 id="watchlist-account-title">Add account</h2>
     <label for="watchlist-account-name">Account name</label>
@@ -427,7 +427,20 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=add-watchlist-accounts-1"></script>
+<dialog id="quoted-ticker-dialog" class="modal watchlist-edit-dialog" aria-labelledby="quoted-ticker-title">
+  <form id="quoted-ticker-form">
+    <h2 id="quoted-ticker-title">Add ticker to watchlist?</h2>
+    <p id="quoted-ticker-price"></p>
+    <label for="quoted-ticker-tier">Tier</label>
+    <select id="quoted-ticker-tier" required autofocus></select>
+    <p id="quoted-ticker-status" role="status"></p>
+    <div class="account-filter-actions">
+      <button class="refresh-btn" type="submit">Add</button>
+      <button id="quoted-ticker-cancel" class="refresh-btn" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<script src="/options/static/app.js?v=add-quoted-ticker-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

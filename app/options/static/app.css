@@ -2738,10 +2738,10 @@ body.news-mode .income-timeline { display: none; }
 #peak-filter-apply { min-height: 40px; margin-bottom: .25rem; }
 
 .account-filter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.watchlist-account-dialog { width: min(360px, calc(100vw - 24px)); color: var(--ink); border: 1px solid var(--line); }
-.watchlist-account-dialog::backdrop { background: rgb(0 0 0 / .55); }
-.watchlist-account-dialog label { display: block; margin-block: 12px 6px; }
-.watchlist-account-dialog input {
+.watchlist-edit-dialog { width: min(360px, calc(100vw - 24px)); color: var(--ink); border: 1px solid var(--line); }
+.watchlist-edit-dialog::backdrop { background: rgb(0 0 0 / .55); }
+.watchlist-edit-dialog label { display: block; margin-block: 12px 6px; }
+.watchlist-edit-dialog :is(input, select) {
   width: 100%;
   padding: 8px;
   color: var(--ink);

@@ -4991,6 +4991,94 @@ function hideInfrastructureInventory(){
 $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#infra-refresh').addEventListener('click',runInfrastructureInventory);
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 $('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
+const tickerSearch=$('#search');
+const quotedTickerDialog=$('#quoted-ticker-dialog');
+const quotedTickerForm=$('#quoted-ticker-form');
+const quotedTickerTier=$('#quoted-ticker-tier');
+const quotedTickerCancel=$('#quoted-ticker-cancel');
+let searchTimer,quoteLookupTimer,quoteLookupController,quotedTicker;
+
+async function checkUnlistedTicker(){
+  const symbol=tickerSearch.value.trim().toUpperCase();
+  if(!state.editingEnabled||state.mode!=='overview'||!validTicker(symbol)||
+      state.watchlist.some(row=>row.symbol===symbol)||quotedTickerDialog.open)return;
+  quoteLookupController?.abort();
+  const controller=new AbortController();
+  quoteLookupController=controller;
+  try{
+    const response=await fetch('/options/api/quote/'+encodeURIComponent(symbol)+'?last_only=true',{
+      signal:controller.signal
+    });
+    if(!response.ok)return;
+    const quote=await response.json();
+    if(controller.signal.aborted||tickerSearch.value.trim().toUpperCase()!==symbol||
+        state.mode!=='overview'||state.watchlist.some(row=>row.symbol===symbol)||
+        quotedTickerDialog.open||quote.symbol!==symbol||quote.source==='demo'||
+        !Number.isFinite(quote.price)||quote.price<=0)return;
+    quotedTicker={symbol,price:quote.price};
+    $('#quoted-ticker-price').textContent=symbol+' · Last price $'+
+      quote.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:8});
+    quotedTickerTier.innerHTML=peakOptions('').replace('Select Peak','Select tier');
+    $('#quoted-ticker-status').textContent='';
+    quotedTickerDialog.showModal();
+  }catch{
+    // Searches without a usable quote continue to show the screener results.
+  }finally{
+    if(quoteLookupController===controller)quoteLookupController=null;
+  }
+}
+tickerSearch.addEventListener('input',()=>{
+  clearTimeout(searchTimer);
+  clearTimeout(quoteLookupTimer);
+  quoteLookupController?.abort();
+  searchTimer=setTimeout(()=>{
+    state.query=tickerSearch.value.trim();
+    loadRows({reuse:true});
+  },220);
+  quoteLookupTimer=setTimeout(checkUnlistedTicker,750);
+});
+tickerSearch.addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.isComposing)return;
+  clearTimeout(quoteLookupTimer);
+  void checkUnlistedTicker();
+});
+quotedTickerCancel.addEventListener('click',()=>quotedTickerDialog.close());
+quotedTickerDialog.addEventListener('cancel',event=>{if(quotedTickerCancel.disabled)event.preventDefault();});
+quotedTickerDialog.addEventListener('close',()=>{quotedTicker=null;});
+quotedTickerForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const submit=event.submitter||quotedTickerForm.querySelector('[type="submit"]');
+  if(!quotedTicker||submit.disabled||!quotedTickerForm.reportValidity())return;
+  const {symbol,price}=quotedTicker;
+  const status=$('#quoted-ticker-status');
+  submit.disabled=true;
+  quotedTickerCancel.disabled=true;
+  status.textContent='Adding ticker…';
+  try{
+    const response=await fetch('/options/api/watchlist/quoted-ticker',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({symbol,price,peak:quotedTickerTier.value})
+    });
+    const data=await response.json();
+    if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not add ticker.');
+    state.watchlist=data.rows;
+    state.migrationOpen=false;
+    state.legacyWatchlist=null;
+    try{localStorage.removeItem(WATCHLIST_KEY);}catch{}
+    document.dispatchEvent(new Event('rhtc:watchlist-changed'));
+    updateWatchlistCounts();
+    updateStorageNote();
+    recentScreens.clear();
+    quotedTickerDialog.close();
+    toast(symbol+' added to the watchlist.');
+    loadRows();
+  }catch(error){
+    status.textContent=error.message;
+  }finally{
+    submit.disabled=false;
+    quotedTickerCancel.disabled=false;
+  }
+});
 const screenerFilter=$('#peak-filter');
 const screenerFilterChoices=()=>[...screenerFilter.querySelectorAll('.peak-filter-choices input')];
 function updateCustomAccounts(accounts){
@@ -5147,7 +5235,7 @@ $('#news-items').addEventListener('change',event=>{
   custom.hidden=select.selectedOptions[0]?.dataset.customTopic!=='true';
   if(!custom.hidden)custom.focus();
 });
-$('#news-items').addEventListener('change',event=>{const artwork=event.target.closest('.news-artwork-select');if(artwork){changeNewsArtworkTheme(artwork.closest('.news-item'),artwork);return}const select=event.target.closest('.news-peak-select');if(select){changeNewsPeak(select.closest('.news-item'),select);return}const relevanceSelect=event.target.closest('.news-relevance-select');if(relevanceSelect){changeNewsRelevance(relevanceSelect.closest('.news-item'),relevanceSelect);return}});$('#auto-reload').addEventListener('change',e=>setAutoReload(e.target.value));try{setAutoReload(localStorage.getItem('rhtc-options-auto-reload')||'0',false)}catch(e){setAutoReload('0',false)};$('#refresh').addEventListener('click',()=>{recentScreens.clear();loadRows({snapshot:true})});$('#review-limit').addEventListener('change',e=>{state.displayLimit=Number(e.target.value)||300;renderRows()});$('#max-spend').addEventListener('change',e=>{const spend=parseMaxSpend(e.target.value);if(Number.isFinite(spend))e.target.value=formatMaxSpend(spend);loadRows()});$('#sort').addEventListener('change',e=>{state.sort=e.target.value;loadRows({reuse:true})});let searchTimer;$('#search').addEventListener('input',e=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.query=e.target.value.trim();loadRows({reuse:true})},220)});
+$('#news-items').addEventListener('change',event=>{const artwork=event.target.closest('.news-artwork-select');if(artwork){changeNewsArtworkTheme(artwork.closest('.news-item'),artwork);return}const select=event.target.closest('.news-peak-select');if(select){changeNewsPeak(select.closest('.news-item'),select);return}const relevanceSelect=event.target.closest('.news-relevance-select');if(relevanceSelect){changeNewsRelevance(relevanceSelect.closest('.news-item'),relevanceSelect);return}});$('#auto-reload').addEventListener('change',e=>setAutoReload(e.target.value));try{setAutoReload(localStorage.getItem('rhtc-options-auto-reload')||'0',false)}catch(e){setAutoReload('0',false)};$('#refresh').addEventListener('click',()=>{recentScreens.clear();loadRows({snapshot:true})});$('#review-limit').addEventListener('change',e=>{state.displayLimit=Number(e.target.value)||300;renderRows()});$('#max-spend').addEventListener('change',e=>{const spend=parseMaxSpend(e.target.value);if(Number.isFinite(spend))e.target.value=formatMaxSpend(spend);loadRows()});$('#sort').addEventListener('change',e=>{state.sort=e.target.value;loadRows({reuse:true})});
 function recoverTickerReportLayout(){
   const report=$('#ticker-print-report'),detailModal=$('#detail-modal .detail-modal');
   if(!report||!detailModal)return;
