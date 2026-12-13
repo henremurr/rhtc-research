@@ -2839,6 +2839,18 @@ body.news-mode .income-timeline { display: none; }
   align-items: center;
   gap: 8px;
 }
+.earnings-report-actions .earnings-view-controls,
+#earnings-today { margin-inline-start: auto; }
+:is(#earnings-view-calendar, #earnings-today) {
+  inline-size: 5rem;
+  min-height: 34px;
+  padding-block: 0;
+  border-radius: .4rem;
+}
+#earnings-today {
+  justify-content: center;
+  font: inherit;
+}
 .earnings-view-controls .trade-action[aria-pressed="true"] {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
