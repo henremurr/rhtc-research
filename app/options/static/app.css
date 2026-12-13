@@ -1332,10 +1332,9 @@ body.news-mode .workspace-toolbar #manage-symbols {
 .stock-score-report-link{appearance:none;-webkit-appearance:none;cursor:pointer;text-align:center}
 .stock-score-report-link:hover{filter:brightness(1.08)}
 .stock-score-report-link:focus-visible{outline:2px solid #d7b979;outline-offset:2px}
-.stock-report-modal{display:block;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-.stock-report-modal>.modal-close,.buffett-report-modal>.modal-close{position:sticky;top:0;z-index:20;display:grid;place-items:center;width:44px;height:44px;margin:0 0 8px auto;padding:0;border:1px solid #e2e6ea;border-radius:50%;background:#fff;color:#596575;font-size:24px;line-height:1;touch-action:manipulation;box-shadow:0 1px 5px #1823331a}
-.stock-report-modal>.modal-close:focus-visible,.buffett-report-modal>.modal-close:focus-visible{outline:2px solid #9f844c;outline-offset:2px}
-:root[data-theme="dark"] .stock-report-modal>.modal-close,:root[data-theme="dark"] .buffett-report-modal>.modal-close{border-color:#465260;background:#202a35;color:#e0e6ed}
+.buffett-report-modal>.modal-close{position:sticky;top:0;z-index:20;display:grid;place-items:center;width:44px;height:44px;margin:0 0 8px auto;padding:0;border:1px solid #e2e6ea;border-radius:50%;background:#fff;color:#596575;font-size:24px;line-height:1;touch-action:manipulation;box-shadow:0 1px 5px #1823331a}
+.buffett-report-modal>.modal-close:focus-visible{outline:2px solid #9f844c;outline-offset:2px}
+:root[data-theme="dark"] .buffett-report-modal>.modal-close{border-color:#465260;background:#202a35;color:#e0e6ed}
 #stock-report-content>h2{margin-bottom:0}
 .stock-report-quote{margin:0!important;color:#8994a0!important;font:10px/1.5 var(--mono)!important}
 .earnings-events{margin:10px 0 14px;padding:12px 14px;border:1px solid #d5b45a;border-radius:8px;background:rgba(178,135,40,.12)}.earnings-events h3{margin:0 0 9px;font:600 13px var(--sans)}.earnings-events-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.earnings-event{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}.earnings-event b{width:100%;font:600 12px var(--sans)}.earnings-event span,.earnings-events small{color:#aab5c2;font:11px/1.5 var(--sans)}.earnings-events small{display:block;margin-top:8px}@media(max-width:520px){.earnings-events-grid{grid-template-columns:1fr}}
@@ -2192,31 +2191,6 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
     max-width:none !important;
     height:100dvh;
     max-height:none !important;
-  }
-  #stock-report-modal.is-fullscreen {padding:0;overflow:hidden}
-  #stock-report-modal .stock-report-modal.is-fullscreen {
-    width:100%;
-    max-width:none;
-    height:100vh;
-    height:100dvh;
-    max-height:none;
-    border-radius:0;
-    overflow:auto;
-  }
-  .stock-report-view-controls {
-    position:sticky;
-    top:0;
-    z-index:20;
-    display:flex;
-    justify-content:flex-end;
-    gap:8px;
-    margin-bottom:8px;
-  }
-  .stock-report-view-controls .modal-close {
-    position:static;
-    width:40px;
-    height:40px;
-    margin:0;
   }
 }
 
