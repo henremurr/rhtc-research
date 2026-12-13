@@ -468,16 +468,12 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 }
 @media (min-width:901px) {
   .workspace-toolbar-heading {
-    position: relative;
     display: grid;
     grid-template-columns: var(--mountain-width, 40vw) minmax(max-content, 1fr) auto;
-    min-height: max(34px, calc(var(--mountain-button-top, 0px) + 36px));
+    padding-block-start: max(0px, var(--mountain-button-top, 0px));
   }
   .workspace-toolbar-heading .ask-masthead {
-    position: absolute;
-    inset-block-start: var(--mountain-button-top, 0px);
-    inset-inline-start: 0;
-    width: var(--mountain-width, 40vw);
+    grid-column: 1;
     margin: 0;
   }
 }
@@ -2169,9 +2165,9 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   .market-state.market-snapshot {font-size:10px;column-gap:7px}
 }
 @media(min-width:901px) {
-  .topbar > .top-actions {flex:1 1 auto;gap:clamp(9px,1.5vw,20px);justify-content:flex-end}
+  .topbar > .top-actions {flex:1 1 auto;gap:clamp(9px,1.5vw,20px);justify-content:flex-end;flex-wrap:wrap}
   .workspace-toolbar-heading > .header-trade-controls { grid-column: 2; justify-self: center; }
-  .workspace-toolbar-heading > .dashboard-navigation { grid-column: 3; align-self: end; }
+  .workspace-toolbar-heading > .dashboard-navigation { grid-column: 3; }
 }
 @media(max-width:900px) {
   .topbar {height:auto;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
@@ -2302,12 +2298,13 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   gap: 4px;
   color: var(--ink);
   font: 12px var(--mono);
+  margin-inline-end: auto;
 }
 .checked-call-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
 .screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
 .screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
 .screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
-body.news-mode .header-trade-controls :is(.checked-call-totals, #trade-sheet-open) { display: none; }
+body.news-mode :is(.checked-call-totals, #trade-sheet-open) { display: none; }
 #trade-sheet-open {
   padding: 7px 12px;
   border: 1px solid #a56d00;
