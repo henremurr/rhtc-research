@@ -1756,6 +1756,7 @@ function updateEarningsView(){
   $('#earnings-view-calendar').setAttribute('aria-pressed',String(!earningsListView));
   $('#earnings-report-content').hidden=!earningsListView||!earningsEvents;
   $('#earnings-month-view').hidden=earningsListView||!earningsEvents;
+  $('#earnings-month-heading').hidden=earningsListView||!earningsEvents;
   $('.earnings-month-controls').hidden=earningsListView||!earningsEvents;
   if(!earningsListView&&earningsEvents)renderEarningsMonth();
 }
@@ -1783,7 +1784,6 @@ for(const selector of ['#earnings-report-content','#earnings-month-view']){
   });
 }
 async function showEarningsReport(){
-  $('#earnings-report-title').textContent=$('#open-earnings-report').textContent.trim();
   const modal=$('#earnings-report-modal'),status=$('#earnings-report-status'),content=$('#earnings-report-content');
   if(!modal.classList.contains('open')){
     earningsListView=false;

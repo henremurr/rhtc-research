@@ -2774,6 +2774,16 @@ body.news-mode .income-timeline { display: none; }
   width: 100%;
   overflow: auto;
 }
+#earnings-report-modal .earnings-report-mountains {
+  display: block;
+  width: min(100%, 360px);
+  height: clamp(54px, 7vw, 86px);
+  flex: none;
+  margin: 0;
+}
+@media (forced-colors: active) {
+  #earnings-report-modal .earnings-report-mountains { display: none; }
+}
 .earnings-report-header {
   position: sticky;
   top: 0;
@@ -2785,6 +2795,7 @@ body.news-mode .income-timeline { display: none; }
   background-color: inherit;
 }
 .earnings-report-header h2 { margin: 0; }
+#earnings-month-title { white-space: nowrap; }
 .earnings-report-header .detail-modal-controls {
   position: static;
   align-self: center;
