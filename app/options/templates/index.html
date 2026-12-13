@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=trade-sheet-header">
+  <link rel="stylesheet" href="/options/static/app.css?v=aligned-trade-header">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=review-collapse-1">
   <script src="/options/static/catalyst-calendar.js?v=12" defer></script>
   <script src="/options/static/dashboard-review.js?v=16" defer></script>
@@ -74,7 +74,12 @@
 <body>
 <div class="shell">
   <main class="main">
-    <header class="topbar"><div class="header-mountains" aria-hidden="true"></div><div class="top-actions"><div class="market-snapshot market-state" aria-label="US market snapshot">
+    <header class="topbar"><div class="header-mountains" aria-hidden="true"></div><div class="top-actions">
+      <div class="checked-call-totals" role="status" aria-label="Checked call totals">
+          <span title="Sum of displayed Qty × 100 × Last for checked calls">Selected Cost <strong id="checked-call-cost">$0.00</strong></span>
+          <span title="Sum of displayed Income for checked calls">Selected Income <strong id="checked-call-income">$0.00</strong></span>
+        </div>
+      <div class="market-snapshot market-state" aria-label="US market snapshot">
   <span class="market-index"><span class="market-index-name">NASDAQ</span><span id="market-comp" title="Nasdaq Composite">—</span><span id="market-comp-points" title="Point change">—</span><span id="market-comp-percent" title="Percentage change">—</span></span>
   <span class="market-index"><span class="market-index-name">S&amp;P 500</span><span id="market-spx" title="S&amp;P 500">—</span><span id="market-spx-points" title="Point change">—</span><span id="market-spx-percent" title="Percentage change">—</span></span>
   <span class="market-index"><span class="market-index-name">NYSE</span><span id="market-nya" title="NYSE Composite">—</span><span id="market-nya-points" title="Point change">—</span><span id="market-nya-percent" title="Percentage change">—</span></span>
@@ -86,10 +91,6 @@
 </div></div></header>
     <div class="content">
       <div class="workspace-toolbar"><div class="workspace-toolbar-heading"><div class="ask-masthead"><div class="mobile-mountains" aria-hidden="true"></div><div class="ask-masthead-rule"><a class="source-pill masthead-button" href="/options/ask-three-peaks">Ask Three Peaks</a></div></div><div class="header-trade-controls">
-        <div class="checked-call-totals" role="status" aria-label="Checked call totals">
-          <span title="Sum of displayed Qty × 100 × Last for checked calls">Selected Cost <strong id="checked-call-cost">$0.00</strong></span>
-          <span title="Sum of displayed Income for checked calls">Selected Income <strong id="checked-call-income">$0.00</strong></span>
-        </div>
         <div class="header-trade-buttons">
           <button class="source-pill masthead-button" id="dashboard-logout" type="button">Log out</button>
           <button type="button" id="trade-sheet-open" class="batch-analysis-button" disabled>Trade Sheet</button>
