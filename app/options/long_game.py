@@ -133,13 +133,9 @@ def model_unavailable(error):
     return getattr(error, "status_code", None) == 404 or getattr(error, "code", None) == "model_not_found"
 
 
-from app.application_metrics import workflow as metric_workflow
-
-@metric_workflow("Long Game Report")
-async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error, *, fallback_model="gpt-4.1-mini"):
+def report_response(client, model, fallback_model, activity, checkpoint, save_checkpoint):
     semaphore = asyncio.Semaphore(4)
     model_error = None
-    held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))
 
     async def response(instructions, payload, max_tokens, *, allow_continuation=False):
         nonlocal model, model_error
@@ -181,6 +177,16 @@ async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, a
         save_checkpoint(key, answer)
         checkpoint[key] = answer
         return answer
+
+    return response
+
+
+from app.application_metrics import workflow as metric_workflow
+
+@metric_workflow("Long Game Report")
+async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error, *, fallback_model="gpt-4.1-mini"):
+    held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))
+    response = report_response(client, model, fallback_model, activity, checkpoint, save_checkpoint)
 
     async def inspect(index, batch):
         nonlocal completed
