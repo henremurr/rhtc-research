@@ -928,18 +928,23 @@ function holdingCallMatrixMarkup(alternatives,metric,selectedPin,comparisonKeys,
     headings+'</tr></thead><tbody>'+rows+'</tbody></table>';
 }
 
-function coveredCallPremiumPerDay({call}){
-  return call.dte>0?call.bid*100/call.dte:null;
+function coveredCallTotalPremium({call,contracts}){
+  return call.bid*100*contracts;
+}
+
+function coveredCallPremiumPerDay(entry){
+  const {call}=entry;
+  return call.dte>0?coveredCallTotalPremium(entry)/call.dte:null;
 }
 
 const coveredCallSortColumns={
   premiumPerDay:{label:'Premium / DTE',value:coveredCallPremiumPerDay},
   dte:{label:'DTE',value:entry=>entry.call.dte,ascending:true},
-  premium:{label:'Premium / contract',value:entry=>entry.call.bid*100},
-  income:{label:'Gross income',value:entry=>entry.call.bid*100*entry.contracts},
+  premium:{label:'Premium',value:coveredCallTotalPremium},
+  income:{label:'Gross income',value:coveredCallTotalPremium},
   yield:{label:'Gross yield',value:holdingCallYieldOnCost},
-  interest:{label:'Interest / contract',value:entry=>entry.interest_per_share*100,ascending:true},
-  assignment:{label:'Net assignment / contract',value:entry=>entry.assignment_proceeds_per_share*100},
+  interest:{label:'Interest',value:entry=>entry.interest_per_share*100*entry.contracts,ascending:true},
+  assignment:{label:'Net assignment',value:entry=>entry.assignment_proceeds_per_share*100*entry.contracts},
 };
 
 const defaultCoveredCallSort={key:'premiumPerDay',ascending:false};
@@ -969,6 +974,7 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
   const rows=[baseline,...alternatives].map((entry,index)=>{
     const {call,contracts}=entry;
     const premiumPerDay=coveredCallPremiumPerDay(entry);
+    const premium=money(coveredCallTotalPremium(entry));
     const key=callComparisonKey(call);
     const pinned=pinnedCall&&key===callComparisonKey(pinnedCall);
     const pinButton='<button type="button" class="refresh-btn" data-pin-comparison="'+safe(key)+
@@ -979,11 +985,11 @@ function coveredCallComparisonMarkup(entries,sort,pinnedCall,pinPending){
       (index===0?'':'<button type="button" class="refresh-btn" data-remove-comparison="'+safe(key)+
         '" aria-label="Remove alternative '+index+' from comparison">Remove</button>')+
       '</div></th><td>'+(premiumPerDay===null?'—':money(premiumPerDay))+'</td><td>'+Number(call.dte)+'</td><td>'+contracts+'</td><td>'+
-      money(call.bid*100)+'</td><td>'+money(call.bid*100*contracts)+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
-      money(entry.interest_per_share*100)+'</td><td>'+
-      money(entry.assignment_proceeds_per_share*100)+'</td></tr>';
+      premium+'</td><td>'+premium+'</td><td>'+fmt(holdingCallYieldOnCost(entry))+'%</td><td>'+
+      money(coveredCallSortColumns.interest.value(entry))+'</td><td>'+
+      money(coveredCallSortColumns.assignment.value(entry))+'</td></tr>';
   }).join('');
-  return '<p>Premium / DTE is the bid premium per contract divided by days to expiration.</p>'+
+  return '<p>Premium / DTE is the total bid premium divided by days to expiration.</p>'+
     '<div class="covered-call-comparison-order"><label for="covered-call-order">Order by</label><select id="covered-call-order" data-call-order>'+
     sortOptions+'<option value=""'+(sort.key?'':' selected')+'>Chain order</option></select>'+
     '<button type="button" class="refresh-btn" data-reverse-call-order'+(sortColumn?'':' disabled')+'>'+
