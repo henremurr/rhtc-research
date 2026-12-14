@@ -2127,15 +2127,16 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   #symbol-list .symbol-extra-call button{grid-column:2;justify-self:end}
 }
 
+:is(.market-state.market-snapshot, .screener-holding-totals) {
+  font: 400 11px/1.2 var(--mono);
+  font-variant-numeric: tabular-nums;
+  row-gap: 5px;
+}
 .market-state.market-snapshot {
   display:grid;
   grid-template-columns:repeat(5,max-content);
   align-items:center;
   column-gap:clamp(7px,1.1vw,16px);
-  row-gap:5px;
-  font-size:11px;
-  line-height:1.2;
-  font-variant-numeric:tabular-nums;
 }
 .market-session-block {
   grid-column:5;
@@ -2160,7 +2161,8 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 .market-index > span:not(.market-index-name) {text-align:right}
 @media(max-width:420px) {
-  .market-state.market-snapshot {font-size:10px;column-gap:7px}
+  :is(.market-state.market-snapshot, .screener-holding-totals) {font-size:10px}
+  .market-state.market-snapshot {column-gap:7px}
 }
 @media(min-width:901px) {
   .topbar > .top-actions {flex:1 1 auto;gap:clamp(9px,1.5vw,20px);justify-content:flex-end;flex-wrap:wrap}
@@ -2268,12 +2270,11 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 .screener-holding-totals {
   display: grid;
-  gap: 4px;
   color: var(--ink);
-  font: 12px var(--mono);
   margin-inline-end: auto;
 }
 .screener-holding-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
+.screener-holding-totals strong { font-weight: inherit; }
 body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none; }
 #trade-sheet-open {
   padding: 7px 12px;
