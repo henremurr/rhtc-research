@@ -4012,7 +4012,9 @@ async def analyze_news_story(data: NewsAnalysisInput) -> dict[str, Any]:
         raise HTTPException(503, "News analysis is unavailable. Configure OPENAI_API_KEY in the server settings.")
 
     # Import at request time to avoid the news router <-> dashboard module import cycle.
-    from app.options.api import openai_error_message, read_watchlist
+    from app.options.api import (
+        analysis_web_citations, openai_error_message, read_watchlist, request_analysis_with_web_search,
+    )
 
     watchlist = [{"symbol": item["symbol"], "peak": item["peak"]} for item in read_watchlist()]
     canonical_url = canonical_news_url(data.url)
@@ -4067,35 +4069,19 @@ async def analyze_news_story(data: NewsAnalysisInput) -> dict[str, Any]:
     try:
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=api_key, timeout=75, max_retries=0)
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
-            tools=[{"type": "web_search"}],
-            reasoning={"effort": "low"},
-            instructions=instructions,
-            input=prompt,
+        response = await request_analysis_with_web_search(
+            client, instructions, prompt,
+            workflow="News Article Analysis",
+            fallback_variable="RHTC_NEWS_ANALYSIS_FALLBACK_MODEL",
             max_output_tokens=6000,
             max_tool_calls=6,
-            store=False,
         )
     except Exception as exc:
         raise HTTPException(502, openai_error_message(exc)) from exc
 
-    citations: list[dict[str, str]] = []
-    seen_urls: set[str] = set()
-    for item in getattr(response, "output", []) or []:
-        for content in getattr(item, "content", []) or []:
-            for annotation in getattr(content, "annotations", []) or []:
-                if getattr(annotation, "type", "") != "url_citation":
-                    continue
-                citation = getattr(annotation, "url_citation", None)
-                url = getattr(citation, "url", "") if citation else ""
-                title = getattr(citation, "title", "") if citation else ""
-                if url.startswith("https://") and url not in seen_urls:
-                    citations.append({"title": title or url, "url": url})
-                    seen_urls.add(url)
     return {
         "analysis": (getattr(response, "output_text", "") or "").strip(),
-        "citations": citations,
+        "citations": analysis_web_citations(response),
         "mode": "openai",
     }
 
