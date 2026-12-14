@@ -9,7 +9,7 @@ import json
 import math
 import os
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -532,20 +532,37 @@ def store_rule(rule_id: str, rule: Rule):
     return rules[rule_id]
 
 
-@router.delete("/rules/{rule_id}")
-def remove_rule(rule_id: str):
+class RuleRemoval(BaseModel):
+    ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(min_length=1, max_length=100)
+
+
+def remove_rules(rule_ids: list[str]) -> int:
     from . import api
 
     with closing(api.connect_watchlist_db()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         rules = load(db, "dashboard_rules_v1", {})
-        if rules.pop(rule_id, None) is None:
-            raise HTTPException(404, "Tracker entry is unavailable.")
+        removed = [rule_id for rule_id in dict.fromkeys(rule_ids) if rules.pop(rule_id, None) is not None]
+        if not removed:
+            return 0
         save(db, "dashboard_rules_v1", rules)
         suggestions = load(db, "dashboard_suggestions_v1", {})
-        if (item := suggestions.get(rule_id)) and item["decision"] == "confirm":
-            item.update(decision="removed", until=None)
-            save(db, "dashboard_suggestions_v1", suggestions)
+        for rule_id in removed:
+            if (item := suggestions.get(rule_id)) and item["decision"] == "confirm":
+                item.update(decision="removed", until=None)
+        save(db, "dashboard_suggestions_v1", suggestions)
+        return len(removed)
+
+
+@router.post("/rules/remove")
+def remove_selected_rules(data: RuleRemoval):
+    return {"removed": remove_rules(data.ids)}
+
+
+@router.delete("/rules/{rule_id}")
+def remove_rule(rule_id: str):
+    if not remove_rules([rule_id]):
+        raise HTTPException(404, "Tracker entry is unavailable.")
     return {"removed": True}
 
 

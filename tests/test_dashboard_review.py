@@ -233,9 +233,17 @@ class DashboardReviewTests(unittest.TestCase):
         edited = self.client.put(PATH + "/rules/" + suggestion_id, json={**saved, "title": "Earnings follow-up"})
         self.assertEqual(edited.json()["research"], saved["research"])
 
-        self.assertEqual(self.client.delete(PATH + "/rules/" + suggestion_id).status_code, 200)
+        manual = {**saved, "title": "Manual follow-up"}
+        selected = self.client.put(PATH + "/rules/new", json=manual).json()["id"]
+        kept = self.client.put(PATH + "/rules/new", json=manual).json()["id"]
+        removal = {"ids": [suggestion_id, selected, selected]}
+        result = self.client.post(PATH + "/rules/remove", json=removal)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json(), {"removed": 2})
+        self.assertEqual(self.client.post(PATH + "/rules/remove", json=removal).json(), {"removed": 0})
         review = self.get_review("All Accounts")
-        self.assertFalse(review["rules"])
+        self.assertEqual([rule["id"] for rule in review["rules"]], [kept])
+        self.assertEqual(self.client.delete(PATH + "/rules/" + kept).status_code, 200)
         self.assertFalse(any(draft["id"] == suggestion_id for draft in review["suggestions"]))
         self.assertEqual(self.client.post(PATH + "/suggestions", json=item).json()["decision"], "removed")
         self.assertEqual(self.client.delete(PATH + "/rules/" + suggestion_id).status_code, 404)
@@ -245,4 +253,5 @@ class DashboardReviewTests(unittest.TestCase):
             self.assertEqual(self.client.get(PATH).status_code, 401)
             self.assertEqual(self.client.put(PATH + "/rules/new", json={}).status_code, 401)
             self.assertEqual(self.client.delete(PATH + "/rules/private-entry").status_code, 401)
+            self.assertEqual(self.client.post(PATH + "/rules/remove", json={"ids": ["private-entry"]}).status_code, 401)
             self.assertEqual(self.client.post(PATH + "/suggestions", json={"text": "Watch guidance"}).status_code, 401)

@@ -64,7 +64,11 @@
 #ask-workspace iframe { width: 100%; height: 100%; border: 0; }
 #ask-workspace iframe[hidden] { display: none; }
 
+.review-rule-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
 .review-rule-entry { padding-block: 3px; }
+.review-rule-select { display: grid; place-items: center; width: 32px; min-height: 42px; align-self: start; cursor: pointer; }
+.review-rule-select input { width: 16px; height: 16px; margin: 0; accent-color: var(--gold); }
+#review-remove-selected:disabled { cursor: default; }
 .review-rule-entry > .review-actions { margin-block: 6px; }
 
 #review-catalysts { scroll-margin-block-start: 6rem; }
