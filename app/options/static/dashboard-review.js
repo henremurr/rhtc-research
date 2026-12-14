@@ -11,6 +11,10 @@
   const removeRuleButton = find('review-remove-rule');
   const toggleRuleDetails = find('review-toggle-rule-details');
   const ruleList = find('review-rules');
+  const removeSelected = find('review-remove-selected');
+  const removeSelectedStatus = find('review-remove-selected-status');
+  const selectedRules = new Set();
+  let removingSelected = false;
   const ruleDetailOverrides = new Map();
   let openRuleDetailsByDefault = false;
   const financePanel = find('review-finance-panel');
@@ -599,10 +603,55 @@
     node, button, link, stamp, request, path, askUrl, catalystDetails, refresh,
   });
 
+  function updateRemoveSelected() {
+    removeSelected.disabled = removingSelected || !review || selectedRules.size === 0;
+  }
+
+  removeSelected.addEventListener('click', async () => {
+    if (removeSelected.disabled) return;
+    const ids = [...selectedRules];
+    const noun = ids.length === 1 ? 'entry' : 'entries';
+    if (!window.confirm(`Remove ${ids.length} selected tracker ${noun}?`)) return;
+    const scope = account.value;
+    removingSelected = true;
+    updateRemoveSelected();
+    removeSelectedStatus.textContent = 'Removing selected entries…';
+    try {
+      const result = await request(path + '/rules/remove', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})
+      });
+      ids.forEach(id => selectedRules.delete(id));
+      await refresh();
+      if (account.value === scope) {
+        removeSelectedStatus.textContent = result.removed === 1 ? '1 tracker entry removed.' :
+          `${result.removed} tracker entries removed.`;
+      }
+    } catch (error) {
+      if (account.value === scope) removeSelectedStatus.textContent = error.message;
+    } finally {
+      removingSelected = false;
+      updateRemoveSelected();
+    }
+  });
+
   function trackerSection(rules) {
     ruleList.replaceChildren();
+    const activeIds = new Set(rules.map(rule => rule.id));
+    for (const id of selectedRules) if (!activeIds.has(id)) selectedRules.delete(id);
     for (const rule of rules) {
-      const row = node('details', '', 'review-item review-rule-entry');
+      const item = node('div', '', 'review-item review-rule-item');
+      const label = node('label', '', 'review-rule-select');
+      const checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selectedRules.has(rule.id);
+      checkbox.setAttribute('aria-label', 'Select ' + [rule.ticker, rule.title].filter(Boolean).join(' · '));
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedRules.add(rule.id);
+        else selectedRules.delete(rule.id);
+        updateRemoveSelected();
+      });
+      label.append(checkbox);
+      const row = node('details', '', 'review-rule-entry');
       row.open = ruleDetailOverrides.get(rule.id) ?? openRuleDetailsByDefault;
       row.addEventListener('toggle', () => {
         if (!row.isConnected) return;
@@ -629,9 +678,11 @@
       if (rule.source) actions.append(link('Evidence source', rule.source));
       actions.append(button('Edit', () => editRule(rule)), link('Ask about this', askUrl(rule.title, {ticker: rule.ticker, scope: rule.account})));
       row.append(actions);
-      ruleList.append(row);
+      item.append(label, row);
+      ruleList.append(item);
     }
     if (!rules.length) ruleList.append(node('p', 'No active tracker entries.', 'review-status'));
+    updateRemoveSelected();
     updateRuleDetailsControl();
   }
 
@@ -680,6 +731,7 @@
     const current = ++sequence;
     const scope = account.value;
     review = null;
+    updateRemoveSelected();
     calendar.setScope(scope);
     mark.disabled = true;
     status.textContent = 'Loading review…';
@@ -772,7 +824,11 @@
   find('review-add-rule').addEventListener('click', () => editRule());
   find('review-cancel-rule').addEventListener('click', () => { ruleForm.hidden = true; });
   find('review-refresh').addEventListener('click', refresh);
-  account.addEventListener('change', refresh);
+  account.addEventListener('change', () => {
+    selectedRules.clear();
+    removeSelectedStatus.textContent = '';
+    refresh();
+  });
   document.addEventListener('rhtc:watchlist-changed', () => refreshPositions(true));
   document.addEventListener('visibilitychange', () => refreshPositions());
   setInterval(refreshPositions, 60000);
