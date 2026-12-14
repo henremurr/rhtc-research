@@ -42,6 +42,11 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   assert.equal(controls.get('#screener-holding-cost').textContent, '$4000.00');
   assert.equal(controls.get('#screener-holding-current').textContent, '$6600.00');
   assert.equal(controls.get('#screener-holding-premiums').textContent, '$150.03');
+  state.watchlist.push({symbol: 'CASH', account: accounts[0], quantity: 13000, share_price: 1.01});
+  context.updateScreenerTotals([{symbol: 'ABC', price: 22}, {symbol: 'CASH', price: 67}]);
+  assert.equal(controls.get('#screener-holding-cost').textContent, '$17130.00');
+  assert.equal(controls.get('#screener-holding-current').textContent, '$19730.00');
+  assert.equal(controls.get('#screener-holding-premiums').textContent, '$150.03');
   const timeline = controls.get('#income-timeline-months').innerHTML;
   assert.match(timeline, /Premiums<\/th><td>\$150\.03/);
   assert.match(timeline, /If Assigned<\/th><td>\$7500\.00/);
