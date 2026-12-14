@@ -49,8 +49,12 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   assert.equal(controls.get('#screener-holding-premiums').textContent, '$150.03');
   const timeline = controls.get('#income-timeline-months').innerHTML;
   assert.match(timeline, /Premiums<\/th><td>\$150\.03/);
-  assert.match(timeline, /If Assigned<\/th><td>\$7500\.00/);
+  assert.match(timeline, /If assigned \(net\)<\/th><td>\$3500\.00/);
   assert.doesNotMatch(timeline, /Fidelity Brokerage|Fidelity IRA/);
+  calls[1].row.strike = 4;
+  context.updateIncomeTimeline(calls);
+  assert.match(controls.get('#income-timeline-months').innerHTML, /If assigned \(net\)<\/th><td>\$1400\.00/);
+  calls[1].row.strike = 25;
   const sheet = context.tradeSheetSnapshot();
   assert.equal(sheet.rows.find(row => row[1] === accounts[0])[2], '200');
   assert.equal(sheet.rows.find(row => row[1] === accounts[1])[2], '100');

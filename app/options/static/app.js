@@ -261,7 +261,7 @@ function renderIncomeTimeline(columns) {
     }</tr>`;
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
-      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('If Assigned', totals => totals.assignment)}</tbody>
+      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('If assigned (net)', totals => totals.assignment)}</tbody>
     </table>`);
   }
   incomeTimelineMonths.innerHTML = lines.join('');
@@ -312,6 +312,7 @@ function screenerReportHolding(row, positions) {
 
 function updateIncomeTimeline(calls) {
   const months = new Map();
+  const holdings = screenerReportHoldings();
   for (const call of calls) {
     const {row, quantity, incomeCents} = call;
     if (quantity <= 0 && !row.recordedCall) continue;
@@ -320,7 +321,11 @@ function updateIncomeTimeline(calls) {
     const totals = months.get(month);
     totals.premium += incomeCents;
     const gross = grossAssignmentCents(call);
-    totals.assignment = totals.assignment === null || gross === null ? null : totals.assignment + gross;
+    const holding = screenerReportHolding(row, holdings.get(row.symbol));
+    const basis = holding?.share_price;
+    const net = gross === null || basis == null || basis === '' || !Number.isFinite(Number(basis))
+      ? null : Math.round((Number(row.strike) - Number(basis)) * quantity * 100 * 100);
+    totals.assignment = totals.assignment === null || net === null ? null : totals.assignment + net;
   }
   $('#income-timeline-empty').hidden = months.size > 0;
   $('#income-timeline-note').hidden = months.size === 0;
