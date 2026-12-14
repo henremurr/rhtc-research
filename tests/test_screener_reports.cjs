@@ -29,15 +29,19 @@ test('reports reconcile premium and assignment across accounts, with distinct co
     },
     ResizeObserver: class { observe() {} },
     contractLabel: row => row.expiry,
-    selectedScreenerCalls: () => calls,
+    visibleScreenerCalls: calls,
   });
   vm.runInContext(
     source.slice(source.indexOf('function hasPositiveQuantity('), source.indexOf('function belongsToAccountGroup(')) +
+    source.split('\n').find(line => line.startsWith('function symbolPositionCost(')) + '\n' +
     source.slice(source.indexOf('function screenerDollars('), source.indexOf("$('#rows').addEventListener('change'")),
     context,
   );
 
-  vm.runInContext('updateIncomeTimeline(calls)', context);
+  context.updateScreenerTotals([{symbol: 'ABC', price: 22}, {symbol: 'ABC', price: 22}]);
+  assert.equal(controls.get('#screener-holding-cost').textContent, '$4000.00');
+  assert.equal(controls.get('#screener-holding-current').textContent, '$6600.00');
+  assert.equal(controls.get('#screener-holding-premiums').textContent, '$150.03');
   const timeline = controls.get('#income-timeline-months').innerHTML;
   assert.match(timeline, /Premiums<\/th><td>\$150\.03/);
   assert.match(timeline, /If Assigned<\/th><td>\$7500\.00/);
