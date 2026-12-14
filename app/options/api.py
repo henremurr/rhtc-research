@@ -3910,6 +3910,36 @@ async def market_snapshot() -> dict[str, Any]:
         return snapshot
 
 
+@app.get("/api/watchlist/last-prices")
+async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=550)):
+    requested = list(dict.fromkeys(symbol.strip().upper() for symbol in symbols.split(",")))
+    if len(requested) > 50 or any(not SYMBOL_PATTERN.fullmatch(symbol) for symbol in requested):
+        raise HTTPException(400, "Supply up to 50 valid ticker symbols.")
+    token = os.getenv("TRADIER_API_TOKEN")
+    if not token:
+        peaks = {row["symbol"]: row["peak"] for row in read_watchlist()}
+        return {"prices": {symbol: demo_row(symbol, peaks.get(symbol, "Other"))["price"] for symbol in requested}}
+
+    provider = Tradier(token)
+    try:
+        payload = await provider.get("/markets/quotes", {"symbols": ",".join(requested)})
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Watchlist last prices are unavailable.") from exc
+    finally:
+        await provider.close()
+    quotes = (payload.get("quotes") or {}).get("quote") or []
+    if isinstance(quotes, dict):
+        quotes = [quotes]
+    prices = {}
+    for quote in quotes:
+        symbol = quote.get("symbol")
+        if symbol in requested and quote.get("type") != "error":
+            price = parse_number(quote.get("last")) or parse_number(quote.get("close"))
+            if math.isfinite(price) and price > 0:
+                prices[symbol] = price
+    return {"prices": prices}
+
+
 @app.get("/api/quote/{symbol}")
 async def stock_quote(symbol: str, last_only: bool = False):
     symbol = symbol.upper()

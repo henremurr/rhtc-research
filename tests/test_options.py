@@ -8,7 +8,7 @@ import types
 import unittest
 from datetime import date, timedelta
 from html.parser import HTMLParser
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
 
 import httpx
@@ -58,6 +58,23 @@ class OptionsRoutesTest(unittest.TestCase):
                             raise AssertionError(f"Test sign-in failed: {login.status_code} {login.text}")
                     return await client.request(method, path, **kwargs)
         return asyncio.run(run())
+
+    def test_watchlist_last_prices_batches_only_requested_tickers(self):
+        quotes = {"quotes": {"quote": [
+            {"symbol": "HPE", "last": 41.46},
+            {"symbol": "RKLB", "last": None, "close": 47.35},
+            {"symbol": "OTHER", "last": 50},
+        ]}}
+        with patch.dict(os.environ, {"TRADIER_API_TOKEN": "fixture"}), patch.object(
+            Tradier, "get", new_callable=AsyncMock, return_value=quotes
+        ) as provider, patch.object(Tradier, "company_metrics", new_callable=AsyncMock) as metrics:
+            response = self.request("GET", "/options/api/watchlist/last-prices", params={
+                "symbols": "HPE,RKLB,HPE",
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"prices": {"HPE": 41.46, "RKLB": 47.35}})
+        provider.assert_awaited_once_with("/markets/quotes", {"symbols": "HPE,RKLB"})
+        metrics.assert_not_awaited()
 
     def test_ceo_risk_reports_save_navigate_delete_and_purge(self):
         payload = {

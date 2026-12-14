@@ -3,7 +3,8 @@ const defaultTickerFilter = $('#peak-filter .peak-filter-choices input[checked]'
 const state = {peaks:[], query:'', sort:$('#sort').value, rows:[], source:'loading', mode:'overview', selectedOnly:false, costOnly:false, accounts:[defaultTickerFilter.slice(8)], stockScoreFilter:'all', callScoreFilter:'all', displayLimit:300, watchlist:[], customAccounts:[], savedFilters:[], activeSavedFilter:null, editingSymbol:null, migrationOpen:false, editingEnabled:false, legacyWatchlist:null};
 const DTE_WINDOWS=['0–7 DTE','8–14 DTE','15–22 DTE','22–28 DTE','29–35 DTE','36–42 DTE','37–49 DTE','48–56 DTE','57–63 DTE','64–70 DTE','70+ DTE'];
 const WATCHLIST_KEY='rhtc-options-watchlist';
-const watchlistLastQuoteCache=new Map(),watchlistLastQuotePending=new Set();
+const watchlistLastQuoteCache=new Map();
+let watchlistLastQuoteRequest=null;
 const peakMeta = {'AI/I':{label:'AI / Infrastructure',cls:'ai'},'EFM/I':{label:'Energy / Infrastructure',cls:'efm'},'DS/I':{label:'Defense / Space',cls:'defense'},'Other':{label:'Outside the Peaks',cls:'other'}};
 // Curated focus symbols; this is not a verified position ledger.
 const fmt = (n,d=2) => Number(n||0).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -164,7 +165,47 @@ function updateWatchlistLastPriceDisplay(){
   $('#symbol-premium-cost-ratio').textContent=watchlistCostRatio(callPremium,positionCost);
   $('#symbol-value-cost-ratio').textContent=hasCurrentValue?watchlistCostRatio(currentValue,positionCost):'—';
 }
-async function refreshWatchlistLastPrices(rows){const now=Date.now(),symbols=[...new Set(rows.map(row=>row.symbol))],needed=symbols.filter(symbol=>{const cached=watchlistLastQuoteCache.get(symbol);return(!cached||now-cached.at>30000)&&!watchlistLastQuotePending.has(symbol)});for(let i=0;i<needed.length;i+=8){const batch=needed.slice(i,i+8);batch.forEach(symbol=>watchlistLastQuotePending.add(symbol));await Promise.all(batch.map(async symbol=>{try{const response=await fetch('/options/api/quote/'+encodeURIComponent(symbol));if(!response.ok)throw Error('quote unavailable');const quote=await response.json(),price=Number(quote.price);watchlistLastQuoteCache.set(symbol,{price:Number.isFinite(price)&&price>0?price:null,at:Date.now()})}catch(error){watchlistLastQuoteCache.set(symbol,{price:null,at:Date.now()})}finally{watchlistLastQuotePending.delete(symbol)}}));updateWatchlistLastPriceDisplay()}}
+function cancelWatchlistLastPrices(){
+  watchlistLastQuoteRequest?.controller.abort();
+  watchlistLastQuoteRequest=null;
+}
+async function refreshWatchlistLastPrices(rows){
+  if(!$('#symbols-modal').classList.contains('open'))return;
+  const symbols=[...new Set(rows.map(row=>row.symbol))].sort();
+  const key=symbols.join(',');
+  if(watchlistLastQuoteRequest?.key===key)return;
+  cancelWatchlistLastPrices();
+  const now=Date.now();
+  const needed=symbols.filter(symbol=>{
+    const cached=watchlistLastQuoteCache.get(symbol);
+    return !cached||now-cached.at>30000;
+  });
+  if(!needed.length)return;
+  const controller=new AbortController();
+  const request={key,controller};
+  watchlistLastQuoteRequest=request;
+  try{
+    for(let i=0;i<needed.length;i+=50){
+      const batch=needed.slice(i,i+50);
+      try{
+        const response=await fetch('/options/api/watchlist/last-prices?'+new URLSearchParams({symbols:batch.join(',')}),
+          {signal:controller.signal});
+        if(!response.ok)throw Error('Quotes unavailable');
+        const {prices}=await response.json();
+        if(watchlistLastQuoteRequest!==request)return;
+        for(const symbol of batch){
+          const price=Number(prices[symbol]);
+          watchlistLastQuoteCache.set(symbol,{price:Number.isFinite(price)&&price>0?price:null,at:Date.now()});
+        }
+      }catch{
+        if(watchlistLastQuoteRequest!==request)return;
+      }
+      updateWatchlistLastPriceDisplay();
+    }
+  }finally{
+    if(watchlistLastQuoteRequest===request)watchlistLastQuoteRequest=null;
+  }
+}
 function getFilteredSymbolRows(){const query=$('#symbol-filter').value.trim().toUpperCase();const selectedFilter=$('#symbol-peak-filter').value;const sortBy=$('#symbol-order-by').value||'pg';const holdingsOnly=selectedFilter==='Holdings';const callsWritten=selectedFilter==='Show calls written';const addCalls=selectedFilter==='Add calls';const accountTracker=selectedFilter==='Account Tracker';const accountFilter=selectedFilter.startsWith('account:')?selectedFilter.slice(8):null;return state.watchlist.filter(r=>(!query||r.symbol.includes(query))&&(selectedFilter==='All'||(holdingsOnly?hasHoldingDetails(r):callsWritten?holdingCalls(r).length>0:addCalls?((r.account||'')!=='Schwab PRCA'&&canAddCoveredCall(r)):accountTracker?Boolean(String(r.pg||'').trim()):accountFilter!==null?(hasPositiveQuantity(r)&&(accountFilter==='No account'?!r.account:r.account===accountFilter)):r.peak===selectedFilter))).slice().sort((a,b)=>compareManagerRows(a,b,sortBy))}
 function renderSymbolList(){const query=$('#symbol-filter').value.trim().toUpperCase();const selectedFilter=$('#symbol-peak-filter').value;const sortBy=$('#symbol-order-by').value||'pg';const holdingsOnly=selectedFilter==='Holdings';const callsWritten=selectedFilter==='Show calls written';const addCalls=selectedFilter==='Add calls';const accountTracker=selectedFilter==='Account Tracker';const accountFilter=selectedFilter.startsWith('account:')?selectedFilter.slice(8):null;const symbols=getFilteredSymbolRows();
   $('#watchlist-screen-controls').hidden=symbols.length===0;
@@ -204,7 +245,7 @@ function accountStatus(account){return account==='Fidelity Brokerage'?'Taxable �
 function accountOptions(selected){return [['','No account'],['Fidelity Brokerage','Fidelity Brokerage'],['Fidelity IRA','Fidelity IRA'],['Schwab PRCA','Schwab PRCA'],['Vanguard 401k','Vanguard 401k'],['Vanguard IRA-M','Vanguard IRA-M'],...state.customAccounts.map(name=>[name,name])].map(([value,label])=>`<option value="${safe(value)}"${(selected||'')===value?' selected':''}>${safe(label)}</option>`).join('')}
 function openFullscreenModal(backdrop,modal,toggle=null){modal.classList.add('is-fullscreen');backdrop.classList.add('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Exit full screen');toggle.title='Exit full screen';toggle.setAttribute('aria-pressed','true')}}
 function resetFullscreenModal(backdrop,modal,toggle=null){modal.classList.remove('is-fullscreen');backdrop.classList.remove('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Enter full screen');toggle.title='Enter full screen';toggle.setAttribute('aria-pressed','false')}}
-function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError();$('#symbol-filter').value='';$('#symbol-peak-filter').value='Holdings';$('#symbol-order-by').value='expy';if(prefillTicker){clearNewSymbolForm();$('#new-symbol').value=prefillTicker}renderSymbolList();const backdrop=$('#symbols-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'));if(prefillTicker)requestAnimationFrame(()=>$('#new-symbol').focus())}
+function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError();$('#symbol-filter').value='';$('#symbol-order-by').value='expy';if(prefillTicker){clearNewSymbolForm();$('#new-symbol').value=prefillTicker}const backdrop=$('#symbols-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'));renderSymbolList();if(prefillTicker)requestAnimationFrame(()=>$('#new-symbol').focus())}
 const screenerQuantityOverrides = new Map();
 
 function screenerCallKey(row) {
@@ -4923,7 +4964,7 @@ async function saveEditedSymbol(row){
   const updated=state.watchlist.map(item=>symbolAccountKey(item.symbol,item.account)===oldKey?edited:item);
   if(await saveSymbolList(updated)){state.editingSymbol=null;renderSymbolList()}
 }
-window.showSettings=()=>{const backdrop=$('#settings-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSettings=()=>{const backdrop=$('#settings-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideDetail=()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle');resetFullscreenModal(backdrop,modal,button)};window.hideSymbols=()=>{const backdrop=$('#symbols-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSymbolAnalysis=()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle');stopAnalysisSpeech();resetFullscreenModal(backdrop,modal,button)};window.viewChain=viewChain;window.analyzeSymbol=analyzeSymbol;
+window.showSettings=()=>{const backdrop=$('#settings-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSettings=()=>{const backdrop=$('#settings-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideDetail=()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle');resetFullscreenModal(backdrop,modal,button)};window.hideSymbols=()=>{cancelWatchlistLastPrices();const backdrop=$('#symbols-modal');resetFullscreenModal(backdrop,backdrop.querySelector('.modal'))};window.hideSymbolAnalysis=()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle');stopAnalysisSpeech();resetFullscreenModal(backdrop,modal,button)};window.viewChain=viewChain;window.analyzeSymbol=analyzeSymbol;
 $('#analysis-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#symbol-analysis-modal'),modal=backdrop.querySelector('.analysis-modal'),button=$('#analysis-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#detail-fullscreen-toggle').addEventListener('click',()=>{const backdrop=$('#detail-modal'),modal=backdrop.querySelector('.detail-modal'),button=$('#detail-fullscreen-toggle'),active=!modal.classList.contains('is-fullscreen');modal.classList.toggle('is-fullscreen',active);backdrop.classList.toggle('is-fullscreen',active);button.setAttribute('aria-label',active?'Exit full screen':'Enter full screen');button.title=active?'Exit full screen':'Enter full screen';button.setAttribute('aria-pressed',String(active))});$('#manage-symbols').addEventListener('click',()=>openSymbols());$('#buffett-screen-btn').addEventListener('click',runBuffettScreen);$('#buffett-purge-btn').addEventListener('click',purgeAllBuffettReports);$('#ceo-risk-screen-btn').addEventListener('click',runCeoRiskScreen);$('#ceo-risk-purge-btn').addEventListener('click',purgeAllCeoRiskReports);$('#clear-symbol-form').addEventListener('click',clearNewSymbolForm);$('#add-symbol').addEventListener('click',addSymbol);$('#new-symbol').addEventListener('keydown',e=>{if(e.key==='Enter')addSymbol()});$('#symbol-filter').addEventListener('input',renderSymbolList);$('#symbol-peak-filter').addEventListener('change',event=>{if(event.target.value!==':add-account')renderSymbolList();});$('#symbol-order-by').addEventListener('change',renderSymbolList);$('#import-browser-list').addEventListener('click',()=>{if(state.legacyWatchlist)saveSymbolList(state.legacyWatchlist)});
 $('#symbol-list').addEventListener('click',async e=>{const button=e.target.closest('button[data-action]');if(!button)return;const row=button.closest('.symbol-entry');if(!row)return;const action=button.dataset.action;setSymbolError();if(action==='stock-details'){window.hideSymbols();viewChain(row.dataset.symbol,row.dataset.account?[row.dataset.account]:[]);return}else if(action==='buffett-report'){viewBuffettReports(row.dataset.symbol);return}else if(action==='ceo-risk-report'){viewCeoRiskReports(row.dataset.symbol);return}else if(action==='edit'){state.editingSymbol=symbolAccountKey(row.dataset.symbol,row.dataset.account);renderSymbolList()}else if(action==='cancel'){state.editingSymbol=null;renderSymbolList()}else if(action==='add-call'){
   const calls=row.querySelector('.symbol-edit-calls');
