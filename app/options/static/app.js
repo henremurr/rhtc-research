@@ -1002,7 +1002,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   panel.hidden=false;
   panel.innerHTML='<h3>Covered call for your holding</h3><form id="holding-call-controls" class="stock-analysis-actions">'+
     '<label>Holding account <select name="account">'+accountOptions(availableHoldings)+'</select></label>'+
-    (canModelRoll?'<label><input type="checkbox" name="modelRoll" aria-describedby="holding-roll-note"> Model a roll</label>':'')+
+    (canModelRoll?'<label class="holding-roll-toggle"><input type="checkbox" name="modelRoll" aria-describedby="holding-roll-note"> Model a roll</label>':'')+
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="50% of recorded share price"></label>'+
     '<button type="submit" name="ranking" value="weekly" class="refresh-btn">Best call</button>'+
