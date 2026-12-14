@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=earnings-holdings-1">
+  <link rel="stylesheet" href="/options/static/app.css?v=screener-holding-totals-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=review-collapse-1">
   <script src="/options/static/catalyst-calendar.js?v=12" defer></script>
   <script src="/options/static/dashboard-review.js?v=16" defer></script>
@@ -75,10 +75,11 @@
 <div class="shell">
   <main class="main">
     <header class="topbar"><div class="header-mountains" aria-hidden="true"></div><div class="top-actions">
-      <div class="checked-call-totals" role="status" aria-label="Checked call totals">
-          <span title="Sum of displayed Qty × 100 × Last for checked calls">Selected Cost <strong id="checked-call-cost">$0.00</strong></span>
-          <span title="Sum of displayed Income for checked calls">Selected Income <strong id="checked-call-income">$0.00</strong></span>
-        </div>
+      <div class="screener-holding-totals" role="status" aria-label="Screener totals">
+          <span title="Total shares held × recorded share cost">Cost <strong id="screener-holding-cost">$0.00</strong></span>
+          <span title="Total shares held × last price">Current <strong id="screener-holding-current">$0.00</strong></span>
+          <span title="Total recorded and estimated pinned call premiums shown in the screener">Premiums <strong id="screener-holding-premiums">$0.00</strong></span>
+      </div>
       <div class="market-snapshot market-state" aria-label="US market snapshot">
   <span class="market-index"><span class="market-index-name">NASDAQ</span><span id="market-comp" title="Nasdaq Composite">—</span><span id="market-comp-points" title="Point change">—</span><span id="market-comp-percent" title="Percentage change">—</span></span>
   <span class="market-index"><span class="market-index-name">S&amp;P 500</span><span id="market-spx" title="S&amp;P 500">—</span><span id="market-spx-points" title="Point change">—</span><span id="market-spx-percent" title="Percentage change">—</span></span>
@@ -190,10 +191,10 @@
         <summary>Income timeline</summary>
         <div class="income-timeline-content">
           <div role="status">
-            <p id="income-timeline-empty">Selected contracts appear here by expiration month.</p>
+            <p id="income-timeline-empty">Recorded and pinned calls appear here by expiration month.</p>
             <div id="income-timeline-months" class="income-timeline-months"></div>
           </div>
-          <p id="income-timeline-note" hidden>Grouped by expiration. Premium uses the saved amount for recorded calls and the bid/ask midpoint for pinned calls. If Assigned totals gross proceeds for selected calls using strike price × 100 × number of contracts. Account rows show the current stock value of the shares covering the selected calls as negative amounts.</p>
+          <p id="income-timeline-note" hidden>Grouped by expiration. Premium uses the saved amount for recorded calls and the bid/ask midpoint for pinned calls. If Assigned totals gross proceeds for displayed calls using strike price × 100 × number of contracts. Account rows show the current stock value of the shares covering the displayed calls as negative amounts.</p>
         </div>
       </details>
       <div class="screener-workspace">
@@ -454,7 +455,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=earnings-holdings-1"></script>
+<script src="/options/static/app.js?v=screener-holding-totals-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

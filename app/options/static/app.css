@@ -2266,18 +2266,15 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   justify-content: center;
   gap: 8px;
 }
-.checked-call-totals {
+.screener-holding-totals {
   display: grid;
   gap: 4px;
   color: var(--ink);
   font: 12px var(--mono);
   margin-inline-end: auto;
 }
-.checked-call-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
-.screener-income-selection { display: inline-flex; align-items: center; gap: 6px; }
-.screener-call-check-target { display: inline-grid; place-items: center; min-width: 24px; min-height: 28px; cursor: pointer; }
-.screener-call-check { width: 16px; height: 16px; margin: 0; accent-color: #b68d42; cursor: pointer; }
-body.news-mode :is(.checked-call-totals, #trade-sheet-open) { display: none; }
+.screener-holding-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
+body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none; }
 #trade-sheet-open {
   padding: 7px 12px;
   border: 1px solid #a56d00;
@@ -2651,7 +2648,6 @@ body.news-mode .income-timeline { display: none; }
   .screener-table thead th:nth-child(13) { width: 8%; }
   .screener-table thead th:nth-child(14) { width: 8%; }
   .screener-table :is(.screener-call-qty, .ticker-details-btn) { max-width: 100%; }
-  .screener-table .screener-income-selection { max-width: 100%; flex-wrap: wrap; justify-content: end; }
 }
 
 #options-view .screener-table :is(.peak-chip, .contract b, .number, .quote, .yield-pill, .quote-volume, .oi) {
@@ -2663,7 +2659,6 @@ body.news-mode .income-timeline { display: none; }
   #options-view .screener-table tbody td.quote {
     font-size: clamp(10px, 1.02vw, 13px) !important;
   }
-  #options-view .screener-table .screener-income-selection { gap: 4px; flex-wrap: nowrap; }
 }
 
 .options-screener .table-footer { height: auto; min-height: 36px; flex-wrap: wrap; gap: 6px 12px; padding-block: 8px; }
