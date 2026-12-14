@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from app.application_metrics import workflow
 from app.options.account_policy import ACCOUNT_TYPES, ANALYSIS_POLICY, account_display, account_name
 from app.options.ask_transactions import transaction_evidence
-from app.options.long_game import PLAN, compact, portfolio_facts
+from app.options.long_game import PLAN, compact, model_unavailable, portfolio_facts
 from app.options.security_state import charge_limit
 
 log = logging.getLogger(__name__)
@@ -498,6 +498,12 @@ async def ask(data: Question):
     except (ValidationError, ValueError) as error:
         log.warning("Ask Three Peaks returned unusable data (%s)", type(error).__name__)
         raise HTTPException(502, "The research answer could not be verified. Try again or narrow the question.") from None
+    except APIStatusError as error:
+        log.warning("Ask Three Peaks provider error (status=%s, code=%s, request_id=%s)",
+                    error.status_code, error.code, error.request_id)
+        if model_unavailable(error):
+            raise HTTPException(503, "The configured OpenAI models are unavailable to Ask Three Peaks.") from None
+        raise HTTPException(503, "The OpenAI analysis connection is temporarily unavailable.") from None
     except Exception as error:
         log.warning("Ask Three Peaks request failed (%s)", type(error).__name__)
         raise HTTPException(503, "Saved research or the analysis connection is temporarily unavailable.") from None
@@ -575,17 +581,27 @@ async def generate(key, instructions, output_type, name, payload):
     schema = output_type.model_json_schema()
     for node in [schema, *schema.get("$defs", {}).values()]:
         node["additionalProperties"] = False
-    model = os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini"))
+    model = os.getenv("OPENAI_ANALYSIS_MODEL", "").strip() or os.getenv("OPENAI_MODEL", "").strip() or "gpt-5-mini"
+    fallback = os.getenv("RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL", "gpt-4.1-mini").strip()
+    models = [model, fallback] if fallback and fallback != model else [model]
     is_brief = output_type is Brief
-    options = {"reasoning": {"effort": "low"}} if is_brief and model.startswith("gpt-5") else {}
     async with AsyncOpenAI(api_key=key, timeout=60 if is_brief else 75, max_retries=int(is_brief)) as client:
-        result = await client.responses.create(
-            model=model,
-            instructions=instructions,
-            input=json.dumps(payload, ensure_ascii=False),
-            text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
-            store=False, max_output_tokens=6500, **options,
-        )
+        for candidate in models:
+            options = {"reasoning": {"effort": "low"}} if is_brief and candidate.startswith("gpt-5") else {}
+            try:
+                result = await client.responses.create(
+                    model=candidate,
+                    instructions=instructions,
+                    input=json.dumps(payload, ensure_ascii=False),
+                    text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
+                    store=False, max_output_tokens=6500, **options,
+                )
+                break
+            except APIStatusError as error:
+                if candidate == models[-1] or not model_unavailable(error):
+                    raise
+                log.warning("Ask Three Peaks model %s unavailable (request_id=%s). Retrying with %s.",
+                            candidate, error.request_id, fallback)
     if result.status != "completed":
         raise ValueError("Incomplete analysis")
     return output_type.model_validate_json(result.output_text)
