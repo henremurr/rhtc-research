@@ -2503,12 +2503,14 @@ body.news-mode :is(.checked-call-totals, #trade-sheet-open) { display: none; }
 }
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
-.covered-call-matrix .covered-call-compare-button {
+.covered-call-matrix .covered-call-compare-button,
+.earnings-report-modal .earnings-stock-quote-btn.is-held {
   background: #204363;
   border-color: #d6b967;
   color: #f6dc89;
 }
-.covered-call-matrix .covered-call-compare-button:not(:disabled):hover { background: #2b5377; }
+.covered-call-matrix .covered-call-compare-button:not(:disabled):hover,
+.earnings-report-modal .earnings-stock-quote-btn.is-held:hover { background: #2b5377; }
 .covered-call-matrix .covered-call-compare-button:focus-visible { outline: 2px solid #d6b967; outline-offset: 2px; }
 .covered-call-comparison {
   margin-block: 14px;

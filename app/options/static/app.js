@@ -1714,9 +1714,11 @@ for(let month=0;month<12;month++){
   earningsMonthSelect.add(new Option(earningsMonthFormat.format(new Date(Date.UTC(2000,month,1))),String(month)));
 }
 function earningsTickerButton(event){
-  const ticker=safe(String(event.symbol||''));
-  return '<button type="button" class="earnings-stock-quote-btn" data-stock-symbol="'+ticker+
-    '" aria-label="Open stock and call details for '+ticker+'">'+ticker+'</button>';
+  const symbol=String(event.symbol||'').trim().toUpperCase();
+  const ticker=safe(symbol);
+  const held=state.watchlist.some(row=>row.symbol===symbol && Number(row.quantity)>0);
+  return '<button type="button" class="earnings-stock-quote-btn'+(held?' is-held':'')+'" data-stock-symbol="'+ticker+
+    '" aria-label="Open stock and call details for '+ticker+(held?', current holding':'')+'">'+ticker+'</button>';
 }
 function renderEarningsMonth(){
   const year=earningsMonth.getUTCFullYear(),month=earningsMonth.getUTCMonth();
