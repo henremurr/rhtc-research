@@ -19,6 +19,7 @@ from typing import Literal
 from datetime import timedelta
 from contextlib import closing
 from datetime import datetime, timezone
+from app.model_fallbacks import analysis_model, model_unavailable, text_models
 import httpx
 from app.options import prediction_storage, prediction_exclusions
 from app.application_metrics import workflow as metric_workflow
@@ -879,7 +880,7 @@ def save_research_batch(records,aliases,day,batch_length,batch=None):
     return records
 
 # Reuse a working fallback across cycles in this process for the same model configuration.
-_research_fallback_for: tuple[str, str] | None = None
+_research_fallback_for: tuple[tuple[str, ...], int] | None = None
 
 
 def research_model_options(model):
@@ -938,11 +939,10 @@ async def enrich_pending():
         attempts=0
         failures=0
         last_error=""
-        primary_model = (os.getenv("RHTC_PREDICTION_RESEARCH_MODEL")
-                         or os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini")
-        fallback_model = os.getenv("RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL", "gpt-4.1-mini").strip()
-        model_pair = (primary_model, fallback_model)
-        model = fallback_model if _research_fallback_for == model_pair else primary_model
+        models = text_models(os.getenv("RHTC_PREDICTION_RESEARCH_MODEL") or analysis_model(),
+                             os.getenv("RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL"))
+        model_index = _research_fallback_for[1] if _research_fallback_for and _research_fallback_for[0] == models else 0
+        model = models[model_index]
         async with AsyncOpenAI(api_key=os.environ["OPENAI_API_KEY"], timeout=180, max_retries=0) as client:
             while (queue or deferred) and attempts<max_batches:
                 if not queue:
@@ -973,8 +973,8 @@ async def enrich_pending():
                     ]
                     records=await asyncio.to_thread(save_research_batch,records,aliases,day,len(batch),batch)
                     if records:
-                        if model != primary_model:
-                            _research_fallback_for = model_pair
+                        if model_index:
+                            _research_fallback_for = (models, model_index)
                         await asyncio.to_thread(mark_research_saved)
                     reviewed+=len(records)
                     saved_ids={r[0] for r in records}
@@ -1001,13 +1001,14 @@ async def enrich_pending():
                         last_error += f" ({provider_code})"
                     log.warning("Prediction semantic batch failed (%s), size %d, model %r; preserving completed reviews",
                                 last_error, len(batch), model)
-                    if code == 404 and model == primary_model and fallback_model and fallback_model != primary_model:
+                    if model_unavailable(exc) and model_index + 1 < len(models):
+                        model_index += 1
+                        model = models[model_index]
                         if attempts < max_batches:
-                            model = fallback_model
                             queue.extendleft(reversed(batch))
                             continue
-                        # Carry the alternate model into the next cycle if this cycle allowed only one attempt.
-                        _research_fallback_for = model_pair
+                        # Resume on the next candidate while keeping the request budget.
+                        _research_fallback_for = (models, model_index)
                     if code in (400,401,403,404,429):
                         await asyncio.to_thread(research_status,"failed",reason=last_error,pending=max(0,len(pending)-reviewed),reviewed=reviewed,attempts=attempts,failures=failures)
                         return

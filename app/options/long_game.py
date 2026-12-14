@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 from collections import defaultdict
+from app.model_fallbacks import model_unavailable, text_models
 from app.options.account_policy import account_status, ANALYSIS_POLICY
 
 logger = logging.getLogger(__name__)
@@ -129,13 +130,11 @@ class IncompleteLongGameResponse(Exception):
     """The analysis provider did not return a complete answer."""
 
 
-def model_unavailable(error):
-    return getattr(error, "status_code", None) == 404 or getattr(error, "code", None) == "model_not_found"
-
-
 def report_response(client, model, fallback_model, activity, checkpoint, save_checkpoint):
     semaphore = asyncio.Semaphore(4)
     model_error = None
+    models = iter(text_models(model, fallback_model))
+    model = next(models)
 
     async def response(instructions, payload, max_tokens, *, allow_continuation=False):
         nonlocal model, model_error
@@ -159,8 +158,9 @@ def report_response(client, model, fallback_model, activity, checkpoint, save_ch
                         raise
                     if requested_model != model:
                         continue
-                    if fallback_model and fallback_model != requested_model:
-                        model = fallback_model
+                    next_model = next(models, None)
+                    if next_model:
+                        model = next_model
                         activity(f"OpenAI could not use {requested_model}. Continuing with {model}.")
                         continue
                     model_error = error

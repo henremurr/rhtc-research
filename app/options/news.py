@@ -28,6 +28,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
 import httpx
+from app.model_fallbacks import response_with_fallback
 from app.application_metrics import workflow as metric_workflow
 from app.options.public_http import pinned_public_request
 from langdetect import DetectorFactory, LangDetectException, detect_langs
@@ -3265,8 +3266,8 @@ async def suggest_news_topics(data: SavedNewsStoryInput) -> dict[str, Any]:
 
         try:
             async with AsyncOpenAI(api_key=api_key, timeout=20, max_retries=0) as client:
-                response = await client.responses.create(
-                    model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+                response = await response_with_fallback(
+                    client, workflow="News Topic Suggestions",
                     instructions=(
                         "Classify the material subjects of a saved news article for the RHTC Three Peaks News Feed. "
                         "Return up to five alternative topics in order of fit. Use only the available topic labels. "
@@ -3879,8 +3880,8 @@ async def translate_news_story(data: NewsTranslationInput) -> dict[str, str]:
     try:
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=api_key, timeout=60, max_retries=0)
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+        response = await response_with_fallback(
+            client, workflow="News Translation",
             instructions=instructions,
             input=source_text,
             max_output_tokens=1200,
@@ -3937,8 +3938,8 @@ async def _check_saved_news_story(url: str) -> dict[str, Any]:
     article["url"] = "" if urlparse(url).hostname == "manual.rhtc.invalid" else url
     try:
         async with AsyncOpenAI(api_key=api_key, timeout=75, max_retries=0) as client:
-            response = await client.responses.create(
-                model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+            response = await response_with_fallback(
+                client, workflow="News Fact Check",
                 tools=[{"type": "web_search"}],
                 tool_choice="required",
                 reasoning={"effort": "low"},
@@ -4337,11 +4338,10 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
     )
 
     async def response_text(client, instructions: str, prompt: str, limit: int) -> str:
-        model = os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini"))
         for attempt in range(2):
             try:
-                response = await client.responses.create(
-                    model=model,
+                response = await response_with_fallback(
+                    client, workflow="News Summary",
                     instructions=instructions,
                     input=prompt if attempt == 0 else prompt + "\n\nReturn the requested concise text directly; do not return an empty response.",
                     max_output_tokens=limit,

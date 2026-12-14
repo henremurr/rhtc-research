@@ -48,7 +48,7 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.analyze(create, activity, checkpoint), (analysis, 0))
         self.assertTrue(all(r["model"] == "gpt-5-unavailable" for r in requests))
 
-    async def test_two_unavailable_models_fail_without_shortened_batch_retries(self):
+    async def test_unavailable_models_fail_without_shortened_batch_retries(self):
         requests, activity = [], []
 
         async def create(**request):
@@ -57,7 +57,7 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ModelUnavailable):
             await self.analyze(create, activity, {})
-        self.assertEqual([r["model"] for r in requests], ["gpt-5-unavailable", "gpt-4.1-mini"])
+        self.assertEqual([r["model"] for r in requests], ["gpt-5-unavailable", "gpt-4.1-mini", "gpt-5-mini"])
         self.assertFalse(any("shorter excerpts" in line for line in activity))
 
 

@@ -37,7 +37,9 @@ For an individual Tradier account, find the sandbox token under [Tradier API Set
 
 Bid yield is option bid divided by the underlying share price. The scan chooses the nearest listed expiration and closest out-of-the-money call for each symbol; it does not account for existing contracts, share coverage, fees, or tax. Snapshot history is stored only in the current browser.
 
-Prediction-market semantic research can use its own Responses API model via `RHTC_PREDICTION_RESEARCH_MODEL`. After a provider HTTP 404, the worker can retry with `RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL` (default `gpt-4.1-mini`) within the existing request limits. A blank fallback disables the alternate model. Runtime logs identify the attempted model and whether validated reviews were saved.
+Prediction-market semantic research can use its own Responses API model via `RHTC_PREDICTION_RESEARCH_MODEL`. When the provider cannot find the model, the worker tries the configured `RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL` and available built-in alternatives within the existing request limits. Runtime logs identify the attempted model and whether validated reviews were saved.
+
+Model fallback settings are independent of the primary model. OpenAI text workflows use their workflow-specific alternate when configured, then `OPENAI_TEXT_FALLBACK_MODEL`, `gpt-4.1-mini`, and `gpt-5-mini`. Speech uses `OPENAI_TTS_FALLBACK_MODEL` and built-in speech models. Perplexity article analysis uses `PERPLEXITY_FALLBACK_MODEL` and built-in Sonar alternatives. Blank and duplicate settings are skipped. Keep at least one compatible model accessible to each provider project.
 
 ## Railway deployment
 

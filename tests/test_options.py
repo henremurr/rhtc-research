@@ -487,6 +487,33 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertTrue(all(len(call["input"]) <= 4096 for call in calls))
         self.assertEqual(response.content, b"".join(b"\\xff\\xfbframe" + bytes([i]) for i in range(1, len(calls) + 1)))
 
+    def test_audio_fallback_renders_all_chunks_with_one_compatible_model(self):
+        calls = []
+
+        class ModelUnavailable(Exception):
+            status_code = 404
+
+        class FakeSpeech:
+            async def create(self, **kwargs):
+                calls.append(kwargs)
+                if len(calls) == 2:
+                    raise ModelUnavailable()
+                return types.SimpleNamespace(content=b"\xff\xfbframe" + bytes([len(calls)]))
+
+        fake_openai = types.SimpleNamespace(AsyncOpenAI=lambda **kwargs: types.SimpleNamespace(audio=types.SimpleNamespace(speech=FakeSpeech())))
+        transcript = "Opening sentence. " + ("careful podcast narration " * 220)
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_TTS_MODEL": "retired-model",
+                                     "OPENAI_TTS_FALLBACK_MODEL": "tts-1-hd", "OPENAI_TTS_VOICE": "cedar"}):
+            with patch.dict(sys.modules, {"openai": fake_openai}):
+                response = self.request("POST", "/options/api/analysis-podcast/audio",
+                                        json={"title": "MU Deep Analysis", "transcript": transcript})
+        self.assertEqual(response.status_code, 200)
+        fallback = calls[2:]
+        self.assertEqual([call["input"] for call in fallback], split_speech_chunks(transcript))
+        self.assertTrue(all(call["model"] == "tts-1-hd" and call["voice"] == "onyx"
+                            and "instructions" not in call for call in fallback))
+        self.assertEqual(response.content, b"".join(b"\xff\xfbframe" + bytes([i]) for i in range(3, len(calls) + 1)))
+
     def test_analysis_podcast_endpoints_require_dashboard_auth_and_openai_key(self):
         unauthorized = self.request("POST", "/options/api/analysis-podcast/transcript", authenticated=False, json={"title": "Story", "analysis": "Some analysis"})
         self.assertEqual(unauthorized.status_code, 401)
@@ -528,8 +555,16 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertIn("model access", openai_error_message(model))
 
     def test_symbol_analysis_uses_web_search_and_returns_clickable_citations(self):
+        attempts = []
+
+        class ModelUnavailable(Exception):
+            status_code = 404
+
         class FakeResponses:
             async def create(self, **kwargs):
+                attempts.append(kwargs)
+                if len(attempts) == 1:
+                    raise ModelUnavailable()
                 self.kwargs = kwargs
                 citation = types.SimpleNamespace(url="https://investor.example.com/", title="Investor Relations")
                 annotation = types.SimpleNamespace(type="url_citation", url_citation=citation)
@@ -538,7 +573,7 @@ class OptionsRoutesTest(unittest.TestCase):
 
         responses = FakeResponses()
         fake_openai = types.SimpleNamespace(AsyncOpenAI=lambda **kwargs: types.SimpleNamespace(responses=responses))
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_ANALYSIS_MODEL": "test-model"}, clear=False):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_ANALYSIS_MODEL": "gpt-5-fixture", "OPENAI_TEXT_FALLBACK_MODEL": "gpt-4.1-mini"}, clear=False):
             with patch.dict(sys.modules, {"openai": fake_openai}):
                 result = self.request("POST", "/options/api/symbol-analysis", json={"symbol": "MU", "screen": {"price": 100, "ignored": "secret"}})
         self.assertEqual(result.status_code, 200)
@@ -551,7 +586,9 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertIn("in plain english", responses.kwargs["instructions"].lower())
         self.assertIn("verdict must be weak", responses.kwargs["instructions"].lower())
         self.assertGreaterEqual(responses.kwargs["max_output_tokens"], 12000)
-        self.assertEqual(responses.kwargs["reasoning"], {"effort": "low"})
+        self.assertEqual([call["model"] for call in attempts], ["gpt-5-fixture", "gpt-4.1-mini"])
+        self.assertEqual(attempts[0]["reasoning"], {"effort": "low"})
+        self.assertNotIn("reasoning", responses.kwargs)
 
     def test_symbol_analysis_running_average_is_per_symbol_across_strikes(self):
         class FakeResponses:

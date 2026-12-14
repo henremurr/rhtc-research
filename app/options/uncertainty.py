@@ -5,7 +5,8 @@ import json
 import logging
 from collections import defaultdict
 from app.options.account_policy import account_status, ANALYSIS_POLICY
-from app.options.long_game import IncompleteLongGameResponse, model_unavailable, report_response
+from app.model_fallbacks import model_unavailable
+from app.options.long_game import IncompleteLongGameResponse, report_response
 
 logger = logging.getLogger(__name__)
 

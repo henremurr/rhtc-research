@@ -17,9 +17,10 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from app.application_metrics import workflow
+from app.model_fallbacks import model_unavailable, response_with_fallback
 from app.options.account_policy import ACCOUNT_TYPES, ANALYSIS_POLICY, account_display, account_name
 from app.options.ask_transactions import transaction_evidence
-from app.options.long_game import PLAN, compact, model_unavailable, portfolio_facts
+from app.options.long_game import PLAN, compact, portfolio_facts
 from app.options.security_state import charge_limit
 
 log = logging.getLogger(__name__)
@@ -581,27 +582,14 @@ async def generate(key, instructions, output_type, name, payload):
     schema = output_type.model_json_schema()
     for node in [schema, *schema.get("$defs", {}).values()]:
         node["additionalProperties"] = False
-    model = os.getenv("OPENAI_ANALYSIS_MODEL", "").strip() or os.getenv("OPENAI_MODEL", "").strip() or "gpt-5-mini"
-    fallback = os.getenv("RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL", "gpt-4.1-mini").strip()
-    models = [model, fallback] if fallback and fallback != model else [model]
     is_brief = output_type is Brief
     async with AsyncOpenAI(api_key=key, timeout=60 if is_brief else 75, max_retries=int(is_brief)) as client:
-        for candidate in models:
-            options = {"reasoning": {"effort": "low"}} if is_brief and candidate.startswith("gpt-5") else {}
-            try:
-                result = await client.responses.create(
-                    model=candidate,
-                    instructions=instructions,
-                    input=json.dumps(payload, ensure_ascii=False),
-                    text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
-                    store=False, max_output_tokens=6500, **options,
-                )
-                break
-            except APIStatusError as error:
-                if candidate == models[-1] or not model_unavailable(error):
-                    raise
-                log.warning("Ask Three Peaks model %s unavailable (request_id=%s). Retrying with %s.",
-                            candidate, error.request_id, fallback)
+        result = await response_with_fallback(
+            client, workflow="Ask Three Peaks", fallback_variable="RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL",
+            instructions=instructions, input=json.dumps(payload, ensure_ascii=False),
+            text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
+            store=False, max_output_tokens=6500, reasoning={"effort": "low"} if is_brief else None,
+        )
     if result.status != "completed":
         raise ValueError("Incomplete analysis")
     return output_type.model_validate_json(result.output_text)
