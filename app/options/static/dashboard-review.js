@@ -17,7 +17,6 @@
   let removingSelected = false;
   const ruleDetailOverrides = new Map();
   let openRuleDetailsByDefault = false;
-  const financePanel = find('review-finance-panel');
   const path = '/options/api/dashboard-review';
   const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
   const dateTime = new Intl.DateTimeFormat('en-US', {
@@ -331,64 +330,6 @@
       }).catch(() => { capture.textContent = 'Closing quote unavailable'; });
     }
     return row;
-  }
-
-  async function loadExposure() {
-    const line = find('review-exposure');
-    if (!line || !financePanel.open || line.dataset.requested) return;
-    line.dataset.requested = 'true';
-    line.textContent = 'Checking Fidelity Brokerage quotes…';
-    try {
-      const quote = await request(path + '/brokerage-exposure');
-      line.textContent = quote.quoted_value == null ? 'Fidelity Brokerage quoted stock value unavailable' :
-        ['Fidelity Brokerage quoted stock value ' + currency.format(quote.quoted_value),
-          quote.priced + ' of ' + quote.positions + ' holdings priced',
-          quote.source === 'tradier_sandbox' ? 'Tradier sandbox, delayed' : 'Tradier',
-          quote.oldest_quote_ms ? 'Oldest quote ' + stamp(quote.oldest_quote_ms) : 'Quote time unavailable'].join(' · ');
-    } catch {
-      line.textContent = 'Fidelity Brokerage quotes unavailable.';
-    }
-  }
-
-  function buyingPowerText(value) {
-    return value == null ? 'Buying power unavailable' : 'Buying power ' + currency.format(value) + ' (recorded CASH)';
-  }
-
-  function financeSection(finance) {
-    const container = find('review-financing');
-    container.replaceChildren(node('p', finance.since + ' to ' + finance.through + ' · Imported records', 'review-status'));
-    const money = amount => amount == null ? 'Unavailable' : currency.format(amount);
-    if (['All Accounts', 'Fidelity Brokerage'].includes(account.value)) {
-      const exposure = node('p', '', 'review-status');
-      exposure.id = 'review-exposure';
-      container.append(exposure);
-      loadExposure();
-    }
-    if (finance.brokerage_cost_basis != null) {
-      container.append(node('p', 'Fidelity Brokerage recorded stock cost basis ' + money(finance.brokerage_cost_basis)));
-    }
-    for (const item of finance.accounts) {
-      const row = node('article', '', 'review-item');
-      const buyingPower = node('span', buyingPowerText(item.buying_power));
-      buyingPower.dataset.buyingPowerAccount = item.account;
-      const details = node('p', [
-        'Realized option P/L ' + money(item.option_income),
-        'Posted margin interest ' + money(item.margin_cost),
-        'After posted margin interest ' + money(item.net),
-        'Imported cash ' + money(item.cash) + (item.cash_date ? ' (' + item.cash_date + ')' : ''),
-      ].join(' · '), 'review-details');
-      details.append(' · ', buyingPower);
-      row.append(node('strong', item.account), details);
-      if (item.through) row.append(node('p', 'Transactions through ' + item.through, 'review-status'));
-      container.append(row);
-    }
-    if (!finance.accounts.some(item => item.through)) {
-      container.append(node('p', 'No imported transactions for this review account.'));
-    }
-    if (['All Accounts', 'Fidelity Brokerage'].includes(account.value)) {
-      container.append(node('p', 'Saved plan estimates per $10,000 borrowed for six months · Margin $625 at 12.5% APR · External credit line $1,025 at 20.5% APR. Actual external interest is unavailable.', 'review-details'));
-    }
-    container.append(link('View transaction imports', '/options/trading-import'));
   }
 
   function editRule(rule) {
@@ -725,9 +666,6 @@
       } else calendar.recheckAccounts();
       review.decisions = data.decisions;
       review.catalysts = data.catalysts;
-      for (const line of find('review-financing').querySelectorAll('[data-buying-power-account]')) {
-        line.textContent = buyingPowerText(data.buying_power?.[line.dataset.buyingPowerAccount]);
-      }
       positionsChecked(data.as_of);
     } catch (error) {
       if (stillCurrent()) positionsStatus.textContent = 'Could not recheck holdings. ' + error.message;
@@ -743,7 +681,7 @@
     mark.disabled = true;
     status.textContent = 'Loading review…';
     positionsStatus.textContent = 'Checking holdings…';
-    for (const id of ['review-changes', 'review-decisions', 'review-financing', 'review-rules', 'review-suggestions']) {
+    for (const id of ['review-changes', 'review-decisions', 'review-rules', 'review-suggestions']) {
       find(id).replaceChildren();
     }
     updateRuleDetailsControl();
@@ -763,7 +701,6 @@
       compactList('review-changes', data.changes, changeItem, 'No qualifying changes in the saved evidence.');
       renderDecisions(data.decisions);
       positionsChecked(data.as_of);
-      financeSection(data.financing);
       compactList('review-suggestions', data.suggestions, suggestionCard,
         'No new suggestions from saved research and open calls.');
       trackerSection(data.rules);
@@ -839,7 +776,6 @@
   document.addEventListener('rhtc:watchlist-changed', () => refreshPositions(true));
   document.addEventListener('visibilitychange', () => refreshPositions());
   setInterval(refreshPositions, 60000);
-  financePanel.addEventListener('toggle', loadExposure);
   document.addEventListener('rhtc:holding-opened', ({detail}) => {
     const scope = detail.account && detail.account !== 'all' ? detail.account : account.value;
     find('review-ask-holding').href = askUrl('Review this holding', {ticker: detail.symbol, scope});
