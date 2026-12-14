@@ -243,7 +243,6 @@ let incomeMonthsPerLine = 0;
 
 function renderIncomeTimeline(columns) {
   incomeMonthsPerLine = columns;
-  const accounts = [...new Set(incomeTimelineEntries.flatMap(([, totals]) => [...totals.costs.keys()]))].sort();
   const lines = [];
   for (let start = 0; start < incomeTimelineEntries.length; start += incomeMonthsPerLine) {
     const entries = incomeTimelineEntries.slice(start, start + incomeMonthsPerLine);
@@ -252,19 +251,17 @@ function renderIncomeTimeline(columns) {
       return month === '9999-99' ? `<th scope="col">${label}</th>`
         : `<th scope="col"><time datetime="${month}">${label}</time></th>`;
     }).join('');
-    const amountRow = (label, amount, longPosition = false) => `<tr><th scope="row">${safe(label)}</th>${
+    const amountRow = (label, amount) => `<tr><th scope="row">${safe(label)}</th>${
       entries.map(([, totals]) => {
         const cents = amount(totals);
         if (cents == null) return '<td>—</td>';
-        const displayedCents = longPosition ? -Math.abs(cents) : cents;
-        const negative = displayedCents < 0;
-        return `<td${negative ? ' class="timeline-negative"' : ''}>${negative ? '−' : ''}${screenerDollars(Math.abs(displayedCents))}</td>`;
+        const negative = cents < 0;
+        return `<td${negative ? ' class="timeline-negative"' : ''}>${negative ? '−' : ''}${screenerDollars(Math.abs(cents))}</td>`;
       }).join('')
     }</tr>`;
-    const costRows = accounts.map(account => amountRow(account, totals => totals.costs.get(account), true)).join('');
     lines.push(`<table aria-label="Income by expiration month">
       <thead><tr><td></td>${dates}</tr></thead>
-      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('If Assigned', totals => totals.assignment)}${costRows}</tbody>
+      <tbody>${amountRow('Premiums', totals => totals.premium)}${amountRow('If Assigned', totals => totals.assignment)}</tbody>
     </table>`);
   }
   incomeTimelineMonths.innerHTML = lines.join('');
@@ -315,18 +312,12 @@ function screenerReportHolding(row, positions) {
 
 function updateIncomeTimeline(calls) {
   const months = new Map();
-  const holdings = screenerReportHoldings();
   for (const call of calls) {
-    const {row, quantity, incomeCents, costCents} = call;
+    const {row, quantity, incomeCents} = call;
     if (quantity <= 0 && !row.recordedCall) continue;
     const month = callExpirationMonth(row.expiry);
-    if (!months.has(month)) months.set(month, {premium: 0, assignment: 0, costs: new Map()});
+    if (!months.has(month)) months.set(month, {premium: 0, assignment: 0});
     const totals = months.get(month);
-    const holding = screenerReportHolding(row, holdings.get(row.symbol));
-    const account = row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account';
-    const priorCost = totals.costs.get(account);
-    const hasQuote = Number.isFinite(Number(row.price)) && Number(row.price) > 0;
-    totals.costs.set(account, quantity <= 0 || !hasQuote || priorCost === null ? null : (priorCost ?? 0) + costCents);
     totals.premium += incomeCents;
     const gross = grossAssignmentCents(call);
     totals.assignment = totals.assignment === null || gross === null ? null : totals.assignment + gross;
@@ -597,8 +588,7 @@ function renderRows(){
     const locked = Boolean(r.savedPin || r.recordedCall);
     if (locked || (income !== null && qtyValue !== null)) {
       if (locked) {
-        const costCents = Math.round((qtyValue || 0) * 100 * (Number(r.price) || 0) * 100);
-        visibleScreenerCalls.push({row: r, quantity: qtyValue || 0, costCents, incomeCents: Math.round((income || 0) * 100)});
+        visibleScreenerCalls.push({row: r, quantity: qtyValue || 0, incomeCents: Math.round((income || 0) * 100)});
       }
       const ceiling = screenerQuantityLimit(r);
       const quantityTitle = r.savedPin

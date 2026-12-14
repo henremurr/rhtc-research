@@ -18,7 +18,7 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   };
   const call = (account, quantity, premium, expiry = '2026-12-18') => ({
     row: {symbol: 'ABC', expiry, strike: 25, bid: 1, ask: 2, price: 22, recordedCall: {account}},
-    quantity, incomeCents: premium, costCents: 220000 * quantity,
+    quantity, incomeCents: premium,
   });
   const calls = [call(accounts[0], 2, 10001), call(accounts[1], 1, 5002)];
   const context = vm.createContext({
@@ -50,8 +50,7 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   const timeline = controls.get('#income-timeline-months').innerHTML;
   assert.match(timeline, /Premiums<\/th><td>\$150\.03/);
   assert.match(timeline, /If Assigned<\/th><td>\$7500\.00/);
-  assert.match(timeline, /Fidelity Brokerage<\/th><td class="timeline-negative">−\$4400\.00/);
-  assert.match(timeline, /Fidelity IRA<\/th><td class="timeline-negative">−\$2200\.00/);
+  assert.doesNotMatch(timeline, /Fidelity Brokerage|Fidelity IRA/);
   const sheet = context.tradeSheetSnapshot();
   assert.equal(sheet.rows.find(row => row[1] === accounts[0])[2], '200');
   assert.equal(sheet.rows.find(row => row[1] === accounts[1])[2], '100');
