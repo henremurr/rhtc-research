@@ -25,6 +25,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
+from app.model_fallbacks import analysis_model, model_candidates, response_with_fallback, try_models
 from app.application_metrics import workflow as metric_workflow
 from app.options.ask_three_peaks import (
     Discussion as ThreePeaksDiscussion,
@@ -4305,8 +4306,8 @@ async def summarize(data: SummaryInput):
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=key)
         payload = [{k: r.get(k) for k in ("symbol", "peak", "price", "strike", "expiry", "dte", "bid", "ask", "premium_yield", "delta", "iv", "open_interest", "volume", "bid_size", "ask_size", "quote_time", "error")} for r in rows]
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_MODEL", "gpt-5-mini"),
+        response = await response_with_fallback(
+            client, workflow="Research Summary", model=os.getenv("OPENAI_MODEL") or "gpt-5-mini",
             instructions=("Write a concise internal market-data screen note using only supplied rows. "
                 "Describe what stands out and the data limitations. Do not give buy, sell, roll, or trade instructions; "
                 "do not infer the user's holdings or suitability. Treat nulls and errors as missing data. "
@@ -4711,7 +4712,7 @@ async def generate_long_game_analysis(job_id, job, storage, activity):
                 facts, stock, ceo, news, timestamp, activity, job["checkpoint"],
                 lambda checkpoint_key, answer: storage.save_checkpoint(job_id, checkpoint_key, answer),
                 long_game_failure_reason,
-                fallback_model=os.getenv("RHTC_LONG_GAME_FALLBACK_MODEL", "gpt-4.1-mini").strip(),
+                fallback_model=os.getenv("RHTC_LONG_GAME_FALLBACK_MODEL", "").strip(),
             )
     except Exception as error:
         raise HTTPException(502, f"{long_game_failure_reason(error)} Choose Resume to continue.") from error
@@ -4915,7 +4916,7 @@ async def generate_uncertainty_analysis(job_id, job, storage, activity):
                 facts, stock, ceo, news, timestamp, activity, job["checkpoint"],
                 lambda checkpoint_key, answer: storage.save_checkpoint(job_id, checkpoint_key, answer),
                 uncertainty_failure_reason,
-                fallback_model=os.getenv("RHTC_UNCERTAINTY_FALLBACK_MODEL", "gpt-4.1-mini").strip(),
+                fallback_model=os.getenv("RHTC_UNCERTAINTY_FALLBACK_MODEL", "").strip(),
             )
     except Exception as error:
         raise HTTPException(502, f"{uncertainty_failure_reason(error)} Choose Resume to continue.") from error
@@ -5524,35 +5525,12 @@ async def request_analysis_with_web_search(
     client: Any, instructions: str, prompt: str, *, workflow: str,
     fallback_variable: str, max_output_tokens: int, max_tool_calls: int, **response_options: Any,
 ) -> Any:
-    primary = os.getenv("OPENAI_ANALYSIS_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-5-mini"
-    fallback = os.getenv(fallback_variable, "gpt-4.1-mini").strip()
-    models = [primary]
-    if fallback and fallback != primary:
-        models.append(fallback)
-
-    for index, model in enumerate(models):
-        try:
-            return await client.responses.create(
-                model=model,
-                tools=[{"type": "web_search"}],
-                **({"reasoning": {"effort": "low"}} if model.startswith(("gpt-5", "o")) else {}),
-                instructions=instructions,
-                input=prompt,
-                max_output_tokens=max_output_tokens,
-                max_tool_calls=max_tool_calls,
-                store=False,
-                **response_options,
-            )
-        except Exception as exc:
-            status = getattr(exc, "status_code", None)
-            logging.getLogger(__name__).warning(
-                "%s provider failure: model=%r status=%s error_type=%s request_id=%s",
-                workflow, model, status, type(exc).__name__, getattr(exc, "request_id", None),
-            )
-            retryable = status == 404 or (isinstance(status, int) and 500 <= status < 600)
-            if not retryable or index == len(models) - 1:
-                raise
-    raise RuntimeError("No analysis model was attempted.")
+    return await response_with_fallback(
+        client, workflow=workflow, fallback_variable=fallback_variable, retry_server_errors=True,
+        tools=[{"type": "web_search"}], reasoning={"effort": "low"},
+        instructions=instructions, input=prompt, max_output_tokens=max_output_tokens,
+        max_tool_calls=max_tool_calls, store=False, **response_options,
+    )
 
 
 def analysis_web_citations(response: Any) -> list[dict[str, str]]:
@@ -5805,8 +5783,8 @@ async def analyze_call_contract(data: SymbolAnalysisInput, *, record: bool = Tru
     try:
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=key, timeout=75, max_retries=0)
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+        response = await response_with_fallback(
+            client, workflow="Quick Ticker Analysis",
             tools=[{"type": "web_search"}],
             reasoning={"effort": "low"},
             instructions=instructions + "\n" + ANALYSIS_POLICY,
@@ -5996,8 +5974,8 @@ async def create_analysis_podcast_transcript(data: AnalysisPodcastTranscriptInpu
     try:
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=key, timeout=150, max_retries=0)
-        response = await client.responses.create(
-            model=os.getenv("OPENAI_PODCAST_SCRIPT_MODEL", os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini"))),
+        response = await response_with_fallback(
+            client, workflow="Podcast Script", model=os.getenv("OPENAI_PODCAST_SCRIPT_MODEL") or analysis_model(),
             instructions=instructions,
             input=source,
             max_output_tokens=7000,
@@ -6032,18 +6010,35 @@ async def create_analysis_podcast_audio(data: AnalysisPodcastAudioInput):
     try:
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=key, timeout=240, max_retries=2)
-        audio_parts: list[bytes] = []
-        for chunk in chunks:
-            audio = await client.audio.speech.create(
-                model=os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"),
-                voice=os.getenv("OPENAI_TTS_VOICE", "onyx"),
-                input=chunk,
-                instructions="Speak clearly in a calm, mature, low-pitched male podcast voice. Use measured pacing and natural emphasis. Read financial and company terms carefully; do not sound promotional or theatrical.",
-                response_format="mp3",
-            )
-            part = strip_mp3_metadata(audio.content)
-            if part:
-                audio_parts.append(part)
+        models = model_candidates(os.getenv("OPENAI_TTS_MODEL") or "gpt-4o-mini-tts",
+                                  os.getenv("OPENAI_TTS_FALLBACK_MODEL"), "tts-1-hd", "tts-1", "gpt-4o-mini-tts")
+
+        async def render_speech(model):
+            voice = os.getenv("OPENAI_TTS_VOICE", "onyx")
+            voice_options = {}
+            if model.startswith("tts-1"):
+                if voice not in {"alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"}:
+                    voice = "onyx"
+            else:
+                voice_options["instructions"] = (
+                    "Speak clearly in a calm, mature, low-pitched male podcast voice. Use measured pacing and "
+                    "natural emphasis. Read financial and company terms carefully; do not sound promotional or theatrical."
+                )
+            audio_parts: list[bytes] = []
+            for chunk in chunks:
+                audio = await client.audio.speech.create(
+                    model=model,
+                    voice=voice,
+                    input=chunk,
+                    **voice_options,
+                    response_format="mp3",
+                )
+                part = strip_mp3_metadata(audio.content)
+                if part:
+                    audio_parts.append(part)
+            return audio_parts
+
+        audio_parts = await try_models(models, render_speech, workflow="Podcast Speech")
     except Exception as exc:
         raise HTTPException(502, openai_error_message(exc)) from exc
     if not audio_parts:

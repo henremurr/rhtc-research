@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.model_fallbacks import model_candidates
 from app.models import BatchItem
 
 
@@ -66,7 +67,6 @@ Rules:
 """.strip()
 
     payload = {
-        "model": model,
         "messages": [
             {
                 "role": "system",
@@ -80,8 +80,11 @@ Rules:
         "temperature": 0.1,
     }
 
+    models = iter(model_candidates(model, os.getenv("PERPLEXITY_FALLBACK_MODEL"), "sonar", "sonar-pro"))
+    payload["model"] = next(models)
+    rate_retries = 0
     async with semaphore:
-        for attempt in range(4):
+        while rate_retries < 4:
             response = await client.post(
                 PERPLEXITY_URL,
                 headers={
@@ -92,8 +95,18 @@ Rules:
             )
 
             if response.status_code == 429:
-                await asyncio.sleep(2 ** attempt)
+                await asyncio.sleep(2 ** rate_retries)
+                rate_retries += 1
                 continue
+
+            if response.status_code == 404 or (
+                response.status_code in (400, 403) and "model" in response.text.lower()
+                and any(term in response.text.lower() for term in ("invalid", "not found", "unsupported", "not available"))
+            ):
+                fallback = next(models, None)
+                if fallback:
+                    payload["model"] = fallback
+                    continue
 
             if response.status_code >= 400:
                 raise RuntimeError(

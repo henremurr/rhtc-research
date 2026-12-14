@@ -15,6 +15,7 @@ from unicodedata import normalize
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+from app.model_fallbacks import response_with_fallback
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, ConfigDict
 
@@ -357,8 +358,8 @@ async def _verify(symbol, response):
 async def _lookup(symbol, key):
     try:
         async with AsyncOpenAI(api_key=key, timeout=35, max_retries=0) as client:
-            response = await client.responses.create(
-                model=os.getenv("OPENAI_ANALYSIS_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+            response = await response_with_fallback(
+                client, workflow="Funded Backlog",
                 tools=[{"type": "web_search", "filters": {"allowed_domains": ["sec.gov"]}}],
                 tool_choice="required", include=["web_search_call.action.sources"],
                 reasoning={"effort": "low"}, instructions=_INSTRUCTIONS,
