@@ -2862,3 +2862,63 @@ body.news-mode .income-timeline { display: none; }
 :root[data-theme="dark"] .earnings-current-day time { color: var(--gold); }
 .earnings-day-tickers { display: flex; flex-wrap: wrap; gap: 4px; }
 .earnings-day-tickers .earnings-stock-quote-btn { padding-inline: 5px; overflow-wrap: anywhere; }
+
+.earnings-back-short { display: none; }
+@media screen and (max-width: 600px) {
+  #earnings-report-modal .earnings-report-modal { padding: 8px; }
+  #earnings-report-modal .earnings-report-mountains,
+  #earnings-month-heading > [aria-hidden],
+  #earnings-report-return span:first-child { display: none; }
+  #earnings-report-return .earnings-back-short { display: inline; }
+  .earnings-report-header { gap: 5px; margin-bottom: 6px; }
+  #earnings-report-title { font-size: 17px; line-height: 1.25; }
+  #earnings-month-title { display: block; color: var(--gold); font-size: 14px; }
+  .earnings-report-header .earnings-report-toolbar {
+    padding: 0;
+    border: 0;
+    gap: 5px;
+  }
+  .earnings-report-actions, .earnings-view-controls {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .earnings-report-actions > * { flex: 1 0 auto; }
+  #earnings-report-modal .earnings-report-toolbar button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    width: auto;
+    min-height: 44px;
+    padding: 0 4px;
+    font-size: clamp(12px, 3.4vw, 14px);
+  }
+  .earnings-view-controls button { flex: 1 0 auto; }
+  .earnings-view-controls .trade-action[aria-pressed="false"] {
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--line);
+  }
+  .earnings-view-controls .trade-action[aria-pressed="true"] { outline: none; }
+  .earnings-month-controls:not([hidden]) {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 56px 44px auto;
+    gap: 4px;
+  }
+  .earnings-month-controls label > span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .earnings-month-controls :is(select, input) {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 2px;
+    font-size: 16px;
+  }
+  #earnings-year { appearance: textfield; text-align: center; }
+  #earnings-year::-webkit-inner-spin-button { display: none; }
+}
