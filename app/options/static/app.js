@@ -1831,7 +1831,7 @@ async function showEarningsReport(){
       const holdingMarker=event.is_holding?'<span class="earnings-holding-marker"> (holding)</span>':'';
       return weekHeading+'<tr><td>'+safe(eventDate)+'</td><td data-label="Ticker">'+tickerButton+holdingMarker+'</td><td data-label="Last">'+safe(lastText)+'</td><td data-label="Shares outstanding" style="color:'+(Number(event.shares_outstanding)<0?'#d32f2f':'')+'">'+safe(sharesText)+'</td><td data-label="Revenue (TTM)" style="color:'+(revenueNumber<0?'#d32f2f':'')+'">'+safe(revenueText)+'</td><td data-label="Earnings (TTM)" style="color:'+(earningsNumber<0?'#d32f2f':'')+'">'+safe(earningsText)+'</td><td data-label="Margin (TTM)" style="color:'+(margin<0?'#d32f2f':'')+'">'+safe(marginText)+'</td><td data-label="P/E (TTM)">'+safe(peText)+'</td><td data-label="EPS (TTM)" style="color:'+ttmEpsColor+'">'+safe(ttmEpsText)+'</td><td data-label="EPS (TTM/4) average" style="color:'+ttmEpsColor+'">'+safe(ttmQuarterAvgText)+'</td><td data-label="qEPS forecast" style="color:'+epsColor+'">'+safe(eps)+'</td></tr>';
     }).join('');
-  content.innerHTML=events.length?'<div class="earnings-report-table-wrap" tabindex="0" role="region" aria-label="Upcoming earnings table"><table class="earnings-report-table"><thead><tr><th>Next earnings</th><th>Ticker</th><th>Last</th><th>Shares outstanding</th><th>Revenue (TTM)</th><th>Earnings (TTM)</th><th>Margin (TTM)</th><th>P/E (TTM)</th><th>EPS (TTM)</th><th>EPS (TTM/4) average</th><th>qEPS forecast</th></tr></thead><tbody>'+earningsRows+'</tbody></table></div>':'<p class="earnings-report-empty">No upcoming earnings have been saved yet. Run Analyze Stock on tickers to populate the report.</p>';
+  content.innerHTML=events.length?'<div class="earnings-report-table-wrap" tabindex="0" role="region" aria-label="Upcoming earnings table"><table class="earnings-report-table"><thead><tr><th>Earnings date</th><th>Ticker</th><th>Last</th><th>Shares outstanding</th><th>Revenue (TTM)</th><th>Earnings (TTM)</th><th>Margin (TTM)</th><th>P/E (TTM)</th><th>EPS (TTM)</th><th>EPS (TTM/4) average</th><th>qEPS forecast</th></tr></thead><tbody>'+earningsRows+'</tbody></table></div>':'<p class="earnings-report-empty">No upcoming earnings have been saved yet. Run Analyze Stock on tickers to populate the report.</p>';
     const earningsFootnotes='<section class="earnings-report-footnotes" aria-label="Financial definitions and interpretation">'
       +'<h3>Financial definitions and interpretation</h3>'
       +'<p><b>1. Last (share price):</b> Most recent available quoted or closing price per common share, in US dollars. It is a market price, not revenue or profit, and can change throughout the trading day. A dash or “Unavailable” means no usable quote was returned.</p>'
@@ -1842,7 +1842,7 @@ async function showEarningsReport(){
       +'<p><b>6. P/E (TTM):</b> Price-to-earnings ratio based on trailing annual earnings per share: share price ÷ trailing EPS. For example, $100 per share ÷ $5 trailing EPS = 20x earnings. A higher multiple may reflect growth expectations or a high valuation; a lower multiple may reflect lower expectations or greater risk. Calculated directly from the report’s Last and EPS (TTM) values using their underlying precision. Zero or negative trailing EPS is shown as N/M (not meaningful); missing inputs are shown as a dash.</p>'
       +'<p><b>7. TTM EPS:</b> Trailing 12-month earnings per share from the latest saved Stock Analysis snapshot, covering historical annual results. This is the same EPS input used to calculate Earnings (TTM) = TTM EPS × shares outstanding. A negative value represents a loss per share, and a dash indicates the metric is unavailable. Unlike the next quarterly EPS estimate, it is not a forecast. Reported diluted EPS may use weighted-average diluted shares rather than the current share count.</p>'
       +'<p><b>8. EPS (TTM/4) average:</b> A quarterly baseline calculated as historical TTM EPS divided by four. It approximates the average earnings per share per quarter over the past 12 months; it is not the reported EPS of any specific quarter, and seasonality or recent growth may make it a poor forecast. Negative TTM EPS produces a negative average.</p>'
-      +'<p><b>9. qEPS forecast (next earnings):</b> Expected earnings per share for the upcoming reporting quarter, as returned by the earnings-calendar provider. EPS means net earnings attributable to each common share. A negative number forecasts a per-share loss; positive EPS forecasts a per-share profit. This is a forward-looking quarterly estimate, not trailing 12-month EPS; compare it with EPS (TTM/4) average only as a rough baseline, because seasonality and growth can distort that comparison. Actual results may beat or miss the estimate.</p>'
+      +'<p><b>9. qEPS forecast (scheduled earnings):</b> Expected earnings per share for the corresponding reporting quarter, as returned by the earnings-calendar provider. EPS means net earnings attributable to each common share. A negative number forecasts a per-share loss; positive EPS forecasts a per-share profit. This is a forward-looking quarterly estimate, not trailing 12-month EPS; compare it with EPS (TTM/4) average only as a rough baseline, because seasonality and growth can distort that comparison. Actual results may beat or miss the estimate.</p>'
       +'<p><b>Trading interpretation:</b> Revenue measures sales activity; earnings measure profit; profit margin measures how much of sales becomes profit; P/E measures the market price paid for those earnings. Compare revenue and earnings growth together: sales rising faster than earnings may signal margin pressure, while earnings rising faster than sales may signal improving efficiency. Check valuation, cash flow, balance sheet, industry comparisons and earnings expectations before trading.</p>'
       +'<p><b>Timing and data note:</b> TTM means trailing 12 months (historical), while the upcoming EPS estimate is forward-looking for one quarter. Financial values are drawn from the latest saved Stock Analysis snapshot, may cover different update times, and can be stale or missing. Dates and EPS estimates may change. These figures are informational and are not standalone trading signals.</p>'
       +'</section>';
@@ -1853,6 +1853,42 @@ async function showEarningsReport(){
     status.hidden=true;
   }catch(error){status.textContent=error.message}
 }
+const earningsFetchButton=$('#earnings-fetch-watchlist');
+earningsFetchButton.addEventListener('click',async()=>{
+  const status=$('#earnings-fetch-status');
+  const url='/options/api/earnings-report/watchlist-refresh';
+  earningsFetchButton.disabled=true;
+  earningsFetchButton.textContent='Fetching earnings…';
+  status.textContent='';
+  try{
+    async function readProgress(method){
+      const response=await fetch(url,{method,credentials:'same-origin',cache:'no-store'});
+      const data=await response.json();
+      if(!response.ok)throw Error(data.detail||'Could not fetch watchlist earnings.');
+      return data;
+    }
+    let progress=await readProgress('POST');
+    while(progress.state==='running'){
+      const percent=Math.floor(100*progress.completed/progress.total);
+      earningsFetchButton.textContent='Fetching earnings… '+percent+'%';
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      progress=await readProgress('GET');
+    }
+    const dates=progress.dates??0,tickers=progress.tickers??0;
+    status.textContent=`Fetched ${dates} earnings ${dates===1?'date':'dates'} for ${tickers} ${tickers===1?'ticker':'tickers'}.`;
+    if(progress.state==='failed')status.textContent+=' Finnhub refresh could not finish.';
+    else if(progress.failed_windows)status.textContent+=' Some date ranges could not be checked.';
+    if($('#earnings-report-modal').classList.contains('open')&&(dates||progress.state==='complete')){
+      earningsFetchButton.textContent='Updating calendar…';
+      await showEarningsReport();
+    }
+  }catch(error){
+    status.textContent=error.message;
+  }finally{
+    earningsFetchButton.disabled=false;
+    earningsFetchButton.textContent='Fetch watchlist earnings';
+  }
+});
 let earningsReportPdfUrl='';
 let earningsReportPdfFile=null;
 let earningsReportRunAt=null;
