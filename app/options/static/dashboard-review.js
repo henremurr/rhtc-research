@@ -634,17 +634,24 @@
     }
   });
 
+  function trackerTitle(rule) {
+    return [rule.ticker, rule.title].filter(Boolean).join(' · ');
+  }
+
   function trackerSection(rules) {
     ruleList.replaceChildren();
     const activeIds = new Set(rules.map(rule => rule.id));
     for (const id of selectedRules) if (!activeIds.has(id)) selectedRules.delete(id);
-    for (const rule of rules) {
+    const sortedRules = [...rules].sort((left, right) =>
+      trackerTitle(left).localeCompare(trackerTitle(right), 'en', {sensitivity: 'base'}));
+    for (const rule of sortedRules) {
+      const title = trackerTitle(rule);
       const item = node('div', '', 'review-item review-rule-item');
       const label = node('label', '', 'review-rule-select');
       const checkbox = node('input');
       checkbox.type = 'checkbox';
       checkbox.checked = selectedRules.has(rule.id);
-      checkbox.setAttribute('aria-label', 'Select ' + [rule.ticker, rule.title].filter(Boolean).join(' · '));
+      checkbox.setAttribute('aria-label', 'Select ' + title);
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selectedRules.add(rule.id);
         else selectedRules.delete(rule.id);
@@ -659,7 +666,7 @@
         else ruleDetailOverrides.set(rule.id, row.open);
         updateRuleDetailsControl();
       });
-      row.append(node('summary', [rule.ticker, rule.title].filter(Boolean).join(' · ')),
+      row.append(node('summary', title),
         node('p', [rule.peak, rule.account, rule.window, rule.due, rule.status,
           rule.shares ? rule.shares + ' shares' : '', rule.capture ? rule.capture + '% capture' : ''].filter(Boolean).join(' · '), 'review-status'));
       if (rule.research) {
