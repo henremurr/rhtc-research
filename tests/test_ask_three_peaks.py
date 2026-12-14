@@ -2,6 +2,7 @@ import asyncio
 import csv
 from datetime import date
 import io
+import json
 import os
 from tempfile import TemporaryDirectory
 import unittest
@@ -130,6 +131,41 @@ class AskThreePeaksTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["title"], "Demand")
         self.assertEqual(len(requests), 2)
+
+    def test_answer_retries_an_unavailable_model_with_the_same_schema(self):
+        requests = []
+        answer = Answer(
+            status="answered", bottom_line=Point(text="A filing is available.", sources=["S1"]),
+            developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[],
+        )
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            if len(requests) == 1:
+                return httpx.Response(404, json={"error": {"code": "model_not_found"}})
+            return httpx.Response(200, json={
+                "status": "completed",
+                "output": [{"type": "message", "content": [{
+                    "type": "output_text", "text": answer.model_dump_json(),
+                }]}],
+            })
+
+        def model_client(**kwargs):
+            return AsyncOpenAI(**kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+
+        evidence = [{"id": "S1", "kind": "News", "title": "Filing", "detail": "A filing is available."}]
+        with patch.dict(os.environ, {"OPENAI_ANALYSIS_MODEL": "unavailable-model",
+                                     "RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL": "gpt-4.1-mini"}), patch(
+            "app.options.api.dashboard_authenticated", return_value=True
+        ), patch("app.options.ask_three_peaks.collect_evidence", return_value=(evidence, [])), patch(
+            "app.options.ask_three_peaks.AsyncOpenAI", side_effect=model_client
+        ):
+            response = self.client.post("/options/api/ask-three-peaks", json={"question": "What changed?"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["bottom_line"]["sources"], ["S1"])
+        self.assertEqual([request["model"] for request in requests], ["unavailable-model", "gpt-4.1-mini"])
+        self.assertEqual(requests[0]["text"], requests[1]["text"])
+        self.assertEqual(requests[0]["input"], requests[1]["input"])
 
     def test_source_fetch_extracts_pdf_without_filename_extension(self):
         pdf = io.BytesIO()
