@@ -2270,10 +2270,23 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 .screener-holding-totals {
   display: grid;
+  grid-template-columns: fit-content(14ch) max-content;
+  align-items: start;
+  column-gap: 12px;
   color: var(--ink);
-  margin-inline-end: auto;
+  margin-inline-start: auto;
 }
-.screener-holding-totals > span { display: flex; justify-content: space-between; gap: .75em; white-space: nowrap; }
+.screener-holding-totals > span:not(#screener-holding-filter) {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  gap: .75em;
+  white-space: nowrap;
+}
+#screener-holding-filter {
+  grid-area: 1 / 1 / span 3;
+  overflow-wrap: anywhere;
+}
 .screener-holding-totals strong { font-weight: inherit; }
 body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none; }
 #trade-sheet-open {

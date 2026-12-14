@@ -5319,8 +5319,12 @@ let appliedTickerFilters=[defaultTickerFilter];
 function applyTickerFilters(values){
   appliedTickerFilters=values.length?values:['Holdings'];
   const selected=screenerFilterChoices().filter(input=>appliedTickerFilters.includes(input.value));
-  screenerFilter.querySelector('summary').textContent=selected.length===1
-    ?selected[0].parentElement.textContent.trim():selected.length+' ticker filters selected';
+  const filterLabels=selected.map(input=>input.parentElement.textContent.trim());
+  const filterLabel=filterLabels.length===1?filterLabels[0]:filterLabels.length+' ticker filters selected';
+  screenerFilter.querySelector('summary').textContent=filterLabel;
+  const headerFilter=$('#screener-holding-filter');
+  headerFilter.textContent=filterLabel;
+  headerFilter.title=filterLabels.join(', ');
   const preset=state.savedFilters.find(filter=>appliedTickerFilters.includes('preset:'+filter.name));
   state.activeSavedFilter=preset||null;
   state.costOnly=preset?preset.holdings_only:appliedTickerFilters.includes('Holdings');
