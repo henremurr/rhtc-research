@@ -2869,6 +2869,10 @@ body.news-mode .income-timeline { display: none; }
   border: 1px solid var(--line);
 }
 .earnings-month-grid time { display: block; margin-bottom: 4px; }
+.earnings-month-grid td.earnings-current-day { box-shadow: inset 0 0 0 2px var(--gold); }
+.earnings-fetch-toolbar { margin-block-start: 12px; }
+#earnings-fetch-status { color: var(--gold-dark); }
+:root[data-theme="dark"] #earnings-fetch-status { color: var(--gold); }
 .earnings-current-day time { color: var(--gold-dark); font-weight: 700; }
 :root[data-theme="dark"] .earnings-current-day time { color: var(--gold); }
 .earnings-day-tickers { display: flex; flex-wrap: wrap; gap: 4px; }
