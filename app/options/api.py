@@ -323,6 +323,13 @@ def connect_watchlist_db() -> sqlite3.Connection:
         next_json TEXT,
         updated_at TEXT NOT NULL
     )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS watchlist_earnings_dates (
+        symbol TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        event_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, event_date)
+    )""")
     connection.execute("""CREATE TABLE IF NOT EXISTS buffett_screen_reports (
         report_id INTEGER PRIMARY KEY AUTOINCREMENT,
         symbol TEXT NOT NULL,
@@ -1046,6 +1053,18 @@ def parse_finnhub_company_overview(basic: dict[str, Any], full: dict[str, Any]) 
     }
 
 
+def _finnhub_earnings_event(event: dict[str, Any], parsed_date: date) -> dict[str, Any]:
+    def number(key: str) -> float | None:
+        value = parse_number(event.get(key), math.nan) if event.get(key) is not None else None
+        return value if value is not None and math.isfinite(value) else None
+    return {
+        "date": parsed_date.isoformat(), "eps_actual": number("epsActual"),
+        "eps_estimate": number("epsEstimate"), "revenue_actual": number("revenueActual"),
+        "revenue_estimate": number("revenueEstimate"), "hour": event.get("hour"),
+    }
+
+
+
 def parse_finnhub_earnings_calendar(payload: dict[str, Any], today: date | None = None) -> dict[str, Any]:
     """Return the closest reported and scheduled earnings events from Finnhub."""
     today = today or date.today()
@@ -1059,24 +1078,14 @@ def parse_finnhub_earnings_calendar(payload: dict[str, Any], today: date | None 
         except ValueError:
             return None
 
-    def event_record(event: dict[str, Any], parsed_date: date) -> dict[str, Any]:
-        def number(key: str) -> float | None:
-            value = parse_number(event.get(key), math.nan) if event.get(key) is not None else None
-            return value if value is not None and math.isfinite(value) else None
-        return {
-            "date": parsed_date.isoformat(), "eps_actual": number("epsActual"),
-            "eps_estimate": number("epsEstimate"), "revenue_actual": number("revenueActual"),
-            "revenue_estimate": number("revenueEstimate"), "hour": event.get("hour"),
-        }
-
     dated = [(event, event_date(event)) for event in events if isinstance(event, dict)]
     past = [(event, parsed) for event, parsed in dated if parsed and parsed <= today]
     future = [(event, parsed) for event, parsed in dated if parsed and parsed > today]
     past.sort(key=lambda item: item[1], reverse=True)
     future.sort(key=lambda item: item[1])
     return {
-        "prior_earnings": event_record(*past[0]) if past else None,
-        "next_earnings": event_record(*future[0]) if future else None,
+        "prior_earnings": _finnhub_earnings_event(*past[0]) if past else None,
+        "next_earnings": _finnhub_earnings_event(*future[0]) if future else None,
     }
 
 
@@ -5316,6 +5325,104 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
     )
 
 
+_WATCHLIST_EARNINGS_WINDOW_DAYS = 31
+_WATCHLIST_EARNINGS_WINDOWS = 12
+_watchlist_earnings_task: asyncio.Task | None = None
+_watchlist_earnings_progress: dict[str, Any] = {"state": "idle"}
+
+
+def _save_watchlist_earnings_window(symbols, start, end, events):
+    timestamp = utc_now().isoformat()
+    with closing(connect_watchlist_db()) as connection, connection:
+        connection.executemany(
+            "DELETE FROM watchlist_earnings_dates WHERE symbol = ? AND event_date BETWEEN ? AND ?",
+            [(symbol, start.isoformat(), end.isoformat()) for symbol in symbols],
+        )
+        connection.executemany(
+            "INSERT INTO watchlist_earnings_dates VALUES (?, ?, ?, ?)",
+            [(symbol, day, json.dumps(event, allow_nan=False), timestamp)
+             for (symbol, day), event in events.items()],
+        )
+
+
+async def _fetch_watchlist_earnings(api_key: str):
+    progress = _watchlist_earnings_progress
+    found = set()
+    today = date.today()
+    try:
+        symbols = {row["symbol"].strip().upper() for row in await asyncio.to_thread(read_watchlist) if row.get("symbol")}
+        if not symbols:
+            return
+        async with httpx.AsyncClient(base_url="https://finnhub.io/api/v1",
+                                    headers={"X-Finnhub-Token": api_key}, timeout=12) as client:
+            for index in range(_WATCHLIST_EARNINGS_WINDOWS):
+                start = today + timedelta(days=index * _WATCHLIST_EARNINGS_WINDOW_DAYS)
+                end = start + timedelta(days=_WATCHLIST_EARNINGS_WINDOW_DAYS - 1)
+                try:
+                    payload = await _finnhub_api_json(
+                        client, "/calendar/earnings", {"from": start.isoformat(), "to": end.isoformat()},
+                    )
+                    events = payload.get("earningsCalendar") if isinstance(payload, dict) else None
+                    if not isinstance(events, list):
+                        raise ValueError("Missing Finnhub earnings calendar")
+                    window = {}
+                    for event in events:
+                        if not isinstance(event, dict):
+                            continue
+                        symbol = str(event.get("symbol") or "").strip().upper()
+                        if symbol not in symbols:
+                            continue
+                        try:
+                            day = date.fromisoformat(str(event.get("date") or "")[:10])
+                        except ValueError:
+                            continue
+                        if start <= day <= end:
+                            window[symbol, day.isoformat()] = _finnhub_earnings_event(event, day)
+                    await asyncio.to_thread(_save_watchlist_earnings_window, symbols, start, end, window)
+                    found.update(window)
+                    progress.update(dates=len(found), tickers=len({symbol for symbol, _ in found}))
+                except (httpx.HTTPError, RuntimeError, ValueError) as error:
+                    progress["failed_windows"] += 1
+                    logging.getLogger(__name__).warning(
+                        "Watchlist earnings window unavailable (%s)", type(error).__name__,
+                    )
+                    if isinstance(error, RuntimeError) or (
+                        isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (401, 403)
+                    ):
+                        progress["completed"] += 1
+                        break
+                progress["completed"] += 1
+    except Exception:
+        logging.getLogger(__name__).exception("Watchlist earnings refresh failed")
+        progress["state"] = "failed"
+    finally:
+        if progress["state"] == "running":
+            if progress["failed_windows"] == progress["completed"] and progress["failed_windows"]:
+                progress["state"] = "failed"
+            else:
+                progress["state"] = "complete"
+
+
+@app.post("/api/earnings-report/watchlist-refresh")
+async def start_watchlist_earnings_refresh():
+    global _watchlist_earnings_task, _watchlist_earnings_progress
+    if _watchlist_earnings_task is None or _watchlist_earnings_task.done():
+        api_key = os.getenv("FINNHUB_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(503, "Finnhub is not configured for earnings dates.")
+        _watchlist_earnings_progress = {
+            "state": "running", "completed": 0, "total": _WATCHLIST_EARNINGS_WINDOWS,
+            "dates": 0, "tickers": 0, "failed_windows": 0,
+        }
+        _watchlist_earnings_task = asyncio.create_task(_fetch_watchlist_earnings(api_key))
+    return _watchlist_earnings_progress.copy()
+
+
+@app.get("/api/earnings-report/watchlist-refresh")
+async def watchlist_earnings_refresh_status():
+    return _watchlist_earnings_progress.copy()
+
+
 @app.get("/api/earnings-report")
 async def get_earnings_report(
     max_investment: float | None = Query(default=None, gt=0),
@@ -5323,27 +5430,47 @@ async def get_earnings_report(
     include_prices: bool = False,
 ):
     today = date.today()
-    holding_symbols = {
-        str(row.get("symbol") or "").strip().upper()
-        for row in read_watchlist()
-        if parse_number(row.get("quantity")) > 0
-    }
+    watchlist = read_watchlist()
+    watchlist_symbols = {row["symbol"].strip().upper() for row in watchlist}
+    holding_symbols = {row["symbol"].strip().upper() for row in watchlist if parse_number(row.get("quantity")) > 0}
     with closing(connect_watchlist_db()) as connection:
-        records = connection.execute(
-            "SELECT symbol, next_json, updated_at FROM ticker_earnings WHERE next_json IS NOT NULL"
+        saved = connection.execute(
+            "SELECT symbol, next_json AS event_json, updated_at FROM ticker_earnings WHERE next_json IS NOT NULL"
         ).fetchall()
-    events = []
-    for record in records:
-        try:
-            event = json.loads(record["next_json"] or "{}")
-            event_date = date.fromisoformat(str(event.get("date") or "")[:10])
-        except (TypeError, ValueError, json.JSONDecodeError):
-            continue
-        if event_date < today:
-            continue
-        symbol = str(record["symbol"] or "").strip().upper()
-        events.append({"symbol": symbol, **event, "updated_at": record["updated_at"],
-                       "is_holding": symbol in holding_symbols})
+        fetched = connection.execute(
+            "SELECT symbol, event_json, updated_at FROM watchlist_earnings_dates WHERE event_date >= ?",
+            (today.isoformat(),),
+        ).fetchall()
+    events_by_key = {}
+    fetched_dates: dict[str, list[date]] = {}
+    for records in (fetched, saved):
+        for record in records:
+            symbol = record["symbol"].strip().upper()
+            if records is fetched and symbol not in watchlist_symbols:
+                continue
+            try:
+                event = json.loads(record["event_json"])
+                event_date = date.fromisoformat(str(event.get("date") or "")[:10])
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if event_date < today:
+                continue
+            # A newer date for the same reporting cycle supersedes an older saved estimate.
+            if records is saved and any(abs((event_date - day).days) <= 35 for day in fetched_dates.get(symbol, [])):
+                if existing := events_by_key.get((symbol, event_date)):
+                    newer = record["updated_at"] > existing["updated_at"]
+                    existing.update({key: value for key, value in event.items()
+                                     if value is not None and (newer or existing.get(key) is None)})
+                    if newer:
+                        existing["updated_at"] = record["updated_at"]
+                continue
+            if records is fetched:
+                fetched_dates.setdefault(symbol, []).append(event_date)
+            events_by_key[symbol, event_date] = {
+                **event, "symbol": symbol, "updated_at": record["updated_at"],
+                "is_holding": symbol in holding_symbols,
+            }
+    events = list(events_by_key.values())
     # Use the latest saved Stock Analysis quote for fundamentals; do not fetch
     # hundreds of provider profiles during a calendar load.
     with closing(connect_watchlist_db()) as connection:
