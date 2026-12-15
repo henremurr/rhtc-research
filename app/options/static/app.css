@@ -2284,7 +2284,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   white-space: nowrap;
 }
 #screener-holding-filter {
-  grid-area: 1 / 1 / span 3;
+  grid-area: 1 / 1 / span 4;
   overflow-wrap: anywhere;
 }
 .screener-holding-totals strong { font-weight: inherit; }

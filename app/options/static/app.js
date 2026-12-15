@@ -392,10 +392,15 @@ function updateScreenerTotals(rows = []) {
       else currentCents += Math.round(Number(holding.quantity) * last * 100);
     }
   }
-  const premiums = visibleScreenerCalls.reduce((sum, call) => sum + call.incomeCents, 0);
+  let recordedCents = 0, pinnedCents = 0;
+  for (const {row, incomeCents} of visibleScreenerCalls) {
+    if (row.recordedCall) recordedCents += incomeCents;
+    else if (row.savedPin) pinnedCents += incomeCents;
+  }
   $('#screener-holding-cost').textContent = missingCost ? '—' : screenerDollars(costCents);
   $('#screener-holding-current').textContent = missingLast ? '—' : screenerDollars(currentCents);
-  $('#screener-holding-premiums').textContent = screenerDollars(premiums);
+  $('#screener-holding-recorded').textContent = screenerDollars(recordedCents);
+  $('#screener-holding-pinned').textContent = screenerDollars(pinnedCents);
   $('#trade-sheet-open').disabled = !visibleScreenerCalls.some(({row, quantity}) => quantity > 0 || row.recordedCall);
   updateIncomeTimeline(visibleScreenerCalls);
 }

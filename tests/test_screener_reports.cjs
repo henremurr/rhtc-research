@@ -41,12 +41,12 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   context.updateScreenerTotals([{symbol: 'ABC', price: 22}, {symbol: 'ABC', price: 22}]);
   assert.equal(controls.get('#screener-holding-cost').textContent, '$4000.00');
   assert.equal(controls.get('#screener-holding-current').textContent, '$6600.00');
-  assert.equal(controls.get('#screener-holding-premiums').textContent, '$150.03');
+  assert.equal(controls.get('#screener-holding-recorded').textContent, '$150.03');
   state.watchlist.push({symbol: 'CASH', account: accounts[0], quantity: 13000, share_price: 1.01});
   context.updateScreenerTotals([{symbol: 'ABC', price: 22}, {symbol: 'CASH', price: 67}]);
   assert.equal(controls.get('#screener-holding-cost').textContent, '$17130.00');
   assert.equal(controls.get('#screener-holding-current').textContent, '$19730.00');
-  assert.equal(controls.get('#screener-holding-premiums').textContent, '$150.03');
+  assert.equal(controls.get('#screener-holding-recorded').textContent, '$150.03');
   const timeline = controls.get('#income-timeline-months').innerHTML;
   assert.match(timeline, /Premiums<\/th><td>\$150\.03/);
   assert.match(timeline, /If assigned \(net\)<\/th><td>\$3500\.00/);
@@ -65,6 +65,14 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   assert.match(controls.get('#income-timeline-months').innerHTML, /Expiration unavailable/);
   assert.match(controls.get('#income-timeline-months').innerHTML, /Premiums<\/th><td>\$30\.00/);
   assert.equal(context.tradeSheetSnapshot().rows.at(-1).slice(7).join(' '), '— $180.03 — — —');
+  assert.equal(controls.get('#screener-holding-pinned').textContent, '$0.00');
+  const pin = call(accounts[1], 1, 1234);
+  delete pin.row.recordedCall;
+  pin.row.savedPin = {account: accounts[1]};
+  calls.push(pin);
+  context.updateScreenerTotals([{symbol: 'ABC', price: 22}]);
+  assert.equal(controls.get('#screener-holding-recorded').textContent, '$180.03');
+  assert.equal(controls.get('#screener-holding-pinned').textContent, '$12.34');
 });
 
 test('composite score uses the server-verified FIS eligibility and expires in the browser', () => {

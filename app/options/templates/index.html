@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=masthead-totals-row">
+  <link rel="stylesheet" href="/options/static/app.css?v=split-screener-premiums">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=tracker-selection-1">
   <script src="/options/static/catalyst-calendar.js?v=12" defer></script>
   <script src="/options/static/dashboard-review.js?v=19" defer></script>
@@ -79,7 +79,8 @@
           <span id="screener-holding-filter">Fidelity Brokerage</span>
           <span title="Total shares held × recorded share cost">Cost <strong id="screener-holding-cost">$0.00</strong></span>
           <span title="Shares held × last price, plus recorded cash balances">Current <strong id="screener-holding-current">$0.00</strong></span>
-          <span title="Total recorded and estimated pinned call premiums shown in the screener">Premiums <strong id="screener-holding-premiums">$0.00</strong></span>
+          <span title="Total saved premiums for recorded calls shown in the screener">Recorded <strong id="screener-holding-recorded">$0.00</strong></span>
+          <span title="Total estimated premiums for pinned calls shown in the screener">Pinned <strong id="screener-holding-pinned">$0.00</strong></span>
       </div>
       <div class="market-snapshot market-state" aria-label="US market snapshot">
   <span class="market-index"><span class="market-index-name">NASDAQ</span><span id="market-comp" title="Nasdaq Composite">—</span><span id="market-comp-points" title="Point change">—</span><span id="market-comp-percent" title="Percentage change">—</span></span>
@@ -457,7 +458,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=watchlist-filtered-quotes-1"></script>
+<script src="/options/static/app.js?v=split-screener-premiums"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
