@@ -32,10 +32,18 @@
  const usesAccountPicker=()=>isCash()||isWeekly();
  const allIncomeAccounts='__all_income_accounts__';
  const incomeAccountPicker=get('income-account-picker'),incomeAccountOptions=get('income-account-options');
- const selectedIncomeAccounts=()=>[...incomeAccountOptions.querySelectorAll('input:checked')].map(input=>input.value);
- function updateIncomeAccounts(){
+ const selectedIncomeAccounts=()=>[...incomeAccountOptions.querySelectorAll('input:checked:not([data-all-cash-accounts])')].map(input=>input.value);
+ function updateIncomeAccounts(event){
+   const all=incomeAccountOptions.querySelector('[data-all-cash-accounts]');
+   if(all){
+     const individual=[...incomeAccountOptions.querySelectorAll('input:not([data-all-cash-accounts])')];
+     if(event.target===all)for(const check of individual)check.checked=all.checked;
+     const count=selectedIncomeAccounts().length;
+     all.checked=count===individual.length;
+     all.indeterminate=count>0&&!all.checked;
+   }
    const count=selectedIncomeAccounts().length;
-   incomeAccountPicker.querySelector('summary').textContent=count?'Accounts · '+count+' selected':'Select accounts';
+   incomeAccountPicker.querySelector('summary').textContent=all?.checked?'Accounts · All':count?'Accounts · '+count+' selected':'Select accounts';
    years(year.value);
  }
  incomeAccountOptions.addEventListener('change',updateIncomeAccounts);
@@ -182,7 +190,7 @@
    const options=[...new Set(matchingPeriods.map(([,value])=>value))]
      .sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value));
    if(isWeekly()&&matchingPeriods.length)options.unshift(new Option('All','0'));
-   if(!usesAccountPicker())options.push(new Option('All','0'));
+   if(!usesAccountPicker()||(isCash()&&matchingPeriods.length))options.push(new Option('All','0'));
    year.replaceChildren(...options);
    if(options.some(option=>option.value===selectedYear))year.value=selectedYear;
    if(reportMode==='trade')loadListingTickers();else loadTickers();
@@ -215,6 +223,11 @@
    }
    const choices=[...new Set(periods.map(p=>p[0]))].map(value=>new Option(value,value));
    if(usesAccountPicker()){
+     if(isCash()&&choices.length){
+       const label=document.createElement('label'),check=document.createElement('input');
+       check.type='checkbox';check.dataset.allCashAccounts='';
+       label.append(check,'All accounts');incomeAccountOptions.append(label);
+     }
      for(const id of choices.map(choice=>choice.value).sort((a,b)=>reportAccountLabel(a).localeCompare(reportAccountLabel(b)))){
        const label=document.createElement('label'),check=document.createElement('input');
        check.type='checkbox';check.value=id;
