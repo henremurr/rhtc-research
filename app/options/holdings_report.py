@@ -159,10 +159,15 @@ nav button{{font:inherit;font-weight:600;color:#182431;background:#e2c778;border
 th,td{{padding:8px 10px;border-bottom:1px solid #dedad0;text-align:left;vertical-align:top}}
 thead,tfoot,.group{{background:#eee4ce}}.subtotal{{background:#f6f3ed}}
 td:nth-child(n+4),tfoot td{{white-space:nowrap}}
+.print-watermark{{display:none}}
 @page{{size:landscape;margin:12mm}}
-@media print{{body{{background:white;font-size:10pt}}main{{padding:0}}nav{{display:none}}.scroll{{overflow:visible}}
+@media print{{body{{background:white;font-size:10pt}}main{{position:relative;z-index:1;padding:0}}nav{{display:none}}.scroll{{overflow:visible}}
+.print-watermark{{display:block;position:fixed;top:50%;left:50%;width:140mm;max-width:85%;max-height:85%;
+  transform:translate(-50%,-50%);object-fit:contain;opacity:.14;pointer-events:none}}
+table,thead,tfoot,.group,.subtotal{{background:transparent}}
 th,td{{padding:5px 6px}}tr{{break-inside:avoid}}h2{{break-after:avoid}}}}
 </style>
+<img class="print-watermark" src="/options/static/holdings-watermark.webp" alt="" aria-hidden="true">
 <main><nav><a href="/options/">Return to dashboard</a>
 <button id="holdings-print" type="button">Print / Save PDF</button></nav>
 <h1>Active Trading Holdings Report</h1><p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p>
