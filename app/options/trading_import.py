@@ -274,7 +274,7 @@ def cash_activity_type(action, symbol, description, amount):
 def cash_activity_groups(rows):
     groups = {kind: [] for kind in CASH_ACTIVITY_TYPES}
     totals = dict.fromkeys(CASH_ACTIVITY_TYPES, Decimal(0))
-    for date, action, symbol, description, raw_amount in rows:
+    for date, action, symbol, description, raw_amount, *account in rows:
         amount = Decimal(str(raw_amount)) if raw_amount not in (None, "") else None
         kind = cash_activity_type(action, symbol, description, amount)
         if kind is None:
@@ -282,6 +282,7 @@ def cash_activity_groups(rows):
         groups[kind].append({
             "date": date, "action": action, "symbol": symbol, "description": description,
             "amount": str(amount) if amount is not None else None,
+            **({"account": account_display(account[0])} if account else {}),
         })
         if amount is not None:
             totals[kind] += amount
@@ -828,34 +829,58 @@ def register(app, database_path):
                                  "Cache-Control": "private, no-store"})
 
     @app.get("/api/cash-activity-report")
-    def cash_activity_report(broker: str = "", account: str = ""):
+    def cash_activity_report(broker: str = "", account: str = "", year: int = 0,
+                             accounts: Annotated[list[str] | None, Query()] = None):
+        selected = list(dict.fromkeys(accounts or ([account] if account else [])))
+        if accounts and not 1 <= year <= 9999:
+            raise HTTPException(422, "Choose a tax year.")
         with closing(sqlite3.connect(database_path(), timeout=20)) as db:
             if broker and not known_format(db, broker):
                 raise HTTPException(422, "Choose an account type.")
             columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
             if not columns:
-                return {"accounts": [], "groups": []}
+                return {"accounts": [], "periods": [], "groups": []}
             broker_column = "broker" if "broker" in columns else "'Fidelity'"
-            accounts = db.execute(
+            legacy_accounts = db.execute(
                 f"SELECT DISTINCT {broker_column}, account FROM trading_transactions ORDER BY 1, 2"
             ).fetchall()
+            periods = db.execute(
+                "SELECT DISTINCT account, CAST(substr(trade_date, 1, 4) AS INTEGER) "
+                "FROM trading_transactions WHERE length(trade_date) >= 10 ORDER BY 1, 2 DESC"
+            ).fetchall()
             groups = []
-            if broker and account:
+            if selected:
+                placeholders = ", ".join("?" for _ in selected)
+                filters = [f"account IN ({placeholders})"]
+                values = list(selected)
+                if broker:
+                    filters.append(f"{broker_column}=?")
+                    values.append(broker)
+                if year:
+                    filters.append("substr(trade_date, 1, 4)=?")
+                    values.append(f"{year:04d}")
                 rows = db.execute(
-                    "SELECT trade_date, action, symbol, description, amount FROM trading_transactions "
-                    f"WHERE {broker_column}=? AND account=? ORDER BY trade_date, rowid",
-                    (broker, account),
+                    "SELECT trade_date, action, symbol, description, amount, account FROM trading_transactions "
+                    f"WHERE {' AND '.join(filters)} ORDER BY trade_date, rowid",
+                    values,
                 )
                 groups = cash_activity_groups(rows)
-            return {"accounts": accounts, "account_labels": {account_id: account_display(account_id) for _, account_id in accounts}, "groups": groups, "account_status": import_status(broker, account)}
+            return {"accounts": legacy_accounts, "periods": periods,
+                    "account_labels": {account_id: account_display(account_id) for _, account_id in legacy_accounts},
+                    "groups": groups, "account_status": import_status(broker, account)}
 
     @app.get("/api/cash-activity-report/pdf")
-    def cash_activity_pdf(broker: str, account: str, download: bool = False, title: str = ""):
-        groups = cash_activity_report(broker, account)["groups"]
+    def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",
+                          year: int = 0, accounts: Annotated[list[str] | None, Query()] = None):
+        groups = cash_activity_report(broker, account, year, accounts)["groups"]
         if not groups:
-            raise HTTPException(404, "No cash activity for this account.")
+            raise HTTPException(404, "No cash activity for the selected accounts and year.")
         disposition = "attachment" if download else "inline"
-        return Response(build_cash_activity_report(broker, account_display(account), groups, title=title, account_classification=status_label(import_status(broker, account))), media_type="application/pdf",
+        labels = ", ".join(account_display(id) for id in dict.fromkeys(accounts or [account]))
+        classification = status_label(import_status(broker, account)) if broker and account else ""
+        return Response(build_cash_activity_report(broker, labels, groups, title=title,
+                                                   account_classification=classification, year=year,
+                                                   show_account=len(set(accounts or [])) > 1), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 

@@ -490,7 +490,7 @@ def build_open_tax_lot_report(account, year, lots, title="", account_classificat
     return output.getvalue()
 
 
-def build_cash_activity_report(broker, account, groups, title="", account_classification="Unknown / Unknown"):
+def build_cash_activity_report(broker, account, groups, title="", account_classification="Unknown / Unknown", *, year=0, show_account=False):
     output = BytesIO()
     width, height = landscape(letter)
     title = title.strip()[:300] or "Cash Activity Report"
@@ -510,7 +510,12 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         canvas.setFillColor(ink)
         draw_report_title(canvas, 82, height-37, width-120, title)
         canvas.setFont("Helvetica", 10)
-        canvas.drawString(82, height-52, f"{broker}   |   Account {account}   |   All dates   |   {account_classification}")
+        scope = "   |   ".join(part for part in (broker, f"{'Accounts' if show_account else 'Account'} {account}",
+                                                   f"Tax year {year}" if year else "All dates",
+                                                   account_classification) if part)
+        size = min(10, 10 * (width - 120) / canvas.stringWidth(scope, "Helvetica", 10))
+        canvas.setFont("Helvetica", size)
+        canvas.drawString(82, height-52, scope)
         canvas.setStrokeColor(gold)
         canvas.line(38, height-64, width-38, height-64)
         canvas.setFont("Helvetica", 8)
@@ -556,13 +561,13 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
     for group in groups:
         story.append(Paragraph(escape(group["type"]), heading))
-        rows = [["Date", "Transaction", "Ticker", "Description", "Amount"]]
+        rows = [["Date", *(["Account"] if show_account else []), "Transaction", "Ticker", "Description", "Amount"]]
         for row in group["rows"]:
-            rows.append([row["date"] or "—", Paragraph(escape(row["action"] or ""), body),
+            rows.append([row["date"] or "—", *([Paragraph(escape(row["account"]), body)] if show_account else []), Paragraph(escape(row["action"] or ""), body),
                          row["symbol"] or "—", Paragraph(escape(row["description"] or ""), body),
                          money(row["amount"])])
-        rows.append(["Subtotal", "", "", "", money(group["subtotal"])])
-        table = LongTable(rows, colWidths=[75, 175, 80, 283, 85], repeatRows=1, splitInRow=1)
+        rows.append(["Subtotal", *([""] * (len(rows[0]) - 2)), money(group["subtotal"])])
+        table = LongTable(rows, colWidths=[65, 100, 140, 55, 253, 85] if show_account else [75, 175, 80, 283, 85], repeatRows=1, splitInRow=1)
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ink),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
