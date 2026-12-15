@@ -512,7 +512,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         draw_report_title(canvas, 82, height-37, width-120, title)
         canvas.setFont("Helvetica", 10)
         scope = "   |   ".join(part for part in (broker, f"{'Accounts' if show_account else 'Account'} {account}",
-                                                   f"Tax year {year}" if year else "All dates",
+                                                   f"Tax year {year}" if year else "All years" if grouping else "All dates",
                                                    grouping.title() if grouping else "", account_classification) if part)
         size = min(10, 10 * (width - 120) / canvas.stringWidth(scope, "Helvetica", 10))
         canvas.setFont("Helvetica", size)
@@ -578,39 +578,45 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         ]))
         story.extend([Paragraph("Cash Flow Summary", summary_style), summary, Spacer(1, 10)])
 
-    if groups and year:
+    if groups and (year or grouping):
         month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        monthly_rows = [["Activity type", *month_names, "Type total"]]
+        by_year = {}
         for group in groups:
-            amounts = [None] * 12
             for transaction in group["rows"]:
-                if transaction["amount"] is None:
-                    continue
-                month = date.fromisoformat(transaction["date"]).month - 1
-                amounts[month] = (amounts[month] or Decimal("0.00")) + Decimal(transaction["amount"])
-            monthly_rows.append([
-                Paragraph(escape(group["type"]), body),
-                *(money(amount) for amount in amounts),
-                money(group["subtotal"]),
-            ])
-        monthly = Table(monthly_rows, colWidths=[112, *([45] * 12), 64],
-                        hAlign="LEFT", repeatRows=1)
-        monthly.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), ink),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTNAME", (-1, 1), (-1, -1), "Helvetica-Bold"),
-            ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#F0F2F3")),
-            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("FONTSIZE", (0, 0), (-1, -1), 7),
-            ("LEFTPADDING", (0, 0), (-1, -1), 3),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-            ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
-            ("LINEBELOW", (0, 1), (-1, -1), .3, colors.lightgrey),
-        ]))
-        story.extend([PageBreak(), Paragraph("Activity Type Summary", summary_style), monthly])
+                day = date.fromisoformat(transaction["date"])
+                amounts = by_year.setdefault(day.year, {}).setdefault(group["type"], [None] * 12)
+                if transaction["amount"] is not None:
+                    month = day.month - 1
+                    amounts[month] = (amounts[month] or Decimal("0.00")) + Decimal(transaction["amount"])
+        story.extend([PageBreak(), Paragraph("Activity Type Summary", summary_style)])
+        for calendar_year, activity in sorted(by_year.items()):
+            monthly_rows = [["Activity type", *month_names, "Type total"]]
+            for label, amounts in activity.items():
+                monthly_rows.append([
+                    Paragraph(escape(label), body),
+                    *(money(amount) for amount in amounts),
+                    money(sum(amount for amount in amounts if amount is not None)),
+                ])
+            if not year:
+                story.append(Paragraph(str(calendar_year), summary_style))
+            monthly = Table(monthly_rows, colWidths=[112, *([45] * 12), 64],
+                            hAlign="LEFT", repeatRows=1)
+            monthly.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), ink),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (-1, 1), (-1, -1), "Helvetica-Bold"),
+                ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#F0F2F3")),
+                ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
+                ("LINEBELOW", (0, 1), (-1, -1), .3, colors.lightgrey),
+            ]))
+            story.extend([monthly, Spacer(1, 10)])
 
     detail_groups = [(period["label"] + " · " + group["type"], group)
                      for period in activity_periods for group in period["groups"]] if grouping else [

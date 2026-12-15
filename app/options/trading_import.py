@@ -855,11 +855,11 @@ def register(app, database_path):
                                  "Cache-Control": "private, no-store"})
 
     @app.get("/api/cash-activity-report")
-    def cash_activity_report(broker: str = "", account: str = "", year: int = 0,
+    def cash_activity_report(broker: str = "", account: str = "", year: int | None = None,
                              accounts: Annotated[list[str] | None, Query()] = None,
                              grouping: Literal["weekly", "monthly", "quarterly"] | None = None):
         selected = list(dict.fromkeys(accounts or ([account] if account else [])))
-        if accounts and not 1 <= year <= 9999:
+        if (accounts and year is None) or (year is not None and not 0 <= year <= 9999):
             raise HTTPException(422, "Choose a tax year.")
         with closing(sqlite3.connect(database_path(), timeout=20)) as db:
             if broker and not known_format(db, broker):
@@ -902,7 +902,7 @@ def register(app, database_path):
 
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",
-                          year: int = 0, accounts: Annotated[list[str] | None, Query()] = None,
+                          year: int | None = None, accounts: Annotated[list[str] | None, Query()] = None,
                              grouping: Literal["weekly", "monthly", "quarterly"] | None = None):
         report = cash_activity_report(broker, account, year, accounts, grouping)
         groups = report["groups"]
@@ -912,7 +912,7 @@ def register(app, database_path):
         labels = ", ".join(account_display(id) for id in dict.fromkeys(accounts or [account]))
         classification = status_label(import_status(broker, account)) if broker and account else ""
         return Response(build_cash_activity_report(broker, labels, groups, title=title,
-                                                   account_classification=classification, year=year,
+                                                   account_classification=classification, year=year or 0,
                                                    show_account=len(set(accounts or [])) > 1,
                                                    activity_periods=report["activity_periods"], grouping=grouping), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
