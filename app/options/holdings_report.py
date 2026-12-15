@@ -103,7 +103,7 @@ def known_total(values):
     return sum((value for value in values if value is not None), Decimal(0))
 
 
-def table(headings, groups, totals):
+def table(headings, groups, totals, section_heading, report_heading):
     header = "".join(f'<th scope="col">{escape(label)}</th>' for label in headings)
     body = []
     for label, rows, subtotal in groups:
@@ -117,7 +117,10 @@ def table(headings, groups, totals):
                         f"<td>{escape(subtotal)}</td></tr>")
         body.append("</tbody>")
     cells = "".join(f"<td>{escape(value)}</td>" for value in totals)
-    return (f'<div class="scroll"><table><thead><tr>{header}</tr></thead>{"".join(body)}'
+    return (f'<div class="scroll"><table><thead><tr class="print-heading"><td colspan="{len(headings)}">'
+            f'{report_heading}<h2>{escape(section_heading)}</h2></td></tr><tr>{header}</tr>'
+            f'<tr class="heading-gap" aria-hidden="true"><td colspan="{len(headings)}"></td></tr>'
+            f'</thead>{"".join(body)}'
             f'<tfoot><tr><th scope="row" colspan="{len(headings)-len(totals)}">Total</th>{cells}</tr></tfoot>'
             "</table></div>")
 
@@ -125,6 +128,12 @@ def table(headings, groups, totals):
 @router.get("/holdings-report", response_class=HTMLResponse)
 def active_trading_holdings_report():
     today = datetime.now(PACIFIC).date()
+    report_heading = (
+        '<header class="report-heading"><h1>Current Holdings</h1>'
+        f'<p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p></header>'
+    )
+    stock_heading = "Stock holdings by account"
+    option_heading = "Options holdings by ticker"
     stocks, options = holding_rows(api.read_watchlist(), today)
     names = company_names()
     by_account = defaultdict(list)
@@ -136,6 +145,7 @@ def active_trading_holdings_report():
                     for _, symbol, shares, basis, cost in positions],
           money(known_total(row[4] for row in positions))) for account, positions in by_account.items()],
         [money(known_total(row[4] for row in stocks))],
+        stock_heading, report_heading,
     ) if stocks else "<p>No recorded stock holdings.</p>"
     option_table = table(
         ("Ticker", "Company name", "Account", "Expiration", "Strike", "Contracts", "Premium collected", "If assigned (net)"),
@@ -144,6 +154,7 @@ def active_trading_holdings_report():
                    for symbol, account, expiry, strike, contracts, premium, net in options], None)],
         [quantity(known_total(row[4] for row in options)), money(known_total(row[5] for row in options)),
          money(known_total(row[6] for row in options))],
+        option_heading, report_heading,
     ) if options else "<p>No recorded open covered calls.</p>"
     return HTMLResponse(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -161,19 +172,29 @@ nav button{{font:inherit;font-weight:600;color:#182431;background:#e2c778;border
 th,td{{padding:8px 10px;border-bottom:1px solid #dedad0;text-align:left;vertical-align:top}}
 thead,tfoot,.group{{background:#eee4ce}}.subtotal{{background:#f6f3ed}}
 td:nth-child(n+4),tfoot td{{white-space:nowrap}}
-.print-watermark{{display:none}}
+.print-watermark,.print-heading,.empty-options-heading{{display:none}}
+.heading-gap td{{height:10px;padding:0;border:0;background:#f5f3ee}}
 @page{{size:landscape;margin:12mm}}
 @media print{{body{{background:white;font-size:10pt}}main{{position:relative;z-index:1;padding:0}}nav{{display:none}}.scroll{{overflow:visible}}
 .print-watermark{{display:block;position:fixed;inset:0;margin:auto;width:140mm;height:140mm;
-  max-width:85%;max-height:85%;object-fit:contain;opacity:.14;pointer-events:none}}
+  max-width:85%;max-height:85%;object-fit:contain;opacity:.27;pointer-events:none}}
 table,thead,tfoot,.group,.subtotal{{background:transparent}}
-th,td{{padding:5px 6px}}tr{{break-inside:avoid}}h2{{break-after:avoid}}}}
+th,td{{padding:5px 6px}}tr{{break-inside:avoid;page-break-inside:avoid}}
+thead{{display:table-header-group;break-inside:avoid;page-break-inside:avoid}}
+.heading-gap td{{height:4mm;padding:0;background:transparent}}
+.print-heading{{display:table-row}}.print-heading td{{padding:0;border:0}}
+.print-heading .report-heading{{margin:0}}.print-heading h2{{margin:4mm 0 3mm}}
+main.has-stocks > .report-heading,section.has-holdings > .section-heading{{display:none}}
+.empty-options-heading{{display:block}}
+.options-holdings{{page-break-before:always;break-before:page}}
+h2{{break-after:avoid}}}}
 </style>
 <img class="print-watermark" src="/options/static/holdings-watermark.webp" alt="" aria-hidden="true">
-<main><nav><a href="/options/">Return to dashboard</a>
+<main class="{'has-stocks' if stocks else ''}"><nav><a href="/options/">Return to dashboard</a>
 <button id="holdings-print" type="button">Print / Save PDF</button></nav>
-<header class="report-heading"><h1>Current Holdings</h1><p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p></header>
-<section><h2>Stock holdings by account</h2>{stock_table}</section>
-<section><h2>Options holdings by ticker</h2>
-{option_table}</section>
+{report_heading}
+<section class="{'has-holdings' if stocks else ''}"><h2 class="section-heading">{stock_heading}</h2>{stock_table}</section>
+<section class="options-holdings {'has-holdings' if options else ''}">
+{f'<div class="empty-options-heading">{report_heading}</div>' if not options else ""}
+<h2 class="section-heading">{option_heading}</h2>{option_table}</section>
 </main></html>""", headers={"Cache-Control": "no-store"})
