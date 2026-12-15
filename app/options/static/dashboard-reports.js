@@ -60,19 +60,48 @@
    previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!(usesAccountPicker()?selectedIncomeAccounts().length:account.value)||!year.value||(tickerInput.required&&!tickerInput.value);
  }
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
+ function showCashReport(results,params,data){
+  const showAccount=params.accounts.length>1;
+  const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Description','Amount'];
+  const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+  for(const period of data.activity_periods){
+   const periodHeading=document.createElement('h3');
+   periodHeading.textContent=period.label+' · Net '+dollars.format(Number(period.subtotal));
+   results.append(periodHeading);
+   for(const group of period.groups){
+    const heading=document.createElement('h4');heading.textContent=group.type;
+    const wrap=document.createElement('div');wrap.style.overflowX='auto';
+    const table=document.createElement('table');table.className='cash-activity-columns';
+    const head=table.createTHead().insertRow();
+    for(const label of labels){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
+    const body=table.createTBody();
+    for(const entry of group.rows){
+     const row=body.insertRow();
+     [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
+      const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
+     });
+    }
+    const footer=table.createTFoot().insertRow();
+    const label=document.createElement('th');label.colSpan=labels.length-1;label.scope='row';label.textContent='Subtotal';
+    footer.append(label);footer.insertCell().textContent=dollars.format(Number(group.subtotal));
+    wrap.append(table);results.append(heading,wrap);
+   }
+  }
+  showReport(results,params,data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':'No cash activity for the selected accounts and year.',Boolean(data.groups.length));
+ }
  function showReport(results, params, message, hasRows){
    printRequest?.abort();
    printRequest=undefined;
    printFile=undefined;
    printStatus.textContent='';
-   incomeParams=reportMode==='weekly-detail'?params:undefined;
+   incomeParams=reportMode==='weekly-detail'||isCash()?params:undefined;
    incomeGrouping.hidden=!incomeParams;
    tradeTicker.hidden=reportMode!=='trade'||!hasRows;
    incomeGrouping.disabled=false;
    incomeGrouping.value=params.grouping||'weekly';
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
    const title=document.createElement('h2');title.id='preview-title';title.textContent=reportTitle();
-   if(incomeParams&&incomeGrouping.value!=='weekly'){
+   if(incomeParams&&!isCash()&&incomeGrouping.value!=='weekly'){
      const view=incomeGrouping.selectedOptions[0].text;
      title.textContent=/^Weekly\s/i.test(title.textContent)
        ?title.textContent.replace(/^Weekly/i,view):title.textContent+' ('+view+')';
@@ -219,7 +248,9 @@
    try{
      const data=await request('?'+reportQuery(params));
      if(isCurrent()){
-       showIncomeReport(document.createElement('div'),params,data);
+       const results=document.createElement('div');
+       if(isCash())showCashReport(results,params,data);
+       else showIncomeReport(results,params,data);
        incomeGrouping.focus();
      }
    }catch(error){
@@ -829,31 +860,11 @@
      if(isWeekly())params.weekly_income='true';
    }
    if(reportMode==='weekly-detail')params.weekly_detail='true';
+   if(isCash())params.grouping='weekly';
    if(reportMode==='ticker-tax')params.ticker=tickerInput.value.trim().toUpperCase();
    const data=await request('?'+reportQuery(reportMode==='trade'?{...params,selection:'true'}:params));if(next!==sequence||!dialog.open)return;
    if(isCash()){
-    const showAccount=params.accounts.length>1;
-    const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Description','Amount'];
-    const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
-    for(const group of data.groups){
-     const heading=document.createElement('h3');heading.textContent=group.type;
-     const wrap=document.createElement('div');wrap.style.overflowX='auto';
-     const table=document.createElement('table');table.className='cash-activity-columns';
-     const head=table.createTHead().insertRow();
-     for(const label of labels){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
-     const body=table.createTBody();
-     for(const entry of group.rows){
-      const row=body.insertRow();
-      [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
-       const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
-      });
-     }
-     const footer=table.createTFoot().insertRow();
-     const label=document.createElement('th');label.colSpan=labels.length-1;label.scope='row';label.textContent='Subtotal';
-     footer.append(label);footer.insertCell().textContent=dollars.format(Number(group.subtotal));
-     wrap.append(table);results.append(heading,wrap);
-    }
-    showReport(results,params,data.groups.length?'Activity grouped by type, oldest date first.':'No cash activity for the selected accounts and year.',Boolean(data.groups.length));
+    showCashReport(results,params,data);
     return;
    }
    if(reportMode==='open-tax'){

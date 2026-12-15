@@ -490,7 +490,8 @@ def build_open_tax_lot_report(account, year, lots, title="", account_classificat
     return output.getvalue()
 
 
-def build_cash_activity_report(broker, account, groups, title="", account_classification="Unknown / Unknown", *, year=0, show_account=False):
+def build_cash_activity_report(broker, account, groups, title="", account_classification="Unknown / Unknown", *, year=0, show_account=False,
+                               activity_periods=(), grouping=None):
     output = BytesIO()
     width, height = landscape(letter)
     title = title.strip()[:300] or "Cash Activity Report"
@@ -512,7 +513,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         canvas.setFont("Helvetica", 10)
         scope = "   |   ".join(part for part in (broker, f"{'Accounts' if show_account else 'Account'} {account}",
                                                    f"Tax year {year}" if year else "All dates",
-                                                   account_classification) if part)
+                                                   grouping.title() if grouping else "", account_classification) if part)
         size = min(10, 10 * (width - 120) / canvas.stringWidth(scope, "Helvetica", 10))
         canvas.setFont("Helvetica", size)
         canvas.drawString(82, height-52, scope)
@@ -530,16 +531,18 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
             "CashActivitySummaryHeading", fontName="Helvetica-Bold", fontSize=12,
             leading=15, textColor=ink, spaceAfter=5,
         )
-        summary_rows = [["Activity type", "Transactions", "Net amount"]]
+        summary_rows = [[INCOME_PERIOD_HEADINGS[grouping] if grouping else "Activity type", "Transactions", "Net amount"]]
         valid_subtotals = []
-        for group in groups:
+        summary_groups = activity_periods if grouping else groups
+        for group in summary_groups:
             subtotal = group.get("subtotal")
             if subtotal is not None:
                 valid_subtotals.append(Decimal(str(subtotal)))
             summary_rows.append([
-                group["type"], str(len(group["rows"])), money(subtotal),
+                group["label"] if grouping else group["type"],
+                str(group["count"] if grouping else len(group["rows"])), money(subtotal),
             ])
-        total = sum(valid_subtotals, Decimal("0.00")) if len(valid_subtotals) == len(groups) else None
+        total = sum(valid_subtotals, Decimal("0.00")) if len(valid_subtotals) == len(summary_groups) else None
         summary_rows.append(["Net total", str(sum(len(group["rows"]) for group in groups)), money(total)])
         summary = Table(summary_rows, colWidths=[365, 100, 130], hAlign="LEFT", repeatRows=1)
         summary.setStyle(TableStyle([
@@ -559,8 +562,12 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         ]))
         story.extend([Paragraph("Cash activity summary", summary_style), summary, Spacer(1, 10)])
 
-    for group in groups:
-        story.append(Paragraph(escape(group["type"]), heading))
+    detail_groups = [(period["label"] + " · " + group["type"], group)
+                     for period in activity_periods for group in period["groups"]] if grouping else [
+                         (group["type"], group) for group in groups
+                     ]
+    for label, group in detail_groups:
+        story.append(Paragraph(escape(label), heading))
         rows = [["Date", *(["Account"] if show_account else []), "Transaction", "Ticker", "Description", "Amount"]]
         for row in group["rows"]:
             rows.append([row["date"] or "—", *([Paragraph(escape(row["account"]), body)] if show_account else []), Paragraph(escape(row["action"] or ""), body),
