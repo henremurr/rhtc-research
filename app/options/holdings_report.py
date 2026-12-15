@@ -162,8 +162,8 @@ td:nth-child(n+4),tfoot td{{white-space:nowrap}}
 .print-watermark{{display:none}}
 @page{{size:landscape;margin:12mm}}
 @media print{{body{{background:white;font-size:10pt}}main{{position:relative;z-index:1;padding:0}}nav{{display:none}}.scroll{{overflow:visible}}
-.print-watermark{{display:block;position:fixed;top:50%;left:50%;width:140mm;max-width:85%;max-height:85%;
-  transform:translate(-50%,-50%);object-fit:contain;opacity:.14;pointer-events:none}}
+.print-watermark{{display:block;position:fixed;inset:0;margin:auto;width:140mm;height:140mm;
+  max-width:85%;max-height:85%;object-fit:contain;opacity:.14;pointer-events:none}}
 table,thead,tfoot,.group,.subtotal{{background:transparent}}
 th,td{{padding:5px 6px}}tr{{break-inside:avoid}}h2{{break-after:avoid}}}}
 </style>
