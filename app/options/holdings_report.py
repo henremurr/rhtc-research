@@ -138,14 +138,15 @@ def table(headings, groups, totals, section_heading, report_heading, *, numeric_
 
 @router.get("/holdings-report", response_class=HTMLResponse)
 def active_trading_holdings_report(pdf: bool = False):
-    today = datetime.now(PACIFIC).date()
+    generated_at = datetime.now(PACIFIC)
+    timestamp = generated_at.strftime("%Y-%m-%d %I:%M %p PT")
     report_heading = (
         '<header class="report-heading"><h1>Current Holdings</h1>'
-        f'<p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p></header>'
+        f'<p class="report-date"><time datetime="{generated_at.isoformat()}">{timestamp}</time></p></header>'
     )
     stock_heading = "Stock holdings by account"
     option_heading = "Options holdings by ticker"
-    stocks, options = holding_rows(api.read_watchlist(), today)
+    stocks, options = holding_rows(api.read_watchlist(), generated_at.date())
     names = company_names()
     by_account = defaultdict(list)
     for stock in stocks:
@@ -170,7 +171,7 @@ def active_trading_holdings_report(pdf: bool = False):
     if pdf:
         from app.options.holdings_pdf import build_holdings_pdf
 
-        content = build_holdings_pdf(today, stock_data, option_data, stock_heading, option_heading,
+        content = build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option_heading,
                                      stock_empty, option_empty)
         return Response(content, media_type="application/pdf", headers={
             "Cache-Control": "no-store",
