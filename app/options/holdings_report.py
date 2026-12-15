@@ -147,14 +147,16 @@ def active_trading_holdings_report():
     ) if options else "<p>No recorded open covered calls.</p>"
     return HTMLResponse(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Active Trading Holdings Report</title>
+<title>Current Holdings</title>
 <script src="/options/static/holdings-report.js" defer></script>
 <style>
 body{{margin:0;background:#f5f3ee;color:#182431;font:15px/1.45 system-ui,sans-serif}}
 main{{max-width:1200px;margin:auto;padding:24px}}a{{color:#735316}}h1{{line-height:1.1}}h2{{margin-top:28px}}
 nav{{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}}
 nav button{{font:inherit;font-weight:600;color:#182431;background:#e2c778;border:1px solid #9b7529;border-radius:6px;padding:8px 14px;cursor:pointer}}
-.report-date{{font-size:1.375rem;font-weight:600;margin-top:0}}
+.report-heading{{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 1rem;margin:1.25rem 0}}
+.report-heading h1,.report-date{{margin:0}}
+.report-date{{font-size:1.375rem;font-weight:600;white-space:nowrap}}
 .scroll{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;background:#fff;font-variant-numeric:tabular-nums}}
 th,td{{padding:8px 10px;border-bottom:1px solid #dedad0;text-align:left;vertical-align:top}}
 thead,tfoot,.group{{background:#eee4ce}}.subtotal{{background:#f6f3ed}}
@@ -170,7 +172,7 @@ th,td{{padding:5px 6px}}tr{{break-inside:avoid}}h2{{break-after:avoid}}}}
 <img class="print-watermark" src="/options/static/holdings-watermark.webp" alt="" aria-hidden="true">
 <main><nav><a href="/options/">Return to dashboard</a>
 <button id="holdings-print" type="button">Print / Save PDF</button></nav>
-<h1>Active Trading Holdings Report</h1><p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p>
+<header class="report-heading"><h1>Current Holdings</h1><p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p></header>
 <section><h2>Stock holdings by account</h2>{stock_table}</section>
 <section><h2>Options holdings by ticker</h2>
 {option_table}</section>
