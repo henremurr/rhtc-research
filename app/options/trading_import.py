@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections import Counter
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
 from typing import Annotated, Literal
@@ -288,6 +288,32 @@ def cash_activity_groups(rows):
             totals[kind] += amount
     return [{"type": kind, "rows": items, "subtotal": str(totals[kind])}
             for kind, items in groups.items() if items]
+
+
+def cash_activity_periods(rows, grouping):
+    buckets = {}
+    for row in rows:
+        day = date.fromisoformat(row[0])
+        if grouping == "weekly":
+            period = min(52, (day - date(day.year, 1, 1)).days // 7 + 1)
+            label = f"Week {period}"
+        elif grouping == "monthly":
+            period, label = day.month, day.strftime("%B")
+        else:
+            period = (day.month - 1) // 3 + 1
+            label = f"Q{period}"
+        buckets.setdefault((day.year, period, label), []).append(row)
+    result = []
+    for (year, _, label), entries in sorted(buckets.items()):
+        groups = cash_activity_groups(entries)
+        if groups:
+            result.append({
+                "label": f"{label} {year}",
+                "groups": groups,
+                "count": sum(len(group["rows"]) for group in groups),
+                "subtotal": str(sum(Decimal(group["subtotal"]) for group in groups)),
+            })
+    return result
 
 
 def order_same_day(entries):
@@ -830,7 +856,8 @@ def register(app, database_path):
 
     @app.get("/api/cash-activity-report")
     def cash_activity_report(broker: str = "", account: str = "", year: int = 0,
-                             accounts: Annotated[list[str] | None, Query()] = None):
+                             accounts: Annotated[list[str] | None, Query()] = None,
+                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None):
         selected = list(dict.fromkeys(accounts or ([account] if account else [])))
         if accounts and not 1 <= year <= 9999:
             raise HTTPException(422, "Choose a tax year.")
@@ -839,7 +866,7 @@ def register(app, database_path):
                 raise HTTPException(422, "Choose an account type.")
             columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
             if not columns:
-                return {"accounts": [], "periods": [], "groups": []}
+                return {"accounts": [], "periods": [], "groups": [], "activity_periods": []}
             broker_column = "broker" if "broker" in columns else "'Fidelity'"
             legacy_accounts = db.execute(
                 f"SELECT DISTINCT {broker_column}, account FROM trading_transactions ORDER BY 1, 2"
@@ -849,6 +876,7 @@ def register(app, database_path):
                 "FROM trading_transactions WHERE length(trade_date) >= 10 ORDER BY 1, 2 DESC"
             ).fetchall()
             groups = []
+            activity_periods = []
             if selected:
                 placeholders = ", ".join("?" for _ in selected)
                 filters = [f"account IN ({placeholders})"]
@@ -864,15 +892,20 @@ def register(app, database_path):
                     f"WHERE {' AND '.join(filters)} ORDER BY trade_date, rowid",
                     values,
                 )
-                groups = cash_activity_groups(rows)
+                entries = rows.fetchall()
+                groups = cash_activity_groups(entries)
+                if grouping:
+                    activity_periods = cash_activity_periods(entries, grouping)
             return {"accounts": legacy_accounts, "periods": periods,
                     "account_labels": {account_id: account_display(account_id) for _, account_id in legacy_accounts},
-                    "groups": groups, "account_status": import_status(broker, account)}
+                    "groups": groups, "activity_periods": activity_periods, "account_status": import_status(broker, account)}
 
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",
-                          year: int = 0, accounts: Annotated[list[str] | None, Query()] = None):
-        groups = cash_activity_report(broker, account, year, accounts)["groups"]
+                          year: int = 0, accounts: Annotated[list[str] | None, Query()] = None,
+                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None):
+        report = cash_activity_report(broker, account, year, accounts, grouping)
+        groups = report["groups"]
         if not groups:
             raise HTTPException(404, "No cash activity for the selected accounts and year.")
         disposition = "attachment" if download else "inline"
@@ -880,7 +913,8 @@ def register(app, database_path):
         classification = status_label(import_status(broker, account)) if broker and account else ""
         return Response(build_cash_activity_report(broker, labels, groups, title=title,
                                                    account_classification=classification, year=year,
-                                                   show_account=len(set(accounts or [])) > 1), media_type="application/pdf",
+                                                   show_account=len(set(accounts or [])) > 1,
+                                                   activity_periods=report["activity_periods"], grouping=grouping), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 
