@@ -94,7 +94,7 @@
   status.setAttribute('role','status');
   form.append(input,save);
   controls.append(checkbox,toggle,form,status);
-  const editor={transaction:entry.transaction,apply(result){
+  const editor={transaction:entry.transaction,checkbox,apply(result){
    entry.note=result.note;
    entry.description=result.description;
    noteLine.textContent=result.note;
@@ -127,7 +127,11 @@
     });
     const result=await response.json();
     if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Could not save note.');
-    if(bulk)selected.forEach((item,index)=>item.apply(result.updated[index]));
+    if(bulk)selected.forEach((item,index)=>{
+     item.apply(result.updated[index]);
+     item.checkbox.checked=false;
+     noteState.selected.delete(item);
+    });
     else editor.apply(result);
     form.hidden=true;
     status.textContent=bulk?'Note saved to '+selected.length+' selected.':'Saved.';
