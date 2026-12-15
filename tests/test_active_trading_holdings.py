@@ -38,3 +38,4 @@ def test_holdings_grouping_and_net_assignment():
     assert 'class="report-date"><time' in markup
     assert "Recorded Watchlist holdings" not in markup
     assert "Position cost equals" not in markup
+    assert markup.count('class="group"') == 2

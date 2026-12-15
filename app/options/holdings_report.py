@@ -107,7 +107,9 @@ def table(headings, groups, totals):
     header = "".join(f'<th scope="col">{escape(label)}</th>' for label in headings)
     body = []
     for label, rows, subtotal in groups:
-        body.append(f'<tbody><tr class="group"><th scope="rowgroup" colspan="{len(headings)}">{escape(label)}</th></tr>')
+        body.append("<tbody>")
+        if label is not None:
+            body.append(f'<tr class="group"><th scope="rowgroup" colspan="{len(headings)}">{escape(label)}</th></tr>')
         for row in rows:
             body.append("<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>")
         if subtotal is not None:
@@ -125,11 +127,9 @@ def active_trading_holdings_report():
     today = datetime.now(PACIFIC).date()
     stocks, options = holding_rows(api.read_watchlist(), today)
     names = company_names()
-    by_account, by_ticker = defaultdict(list), defaultdict(list)
+    by_account = defaultdict(list)
     for stock in stocks:
         by_account[stock[0]].append(stock)
-    for option in options:
-        by_ticker[option[0]].append(option)
     stock_table = table(
         ("Ticker", "Company name", "Shares", "Cost/share", "Position cost"),
         [(account, [(symbol, names.get(symbol, "—"), quantity(shares), money(basis), money(cost))
@@ -139,10 +139,9 @@ def active_trading_holdings_report():
     ) if stocks else "<p>No recorded stock holdings.</p>"
     option_table = table(
         ("Ticker", "Company name", "Account", "Expiration", "Strike", "Contracts", "Premium collected", "If assigned (net)"),
-        [(ticker, [(symbol, names.get(symbol, "—"), account, expiry.isoformat() if expiry else "—",
+        [(None, [(symbol, names.get(symbol, "—"), account, expiry.isoformat() if expiry else "—",
                     money(strike), quantity(contracts), money(premium), money(net))
-                   for symbol, account, expiry, strike, contracts, premium, net in positions], None)
-         for ticker, positions in by_ticker.items()],
+                   for symbol, account, expiry, strike, contracts, premium, net in options], None)],
         [quantity(known_total(row[4] for row in options)), money(known_total(row[5] for row in options)),
          money(known_total(row[6] for row in options))],
     ) if options else "<p>No recorded open covered calls.</p>"
