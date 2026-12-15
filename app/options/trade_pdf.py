@@ -629,8 +629,11 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         story.append(Paragraph(escape(label), heading))
         rows = [["Date", *(["Account"] if show_account else []), "Transaction", "Ticker", "Description", "Amount"]]
         for row in group["rows"]:
-            rows.append([row["date"] or "—", *([Paragraph(escape(row["account"]), body)] if show_account else []), Paragraph(escape(row["action"] or ""), body),
-                         row["symbol"] or "—", Paragraph(escape(row["description"] or ""), body),
+            action = escape(row["action"] or "")
+            if row.get("note"):
+                action += "<br/>" + escape(row["note"])
+            rows.append([row["date"] or "—", *([Paragraph(escape(row["account"]), body)] if show_account else []), Paragraph(action, body),
+                         row["symbol"] or "—", Paragraph(escape(row.get("original_description", row["description"]) or ""), body),
                          money(row["amount"])])
         rows.append(["Subtotal", *([""] * (len(rows[0]) - 2)), money(group["subtotal"])])
         table = LongTable(rows, colWidths=[65, 100, 140, 55, 253, 85] if show_account else [75, 175, 80, 283, 85], repeatRows=1, splitInRow=1)

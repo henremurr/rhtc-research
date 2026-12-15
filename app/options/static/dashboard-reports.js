@@ -68,9 +68,9 @@
    previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!(usesAccountPicker()?selectedIncomeAccounts().length:account.value)||!year.value||(tickerInput.required&&!tickerInput.value);
  }
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
- function cashNoteControl(cell,entry,noteState){
+ function cashNoteControl(cell,entry,noteState,noteLine){
   const description=document.createElement('span');
-  description.textContent=entry.description||'—';
+  description.textContent=(entry.transaction?entry.original_description:entry.description)||'—';
   const controls=document.createElement('div');
   controls.className='cash-note-controls';
   const checkbox=document.createElement('input');
@@ -97,7 +97,7 @@
   const editor={transaction:entry.transaction,apply(result){
    entry.note=result.note;
    entry.description=result.description;
-   description.textContent=result.description||'—';
+   noteLine.textContent=result.note;
    toggle.textContent=result.note?'Edit note':'Add note';
   }};
   checkbox.addEventListener('change',()=>{
@@ -162,9 +162,12 @@
     const body=table.createTBody();
     for(const entry of group.rows){
      const row=body.insertRow();
+     const noteLine=document.createElement('div');
+     noteLine.textContent=entry.note||'';
      [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
       const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
-      if(labels[index]==='Description'&&entry.transaction)cashNoteControl(cell,entry,noteState);
+      if(labels[index]==='Transaction')cell.append(noteLine);
+      if(labels[index]==='Description'&&entry.transaction)cashNoteControl(cell,entry,noteState,noteLine);
      });
     }
     const footer=table.createTFoot().insertRow();
