@@ -467,6 +467,8 @@
 .trade-sheet-table .trade-sheet-month td{background:#e6e8e9;color:#182229;font-weight:700;border-top:2px solid #c6a45c}
 #trade-preview::backdrop{background:#0009}
 #trade-preview nav{display:flex;align-items:center;gap:.6rem;padding:.5rem;background:#172229;flex-wrap:wrap}
+#preview-cash-note-filter:not([hidden]){display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;color:white}
+#preview-cash-note-search{width:12ch}
 #preview-income-grouping{appearance:auto;padding-inline-end:.4rem}
 #watchlist-unpin-all{margin-inline-start:auto}
 #preview-pages .holdings-report-table :is(th,td):nth-child(n+4):nth-child(-n+8){text-align:right}
@@ -624,7 +626,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 .transaction-remove-tools .transaction-purge{background:#a32c32;color:white}
 @media print{.active-lot-delete-tools,.active-lot-select,.transaction-remove-tools,.transaction-select{display:none!important}}
 </style><dialog id="trade-preview" aria-modal="true" aria-labelledby="preview-title">
-<nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-open-print-pdf" class="trade-action" target="_blank" rel="noopener" hidden>Open PDF to print</a><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Report period" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><select id="preview-trade-ticker" class="trade-action" aria-label="Transaction ticker" hidden><option value="">All tickers</option></select><span id="preview-print-status" role="status"></span></nav>
+<nav><button type="button" class="trade-action" id="preview-close">Close preview</button><button type="button" id="preview-return" class="trade-action">Return to dashboard</button><button type="button" id="preview-expand" class="trade-action" aria-pressed="false">Full screen</button><button type="button" id="preview-print" class="trade-action">Print report</button><a id="preview-open-print-pdf" class="trade-action" target="_blank" rel="noopener" hidden>Open PDF to print</a><a id="preview-download" class="trade-action" download>Download PDF</a><select id="preview-income-grouping" class="trade-action" aria-label="Report period" hidden><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select><form id="preview-cash-note-filter" aria-label="Filter cash transaction notes" hidden><input id="preview-cash-note-search" type="search" maxlength="30" aria-label="Search notes" placeholder="Search notes"><label><input id="preview-cash-no-notes" type="checkbox"> No Notes</label><button id="preview-cash-note-apply" class="trade-action" type="submit">Apply</button></form><select id="preview-trade-ticker" class="trade-action" aria-label="Transaction ticker" hidden><option value="">All tickers</option></select><span id="preview-print-status" role="status"></span></nav>
 <div id="preview-pages" hidden></div></dialog>
 <dialog id="user-guide-report-dialog" aria-labelledby="user-guide-report-title">
 <h2 id="user-guide-report-title">Application User Guide</h2>
@@ -638,7 +640,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-account-filter">Account <select id="trade-account" required></select></label><details id="income-account-picker" hidden><summary>Select accounts</summary><div id="income-account-options" role="group" aria-label="Income report accounts"></div></details><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
-<script src="/options/static/dashboard-reports.js?v=cash-note-clear-selection"></script>
+<script src="/options/static/dashboard-reports.js?v=cash-note-filter"></script>
 <script src="/options/static/dashboard-actions.js?v=shared-stock-screen"></script>
 </body>
 </html>

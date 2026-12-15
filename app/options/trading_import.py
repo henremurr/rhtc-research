@@ -880,7 +880,8 @@ def register(app, database_path):
     @app.get("/api/cash-activity-report")
     def cash_activity_report(broker: str = "", account: str = "", year: int | None = None,
                              accounts: Annotated[list[str] | None, Query()] = None,
-                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None):
+                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None,
+                             no_notes: bool = False, note_query: str = ""):
         selected = list(dict.fromkeys(accounts or ([account] if account else [])))
         if (accounts and year is None) or (year is not None and not 0 <= year <= 9999):
             raise HTTPException(422, "Choose a tax year.")
@@ -918,6 +919,11 @@ def register(app, database_path):
                     values,
                 )
                 entries = rows.fetchall()
+                query = note_query.strip().casefold()
+                if no_notes:
+                    entries = [entry for entry in entries if not (entry[-1] or "").strip()]
+                elif query:
+                    entries = [entry for entry in entries if query in (entry[-1] or "").casefold()]
                 groups = cash_activity_groups(entries)
                 if grouping:
                     activity_periods = cash_activity_periods(entries, grouping)
@@ -969,8 +975,9 @@ def register(app, database_path):
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",
                           year: int | None = None, accounts: Annotated[list[str] | None, Query()] = None,
-                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None):
-        report = cash_activity_report(broker, account, year, accounts, grouping)
+                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None,
+                             no_notes: bool = False, note_query: str = ""):
+        report = cash_activity_report(broker, account, year, accounts, grouping, no_notes, note_query)
         groups = report["groups"]
         if not groups:
             raise HTTPException(404, "No cash activity for the selected accounts and year.")
