@@ -70,7 +70,7 @@
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
  function cashNoteControl(cell,entry,noteState,noteLine){
   const description=document.createElement('span');
-  description.textContent=(entry.transaction?entry.original_description:entry.description)||'—';
+  description.textContent=cell.textContent;
   const controls=document.createElement('div');
   controls.className='cash-note-controls';
   const checkbox=document.createElement('input');
@@ -147,7 +147,7 @@
  function showCashReport(results,params,data){
   const noteState={selected:new Set(),saving:false};
   const showAccount=params.accounts.length>1;
-  const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Description','Amount'];
+  const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Notes','Amount'];
   const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
   for(const period of data.activity_periods){
    const periodHeading=document.createElement('h3');
@@ -158,16 +158,19 @@
     const wrap=document.createElement('div');wrap.style.overflowX='auto';
     const table=document.createElement('table');table.className='cash-activity-columns';
     const head=table.createTHead().insertRow();
-    for(const label of labels){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
+    for(const label of labels){const th=document.createElement('th');th.scope='col';if(label==='Notes')th.setAttribute('aria-label',label);else th.textContent=label;head.append(th);}
     const body=table.createTBody();
     for(const entry of group.rows){
      const row=body.insertRow();
      const noteLine=document.createElement('div');
      noteLine.textContent=entry.note||'';
-     [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
-      const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
+     [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.transaction?entry.original_description:entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
+      const cell=row.insertCell();cell.dataset.label=labels[index];
+      cell.textContent=labels[index]==='Notes'
+       ? (/^no description$/i.test(value?.trim()||'')?'':value||'')
+       : value||'—';
       if(labels[index]==='Transaction')cell.append(noteLine);
-      if(labels[index]==='Description'&&entry.transaction)cashNoteControl(cell,entry,noteState,noteLine);
+      if(labels[index]==='Notes'&&entry.transaction)cashNoteControl(cell,entry,noteState,noteLine);
      });
     }
     const footer=table.createTFoot().insertRow();
