@@ -531,27 +531,43 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
             "CashActivitySummaryHeading", fontName="Helvetica-Bold", fontSize=12,
             leading=15, textColor=ink, spaceAfter=5,
         )
-        summary_rows = [[INCOME_PERIOD_HEADINGS[grouping] if grouping else "Activity type", "Transactions", "Net amount"]]
+        summary_rows = [[INCOME_PERIOD_HEADINGS[grouping] if grouping else "Activity type",
+                         "Transactions", "Cash In", "Cash Out", "Net amount"]]
         valid_subtotals = []
+        total_in = total_out = Decimal("0.00")
         summary_groups = activity_periods if grouping else groups
         for group in summary_groups:
             subtotal = group.get("subtotal")
             if subtotal is not None:
                 valid_subtotals.append(Decimal(str(subtotal)))
+            cash_in = cash_out = Decimal("0.00")
+            for activity in group["groups"] if grouping else [group]:
+                for transaction in activity["rows"]:
+                    if transaction["amount"] is None:
+                        continue
+                    amount = Decimal(str(transaction["amount"]))
+                    if amount > 0:
+                        cash_in += amount
+                    elif amount < 0:
+                        cash_out -= amount
+            total_in += cash_in
+            total_out += cash_out
             summary_rows.append([
                 group["label"] if grouping else group["type"],
-                str(group["count"] if grouping else len(group["rows"])), money(subtotal),
+                str(group["count"] if grouping else len(group["rows"])),
+                money(cash_in), money(cash_out), money(subtotal),
             ])
         total = sum(valid_subtotals, Decimal("0.00")) if len(valid_subtotals) == len(summary_groups) else None
-        summary_rows.append(["Net total", str(sum(len(group["rows"]) for group in groups)), money(total)])
-        summary = Table(summary_rows, colWidths=[365, 100, 130], hAlign="LEFT", repeatRows=1)
+        summary_rows.append(["Net total", str(sum(len(group["rows"]) for group in groups)),
+                             money(total_in), money(total_out), money(total)])
+        summary = Table(summary_rows, colWidths=[215, 80, 100, 100, 100], hAlign="LEFT", repeatRows=1)
         summary.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ink),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
             ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
             ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F0F2F3")),
-            ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
             ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
             ("LINEABOVE", (0, -1), (-1, -1), 1, gold),
             ("FONTSIZE", (0, 0), (-1, -1), 8),
