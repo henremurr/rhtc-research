@@ -349,6 +349,12 @@
  const cashNoteSearch=get('preview-cash-note-search');
  const cashNoNotes=get('preview-cash-no-notes');
  const cashNoteApply=get('preview-cash-note-apply');
+ get('preview-cash-uncheck-selected').addEventListener('click',()=>{
+   for(const checkbox of pages.querySelectorAll('.cash-note-controls input[type="checkbox"]:checked')){
+     checkbox.checked=false;
+     checkbox.dispatchEvent(new Event('change'));
+   }
+ });
  cashNoNotes.addEventListener('change',()=>{cashNoteSearch.disabled=cashNoNotes.checked;});
  cashNoteFilter.addEventListener('submit',event=>{
    event.preventDefault();
