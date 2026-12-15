@@ -304,7 +304,7 @@ def cash_activity_groups(rows):
             entry["account"] = account_display(identity[0])
         if len(identity) == 4:
             account, fingerprint, occurrence, note = identity
-            entry.update(description=cash_description(description, note), note=note or "",
+            entry.update(description=cash_description(description, note), original_description=description, note=note or "",
                          transaction={"account": account, "fingerprint": fingerprint, "occurrence": occurrence})
         groups[kind].append(entry)
         if amount is not None:
