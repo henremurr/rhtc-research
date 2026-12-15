@@ -555,6 +555,11 @@
   });
   const body=table.createTBody();
   let previousYear;
+  const markIncomeLoss=(element,value)=>{
+   if(reportMode==='weekly-detail' && typeof value==='string' && value.startsWith('-$')){
+    element.classList.add('income-detail-negative');
+   }
+  };
   function addPeriod(period,level=0){
    const row=body.insertRow();
    const periodType=level===0?periodHeading:period.week?'Week':'Month';
@@ -575,6 +580,7 @@
     cell.dataset.label=index===periodColumn?periodType:labels[index];
     cell.textContent=value;
     if(index>=numericStart)cell.style.textAlign='right';
+    markIncomeLoss(cell,value);
    });
 
    const children=(period.children||[]).map(child=>addPeriod(child,level+1));
@@ -612,6 +618,7 @@
    cell.dataset.label=labels[index+numericStart];
    cell.textContent=value;
    cell.style.textAlign='right';
+   markIncomeLoss(cell,value);
   });
   for(const cell of footer.cells){
    cell.style.fontWeight='700';
@@ -625,7 +632,10 @@
     if(!period.lots?.length)continue;
     const heading=document.createElement('h3');
     const periodLabel=period.label??('Week '+period.week);
-    heading.textContent=periodLabel+' · '+period.dates+' · Net gain/loss '+(period.gain==null?'—':dollars.format(Number(period.gain)));
+    const gain=document.createElement('span');
+    gain.textContent=period.gain==null?'—':dollars.format(Number(period.gain));
+    markIncomeLoss(gain,gain.textContent);
+    heading.append(periodLabel+' · '+period.dates+' · Net gain/loss ',gain);
     const container=document.createElement('div');
     container.style.overflowX='auto';
     const detail=document.createElement('table');
@@ -646,7 +656,10 @@
       const numeric=index>=3 && index!==5;
       cell.dataset.label=columns[index];
       cell.textContent=lot[key]==null||lot[key]===''?'—':numeric?dollars.format(Number(lot[key])):lot[key];
-      if(numeric)cell.style.textAlign='right';
+      if(numeric){
+       cell.style.textAlign='right';
+       markIncomeLoss(cell,cell.textContent);
+      }
      });
     }
     for(const group of period.ticker_groups){

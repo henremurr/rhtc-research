@@ -236,6 +236,16 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
     def money(value):
         return f"${Decimal(value):,.2f}" if value not in (None, "") else "--"
 
+    loss_color = colors.HexColor("#a12531")
+
+    def negative_cells(rows):
+        return [
+            ("TEXTCOLOR", (column, index), (column, index), loss_color)
+            for index, row in enumerate(rows[1:], start=1)
+            for column, value in enumerate(row)
+            if isinstance(value, str) and value.startswith("$-")
+        ]
+
     story = []
     if weekly_income:
         weeks = weekly_income_rows(lots, 0 if year == "All years" else int(year), include_details=weekly_detail, grouping=grouping)
@@ -266,6 +276,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
             ("LINEABOVE", (0, -1), (-1, -1), 1, gold),
             ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
             ("LINEBELOW", (0, 1), (-1, -1), .3, colors.lightgrey),
+            *(negative_cells(data) if weekly_detail else []),
         ]))
         story = [table]
         if weekly_detail:
@@ -275,8 +286,10 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
                 if not week["lots"]:
                     continue
                 label = f'Week {week["week"]}' if grouping == "weekly" else week["label"]
-                heading = f'{label} | {week["dates"]} | Net gain/loss {money(week["gain"])}'
-                story.append(Paragraph(escape(heading), ParagraphStyle(
+                gain = money(week["gain"])
+                amount = f'<font color="#a12531">{gain}</font>' if gain.startswith("$-") else gain
+                heading = escape(f'{label} | {week["dates"]} | Net gain/loss ') + amount
+                story.append(Paragraph(heading, ParagraphStyle(
                     "WeeklyDetailHeading", parent=body, fontName="Helvetica-Bold",
                     fontSize=9, leading=11, spaceBefore=4 if grouping == "weekly" else 14,
                     spaceAfter=3, keepWithNext=True)))
@@ -306,6 +319,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                     ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
                     ("LINEBELOW", (0, 1), (-1, -1), .3, colors.lightgrey),
+                    *negative_cells(detail),
                     *(("BACKGROUND", (0, index), (-1, index), colors.HexColor("#F0F2F3")) for index in subtotals),
                     *(("FONTNAME", (0, index), (-1, index), "Helvetica-Bold") for index in subtotals),
                     *(("LINEABOVE", (0, index), (-1, index), .75, gold) for index in subtotals),
