@@ -271,19 +271,34 @@ def cash_activity_type(action, symbol, description, amount):
     return None
 
 
+class CashTransactionNote(BaseModel):
+    account: str
+    fingerprint: str
+    occurrence: int
+    note: str = Field(max_length=30)
+
+
+def cash_description(description, note):
+    return " · ".join(value for value in (description, note) if value) if note else description
+
+
 def cash_activity_groups(rows):
     groups = {kind: [] for kind in CASH_ACTIVITY_TYPES}
     totals = dict.fromkeys(CASH_ACTIVITY_TYPES, Decimal(0))
-    for date, action, symbol, description, raw_amount, *account in rows:
+    for date, action, symbol, description, raw_amount, *identity in rows:
         amount = Decimal(str(raw_amount)) if raw_amount not in (None, "") else None
         kind = cash_activity_type(action, symbol, description, amount)
         if kind is None:
             continue
-        groups[kind].append({
-            "date": date, "action": action, "symbol": symbol, "description": description,
-            "amount": str(amount) if amount is not None else None,
-            **({"account": account_display(account[0])} if account else {}),
-        })
+        entry = {"date": date, "action": action, "symbol": symbol, "description": description,
+                 "amount": str(amount) if amount is not None else None}
+        if identity:
+            entry["account"] = account_display(identity[0])
+        if len(identity) == 4:
+            account, fingerprint, occurrence, note = identity
+            entry.update(description=cash_description(description, note), note=note or "",
+                         transaction={"account": account, "fingerprint": fingerprint, "occurrence": occurrence})
+        groups[kind].append(entry)
         if amount is not None:
             totals[kind] += amount
     return [{"type": kind, "rows": items, "subtotal": str(totals[kind])}
@@ -887,8 +902,10 @@ def register(app, database_path):
                 if year:
                     filters.append("substr(trade_date, 1, 4)=?")
                     values.append(f"{year:04d}")
+                note_column = "cash_note" if "cash_note" in columns else "NULL"
                 rows = db.execute(
-                    "SELECT trade_date, action, symbol, description, amount, account FROM trading_transactions "
+                    "SELECT trade_date, action, symbol, description, amount, account, "
+                    f"fingerprint, occurrence, {note_column} FROM trading_transactions "
                     f"WHERE {' AND '.join(filters)} ORDER BY trade_date, rowid",
                     values,
                 )
@@ -899,6 +916,35 @@ def register(app, database_path):
             return {"accounts": legacy_accounts, "periods": periods,
                     "account_labels": {account_id: account_display(account_id) for _, account_id in legacy_accounts},
                     "groups": groups, "activity_periods": activity_periods, "account_status": import_status(broker, account)}
+
+    @app.put("/api/cash-activity-report/note")
+    def save_cash_transaction_note(data: CashTransactionNote):
+        note = data.note.strip()
+        if any(ord(character) < 32 for character in note):
+            raise HTTPException(422, "Enter a single-line note.")
+        key = (data.account, data.fingerprint, data.occurrence)
+        with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
+            if not columns:
+                raise HTTPException(404, "Cash transaction not found.")
+            row = db.execute(
+                "SELECT action, symbol, description, amount FROM trading_transactions "
+                "WHERE account=? AND fingerprint=? AND occurrence=?", key,
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "Cash transaction not found.")
+            action, symbol, description, amount = row
+            amount = Decimal(str(amount)) if amount not in (None, "") else None
+            if cash_activity_type(action, symbol, description, amount) is None:
+                raise HTTPException(404, "Cash transaction not found.")
+            if "cash_note" not in columns:
+                db.execute("ALTER TABLE trading_transactions ADD COLUMN cash_note TEXT")
+            db.execute(
+                "UPDATE trading_transactions SET cash_note=? WHERE account=? AND fingerprint=? AND occurrence=?",
+                (note or None, *key),
+            )
+        return {"note": note, "description": cash_description(description, note)}
 
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",

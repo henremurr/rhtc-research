@@ -68,6 +68,64 @@
    previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!(usesAccountPicker()?selectedIncomeAccounts().length:account.value)||!year.value||(tickerInput.required&&!tickerInput.value);
  }
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
+ function cashNoteControl(cell,entry){
+  const description=document.createElement('span');
+  description.textContent=entry.description||'—';
+  const controls=document.createElement('div');
+  controls.className='cash-note-controls';
+  const toggle=document.createElement('button');
+  toggle.type='button';
+  toggle.className='trade-action';
+  toggle.textContent=entry.note?'Edit note':'Add note';
+  const form=document.createElement('form');
+  form.hidden=true;
+  const input=document.createElement('input');
+  input.type='text';
+  input.maxLength=30;
+  input.setAttribute('aria-label','Cash transaction note');
+  const save=document.createElement('button');
+  save.type='submit';
+  save.className='trade-action';
+  save.textContent='Save note';
+  const status=document.createElement('span');
+  status.setAttribute('role','status');
+  form.append(input,save);
+  controls.append(toggle,form,status);
+  cell.replaceChildren(description,controls);
+  toggle.addEventListener('click',()=>{
+   form.hidden=!form.hidden;
+   status.textContent='';
+   if(!form.hidden){input.value=entry.note;input.focus();}
+  });
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();
+   save.disabled=true;
+   status.textContent='Saving…';
+   try{
+    const response=await fetch('/options/api/cash-activity-report/note',{
+     method:'PUT',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({...entry.transaction,note:input.value})
+    });
+    const result=await response.json();
+    if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Could not save note.');
+    entry.note=result.note;
+    entry.description=result.description;
+    description.textContent=result.description||'—';
+    toggle.textContent=result.note?'Edit note':'Add note';
+    form.hidden=true;
+    status.textContent='Saved.';
+    if(controls.isConnected){
+     printRequest?.abort();
+     printRequest=undefined;
+     printFile=undefined;
+    }
+   }catch(error){
+    status.textContent=error.message;
+   }finally{
+    save.disabled=false;
+   }
+  });
+ }
  function showCashReport(results,params,data){
   const showAccount=params.accounts.length>1;
   const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Description','Amount'];
@@ -87,6 +145,7 @@
      const row=body.insertRow();
      [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
       const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
+      if(labels[index]==='Description'&&entry.transaction)cashNoteControl(cell,entry);
      });
     }
     const footer=table.createTFoot().insertRow();
