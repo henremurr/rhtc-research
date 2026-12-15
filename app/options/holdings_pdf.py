@@ -11,7 +11,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 
-def build_holdings_pdf(today, stock_data, option_data, stock_heading, option_heading, stock_empty, option_empty):
+def build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option_heading, stock_empty, option_empty):
     output = BytesIO()
     width, height = landscape(letter)
     doc = SimpleDocTemplate(output, pagesize=(width, height), leftMargin=30, rightMargin=30,
@@ -33,7 +33,7 @@ def build_holdings_pdf(today, stock_data, option_data, stock_heading, option_hea
         canvas.setFont("Helvetica-Bold", 19)
         canvas.drawString(36, height - 37, "Current Holdings")
         canvas.setFont("Helvetica-Bold", 13)
-        canvas.drawString(208, height - 37, f"{today.isoformat()} PT")
+        canvas.drawString(208, height - 37, timestamp)
 
     def section(data, title, empty, widths, numeric_from):
         labels, groups, totals = data
