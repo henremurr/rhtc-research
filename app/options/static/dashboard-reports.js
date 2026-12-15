@@ -139,6 +139,7 @@
      printRequest?.abort();
      printRequest=undefined;
      printFile=undefined;
+     if(incomeParams?.no_notes||incomeParams?.note_query)void reloadPeriodReport(incomeParams);
     }
    }catch(error){
     status.textContent=error.message;
@@ -183,7 +184,7 @@
     wrap.append(table);results.append(heading,wrap);
    }
   }
-  showReport(results,params,data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':'No cash activity for the selected accounts and year.',Boolean(data.groups.length));
+  showReport(results,params,data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':(params.no_notes||params.note_query?'No transactions match the Notes filter.':'No cash activity for the selected accounts and year.'),Boolean(data.groups.length));
  }
  function showReport(results, params, message, hasRows){
    printRequest?.abort();
@@ -192,6 +193,10 @@
    printStatus.textContent='';
    incomeParams=reportMode==='weekly-detail'||isCash()?params:undefined;
    incomeGrouping.hidden=!incomeParams;
+   cashNoteFilter.hidden=!isCash();
+   cashNoNotes.checked=params.no_notes==='true';
+   cashNoteSearch.disabled=cashNoNotes.checked;
+   cashNoteSearch.value=params.note_query||'';
    tradeTicker.hidden=reportMode!=='trade'||!hasRows;
    incomeGrouping.disabled=false;
    incomeGrouping.value=params.grouping||'weekly';
@@ -340,11 +345,28 @@
  const tradeTicker=get('preview-trade-ticker');
  const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter'};
  let incomeParams;
- incomeGrouping.addEventListener('change',async ()=>{
+ const cashNoteFilter=get('preview-cash-note-filter');
+ const cashNoteSearch=get('preview-cash-note-search');
+ const cashNoNotes=get('preview-cash-no-notes');
+ const cashNoteApply=get('preview-cash-note-apply');
+ cashNoNotes.addEventListener('change',()=>{cashNoteSearch.disabled=cashNoNotes.checked;});
+ cashNoteFilter.addEventListener('submit',event=>{
+   event.preventDefault();
+   const params={...incomeParams};
+   delete params.no_notes;
+   delete params.note_query;
+   if(cashNoNotes.checked)params.no_notes='true';
+   else if(cashNoteSearch.value.trim())params.note_query=cashNoteSearch.value.trim();
+   void reloadPeriodReport(params,cashNoteApply);
+ });
+ incomeGrouping.addEventListener('change',()=>{
+   void reloadPeriodReport({...incomeParams,grouping:incomeGrouping.value},incomeGrouping);
+ });
+ async function reloadPeriodReport(params,control){
    const previous=incomeParams;
-   const params={...previous,grouping:incomeGrouping.value};
    incomeGrouping.disabled=true;
-   printStatus.textContent='Loading '+incomeGrouping.selectedOptions[0].text.toLowerCase()+' view…';
+   cashNoteApply.disabled=true;
+   printStatus.textContent='Loading report…';
    const isCurrent=()=>preview.open&&incomeParams===previous;
    try{
      const data=await request('?'+reportQuery(params));
@@ -352,17 +374,19 @@
        const results=document.createElement('div');
        if(isCash())showCashReport(results,params,data);
        else showIncomeReport(results,params,data);
-       incomeGrouping.focus();
+       control?.focus();
      }
    }catch(error){
      if(isCurrent()){
        incomeGrouping.value=previous.grouping||'weekly';
        incomeGrouping.disabled=false;
        printStatus.textContent=error.message;
-       incomeGrouping.focus();
+       control?.focus();
      }
+   }finally{
+     cashNoteApply.disabled=false;
    }
- });
+ }
  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||
    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const canShareFiles=Boolean(navigator.share&&navigator.canShare);
@@ -648,6 +672,7 @@
    tradeTicker.onchange=null;
    tradeTicker.disabled=false;
    incomeGrouping.hidden=true;
+   cashNoteFilter.hidden=true;
    printRequest?.abort();
    printRequest=undefined;
    printFile=undefined;
