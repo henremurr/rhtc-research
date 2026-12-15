@@ -68,11 +68,14 @@
    previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!(usesAccountPicker()?selectedIncomeAccounts().length:account.value)||!year.value||(tickerInput.required&&!tickerInput.value);
  }
  function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
- function cashNoteControl(cell,entry){
+ function cashNoteControl(cell,entry,noteState){
   const description=document.createElement('span');
   description.textContent=entry.description||'—';
   const controls=document.createElement('div');
   controls.className='cash-note-controls';
+  const checkbox=document.createElement('input');
+  checkbox.type='checkbox';
+  checkbox.setAttribute('aria-label','Select transaction for shared note');
   const toggle=document.createElement('button');
   toggle.type='button';
   toggle.className='trade-action';
@@ -90,30 +93,44 @@
   const status=document.createElement('span');
   status.setAttribute('role','status');
   form.append(input,save);
-  controls.append(toggle,form,status);
+  controls.append(checkbox,toggle,form,status);
+  const editor={transaction:entry.transaction,apply(result){
+   entry.note=result.note;
+   entry.description=result.description;
+   description.textContent=result.description||'—';
+   toggle.textContent=result.note?'Edit note':'Add note';
+  }};
+  checkbox.addEventListener('change',()=>{
+   if(checkbox.checked)noteState.selected.add(editor);
+   else noteState.selected.delete(editor);
+  });
   cell.replaceChildren(description,controls);
   toggle.addEventListener('click',()=>{
    form.hidden=!form.hidden;
    status.textContent='';
-   if(!form.hidden){input.value=entry.note;input.focus();}
+   if(!form.hidden){input.value=noteState.selected.size?'':entry.note;input.focus();}
   });
   form.addEventListener('submit',async event=>{
    event.preventDefault();
+   if(noteState.saving){status.textContent='A note is already saving.';return;}
+   const selected=[...noteState.selected];
+   noteState.saving=true;
    save.disabled=true;
    status.textContent='Saving…';
    try{
-    const response=await fetch('/options/api/cash-activity-report/note',{
-     method:'PUT',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({...entry.transaction,note:input.value})
+    const bulk=selected.length>0;
+    const payload=bulk
+     ?{transactions:selected.map(item=>item.transaction),note:input.value}
+     :{...entry.transaction,note:input.value};
+    const response=await fetch('/options/api/cash-activity-report/'+(bulk?'notes':'note'),{
+     method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
     });
     const result=await response.json();
     if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Could not save note.');
-    entry.note=result.note;
-    entry.description=result.description;
-    description.textContent=result.description||'—';
-    toggle.textContent=result.note?'Edit note':'Add note';
+    if(bulk)selected.forEach((item,index)=>item.apply(result.updated[index]));
+    else editor.apply(result);
     form.hidden=true;
-    status.textContent='Saved.';
+    status.textContent=bulk?'Note saved to '+selected.length+' selected.':'Saved.';
     if(controls.isConnected){
      printRequest?.abort();
      printRequest=undefined;
@@ -122,11 +139,13 @@
    }catch(error){
     status.textContent=error.message;
    }finally{
+    noteState.saving=false;
     save.disabled=false;
    }
   });
  }
  function showCashReport(results,params,data){
+  const noteState={selected:new Set(),saving:false};
   const showAccount=params.accounts.length>1;
   const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Description','Amount'];
   const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
@@ -145,7 +164,7 @@
      const row=body.insertRow();
      [entry.date,...(showAccount?[entry.account]:[]),entry.action,entry.symbol,entry.description,entry.amount===null?'—':dollars.format(Number(entry.amount))].forEach((value,index)=>{
       const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value||'—';
-      if(labels[index]==='Description'&&entry.transaction)cashNoteControl(cell,entry);
+      if(labels[index]==='Description'&&entry.transaction)cashNoteControl(cell,entry,noteState);
      });
     }
     const footer=table.createTFoot().insertRow();

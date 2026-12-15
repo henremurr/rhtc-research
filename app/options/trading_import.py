@@ -271,10 +271,18 @@ def cash_activity_type(action, symbol, description, amount):
     return None
 
 
-class CashTransactionNote(BaseModel):
+class CashTransactionKey(BaseModel):
     account: str
     fingerprint: str
     occurrence: int
+
+
+class CashTransactionNote(CashTransactionKey):
+    note: str = Field(max_length=30)
+
+
+class CashTransactionBulkNote(BaseModel):
+    transactions: list[CashTransactionKey] = Field(min_length=1)
     note: str = Field(max_length=30)
 
 
@@ -917,34 +925,46 @@ def register(app, database_path):
                     "account_labels": {account_id: account_display(account_id) for _, account_id in legacy_accounts},
                     "groups": groups, "activity_periods": activity_periods, "account_status": import_status(broker, account)}
 
-    @app.put("/api/cash-activity-report/note")
-    def save_cash_transaction_note(data: CashTransactionNote):
-        note = data.note.strip()
+    def write_cash_transaction_notes(transactions, note):
         if any(ord(character) < 32 for character in note):
             raise HTTPException(422, "Enter a single-line note.")
-        key = (data.account, data.fingerprint, data.occurrence)
+        keys = dict.fromkeys((entry.account, entry.fingerprint, entry.occurrence) for entry in transactions)
+        updated = []
         with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
             if not columns:
                 raise HTTPException(404, "Cash transaction not found.")
-            row = db.execute(
-                "SELECT action, symbol, description, amount FROM trading_transactions "
-                "WHERE account=? AND fingerprint=? AND occurrence=?", key,
-            ).fetchone()
-            if row is None:
-                raise HTTPException(404, "Cash transaction not found.")
-            action, symbol, description, amount = row
-            amount = Decimal(str(amount)) if amount not in (None, "") else None
-            if cash_activity_type(action, symbol, description, amount) is None:
-                raise HTTPException(404, "Cash transaction not found.")
             if "cash_note" not in columns:
                 db.execute("ALTER TABLE trading_transactions ADD COLUMN cash_note TEXT")
-            db.execute(
-                "UPDATE trading_transactions SET cash_note=? WHERE account=? AND fingerprint=? AND occurrence=?",
-                (note or None, *key),
-            )
-        return {"note": note, "description": cash_description(description, note)}
+            for key in keys:
+                row = db.execute(
+                    "SELECT action, symbol, description, amount FROM trading_transactions "
+                    "WHERE account=? AND fingerprint=? AND occurrence=?", key,
+                ).fetchone()
+                if row is None:
+                    raise HTTPException(404, "Cash transaction not found.")
+                action, symbol, description, amount = row
+                amount = Decimal(str(amount)) if amount not in (None, "") else None
+                if cash_activity_type(action, symbol, description, amount) is None:
+                    raise HTTPException(404, "Cash transaction not found.")
+                db.execute(
+                    "UPDATE trading_transactions SET cash_note=? WHERE account=? AND fingerprint=? AND occurrence=?",
+                    (note or None, *key),
+                )
+                updated.append({"note": note, "description": cash_description(description, note)})
+        return updated
+
+    @app.put("/api/cash-activity-report/note")
+    def save_cash_transaction_note(data: CashTransactionNote):
+        return write_cash_transaction_notes([data], data.note.strip())[0]
+
+    @app.put("/api/cash-activity-report/notes")
+    def save_cash_transaction_notes(data: CashTransactionBulkNote):
+        note = data.note.strip()
+        if not note:
+            raise HTTPException(422, "Enter a note for the selected transactions.")
+        return {"updated": write_cash_transaction_notes(data.transactions, note)}
 
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",

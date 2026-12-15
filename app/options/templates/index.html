@@ -546,8 +546,9 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 #preview-pages .income-period-grandchild td:first-child{padding-inline-start:2.5rem}
 #preview-pages .weekly-ticker-subtotal td{font-weight:700;border-top:1px solid #c6a45c;background:#f0f2f3;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #preview-pages .cash-note-controls {margin-top:6px}
+#preview-pages .cash-note-controls input[type="checkbox"] {margin-inline-end:8px;vertical-align:middle}
 #preview-pages .cash-note-controls form:not([hidden]) {display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-#preview-pages .cash-note-controls input {max-width:100%;width:30ch}
+#preview-pages .cash-note-controls input[type="text"] {max-width:100%;width:30ch}
 @media print {#preview-pages .cash-note-controls {display:none}}
 #preview-pages .cash-activity-columns{width:100%;min-width:640px;text-align:left}
 #preview-pages .cash-activity-columns :is(thead,tbody,tfoot) tr > :last-child{text-align:right}
@@ -637,7 +638,7 @@ a.trade-action:is(:visited,:hover,:active){color:#171717;text-decoration:none}
 <form id="trade-filters"><button type="button" id="trade-close" class="trade-action">Return to dashboard</button><label id="trade-account-filter">Account <select id="trade-account" required></select></label><details id="income-account-picker" hidden><summary>Select accounts</summary><div id="income-account-options" role="group" aria-label="Income report accounts"></div></details><label id="trade-ticker-filter" hidden>Ticker <select id="trade-ticker" required><option value="">Select ticker</option></select></label><label id="trade-year-filter">Tax year <select id="trade-year" required></select></label><button class="trade-action" id="trade-preview-open" type="submit" disabled>Preview report</button><details id="trade-transaction-filter" hidden><summary>Transactions · All</summary><div id="trade-transaction-types" role="group" aria-label="Transaction types"></div></details><div id="trade-ticker-controls" hidden><details id="trade-ticker-picker"><summary>Tickers · All</summary><div id="trade-listing-tickers" role="group" aria-label="Tickers"></div><p id="trade-ticker-status" role="status" hidden></p></details><button type="button" class="trade-action" id="trade-clear-listing-filters" disabled>Clear filters</button></div></form>
 </div>
 <p id="trade-status" role="status"></p></dialog>
-<script src="/options/static/dashboard-reports.js?v=cash-transaction-note"></script>
+<script src="/options/static/dashboard-reports.js?v=cash-bulk-notes"></script>
 <script src="/options/static/dashboard-actions.js?v=shared-stock-screen"></script>
 </body>
 </html>
