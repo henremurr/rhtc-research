@@ -110,9 +110,11 @@ def table(headings, groups, totals, section_heading, report_heading, *, numeric_
         for column, label in enumerate(headings)
     )
     body = []
-    for label, rows, subtotal in groups:
+    for group_index, (label, rows, subtotal) in enumerate(groups):
         body.append("<tbody>")
         if label is not None:
+            if group_index:
+                body.append(f'<tr class="heading-gap" aria-hidden="true"><td colspan="{len(headings)}"></td></tr>')
             body.append(f'<tr class="group"><th scope="rowgroup" colspan="{len(headings)}">{escape(label)}</th></tr>')
         for row in rows:
             cells = "".join(

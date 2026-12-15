@@ -61,11 +61,13 @@ def build_holdings_pdf(today, stock_data, option_data, stock_heading, option_hea
             styles.append(("FONTNAME", (0, index), (0, index), "Helvetica-Bold"))
             styles.append(("LINEABOVE", (0, index), (-1, index), .5, border))
 
-        for label, holdings, subtotal in groups:
+        for group_index, (label, holdings, subtotal) in enumerate(groups):
             if label is not None:
                 index = len(rows)
                 rows.append([Paragraph(f"<b>{escape(label)}</b>", body)] + [""] * (columns - 1))
                 styles.extend([("SPAN", (0, index), (-1, index)), ("NOSPLIT", (0, index), (-1, index + 1))])
+                if group_index:
+                    styles.append(("TOPPADDING", (0, index), (-1, index), 15))
             for values in holdings:
                 rows.append([Paragraph(escape(value), body) for value in values[:numeric_from]]
                             + [value.replace("−", "-") for value in values[numeric_from:]])
