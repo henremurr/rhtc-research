@@ -9,7 +9,7 @@ import json
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
 from app.options import api
 
@@ -135,7 +135,7 @@ def table(headings, groups, totals, section_heading, report_heading, *, numeric_
 
 
 @router.get("/holdings-report", response_class=HTMLResponse)
-def active_trading_holdings_report():
+def active_trading_holdings_report(pdf: bool = False):
     today = datetime.now(PACIFIC).date()
     report_heading = (
         '<header class="report-heading"><h1>Current Holdings</h1>'
@@ -148,32 +148,44 @@ def active_trading_holdings_report():
     by_account = defaultdict(list)
     for stock in stocks:
         by_account[stock[0]].append(stock)
-    stock_table = table(
+    stock_data = (
         ("Ticker", "Company name", "Shares", "Cost/share", "Position cost"),
         [(account, [(symbol, names.get(symbol, "—"), quantity(shares), money(basis), money(cost))
                     for _, symbol, shares, basis, cost in positions],
           money(known_total(row[4] for row in positions))) for account, positions in by_account.items()],
         [money(known_total(row[4] for row in stocks))],
-        stock_heading, report_heading, numeric_from=2,
-    ) if stocks else "<p>No recorded stock holdings.</p>"
-    option_table = table(
+    )
+    option_data = (
         ("Ticker", "Company name", "Account", "Expiration", "Strike", "Contracts", "Premium collected", "If assigned (net)"),
         [(None, [(symbol, names.get(symbol, "—"), account, expiry.isoformat() if expiry else "—",
                     money(strike), quantity(contracts), money(premium), money(net))
                    for symbol, account, expiry, strike, contracts, premium, net in options], None)],
         [quantity(known_total(row[4] for row in options)), money(known_total(row[5] for row in options)),
          money(known_total(row[6] for row in options))],
-        option_heading, report_heading, numeric_from=4,
-    ) if options else "<p>No recorded open covered calls.</p>"
+    )
+    stock_empty = "No recorded stock holdings."
+    option_empty = "No recorded open covered calls."
+    if pdf:
+        from app.options.holdings_pdf import build_holdings_pdf
+
+        content = build_holdings_pdf(today, stock_data, option_data, stock_heading, option_heading,
+                                     stock_empty, option_empty)
+        return Response(content, media_type="application/pdf", headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'inline; filename="Current Holdings.pdf"',
+        })
+    stock_table = (table(*stock_data, stock_heading, report_heading, numeric_from=2)
+                   if stocks else f"<p>{stock_empty}</p>")
+    option_table = (table(*option_data, option_heading, report_heading, numeric_from=4)
+                    if options else f"<p>{option_empty}</p>")
     return HTMLResponse(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Current Holdings</title>
-<script src="/options/static/holdings-report.js" defer></script>
 <style>
 body{{margin:0;background:#f5f3ee;color:#182431;font:15px/1.45 system-ui,sans-serif}}
 main{{max-width:1200px;margin:auto;padding:24px}}a{{color:#735316}}h1{{line-height:1.1}}h2{{margin-top:28px}}
 nav{{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}}
-nav button{{font:inherit;font-weight:600;color:#182431;background:#e2c778;border:1px solid #9b7529;border-radius:6px;padding:8px 14px;cursor:pointer}}
+nav .pdf-link{{text-decoration:none;font:inherit;font-weight:600;color:#182431;background:#e2c778;border:1px solid #9b7529;border-radius:6px;padding:8px 14px;cursor:pointer}}
 .report-heading{{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 1rem;margin:1.25rem 0}}
 .report-heading h1,.report-date{{margin:0}}
 .report-date{{font-size:1.375rem;font-weight:600;white-space:nowrap}}
@@ -201,7 +213,7 @@ h2{{break-after:avoid}}}}
 </style>
 <img class="print-watermark" src="/options/static/holdings-watermark.webp" alt="" aria-hidden="true">
 <main class="{'has-stocks' if stocks else ''}"><nav><a href="/options/">Return to dashboard</a>
-<button id="holdings-print" type="button">Print / Save PDF</button></nav>
+<a id="holdings-print" class="pdf-link" href="?pdf=true" target="_blank" rel="noopener">Print / Save PDF</a></nav>
 {report_heading}
 <section class="{'has-holdings' if stocks else ''}"><h2 class="section-heading">{stock_heading}</h2>{stock_table}</section>
 <section class="options-holdings {'has-holdings' if options else ''}">
