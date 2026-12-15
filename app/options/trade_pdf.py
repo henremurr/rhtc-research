@@ -617,7 +617,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
                          (group["type"], group) for group in groups
                      ]
     if detail_groups:
-        detail_title = f"{grouping.title()} Detail" if grouping else "Transaction Detail"
+        detail_title = f"{grouping.title()} Cash Transaction Detail" if grouping else "Cash Transaction Detail"
         story.extend([PageBreak(), Paragraph(detail_title, summary_style)])
     for label, group in detail_groups:
         story.append(Paragraph(escape(label), heading))
