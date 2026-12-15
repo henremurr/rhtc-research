@@ -103,20 +103,29 @@ def known_total(values):
     return sum((value for value in values if value is not None), Decimal(0))
 
 
-def table(headings, groups, totals, section_heading, report_heading):
-    header = "".join(f'<th scope="col">{escape(label)}</th>' for label in headings)
+def table(headings, groups, totals, section_heading, report_heading, *, numeric_from):
+    header = "".join(
+        f'<th scope="col" class="numeric">{escape(label)}</th>' if column >= numeric_from
+        else f'<th scope="col">{escape(label)}</th>'
+        for column, label in enumerate(headings)
+    )
     body = []
     for label, rows, subtotal in groups:
         body.append("<tbody>")
         if label is not None:
             body.append(f'<tr class="group"><th scope="rowgroup" colspan="{len(headings)}">{escape(label)}</th></tr>')
         for row in rows:
-            body.append("<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>")
+            cells = "".join(
+                f'<td class="numeric">{escape(value)}</td>' if column >= numeric_from
+                else f'<td>{escape(value)}</td>'
+                for column, value in enumerate(row)
+            )
+            body.append(f"<tr>{cells}</tr>")
         if subtotal is not None:
             body.append(f'<tr class="subtotal"><th scope="row" colspan="{len(headings)-1}">Account subtotal</th>'
-                        f"<td>{escape(subtotal)}</td></tr>")
+                        f'<td class="numeric">{escape(subtotal)}</td></tr>')
         body.append("</tbody>")
-    cells = "".join(f"<td>{escape(value)}</td>" for value in totals)
+    cells = "".join(f'<td class="numeric">{escape(value)}</td>' for value in totals)
     return (f'<div class="scroll"><table><thead><tr class="print-heading"><td colspan="{len(headings)}">'
             f'{report_heading}<h2>{escape(section_heading)}</h2></td></tr><tr>{header}</tr>'
             f'<tr class="heading-gap" aria-hidden="true"><td colspan="{len(headings)}"></td></tr>'
@@ -145,7 +154,7 @@ def active_trading_holdings_report():
                     for _, symbol, shares, basis, cost in positions],
           money(known_total(row[4] for row in positions))) for account, positions in by_account.items()],
         [money(known_total(row[4] for row in stocks))],
-        stock_heading, report_heading,
+        stock_heading, report_heading, numeric_from=2,
     ) if stocks else "<p>No recorded stock holdings.</p>"
     option_table = table(
         ("Ticker", "Company name", "Account", "Expiration", "Strike", "Contracts", "Premium collected", "If assigned (net)"),
@@ -154,7 +163,7 @@ def active_trading_holdings_report():
                    for symbol, account, expiry, strike, contracts, premium, net in options], None)],
         [quantity(known_total(row[4] for row in options)), money(known_total(row[5] for row in options)),
          money(known_total(row[6] for row in options))],
-        option_heading, report_heading,
+        option_heading, report_heading, numeric_from=4,
     ) if options else "<p>No recorded open covered calls.</p>"
     return HTMLResponse(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -171,7 +180,8 @@ nav button{{font:inherit;font-weight:600;color:#182431;background:#e2c778;border
 .scroll{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;background:#fff;font-variant-numeric:tabular-nums}}
 th,td{{padding:8px 10px;border-bottom:1px solid #dedad0;text-align:left;vertical-align:top}}
 thead,tfoot,.group{{background:#eee4ce}}.subtotal{{background:#f6f3ed}}
-td:nth-child(n+4),tfoot td{{white-space:nowrap}}
+td:nth-child(n+4){{white-space:nowrap}}
+.numeric{{text-align:right;white-space:nowrap}}
 .print-watermark,.print-heading,.empty-options-heading{{display:none}}
 .heading-gap td{{height:10px;padding:0;border:0;background:#f5f3ee}}
 @page{{size:landscape;margin:12mm}}
