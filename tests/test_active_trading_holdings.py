@@ -34,3 +34,7 @@ def test_holdings_grouping_and_net_assignment():
     assert "$450.00" in markup
     assert "$600.00" in markup
     assert markup.count("Account subtotal") == 2
+    assert 'id="holdings-print"' in markup
+    assert 'class="report-date"><time' in markup
+    assert "Recorded Watchlist holdings" not in markup
+    assert "Position cost equals" not in markup
