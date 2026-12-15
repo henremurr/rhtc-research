@@ -1794,6 +1794,25 @@ async def put_pinned_call(symbol: str, pin: PinnedCall):
     return saved
 
 
+@app.delete("/api/pinned-calls/unrecorded")
+async def delete_unrecorded_pinned_calls():
+    require_watchlist_storage()
+    with closing(connect_watchlist_db()) as connection, connection:
+        deleted = connection.execute(
+            """DELETE FROM app_state
+               WHERE key GLOB 'pinned_call:*' AND NOT EXISTS (
+                   SELECT 1 FROM symbols
+                   WHERE symbols.symbol = substr(app_state.key, length('pinned_call:') + 1)
+                     AND (CAST(symbols.lt_call AS REAL) > 0 OR EXISTS (
+                         SELECT 1 FROM json_each(symbols.additional_calls_json) AS recorded
+                         WHERE CAST(json_extract(recorded.value, '$.lt_call') AS REAL) > 0
+                     ))
+               )
+               RETURNING substr(key, length('pinned_call:') + 1) AS symbol"""
+        ).fetchall()
+    return {"removed": sorted(row["symbol"] for row in deleted)}
+
+
 @app.delete("/api/pinned-calls/{symbol}")
 async def delete_pinned_call(symbol: str, pin: PinnedCall):
     require_watchlist_storage()
