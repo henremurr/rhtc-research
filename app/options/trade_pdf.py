@@ -529,7 +529,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
     if groups:
         summary_style = ParagraphStyle(
             "CashActivitySummaryHeading", fontName="Helvetica-Bold", fontSize=12,
-            leading=15, textColor=ink, spaceAfter=5,
+            leading=15, textColor=ink, spaceAfter=5, keepWithNext=True,
         )
         summary_rows = [[INCOME_PERIOD_HEADINGS[grouping] if grouping else "Activity type",
                          "Transactions", "Cash In", "Cash Out", "Net amount"]]
@@ -576,7 +576,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
             ("TOPPADDING", (0, 0), (-1, -1), 4),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
-        story.extend([Paragraph("Cash activity summary", summary_style), summary, Spacer(1, 10)])
+        story.extend([Paragraph("Cash Flow Summary", summary_style), summary, Spacer(1, 10)])
 
     if groups and year:
         month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -610,15 +610,15 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
             ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
             ("LINEBELOW", (0, 1), (-1, -1), .3, colors.lightgrey),
         ]))
-        monthly_heading = ParagraphStyle("CashActivityMonthlyHeading", parent=heading,
-                                         spaceAfter=5, keepWithNext=True)
-        story.extend([Paragraph("Monthly subtotals by activity type", monthly_heading),
-                      monthly, Spacer(1, 10)])
+        story.extend([PageBreak(), Paragraph("Activity Type Summary", summary_style), monthly])
 
     detail_groups = [(period["label"] + " · " + group["type"], group)
                      for period in activity_periods for group in period["groups"]] if grouping else [
                          (group["type"], group) for group in groups
                      ]
+    if detail_groups:
+        detail_title = f"{grouping.title()} Detail" if grouping else "Transaction Detail"
+        story.extend([PageBreak(), Paragraph(detail_title, summary_style)])
     for label, group in detail_groups:
         story.append(Paragraph(escape(label), heading))
         rows = [["Date", *(["Account"] if show_account else []), "Transaction", "Ticker", "Description", "Amount"]]
