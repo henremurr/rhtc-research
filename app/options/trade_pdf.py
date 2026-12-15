@@ -578,6 +578,43 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
         ]))
         story.extend([Paragraph("Cash activity summary", summary_style), summary, Spacer(1, 10)])
 
+    if groups and year:
+        month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        monthly_rows = [["Activity type", *month_names, "Type total"]]
+        for group in groups:
+            amounts = [None] * 12
+            for transaction in group["rows"]:
+                if transaction["amount"] is None:
+                    continue
+                month = date.fromisoformat(transaction["date"]).month - 1
+                amounts[month] = (amounts[month] or Decimal("0.00")) + Decimal(transaction["amount"])
+            monthly_rows.append([
+                Paragraph(escape(group["type"]), body),
+                *(money(amount) for amount in amounts),
+                money(group["subtotal"]),
+            ])
+        monthly = Table(monthly_rows, colWidths=[112, *([45] * 12), 64],
+                        hAlign="LEFT", repeatRows=1)
+        monthly.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), ink),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTNAME", (-1, 1), (-1, -1), "Helvetica-Bold"),
+            ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#F0F2F3")),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("FONTSIZE", (0, 0), (-1, -1), 7),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
+            ("LINEBELOW", (0, 1), (-1, -1), .3, colors.lightgrey),
+        ]))
+        monthly_heading = ParagraphStyle("CashActivityMonthlyHeading", parent=heading,
+                                         spaceAfter=5, keepWithNext=True)
+        story.extend([Paragraph("Monthly subtotals by activity type", monthly_heading),
+                      monthly, Spacer(1, 10)])
+
     detail_groups = [(period["label"] + " · " + group["type"], group)
                      for period in activity_periods for group in period["groups"]] if grouping else [
                          (group["type"], group) for group in groups
