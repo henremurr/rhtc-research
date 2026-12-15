@@ -173,7 +173,5 @@ th,td{{padding:5px 6px}}tr{{break-inside:avoid}}h2{{break-after:avoid}}}}
 <h1>Active Trading Holdings Report</h1><p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p>
 <section><h2>Stock holdings by account</h2>{stock_table}</section>
 <section><h2>Options holdings by ticker</h2>
-<p>If assigned (net) equals (strike − recorded cost per share) × contracts × 100. Premium collected is shown separately.</p>
 {option_table}</section>
-<p>Totals add recorded values. A dash marks an unavailable input. Calls with an unknown expiration are included when a contract quantity is recorded.</p>
 </main></html>""", headers={"Cache-Control": "no-store"})
