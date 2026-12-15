@@ -107,7 +107,9 @@ def table(headings, groups, totals):
     header = "".join(f'<th scope="col">{escape(label)}</th>' for label in headings)
     body = []
     for label, rows, subtotal in groups:
-        body.append(f'<tbody><tr class="group"><th scope="rowgroup" colspan="{len(headings)}">{escape(label)}</th></tr>')
+        body.append("<tbody>")
+        if label is not None:
+            body.append(f'<tr class="group"><th scope="rowgroup" colspan="{len(headings)}">{escape(label)}</th></tr>')
         for row in rows:
             body.append("<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>")
         if subtotal is not None:
@@ -125,11 +127,9 @@ def active_trading_holdings_report():
     today = datetime.now(PACIFIC).date()
     stocks, options = holding_rows(api.read_watchlist(), today)
     names = company_names()
-    by_account, by_ticker = defaultdict(list), defaultdict(list)
+    by_account = defaultdict(list)
     for stock in stocks:
         by_account[stock[0]].append(stock)
-    for option in options:
-        by_ticker[option[0]].append(option)
     stock_table = table(
         ("Ticker", "Company name", "Shares", "Cost/share", "Position cost"),
         [(account, [(symbol, names.get(symbol, "—"), quantity(shares), money(basis), money(cost))
@@ -139,28 +139,34 @@ def active_trading_holdings_report():
     ) if stocks else "<p>No recorded stock holdings.</p>"
     option_table = table(
         ("Ticker", "Company name", "Account", "Expiration", "Strike", "Contracts", "Premium collected", "If assigned (net)"),
-        [(ticker, [(symbol, names.get(symbol, "—"), account, expiry.isoformat() if expiry else "—",
+        [(None, [(symbol, names.get(symbol, "—"), account, expiry.isoformat() if expiry else "—",
                     money(strike), quantity(contracts), money(premium), money(net))
-                   for symbol, account, expiry, strike, contracts, premium, net in positions], None)
-         for ticker, positions in by_ticker.items()],
+                   for symbol, account, expiry, strike, contracts, premium, net in options], None)],
         [quantity(known_total(row[4] for row in options)), money(known_total(row[5] for row in options)),
          money(known_total(row[6] for row in options))],
     ) if options else "<p>No recorded open covered calls.</p>"
     return HTMLResponse(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Active Trading Holdings Report</title>
+<script src="/options/static/holdings-report.js" defer></script>
 <style>
 body{{margin:0;background:#f5f3ee;color:#182431;font:15px/1.45 system-ui,sans-serif}}
 main{{max-width:1200px;margin:auto;padding:24px}}a{{color:#735316}}h1{{line-height:1.1}}h2{{margin-top:28px}}
+nav{{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}}
+nav button{{font:inherit;font-weight:600;color:#182431;background:#e2c778;border:1px solid #9b7529;border-radius:6px;padding:8px 14px;cursor:pointer}}
+.report-date{{font-size:1.375rem;font-weight:600;margin-top:0}}
 .scroll{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;background:#fff;font-variant-numeric:tabular-nums}}
 th,td{{padding:8px 10px;border-bottom:1px solid #dedad0;text-align:left;vertical-align:top}}
 thead,tfoot,.group{{background:#eee4ce}}.subtotal{{background:#f6f3ed}}
 td:nth-child(n+4),tfoot td{{white-space:nowrap}}
-@media print{{body{{background:white;font-size:10pt}}main{{padding:0}}nav{{display:none}}.scroll{{overflow:visible}}tr{{break-inside:avoid}}}}
+@page{{size:landscape;margin:12mm}}
+@media print{{body{{background:white;font-size:10pt}}main{{padding:0}}nav{{display:none}}.scroll{{overflow:visible}}
+th,td{{padding:5px 6px}}tr{{break-inside:avoid}}h2{{break-after:avoid}}}}
 </style>
-<main><nav><a href="/options/">Return to dashboard</a></nav>
-<h1>Active Trading Holdings Report</h1><p>Recorded Watchlist holdings · {today.isoformat()} PT</p>
-<section><h2>Stock holdings by account</h2><p>Position cost equals shares × recorded cost per share.</p>{stock_table}</section>
+<main><nav><a href="/options/">Return to dashboard</a>
+<button id="holdings-print" type="button">Print / Save PDF</button></nav>
+<h1>Active Trading Holdings Report</h1><p class="report-date"><time datetime="{today.isoformat()}">{today.isoformat()}</time> PT</p>
+<section><h2>Stock holdings by account</h2>{stock_table}</section>
 <section><h2>Options holdings by ticker</h2>
 <p>If assigned (net) equals (strike − recorded cost per share) × contracts × 100. Premium collected is shown separately.</p>
 {option_table}</section>
