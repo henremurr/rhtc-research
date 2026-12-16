@@ -3239,6 +3239,33 @@ async def update_news_peak(data: NewsPeakInput) -> dict[str, Any]:
 @router.post("/topic/suggestions")
 @metric_workflow("News Topic Suggestions")
 async def suggest_news_topics(data: SavedNewsStoryInput) -> dict[str, Any]:
+    return await _news_topic_suggestions(data)
+
+
+OTHER_TOPICS = {"other", "other topics"}
+
+
+@router.post("/topic/reclassify-other")
+@metric_workflow("News Topic Suggestions")
+async def reclassify_other(data: SavedNewsStoryInput) -> dict[str, Any]:
+    result = await _news_topic_suggestions(data, other_only=True)
+    if not result["suggestions"]:
+        return {"status": "unchanged"}
+    topic = result["suggestions"][0]
+    url = canonical_news_url(data.url)
+    with closing(connect_db()) as connection:
+        updated = connection.execute(
+            """UPDATE news_items SET topic=?, topic_override=?, topic_override_at=?
+               WHERE url=? AND lower(trim(coalesce(topic,''))) IN ('','other','other topics')""",
+            (topic, topic, datetime.now(timezone.utc).isoformat(), url),
+        )
+        if not updated.rowcount:
+            raise HTTPException(409, "The story is no longer in Other.")
+        connection.commit()
+    return {"status": "updated", "topic": topic}
+
+
+async def _news_topic_suggestions(data: SavedNewsStoryInput, *, other_only=False) -> dict[str, Any]:
     try:
         url = canonical_news_url(data.url)
     except ValueError as exc:
@@ -3256,8 +3283,12 @@ async def suggest_news_topics(data: SavedNewsStoryInput) -> dict[str, Any]:
                UNION SELECT topic FROM news_custom_topics"""
         )]
     current = row["topic"] or "Other topics"
+    if other_only and current.strip().casefold() not in OTHER_TOPICS:
+        raise HTTPException(409, "Only stories in Other can be reclassified.")
     excluded = {"Other topics", current}
     allowed = sorted(({label for label, _ in NEWS_TOPIC_CATEGORIES} | set(saved_topics)) - excluded)
+    if other_only:
+        allowed = [label for label in allowed if label.strip() and label.strip().casefold() not in OTHER_TOPICS]
     body = (row["story_content"] or row["snippet"] or "")[:16000]
     ranked = []
     api_key = os.getenv("OPENAI_API_KEY")
@@ -3286,9 +3317,11 @@ async def suggest_news_topics(data: SavedNewsStoryInput) -> dict[str, Any]:
                 )
                 ranked = json.loads(response.output_text)["topics"]
         except Exception:
+            if other_only:
+                raise HTTPException(503, "Topic analysis unavailable. Try again later.") from None
             logger.warning("News topic analysis unavailable. Using stored topic categories.")
     suggestions = list(dict.fromkeys(topic for topic in ranked if isinstance(topic, str) and topic in allowed))[:5]
-    if not suggestions:
+    if not suggestions and not (other_only and api_key):
         matches = rank_news_topic_categories(
             _topic_tokens(row["title"]), _topic_tokens(body), news_topic_category_patterns(),
         )
