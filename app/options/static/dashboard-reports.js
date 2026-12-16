@@ -468,7 +468,7 @@
      }
    }
  };
- function openTablePreview(snapshot, mode){
+ function openTablePreview(snapshot, mode, pdfSnapshot=snapshot){
    clear();
    reportMode=mode;
    printStatus.textContent='';
@@ -486,7 +486,7 @@
    }
    if(snapshot.rows.length){
      const table=document.createElement('table');table.className=isTradeSheet?'trade-sheet-table':'holdings-report-table';
-     const ledgerHeadings=new Set(isTradeSheet?['Shares held','Last','Contracts','Bid / Ask','Cost','Income','Return %','Assigned','Maximum']:[]);
+     const ledgerHeadings=new Set(isTradeSheet?['Shares held','Held','Action','Last','Action Value','DTE','# Calls','Contracts','Bid / Ask','Cost','Income','Return %','Assigned','Maximum']:[]);
      const header=table.createTHead().insertRow();
      const displayedHeadings=snapshot.headings.map(label=>isTradeSheet&&label==='Contracts'?'# Calls':label);
      for(const [index,label] of snapshot.headings.entries()){
@@ -539,7 +539,7 @@
    preview.showModal();
    pages.scrollTop=0;
    get('preview-close').focus();
-   if(snapshot.rows.length)void prepareTablePdf(snapshot,mode);
+   if(snapshot.rows.length)void prepareTablePdf(pdfSnapshot,mode);
  }
  async function prepareTablePdf(snapshot,mode){
    const request=new AbortController();printRequest=request;
@@ -590,7 +590,25 @@
    }
  }
  holdingsTrigger.addEventListener('click',()=>openTablePreview(holdingsReportSnapshot(),'holdings'));
- tradeSheetTrigger.addEventListener('click',()=>openTablePreview(tradeSheetSnapshot(),'trade-sheet'));
+ tradeSheetTrigger.addEventListener('click',async()=>{
+   if(tradeSheetTrigger.getAttribute('aria-busy')==='true')return;
+   const snapshot=tradeSheetSnapshot();
+   if(!snapshot.rows.length)return;
+   tradeSheetTrigger.setAttribute('aria-busy','true');
+   try{
+     const response=await fetch('/options/api/trade-sheet/pdf?preview_table=true',{
+       method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify(snapshot)
+     });
+     if(!response.ok)throw Error(response.status===401?'Dashboard sign-in expired. Sign in and reopen the Trade Sheet.':'Trade Sheet preview unavailable.');
+     const table=await response.json();
+     if(!preview.open)openTablePreview({...snapshot,...table},'trade-sheet',snapshot);
+   }catch(error){
+     alert(error.message);
+   }finally{
+     tradeSheetTrigger.removeAttribute('aria-busy');
+   }
+ });
  function pdfFilename(){if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?(reportMode==='trade'?'All':'Latest'):year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
  async function fetchPdf(url,signal){
    const response=await fetch(url,{signal,cache:'no-store'});

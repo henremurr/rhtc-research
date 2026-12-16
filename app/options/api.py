@@ -5027,7 +5027,9 @@ async def trade_sheet_research(data: TradeSheetResearchInput):
 
 
 @app.post("/api/trade-sheet/pdf")
-def create_trade_sheet_pdf(data: TradeSheetPdfInput):
+def create_trade_sheet_pdf(data: TradeSheetPdfInput, preview_table: bool = False):
+    from app.options.holdings_report import expiry_date
+    from app.options.news import now_pacific
     from app.options.trade_pdf import build_holdings_report
 
     if (any(len(label) > 40 for label in data.headings)
@@ -5092,6 +5094,26 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             rows[grand_total_index][action_value_column] = (
                 "—" if missing_action_value else f"${net_action_value:,.2f}"
             )
+    if "Call contract" in headings:
+        contract_column = headings.index("Call contract")
+        dte_column = contract_column + 1
+        headings.insert(dte_column, "DTE")
+        today = now_pacific().date()
+        summary_rows = set(total_rows + data.month_rows)
+        dte_rows = []
+        for index, row in enumerate(rows):
+            dte = ""
+            if index not in summary_rows:
+                contract = row[contract_column]
+                date_match = re.search(r"\b(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})\b", contract)
+                expiration = expiry_date(date_match.group()) if date_match else None
+                dte = str((expiration - today).days) if expiration else "—"
+            dte_rows.append([*row[:dte_column], dte, *row[dte_column:]])
+        rows = dte_rows
+    if preview_table:
+        return JSONResponse({
+            "headings": headings, "rows": rows, "total_rows": total_rows,
+        }, headers={"Cache-Control": "private, no-store"})
     pdf = build_holdings_report(
         data.account, data.timestamp, headings, rows, "", "",
         title=f"Trade Sheet for {data.account}",
@@ -5100,12 +5122,12 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             10: [62, 100, 55, 55, 90, 52, 75, 75, 76, 54],
             11: [54, 81, 48, 46, 75, 48, 65, 68, 68, 48, 93],
         }.get(len(headings)),
-        fit_columns=len(headings) >= 12 or "Action" in headings,
+        fit_columns=len(headings) >= 12 or "Action" in headings or "DTE" in headings,
         total_rows=total_rows,
         month_rows=data.month_rows,
         show_negatives_in_red=True,
         header_background="#806016",
-        ledger_columns=("Shares held", "Held", "Action", "Last", "Action Value", "# Calls",
+        ledger_columns=("Shares held", "Held", "Action", "Last", "Action Value", "DTE", "# Calls",
                         "Bid / Ask", "Cost", "Income",
                         "Return %", "Assigned", "Maximum"),
         analysis=[point.model_dump() for point in data.analysis],
