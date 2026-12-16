@@ -65,6 +65,12 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   assert.match(controls.get('#income-timeline-months').innerHTML, /Expiration unavailable/);
   assert.match(controls.get('#income-timeline-months').innerHTML, /Premiums<\/th><td>\$30\.00/);
   assert.equal(context.tradeSheetSnapshot().rows.at(-1).slice(7).join(' '), '— $180.03 — — —');
+  calls.push(call(accounts[1], 1, 20000, '2029-06-15'));
+  const sortedSheet = context.tradeSheetSnapshot();
+  assert.equal(sortedSheet.rows.map(row => row[0]).join('|'), 'ABC|ABC|ABC|ABC|Grand total');
+  assert.equal(sortedSheet.rows.map(row => row[8]).join('|'), '$200.00|$100.01|$50.02|$30.00|$380.03');
+  assert.equal(sortedSheet.total_rows.join(), '4');
+  calls.pop();
   assert.equal(controls.get('#screener-holding-pinned').textContent, '$0.00');
   const pin = call(accounts[1], 1, 1234);
   delete pin.row.recordedCall;
