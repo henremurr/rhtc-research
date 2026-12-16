@@ -1680,6 +1680,7 @@ async def update_dashboard_menu(data: DashboardMenuUpdate):
 
 class PinnedCall(BaseModel):
     account: str = Field(min_length=1, max_length=100)
+    assume_hundred: bool = False
     expiry: date
     strike: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
 
@@ -1782,8 +1783,12 @@ async def put_pinned_call(symbol: str, pin: PinnedCall):
     if not SYMBOL_PATTERN.fullmatch(symbol) or pin.expiry < datetime.now(ZoneInfo("America/New_York")).date():
         raise HTTPException(422, "Select a current call for a valid ticker.")
     holding = next((row for row in read_watchlist() if row["symbol"] == symbol
-                    and row.get("account") == pin.account and (row.get("quantity") or 0) >= 100), None)
-    if holding is None:
+                    and row.get("account") == pin.account), None)
+    quantity = (holding.get("quantity") or 0) if holding else 0
+    if pin.assume_hundred:
+        if not 0 < quantity < 100:
+            raise HTTPException(422, "Assume 100 requires a holding of fewer than 100 shares.")
+    elif quantity < 100:
         raise HTTPException(422, "The selected account does not hold enough shares for this call.")
     basis = parse_number(holding.get("share_price"))
     if not 0 < basis <= pin.strike:
@@ -1822,8 +1827,9 @@ async def delete_pinned_call(symbol: str, pin: PinnedCall):
     with closing(connect_watchlist_db()) as connection, connection:
         deleted = connection.execute(
             """DELETE FROM app_state WHERE key = ? AND json_extract(value, '$.account') = ?
-               AND json_extract(value, '$.expiry') = ? AND json_extract(value, '$.strike') = ?""",
-            (f"pinned_call:{symbol.upper()}", pin.account, pin.expiry.isoformat(), pin.strike),
+               AND json_extract(value, '$.expiry') = ? AND json_extract(value, '$.strike') = ?
+               AND COALESCE(json_extract(value, '$.assume_hundred'), 0) = ?""",
+            (f"pinned_call:{symbol.upper()}", pin.account, pin.expiry.isoformat(), pin.strike, pin.assume_hundred),
         )
         if not deleted.rowcount:
             raise HTTPException(409, "The saved pin changed. Refresh the dashboard and try again.")
