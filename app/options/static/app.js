@@ -463,7 +463,7 @@ function tradeSheetSnapshot() {
     headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Assigned', 'Maximum'],
     rows,
     total_rows: totalRows,
-    summary: 'Cost = recorded Watchlist price × contracts × 100. For unheld stocks, cost uses last price. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Assigned = strike × contracts × 100 − cost. Maximum = income + Assigned.'
+    summary: ''
   };
 }
 

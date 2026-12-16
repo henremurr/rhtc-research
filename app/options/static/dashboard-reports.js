@@ -478,7 +478,8 @@
    const logo=document.createElement('img');logo.src='/apple-touch-icon.png';logo.width=44;logo.height=44;logo.alt='RHTC';
    const title=document.createElement('h2');title.id='preview-title';title.textContent=(isTradeSheet?'Trade Sheet for ':'Holdings Report for ')+snapshot.account;
    const caption=document.createElement('p');caption.textContent='As of '+snapshot.timestamp;
-   const summary=document.createElement('p');summary.textContent=snapshot.rows.length?snapshot.summary:'No holdings for this account.';
+   const summary=document.createElement('p');
+   summary.textContent=snapshot.rows.length?(isTradeSheet?'':snapshot.summary):'No holdings for this account.';
    const results=document.createElement('div');
    if(snapshot.note){
      const note=document.createElement('p');note.textContent='Totals exclude missing values ('+snapshot.note+').';results.append(note);
@@ -522,7 +523,9 @@
      }
      results.append(table);
    }
-   pages.replaceChildren(logo,title,caption,summary,results);
+   pages.replaceChildren(logo,title,caption);
+   if(summary.textContent)pages.append(summary);
+   pages.append(results);
    pages.hidden=false;
    previewDownload.hidden=!snapshot.rows.length;
    previewDownload.removeAttribute('href');
