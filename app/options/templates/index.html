@@ -74,6 +74,7 @@
 <body>
 <div class="shell">
   <main class="main">
+    <div hidden role="alert" id="analysis-warning" style="padding:12px;color:#ffbeaa">OpenAI API credits are exhausted. Add credits in API Billing, then retry Ask Three Peaks.</div>
     <header class="topbar"><div class="header-mountains" aria-hidden="true"></div><div class="top-actions">
       <div class="screener-holding-totals" role="status" aria-label="Screener totals">
           <span id="screener-holding-filter">Fidelity Brokerage</span>
@@ -458,7 +459,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=watchlist-unpin-all"></script>
+<script src="/options/static/app.js?v=analysis-health"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

@@ -255,6 +255,9 @@ async function request(path, payload) {
     body: JSON.stringify(payload),
   });
   const result = await response.json();
+  if (path === '/options/api/ask-three-peaks' && (response.ok || response.headers.get('X-Analysis-Status') === 'credits')) {
+    window.parent.postMessage({type:'rhtc:analysis', credits:!response.ok}, location.origin);
+  }
   if (!response.ok) {
     throw new Error(typeof result.detail === 'string' ? result.detail : 'The request could not be processed.');
   }
@@ -286,7 +289,24 @@ printDiscussion.addEventListener('click', async () => {
 });
 document.getElementById('do-print').addEventListener('click', () => window.print());
 
+const draftKey = 'three-peaks-draft:' + params.toString();
+function saveDraft(draft) {
+  try {
+    if (draft) sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    else sessionStorage.removeItem(draftKey);
+  } catch (_) { /* Private browsing may disable storage. */ }
+}
+try {
+  const draft = JSON.parse(sessionStorage.getItem(draftKey));
+  if (draft) {
+    input.value = draft.question;
+    sourceInput.value = draft.urls;
+    status.textContent = 'Restored your unsent question and links. Review before retrying. Earlier discussion is not restored.';
+  }
+} catch (_) {}
+
 newQuestion.addEventListener('click', () => {
+  saveDraft(null);
   history.length = 0;
   discussion.length = 0;
   cachedBrief = null;
@@ -313,12 +333,14 @@ form.addEventListener('submit', async event => {
   newQuestion.disabled = printDiscussion.disabled = true;
   input.readOnly = sourceInput.readOnly = true;
   status.classList.remove('error');
+  saveDraft({question, urls:sourceInput.value});
   status.textContent = 'Reading saved research and preparing an answer…';
   try {
     const answer = await request('/options/api/ask-three-peaks', {question, source_urls: [...new Set(sourceUrls)], history: history.slice(-4), dashboard_context: dashboardContext});
     cachedBrief = null;
     const topic = question || 'Research linked sources';
     renderAnswer(topic, answer);
+    saveDraft(null);
     discussion.push({question: topic, answer});
     const summary = [answer.bottom_line, ...answer.developments, ...answer.risks_and_gaps, ...answer.hypotheses, ...answer.what_to_watch]
       .map(point => point.text).join('\n');

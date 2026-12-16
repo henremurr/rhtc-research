@@ -502,9 +502,7 @@ async def ask(data: Question):
     except APIStatusError as error:
         log.warning("Ask Three Peaks provider error (status=%s, code=%s, request_id=%s)",
                     error.status_code, error.code, error.request_id)
-        if model_unavailable(error):
-            raise HTTPException(503, "The configured OpenAI models are unavailable to Ask Three Peaks.") from None
-        raise HTTPException(503, "The OpenAI analysis connection is temporarily unavailable.") from None
+        raise HTTPException(503, provider_message(error), headers={"X-Analysis-Status": "credits" if error.code == "credit_balance_exhausted" else "failed"}) from None
     except Exception as error:
         log.warning("Ask Three Peaks request failed (%s)", type(error).__name__)
         raise HTTPException(503, "Saved research or the analysis connection is temporarily unavailable.") from None
@@ -572,24 +570,67 @@ async def summarize_discussion(data: Discussion):
     except (APIConnectionError, APIStatusError) as error:
         log.warning("Ask Three Peaks discussion summary provider error (type=%s, status=%s, request_id=%s)",
                     type(error).__name__, getattr(error, "status_code", None), getattr(error, "request_id", None))
+        if isinstance(error, APIStatusError):
+            raise HTTPException(503, provider_message(error) + " Your discussion is still here.") from None
         raise HTTPException(503, "The summary service is temporarily unavailable. Your discussion is still here. Select Print discussion summary to try again.") from None
     except Exception as error:
         log.warning("Ask Three Peaks discussion summary failed (%s)", type(error).__name__)
         raise HTTPException(503, "The discussion summary could not be prepared. Your discussion is still here.") from None
 
 
-async def generate(key, instructions, output_type, name, payload):
+_last_analysis = {}
+
+
+def analysis_health():
+    return {"primary": ask_model(), **_last_analysis}
+
+
+def ask_model():
+    for name in ("RHTC_ASK_THREE_PEAKS_MODEL", "OPENAI_ANALYSIS_MODEL", "OPENAI_MODEL"):
+        if value := os.getenv(name, "").strip():
+            return value
+    return "gpt-4.1-mini"
+
+
+def provider_message(error):
+    if error.code == "credit_balance_exhausted":
+        return "OpenAI API credits are exhausted. Add credits in API Billing, then retry."
+    if error.code in ("insufficient_quota", "billing_hard_limit_reached"):
+        return "OpenAI API quota reached. Check API billing and spending limits, then retry."
+    if model_unavailable(error) or error.status_code == 403:
+        return "The configured OpenAI models are unavailable to Ask Three Peaks. Check model access."
+    if error.status_code == 429:
+        return "OpenAI is rate limiting requests. Wait briefly and try again."
+    if error.status_code == 401:
+        return "OpenAI rejected the configured API key."
+    return "The OpenAI analysis connection is temporarily unavailable."
+
+
+async def generate(*args, **kwargs):
+    global _last_analysis
+    try:
+        answer, model = await _generate(*args, **kwargs)
+    except (APIStatusError, APIConnectionError) as error:
+        message = provider_message(error) if isinstance(error, APIStatusError) else "OpenAI connection failed."
+        _last_analysis = {"status": message, "checked": datetime.now(timezone.utc).isoformat(),
+                          "billing": getattr(error, "code", None) == "credit_balance_exhausted"}
+        raise
+    _last_analysis = {"status": "Successful", "model": model, "checked": datetime.now(timezone.utc).isoformat()}
+    return answer
+
+
+async def _generate(key, instructions, output_type, name, payload):
     schema = output_type.model_json_schema()
     for node in [schema, *schema.get("$defs", {}).values()]:
         node["additionalProperties"] = False
     is_brief = output_type is Brief
     async with AsyncOpenAI(api_key=key, timeout=60 if is_brief else 75, max_retries=int(is_brief)) as client:
         result = await response_with_fallback(
-            client, workflow="Ask Three Peaks", fallback_variable="RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL",
+            client, model=ask_model(), workflow="Ask Three Peaks", fallback_variable="RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL",
             instructions=instructions, input=json.dumps(payload, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
             store=False, max_output_tokens=6500, reasoning={"effort": "low"} if is_brief else None,
         )
     if result.status != "completed":
         raise ValueError("Incomplete analysis")
-    return output_type.model_validate_json(result.output_text)
+    return output_type.model_validate_json(result.output_text), result.model

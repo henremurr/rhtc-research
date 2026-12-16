@@ -30,6 +30,7 @@ from app.application_metrics import workflow as metric_workflow
 from app.options.ask_three_peaks import (
     Discussion as ThreePeaksDiscussion,
     Question as ThreePeaksQuestion,
+    analysis_health,
     ask as ask_three_peaks,
     summarize_discussion,
 )
@@ -1951,6 +1952,7 @@ async def infrastructure_inventory(include_sources: bool = Query(default=False))
         "deployment": {"commit": deployed_commit},
         "python_version": platform.python_version(),
         "packages": packages,
+        "analysis_health": analysis_health(),
         "credential_status": credential_status,
         "source_checks": source_checks,
         "models": {
@@ -4262,6 +4264,8 @@ def openai_error_message(exc: Exception) -> str:
     text = str(exc).lower()
     if status == 401:
         return "OpenAI rejected the API key. Create a new key and replace OPENAI_API_KEY in Railway."
+    if code == "credit_balance_exhausted":
+        return "OpenAI API credits are exhausted. Add credits in API Billing, then retry."
     if status == 429 and (code == "insufficient_quota" or "quota" in text or "billing" in text):
         return "OpenAI API billing or credits are unavailable. Add an API payment method or prepaid credits, then try again."
     if status == 429:

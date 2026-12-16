@@ -132,6 +132,23 @@ class AskThreePeaksTests(unittest.TestCase):
         self.assertEqual(response.json()["title"], "Demand")
         self.assertEqual(len(requests), 2)
 
+    def test_exhausted_credits_are_distinct_from_throttling(self):
+        def model_client(**kwargs):
+            transport = httpx.MockTransport(lambda request: httpx.Response(
+                429, json={"error": {"code": "credit_balance_exhausted", "message": "private"}}))
+            return AsyncOpenAI(**kwargs, http_client=httpx.AsyncClient(transport=transport))
+
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.collect_evidence", return_value=([], [])
+        ), patch("app.options.ask_three_peaks.AsyncOpenAI", side_effect=model_client):
+            response = self.client.post("/options/api/ask-three-peaks", json={"question": "What changed?"})
+            audit = self.client.get("/options/api/infrastructure-inventory").json()
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["X-Analysis-Status"], "credits")
+        self.assertIn("credits are exhausted", response.json()["detail"])
+        self.assertTrue(audit["analysis_health"]["billing"])
+        self.assertNotIn("private", response.text)
+
     def test_answer_retries_an_unavailable_model_with_the_same_schema(self):
         requests = []
         answer = Answer(
