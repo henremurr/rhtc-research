@@ -475,9 +475,7 @@ function tradeSheetSnapshot() {
           row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call])
         ]);
       });
-      addTotal(symbol + ' subtotal', group);
     }
-    addTotal(label + ' subtotal', [...groups.values()].flat());
   }
   if (calls.length) addTotal('Grand total', orderedCalls.map(({call}) => call));
   const timestamp = new Intl.DateTimeFormat('en-US', {
