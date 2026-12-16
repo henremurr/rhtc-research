@@ -261,6 +261,7 @@ function screenerQuantityLimit(row) {
   if (!row.savedPin) return Math.max(0, quantityForPrice(row.price));
   const holding = state.watchlist.find(item => item.symbol === row.symbol &&
     item.account === row.savedPin.account && Number(item.quantity) > 0);
+  if(holding&&row.savedPin.assume_hundred&&canAssumeHundredShares(holding))return 1;
   return holding ? coveredCallAvailability(holding).available : 0;
 }
 
@@ -642,7 +643,9 @@ function renderRows(){
         visibleScreenerCalls.push({row: r, quantity: qtyValue || 0, incomeCents: Math.round((income || 0) * 100)});
       }
       const ceiling = screenerQuantityLimit(r);
-      const quantityTitle = r.savedPin
+      const quantityTitle = r.savedPin?.assume_hundred&&ceiling===1
+        ? "One modeled contract assuming 100 shares"
+        : r.savedPin
         ? ceiling > 0 ? `Maximum ${ceiling} contracts covered by available shares` : 'No confirmed shares available to cover another contract'
         : `Maximum ${ceiling} contracts`;
       if (!r.recordedCall && !error) qty = `<input class="screener-call-qty" type="number" inputmode="numeric" min="0" max="${ceiling}" step="1"
@@ -664,7 +667,7 @@ function renderRows(){
       : noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r));
     const saved = r.recordedCall || r.savedPin;
     const callStatus = saved
-      ? '<small>'+(r.recordedCall?'Recorded':'Pinned')+' · '+safe(saved.account||'No account')+'</small>'+
+      ? '<small>'+(r.recordedCall?'Recorded':saved.assume_hundred?'Pinned / Assuming 100':'Pinned')+' · '+safe(saved.account||'No account')+'</small>'+
         (error?'<small>'+safe(error)+'</small>':'')
       : '';
     return `<tr class="${continuation?'call-set-alternative':'call-set-start'}">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${callStatus}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="number income-value ${incomeClass}">${income===null?'—':fmt(income)}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
@@ -1067,7 +1070,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       '<option value="'+index+'">'+safe(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+safe(call.expiry)+'</option>'
     ).join('')+'</select></label>':'')+
     (saved.length?'<button type="button" name="useSavedCall" class="refresh-btn">Use saved call</button>':'')+'</form>'+
-    '<p class="detail-quote-source" id="holding-assume-note" hidden>Models one contract on 100 assumed shares at the recorded share price. Pinning is disabled.</p>'+
+    '<p class="detail-quote-source" id="holding-assume-note" hidden>Models one contract on 100 assumed shares at the recorded share price. Saved pins are marked Pinned / Assuming 100.</p>'+
     '<p class="detail-quote-source" id="holding-roll-note" hidden>Roll model uses all current shares in the selected account, assuming existing calls are closed. Premiums exclude the cost to close those calls. Pinning is disabled.</p>'+
     '<p class="detail-quote-source" data-pin-status role="status" hidden></p>'+
     '<p class="detail-quote-source" role="status"></p>'+
@@ -1194,7 +1197,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const scrollLeft=comparisonContent.querySelector('.covered-call-comparison-scroll')?.scrollLeft??0;
     const pin=currentPin();
     const accountPin=pin?.account===selectedHolding()?.account?pin:null;
-    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort,accountPin,pinPending||modelingOnly());
+    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort,accountPin,pinPending||modelingRoll());
     comparisonContent.querySelector('.covered-call-comparison-scroll').scrollLeft=scrollLeft;
     analysisPanel.hidden=true;
     comparisonPanel.hidden=false;
@@ -1287,7 +1290,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const expirationWindow={first:expirations[0],last:expirations.at(-1)};
     renderSelectedCall({...call,source:chainData.source,holding_recommendation:{...economics,account:holding.account},expirationWindow});
     selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
-    fields.pinCall.disabled=modelingOnly();
+    fields.pinCall.disabled=modelingRoll();
     fields.focusCall.disabled=false;
     pinStatus.hidden=true;
     comparisonKeys.delete(callComparisonKey(call));
@@ -1399,7 +1402,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
         (call.error?' · '+call.error:'');
     }finally{
       controls.forEach(field=>{field.disabled=false});
-      fields.pinCall.disabled=!selectedPin||modelingOnly();
+      fields.pinCall.disabled=!selectedPin||modelingRoll();
       fields.focusCall.disabled=!selectedPin;
       updateComparisonControls();
       matrix.disabled=false;
@@ -1407,7 +1410,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
   });
   async function changePin(pin,remove){
-    if(!pin||matrix.disabled||(!remove&&modelingOnly()))return;
+    if(!pin||matrix.disabled||(!remove&&modelingRoll()))return;
     pinPending=true;
     comparisonContent.querySelectorAll('[data-pin-comparison]').forEach(button=>{button.disabled=true;});
     const showPinStatus=message=>{
@@ -1422,7 +1425,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     showPinStatus(remove?'Removing pinned call…':'Saving pinned call…');
     try{
       const response=await fetch('/options/api/pinned-calls/'+encodeURIComponent(symbol),{
-        method:remove?'DELETE':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
+        method:remove?'DELETE':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(remove?pin:{...pin,assume_hundred:assumingHundred()})
       });
       const result=await response.json().catch(()=>null);
       if(!response.ok)throw Error(typeof result?.detail==='string'?result.detail:'Could not update the pinned call.');
