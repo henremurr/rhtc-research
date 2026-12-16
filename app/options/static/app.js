@@ -882,13 +882,19 @@ function coveredCallCoverageMessage(holding){
   return holding.account+' has '+coverage.shares.toLocaleString('en-US')+' shares. Saved calls reserve '+coverage.reserved.toLocaleString('en-US')+' shares, leaving '+Math.max(0,coverage.shares-coverage.reserved).toLocaleString('en-US')+' available. A new standard covered call needs 100 available shares in this account.';
 }
 
-function eligibleHoldingCalls(calls, holding, quote, annualRate, financedPerShare, modelRoll=false){
+function canAssumeHundredShares(holding){
+  const quantity=Number(holding.quantity);
+  return Boolean(holding.account)&&Number(holding.share_price)>0&&quantity>0&&quantity<100;
+}
+
+function eligibleHoldingCalls(calls, holding, quote, annualRate, financedPerShare, modelRoll=false, assumeHundred=false){
   const valuation=earningsValuation(quote,quote.prior_earnings,quote.next_earnings);
   const last=Number(quote.price);
   const basis=Number(holding.share_price);
   const nextDate=Date.parse(quote.next_earnings?.date);
   const splitDate=quote.upcoming_split?.date;
-  const available=modelRoll?Math.floor(Number(holding.quantity)/100):coveredCallAvailability(holding).available;
+  const available=assumeHundred&&canAssumeHundredShares(holding)?1:
+    modelRoll?Math.floor(Number(holding.quantity)/100):coveredCallAvailability(holding).available;
   if(available<1||!(last>0)||!(basis>0))return [];
   const alternatives=[];
   for(const call of calls){
@@ -1035,6 +1041,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   const holdings=quoteHoldingRows(symbol,accounts);
   if(!holdings.length)return;
   const availableHoldings=holdings.filter(canSelectHolding);
+  const assumeHoldings=holdings.filter(canAssumeHundredShares);
   const rollHoldings=holdings.filter(row=>row.account&&Number(row.share_price)>0&&Number(row.quantity)>=100);
   const canModelRoll=rollHoldings.some(row=>Math.floor(Number(row.quantity)/100)>coveredCallAvailability(row).available);
   const savedCalls=()=>recordedCallRows({...quote,symbol},holdings);
@@ -1048,6 +1055,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   panel.hidden=false;
   panel.innerHTML='<h3>Covered call for your holding</h3><form id="holding-call-controls" class="stock-analysis-actions">'+
     '<label>Holding account <select name="account">'+accountOptions(availableHoldings)+'</select></label>'+
+    (assumeHoldings.length?'<label class="holding-roll-toggle"><input type="checkbox" name="assumeHundred" aria-describedby="holding-assume-note"> Assume 100</label>':'')+
     (canModelRoll?'<label class="holding-roll-toggle"><input type="checkbox" name="modelRoll" aria-describedby="holding-roll-note"> Model a roll</label>':'')+
     '<label data-margin>Margin APR (%) <input name="apr" type="number" min="0" max="100" step="any" value="12.5"></label>'+
     '<label data-margin>Borrowed per share ($) <input name="financed" type="number" min="0" step="any" placeholder="50% of recorded share price"></label>'+
@@ -1059,6 +1067,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       '<option value="'+index+'">'+safe(call.recordedCall.account||'No account')+' · $'+fmt(call.strike)+' · '+safe(call.expiry)+'</option>'
     ).join('')+'</select></label>':'')+
     (saved.length?'<button type="button" name="useSavedCall" class="refresh-btn">Use saved call</button>':'')+'</form>'+
+    '<p class="detail-quote-source" id="holding-assume-note" hidden>Models one contract on 100 assumed shares at the recorded share price. Pinning is disabled.</p>'+
     '<p class="detail-quote-source" id="holding-roll-note" hidden>Roll model uses all current shares in the selected account, assuming existing calls are closed. Premiums exclude the cost to close those calls. Pinning is disabled.</p>'+
     '<p class="detail-quote-source" data-pin-status role="status" hidden></p>'+
     '<p class="detail-quote-source" role="status"></p>'+
@@ -1092,7 +1101,9 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   const analysisPanel=$('#selected-call-analysis');
   const coverageChoices=[...$('#detail-holding-prices').querySelectorAll('[name="holding-cover-choice"]')];
   const modelingRoll=()=>Boolean(fields.modelRoll?.checked);
-  const eligibleHoldings=()=>modelingRoll()?rollHoldings:availableHoldings;
+  const assumingHundred=()=>Boolean(fields.assumeHundred?.checked);
+  const modelingOnly=()=>modelingRoll()||assumingHundred();
+  const eligibleHoldings=()=>assumingHundred()?assumeHoldings:modelingRoll()?rollHoldings:availableHoldings;
   function disableCoverageChoices(disabled){
     coverageChoices.forEach(choice=>{choice.disabled=disabled||!eligibleHoldings().some(holding=>holding.account===choice.value);});
   }
@@ -1183,7 +1194,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const scrollLeft=comparisonContent.querySelector('.covered-call-comparison-scroll')?.scrollLeft??0;
     const pin=currentPin();
     const accountPin=pin?.account===selectedHolding()?.account?pin:null;
-    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort,accountPin,pinPending||modelingRoll());
+    comparisonContent.innerHTML=coveredCallComparisonMarkup([baseline,...entries],comparisonSort,accountPin,pinPending||modelingOnly());
     comparisonContent.querySelector('.covered-call-comparison-scroll').scrollLeft=scrollLeft;
     analysisPanel.hidden=true;
     comparisonPanel.hidden=false;
@@ -1264,7 +1275,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const holding=selectedHolding();
     matrixScroll.hidden=!chainData||!holding||!form.checkValidity();
     if(matrixScroll.hidden){alternatives=[];return;}
-    alternatives=eligibleHoldingCalls(chainData.calls,holding,quote,...financing(),modelingRoll());
+    alternatives=eligibleHoldingCalls(chainData.calls,holding,quote,...financing(),modelingRoll(),assumingHundred());
     renderAlternatives();
   }
   function selectAlternative(entry,reason,swap=false){
@@ -1276,7 +1287,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const expirationWindow={first:expirations[0],last:expirations.at(-1)};
     renderSelectedCall({...call,source:chainData.source,holding_recommendation:{...economics,account:holding.account},expirationWindow});
     selectedPin={account:holding.account,expiry:call.expiry,strike:call.strike};
-    fields.pinCall.disabled=modelingRoll();
+    fields.pinCall.disabled=modelingOnly();
     fields.focusCall.disabled=false;
     pinStatus.hidden=true;
     comparisonKeys.delete(callComparisonKey(call));
@@ -1343,12 +1354,17 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   }
   form.addEventListener('input',event=>{
     if(event.target===fields.savedCall)return;
-    if(event.target===fields.modelRoll){
+    if(event.target===fields.modelRoll||event.target===fields.assumeHundred){
+      if(event.target.checked){
+        const other=event.target===fields.modelRoll?fields.assumeHundred:fields.modelRoll;
+        if(other)other.checked=false;
+      }
       const previous=selectedHolding();
       const eligible=eligibleHoldings();
       fields.account.innerHTML=accountOptions(eligible);
       if(eligible.includes(previous))fields.account.value=String(holdings.indexOf(previous));
       panel.querySelector('#holding-roll-note').hidden=!modelingRoll();
+      panel.querySelector('#holding-assume-note').hidden=!assumingHundred();
       disableCoverageChoices(false);
     }
     updateInputs();
@@ -1383,7 +1399,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
         (call.error?' · '+call.error:'');
     }finally{
       controls.forEach(field=>{field.disabled=false});
-      fields.pinCall.disabled=!selectedPin||modelingRoll();
+      fields.pinCall.disabled=!selectedPin||modelingOnly();
       fields.focusCall.disabled=!selectedPin;
       updateComparisonControls();
       matrix.disabled=false;
@@ -1391,7 +1407,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     }
   });
   async function changePin(pin,remove){
-    if(!pin||matrix.disabled||(!remove&&modelingRoll()))return;
+    if(!pin||matrix.disabled||(!remove&&modelingOnly()))return;
     pinPending=true;
     comparisonContent.querySelectorAll('[data-pin-comparison]').forEach(button=>{button.disabled=true;});
     const showPinStatus=message=>{
@@ -1443,7 +1459,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
     const holding=selectedHolding();
     if(!holding)return;
     const coverageMessage=coveredCallCoverageMessage(holding);
-    if(!modelingRoll()&&coverageMessage){
+    if(!modelingOnly()&&coverageMessage){
       status.textContent=coverageMessage;
       return;
     }
