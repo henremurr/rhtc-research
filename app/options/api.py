@@ -5034,20 +5034,46 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             or any(len(row) != len(data.headings) or any(len(value) > 120 for value in row) for row in data.rows)
             or any(index < 0 or index >= len(data.rows) for index in data.total_rows + data.month_rows)):
         raise HTTPException(400, "Invalid trade sheet table.")
+    headings = data.headings
+    rows = data.rows
+    if "Shares held" in headings and "Contracts" in headings:
+        held_column = headings.index("Shares held")
+        contracts_column = headings.index("Contracts")
+        headings = [*headings[:held_column], "Held", "Action", *headings[held_column + 1:]]
+        summary_rows = set(data.total_rows + data.month_rows)
+        rows = []
+        for index, row in enumerate(data.rows):
+            action = ""
+            if index not in summary_rows:
+                held = row[held_column].replace(",", "")
+                contracts = row[contracts_column].replace(",", "")
+                if held == "—":
+                    held = "0"
+                if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", held) and re.fullmatch(r"[0-9]+", contracts):
+                    difference = Decimal(contracts) * 100 - Decimal(held)
+                    if difference:
+                        direction = "Buy" if difference > 0 else "Sell"
+                        quantity = format(abs(difference), ",f")
+                        if "." in quantity:
+                            quantity = quantity.rstrip("0").rstrip(".")
+                        action = f"{direction} {quantity}"
+                else:
+                    action = "—"
+            rows.append([*row[:held_column + 1], action, *row[held_column + 1:]])
     pdf = build_holdings_report(
-        data.account, data.timestamp, data.headings, data.rows, "", "",
+        data.account, data.timestamp, headings, rows, "", "",
         title=f"Trade Sheet for {data.account}",
         column_widths={
             9: [76, 66, 65, 110, 63, 85, 86, 83, 60],
             10: [62, 100, 55, 55, 90, 52, 75, 75, 76, 54],
             11: [54, 81, 48, 46, 75, 48, 65, 68, 68, 48, 93],
-        }.get(len(data.headings)),
-        fit_columns=len(data.headings) == 12,
+        }.get(len(headings)),
+        fit_columns=len(headings) >= 12 or "Action" in headings,
         total_rows=data.total_rows,
         month_rows=data.month_rows,
         show_negatives_in_red=True,
         header_background="#806016",
-        ledger_columns=("Shares held", "Last", "Contracts", "Bid / Ask", "Cost", "Income",
+        ledger_columns=("Shares held", "Held", "Action", "Last", "Contracts", "Bid / Ask", "Cost", "Income",
                         "Return %", "Assigned", "Maximum"),
         analysis=[point.model_dump() for point in data.analysis],
     )
