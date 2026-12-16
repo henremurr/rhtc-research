@@ -409,20 +409,9 @@ function updateScreenerTotals(rows = []) {
 function tradeSheetSnapshot() {
   const calls = visibleScreenerCalls.filter(({row, quantity}) => quantity > 0 || row.recordedCall);
   const holdings = screenerReportHoldings();
-  const orderedCalls = calls.map(call => ({
-    call,
-    month: callExpirationMonth(call.row.expiry)
-  })).sort((left, right) => left.month.localeCompare(right.month)
-    || left.call.row.symbol.localeCompare(right.call.row.symbol, 'en')
-    || String(left.call.row.expiry ?? '').localeCompare(String(right.call.row.expiry ?? '')));
-  const months = new Map();
-  for (const {month, call} of orderedCalls) {
-    if (!months.has(month)) months.set(month, new Map());
-    const groups = months.get(month);
-    const symbol = call.row.symbol;
-    if (!groups.has(symbol)) groups.set(symbol, []);
-    groups.get(symbol).push(call);
-  }
+  calls.sort((left, right) => right.incomeCents - left.incomeCents
+    || left.row.symbol.localeCompare(right.row.symbol, 'en')
+    || String(left.row.expiry ?? '').localeCompare(String(right.row.expiry ?? '')));
   const totals = group => {
     let costCents = 0, incomeCents = 0, assignmentCents = 0;
     let missingCost = false, missingStrike = false;
@@ -448,36 +437,23 @@ function tradeSheetSnapshot() {
       assignedCents === null ? '—' : screenerDollars(incomeCents + assignedCents)
     ];
   };
-  const rows = [];
+  const rows = calls.map(call => {
+    const {row, quantity} = call;
+    const holding = screenerReportHolding(row, holdings.get(row.symbol));
+    return [
+      row.symbol,
+      row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account',
+      holding ? Number(holding.quantity).toLocaleString('en-US', {maximumFractionDigits: 8}) : '—',
+      '$' + fmt(row.price),
+      contractLabel(row), fmt(quantity, 0),
+      row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call])
+    ];
+  });
   const totalRows = [];
-  const monthRows = [];
-  const addTotal = (label, group) => {
+  if (calls.length) {
     totalRows.push(rows.length);
-    rows.push([label, '', '', '', '', '', '', ...totals(group)]);
-  };
-  for (const [month, groups] of months) {
-    const label = callExpirationLabel(month);
-    monthRows.push(rows.length);
-    rows.push([label, ...Array(11).fill('')]);
-    for (const [symbol, group] of groups) {
-      const displayedHoldings = new Set();
-      group.forEach((call, index) => {
-        const {row, quantity} = call;
-        const holding = screenerReportHolding(row, holdings.get(row.symbol));
-        const showShares = holding && !displayedHoldings.has(holding);
-        if (showShares) displayedHoldings.add(holding);
-        rows.push([
-          index === 0 ? symbol : '',
-          row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account',
-          showShares ? Number(holding.quantity).toLocaleString('en-US', {maximumFractionDigits: 8}) : holding ? '' : '—',
-          index === 0 || row.price !== group[0].row.price ? '$' + fmt(row.price) : '',
-          contractLabel(row), fmt(quantity, 0),
-          row.error ? '—' : '$' + fmt(row.bid) + ' / $' + fmt(row.ask), ...totals([call])
-        ]);
-      });
-    }
+    rows.push(['Grand total', '', '', '', '', '', '', ...totals(calls)]);
   }
-  if (calls.length) addTotal('Grand total', orderedCalls.map(({call}) => call));
   const timestamp = new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'America/Los_Angeles'
   }).format(new Date()) + ' PT';
@@ -487,7 +463,6 @@ function tradeSheetSnapshot() {
     headings: ['Ticker', 'Account', 'Shares held', 'Last', 'Call contract', 'Contracts', 'Bid / Ask', 'Cost', 'Income', 'Return %', 'Assigned', 'Maximum'],
     rows,
     total_rows: totalRows,
-    month_rows: monthRows,
     summary: 'Cost = recorded Watchlist price × contracts × 100. For unheld stocks, cost uses last price. Income = saved premium or bid/ask midpoint. Return = income ÷ cost. Assigned = strike × contracts × 100 − cost. Maximum = income + Assigned.'
   };
 }
