@@ -752,7 +752,9 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         *column_padding,
         *trade_styles,
     ]))
-    story = [Paragraph(escape(summary), body)]
+    story = []
+    if summary:
+        story.append(Paragraph(escape(summary), body))
     if note:
         story.append(Paragraph(f"Totals exclude missing values ({escape(note)}).", body))
     story.extend([Spacer(1, 10), table])

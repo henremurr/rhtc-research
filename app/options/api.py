@@ -5035,7 +5035,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             or any(index < 0 or index >= len(data.rows) for index in data.total_rows + data.month_rows)):
         raise HTTPException(400, "Invalid trade sheet table.")
     pdf = build_holdings_report(
-        data.account, data.timestamp, data.headings, data.rows, data.summary, "",
+        data.account, data.timestamp, data.headings, data.rows, "", "",
         title=f"Trade Sheet for {data.account}",
         column_widths={
             9: [76, 66, 65, 110, 63, 85, 86, 83, 60],
