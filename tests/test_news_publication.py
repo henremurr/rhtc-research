@@ -228,6 +228,46 @@ class NewsPublicationRegressionTest(unittest.TestCase):
         self.assertEqual(assign("quantum networking"), "Quantum Networking")
         self.assertEqual(feed()["items"][0]["topic"], "Quantum Networking")
 
+    def test_reclassify_only_other_and_keep_assignment_after_scan(self):
+        from fastapi import HTTPException
+        url = "https://example.com/other"
+        self.insert_story(url)
+        data = news.SavedNewsStoryInput(url=url)
+        with news.connect_db() as connection:
+            connection.execute("UPDATE news_items SET topic='Other topics' WHERE url=?", (url,))
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch("openai.AsyncOpenAI") as client:
+            create = client.return_value.__aenter__.return_value.responses.create = AsyncMock()
+            create.return_value = SimpleNamespace(output_text='{"topics":["Other topics","Unknown"]}')
+            self.assertEqual(asyncio.run(news.reclassify_other(data)), {"status": "unchanged"})
+            create.return_value = SimpleNamespace(output_text='{"topics":["Semiconductors & Memory","Geopolitics & Trade"]}')
+            self.assertEqual(asyncio.run(news.reclassify_other(data))["topic"], "Semiconductors & Memory")
+            asyncio.run(news.scan_news_topics())
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(news.reclassify_other(data))
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual(create.await_count, 2)
+        with news.connect_db() as connection:
+            self.assertEqual(connection.execute("SELECT topic FROM news_items WHERE url=?", (url,)).fetchone()[0],
+                             "Semiconductors & Memory")
+
+    def test_reclassification_preserves_concurrent_edit(self):
+        from fastapi import HTTPException
+        url = "https://example.com/edited"
+        self.insert_story(url)
+
+        async def edit_during_analysis(**kwargs):
+            await news.update_news_topic(news.NewsTopicInput(url=url, topic="Manual edit"))
+            return SimpleNamespace(output_text='{"topics":["Geopolitics & Trade"]}')
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch("openai.AsyncOpenAI") as client:
+            client.return_value.__aenter__.return_value.responses.create = edit_during_analysis
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(news.reclassify_other(news.SavedNewsStoryInput(url=url)))
+            self.assertEqual(error.exception.status_code, 409)
+        with news.connect_db() as connection:
+            self.assertEqual(connection.execute("SELECT topic FROM news_items WHERE url=?", (url,)).fetchone()[0],
+                             "Manual edit")
+
     def test_topic_suggestions_rank_valid_alternatives_without_changing_story(self):
         url = "https://example.com/chips"
         self.insert_story(url, title="Chip exports face tighter controls", snippet="New restrictions on semiconductor trade.")

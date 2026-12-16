@@ -4512,7 +4512,44 @@ function renderTopicMapBranch(topics,width,height){
   return split;
 }
 
+let reclassifyingOther=false;
+function selectedOtherStories(){
+  if(!selectedNewsTopics.size || [...selectedNewsTopics].some(name=>!/^other(?: topics)?$/i.test(name.trim())))return [];
+  return storiesInSelectedNewsTopics();
+}
+
+$('#reclassify-other').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  const stories=selectedOtherStories();
+  if(!stories.length||reclassifyingOther||newsCleanupRunning)return;
+  if(!confirm(`Reanalyze ${stories.length} selected stories and save the best matching topic for each? Stories without a match will stay in Other.`))return;
+  reclassifyingOther=true;
+  button.disabled=true;
+  let updated=0,unchanged=0,skipped=0;
+  try{
+    for(const [index,story] of stories.entries()){
+      button.textContent=`Analyzing ${index+1} of ${stories.length}…`;
+      const response=await fetch('/options/api/news/topic/reclassify-other',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:story.url})
+      });
+      if([404,409].includes(response.status)){skipped++;continue}
+      if(!response.ok)throw Error(await readApiError(response,'Topic analysis failed.'));
+      const result=await response.json();
+      if(result.status==='updated')updated++;else unchanged++;
+    }
+    toast(`${updated} reclassified · ${unchanged} stayed in Other · ${skipped} skipped`);
+  }catch(error){
+    toast(`${updated} reclassified before stopping. ${error.message}`);
+  }finally{
+    await loadNews();
+    reclassifyingOther=false;
+    button.textContent='Reclassify Other';
+    updateTopicMapSelection();
+  }
+});
+
 function updateTopicMapSelection(){
+  $('#reclassify-other').disabled=reclassifyingOther||newsCleanupRunning||!selectedOtherStories().length;
   const count=selectedNewsTopics.size;
   $('#list-selected-news').disabled=!count;
   $('#list-selected-news').setAttribute('aria-pressed',String(topicMapMode==='selected'));
@@ -4825,6 +4862,7 @@ let newsCleanupRunning=false;
 async function cleanupNewsStories(selection,label,urls){
   if(newsCleanupRunning)return;
   newsCleanupRunning=true;
+  $("#reclassify-other").disabled=true;
   const buttons=[$('#cleanup-low-credibility'),$('#cleanup-low-medium-relevance'),$('#delete-selected-news')];
   for(const button of buttons)button.disabled=true;
   const request=async payload=>{
