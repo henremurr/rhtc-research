@@ -655,7 +655,8 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
                           title=None, column_widths=None, total_rows=(), analysis=(), month_rows=(),
-                          show_negatives_in_red=False, fit_columns=False, ledger_columns=()):
+                          show_negatives_in_red=False, fit_columns=False, ledger_columns=(),
+                          header_background=None):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -752,7 +753,7 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
     table = LongTable(cells, colWidths=column_widths or [49, 76, 49, 50, 62, 56, 66, 66, 240],
                       repeatRows=1, splitInRow=1)
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), ink),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(header_background) if header_background else ink),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
         ("LINEBELOW", (0, 1), (-1, -1), .35, colors.lightgrey),

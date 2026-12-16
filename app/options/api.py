@@ -5046,6 +5046,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
         total_rows=data.total_rows,
         month_rows=data.month_rows,
         show_negatives_in_red=True,
+        header_background="#806016",
         ledger_columns=("Shares held", "Last", "Contracts", "Bid / Ask", "Cost", "Income",
                         "Return %", "Assigned", "Maximum"),
         analysis=[point.model_dump() for point in data.analysis],
