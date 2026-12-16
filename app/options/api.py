@@ -5034,16 +5034,25 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             or any(len(row) != len(data.headings) or any(len(value) > 120 for value in row) for row in data.rows)
             or any(index < 0 or index >= len(data.rows) for index in data.total_rows + data.month_rows)):
         raise HTTPException(400, "Invalid trade sheet table.")
-    headings = data.headings
+    headings = ["# Calls" if heading == "Contracts" else heading for heading in data.headings]
     rows = data.rows
-    if "Shares held" in headings and "Contracts" in headings:
+    total_rows = data.total_rows
+    if "Shares held" in headings and "# Calls" in headings:
         held_column = headings.index("Shares held")
-        contracts_column = headings.index("Contracts")
+        contracts_column = headings.index("# Calls")
         headings = [*headings[:held_column], "Held", "Action", *headings[held_column + 1:]]
         summary_rows = set(data.total_rows + data.month_rows)
+        last_column = data.headings.index("Last") if "Last" in data.headings else None
+        action_value_column = None
+        if last_column is not None:
+            action_value_column = headings.index("Last") + 1
+            headings.insert(action_value_column, "Action Value")
+        net_action_value = Decimal(0)
+        missing_action_value = False
         rows = []
         for index, row in enumerate(data.rows):
             action = ""
+            action_value = ""
             if index not in summary_rows:
                 held = row[held_column].replace(",", "")
                 contracts = row[contracts_column].replace(",", "")
@@ -5057,9 +5066,32 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
                         if "." in quantity:
                             quantity = quantity.rstrip("0").rstrip(".")
                         action = f"{direction} {quantity}"
+                        if last_column is not None:
+                            last = row[last_column].removeprefix("$").replace(",", "")
+                            if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", last):
+                                value = round(difference * Decimal(last), 2)
+                                net_action_value += value
+                                action_value = f"${value or Decimal(0):,.2f}"
+                            else:
+                                action_value = "—"
+                                missing_action_value = True
                 else:
                     action = "—"
-            rows.append([*row[:held_column + 1], action, *row[held_column + 1:]])
+                    action_value = "—"
+                    missing_action_value = True
+            report_row = [*row[:held_column + 1], action, *row[held_column + 1:]]
+            if action_value_column is not None:
+                report_row.insert(action_value_column, action_value)
+            rows.append(report_row)
+        if action_value_column is not None:
+            grand_total_index = next((index for index in total_rows if rows[index][0] == "Grand total"), None)
+            if grand_total_index is None:
+                grand_total_index = len(rows)
+                rows.append(["Grand total", *([""] * (len(headings) - 1))])
+                total_rows = [*total_rows, grand_total_index]
+            rows[grand_total_index][action_value_column] = (
+                "—" if missing_action_value else f"${net_action_value:,.2f}"
+            )
     pdf = build_holdings_report(
         data.account, data.timestamp, headings, rows, "", "",
         title=f"Trade Sheet for {data.account}",
@@ -5069,11 +5101,12 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             11: [54, 81, 48, 46, 75, 48, 65, 68, 68, 48, 93],
         }.get(len(headings)),
         fit_columns=len(headings) >= 12 or "Action" in headings,
-        total_rows=data.total_rows,
+        total_rows=total_rows,
         month_rows=data.month_rows,
         show_negatives_in_red=True,
         header_background="#806016",
-        ledger_columns=("Shares held", "Held", "Action", "Last", "Contracts", "Bid / Ask", "Cost", "Income",
+        ledger_columns=("Shares held", "Held", "Action", "Last", "Action Value", "# Calls",
+                        "Bid / Ask", "Cost", "Income",
                         "Return %", "Assigned", "Maximum"),
         analysis=[point.model_dump() for point in data.analysis],
     )

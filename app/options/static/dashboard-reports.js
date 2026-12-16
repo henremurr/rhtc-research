@@ -488,8 +488,9 @@
      const table=document.createElement('table');table.className=isTradeSheet?'trade-sheet-table':'holdings-report-table';
      const ledgerHeadings=new Set(isTradeSheet?['Shares held','Last','Contracts','Bid / Ask','Cost','Income','Return %','Assigned','Maximum']:[]);
      const header=table.createTHead().insertRow();
-     for(const label of snapshot.headings){
-       const cell=document.createElement('th');cell.scope='col';cell.textContent=label;
+     const displayedHeadings=snapshot.headings.map(label=>isTradeSheet&&label==='Contracts'?'# Calls':label);
+     for(const [index,label] of snapshot.headings.entries()){
+       const cell=document.createElement('th');cell.scope='col';cell.textContent=displayedHeadings[index];
        if(ledgerHeadings.has(label))cell.classList.add('trade-sheet-number');
        header.append(cell);
      }
@@ -516,7 +517,7 @@
        if(isTradeSheet&&shadeTicker&&!isGrandTotal&&!isMonthSubtotal)row.classList.add('trade-sheet-gold');
        values.forEach((value,index)=>{
          if(spanTotal&&index===1)return;
-         const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;
+         const cell=row.insertCell();cell.dataset.label=displayedHeadings[index];cell.textContent=value;
          if(ledgerHeadings.has(snapshot.headings[index]))cell.classList.add('trade-sheet-number');
          if(isTradeSheet&&/^\s*(?:[-−]\$?|\$[-−])\d[\d,]*(?:\.\d+)?%?\s*$/.test(value)){
            cell.classList.add('trade-sheet-negative');
