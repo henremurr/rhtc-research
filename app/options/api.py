@@ -5034,12 +5034,12 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
             or any(len(row) != len(data.headings) or any(len(value) > 120 for value in row) for row in data.rows)
             or any(index < 0 or index >= len(data.rows) for index in data.total_rows + data.month_rows)):
         raise HTTPException(400, "Invalid trade sheet table.")
-    headings = data.headings
+    headings = ["# Calls" if heading == "Contracts" else heading for heading in data.headings]
     rows = data.rows
     total_rows = data.total_rows
-    if "Shares held" in headings and "Contracts" in headings:
+    if "Shares held" in headings and "# Calls" in headings:
         held_column = headings.index("Shares held")
-        contracts_column = headings.index("Contracts")
+        contracts_column = headings.index("# Calls")
         headings = [*headings[:held_column], "Held", "Action", *headings[held_column + 1:]]
         summary_rows = set(data.total_rows + data.month_rows)
         last_column = data.headings.index("Last") if "Last" in data.headings else None
@@ -5105,7 +5105,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput):
         month_rows=data.month_rows,
         show_negatives_in_red=True,
         header_background="#806016",
-        ledger_columns=("Shares held", "Held", "Action", "Last", "Action Value", "Contracts",
+        ledger_columns=("Shares held", "Held", "Action", "Last", "Action Value", "# Calls",
                         "Bid / Ask", "Cost", "Income",
                         "Return %", "Assigned", "Maximum"),
         analysis=[point.model_dump() for point in data.analysis],
