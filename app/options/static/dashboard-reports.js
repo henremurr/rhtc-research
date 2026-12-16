@@ -486,9 +486,12 @@
    }
    if(snapshot.rows.length){
      const table=document.createElement('table');table.className=isTradeSheet?'trade-sheet-table':'holdings-report-table';
+     const ledgerHeadings=new Set(isTradeSheet?['Shares held','Last','Contracts','Bid / Ask','Cost','Income','Return %','Assigned','Maximum']:[]);
      const header=table.createTHead().insertRow();
      for(const label of snapshot.headings){
-       const cell=document.createElement('th');cell.scope='col';cell.textContent=label;header.append(cell);
+       const cell=document.createElement('th');cell.scope='col';cell.textContent=label;
+       if(ledgerHeadings.has(label))cell.classList.add('trade-sheet-number');
+       header.append(cell);
      }
      const body=table.createTBody();
      const totalRows=new Set(snapshot.total_rows);
@@ -514,6 +517,7 @@
        values.forEach((value,index)=>{
          if(spanTotal&&index===1)return;
          const cell=row.insertCell();cell.dataset.label=snapshot.headings[index];cell.textContent=value;
+         if(ledgerHeadings.has(snapshot.headings[index]))cell.classList.add('trade-sheet-number');
          if(isTradeSheet&&/^\s*(?:[-−]\$?|\$[-−])\d[\d,]*(?:\.\d+)?%?\s*$/.test(value)){
            cell.classList.add('trade-sheet-negative');
          }

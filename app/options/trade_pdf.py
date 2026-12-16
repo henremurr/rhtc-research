@@ -10,6 +10,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -654,7 +655,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
 
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
                           title=None, column_widths=None, total_rows=(), analysis=(), month_rows=(),
-                          show_negatives_in_red=False, fit_columns=False):
+                          show_negatives_in_red=False, fit_columns=False, ledger_columns=()):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -709,8 +710,13 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
             ("RIGHTPADDING", (0, 0), (-1, -1), padding),
         ]
 
-    cells = [[Paragraph(escape(label), header) for label in headings]]
+    ledger_columns = set(ledger_columns)
+    header_number = ParagraphStyle("HoldingsHeaderNumber", parent=header, alignment=TA_RIGHT)
+    cells = [[Paragraph(escape(label), header_number if label in ledger_columns else header)
+              for label in headings]]
     total = ParagraphStyle("ReportTotal", parent=body, fontName="Helvetica-Bold")
+    body_number = ParagraphStyle("HoldingsBodyNumber", parent=body, alignment=TA_RIGHT)
+    total_number = ParagraphStyle("HoldingsTotalNumber", parent=total, alignment=TA_RIGHT)
     trade_styles = []
     shade_ticker = False
     for index, row in enumerate(rows):
@@ -734,12 +740,13 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         if is_total and not is_grand_total:
             shade_ticker = not shade_ticker
         style = total if is_total else body
+        number_style = total_number if is_total else body_number
         row_cells = []
-        for value in row:
+        for label, value in zip(headings, row):
             content = escape(value).replace("\n", "<br/>")
             if show_negatives_in_red and re.fullmatch(r"\s*(?:[-−]\$?|\$[-−])\d[\d,]*(?:\.\d+)?%?\s*", value):
                 content = f'<font color="#a12531">{content}</font>'
-            row_cells.append(Paragraph(content, style))
+            row_cells.append(Paragraph(content, number_style if label in ledger_columns else style))
         cells.append(row_cells)
 
     table = LongTable(cells, colWidths=column_widths or [49, 76, 49, 50, 62, 56, 66, 66, 240],
