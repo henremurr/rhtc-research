@@ -351,6 +351,15 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
             if lot["gain"] not in (None, ""):
                 for key in totals[term]:
                     totals[term][key] += Decimal(lot[key])
+        sold_date_shading = []
+        first_row = 1
+        for index, (_, group) in enumerate(groupby(selected, key=lambda lot: lot["sold"])):
+            next_row = first_row + sum(1 for _ in group)
+            if index % 2:
+                sold_date_shading.append(
+                    ("BACKGROUND", (0, first_row), (-1, next_row - 1), colors.HexColor("#F0F2F3"))
+                )
+            first_row = next_row
         table = LongTable(data, colWidths=[142, 62, 62, 82, 86, 48, 86, 80],
                           repeatRows=1, hAlign="LEFT", splitInRow=1)
         table.setStyle(TableStyle([
@@ -359,9 +368,7 @@ def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, we
             ("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (3, 1), (-1, -1), "RIGHT"),
             ("BACKGROUND", (0, 1), (-1, -1), colors.white),
             ("LINEBELOW", (0, 0), (-1, 0), 1, gold), ("LINEBELOW", (0, 1), (-1, -1), .3, colors.HexColor("#D5DADD")),
-            *(("LINEBELOW", (0, row), (-1, row), 1.4, ink)
-              for row, (lot, next_lot) in enumerate(zip(selected, selected[1:]), start=1)
-              if lot["sold"] != next_lot["sold"]),
+            *sold_date_shading,
             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
             ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
         ]))
