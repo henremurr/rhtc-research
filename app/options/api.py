@@ -4529,6 +4529,9 @@ class TradeSheetPdfInput(HoldingsReportPdfInput):
     month_rows: list[int] = Field(default_factory=list, max_length=5000)
     analysis: list[TradeSheetPoint] = Field(default_factory=list, max_length=14000)
 
+    order_by: Literal["Ticker", "Held", "Last", "DTE", "Cost", "Income", "Return %"] | None = None
+    descending: bool = False
+
 
 class TradeSheetResearchInput(BaseModel):
     symbols: dict[str, list[date | None]] = Field(min_length=1, max_length=300)
@@ -5110,6 +5113,27 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput, preview_table: bool = False
                 dte = str((expiration - today).days) if expiration else "—"
             dte_rows.append([*row[:dte_column], dte, *row[dte_column:]])
         rows = dte_rows
+    if data.order_by in headings:
+        column = headings.index(data.order_by)
+        summary_rows = set(total_rows + data.month_rows)
+        sortable = []
+        missing = []
+        for index, row in enumerate(rows):
+            if index in summary_rows:
+                continue
+            value = row[column].strip()
+            if data.order_by == "Ticker":
+                key = value.casefold() if value else None
+            else:
+                value = value.replace("$", "").replace(",", "").replace("−", "-").removesuffix("%")
+                key = Decimal(value) if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value) else None
+            if key is None:
+                missing.append(row)
+            else:
+                sortable.append((key, row))
+        sortable.sort(key=lambda entry: entry[0], reverse=data.descending)
+        ordered = iter([row for _, row in sortable] + missing)
+        rows = [row if index in summary_rows else next(ordered) for index, row in enumerate(rows)]
     if preview_table:
         return JSONResponse({
             "headings": headings, "rows": rows, "total_rows": total_rows,

@@ -529,6 +529,7 @@
      results.append(table);
    }
    pages.replaceChildren(logo,title,caption);
+   if(isTradeSheet)pages.append(tradeSheetOrderControl(pdfSnapshot));
    if(summary.textContent)pages.append(summary);
    pages.append(results);
    pages.hidden=false;
@@ -536,9 +537,11 @@
    previewDownload.removeAttribute('href');
    previewDownload.download=pdfFilename();
    printButton.hidden=combinedPdfAction&&Boolean(snapshot.rows.length);
-   preview.showModal();
+   if(!preview.open){
+     preview.showModal();
+     get('preview-close').focus();
+   }
    pages.scrollTop=0;
-   get('preview-close').focus();
    if(snapshot.rows.length)void prepareTablePdf(pdfSnapshot,mode);
  }
  async function prepareTablePdf(snapshot,mode){
@@ -590,19 +593,55 @@
    }
  }
  holdingsTrigger.addEventListener('click',()=>openTablePreview(holdingsReportSnapshot(),'holdings'));
+ function tradeSheetOrderControl(snapshot){
+   const label=document.createElement('label');
+   label.textContent='Order by ';
+   const select=document.createElement('select');
+   select.className='trade-action';
+   for(const column of ['Ticker','Held','Last','DTE','Cost','Income','Return %']){
+     for(const descending of [false,true]){
+       const direction=column==='Ticker'?(descending?'Z–A':'A–Z'):(descending?'High to low':'Low to high');
+       select.add(new Option(column+' · '+direction,JSON.stringify([column,descending])));
+     }
+   }
+   const currentOrder=JSON.stringify([snapshot.order_by,snapshot.descending]);
+   select.value=currentOrder;
+   select.onchange=async()=>{
+     const [order_by,descending]=JSON.parse(select.value);
+     select.disabled=true;
+     try{
+       await showTradeSheet({...snapshot,order_by,descending},select);
+     }catch(error){
+       select.value=currentOrder;
+       printStatus.textContent=error.message;
+     }finally{
+       select.disabled=false;
+     }
+   };
+   label.append(select);
+   return label;
+ }
+ async function showTradeSheet(snapshot, previousControl){
+   const response=await fetch('/options/api/trade-sheet/pdf?preview_table=true',{
+     method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify(snapshot)
+   });
+   if(!response.ok)throw Error(response.status===401?'Dashboard sign-in expired. Sign in and reopen the Trade Sheet.':'Trade Sheet preview unavailable.');
+   const table=await response.json();
+   if(previousControl?(!preview.open||!previousControl.isConnected):preview.open)return;
+   setInlinePrintPdf();
+   if(preparedPdfUrl)URL.revokeObjectURL(preparedPdfUrl);
+   preparedPdfUrl=undefined;
+   openTablePreview({...snapshot,...table},'trade-sheet',snapshot);
+   if(previousControl)pages.querySelector('select').focus();
+ }
  tradeSheetTrigger.addEventListener('click',async()=>{
    if(tradeSheetTrigger.getAttribute('aria-busy')==='true')return;
-   const snapshot=tradeSheetSnapshot();
+   const snapshot={...tradeSheetSnapshot(),order_by:'Income',descending:true};
    if(!snapshot.rows.length)return;
    tradeSheetTrigger.setAttribute('aria-busy','true');
    try{
-     const response=await fetch('/options/api/trade-sheet/pdf?preview_table=true',{
-       method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-       body:JSON.stringify(snapshot)
-     });
-     if(!response.ok)throw Error(response.status===401?'Dashboard sign-in expired. Sign in and reopen the Trade Sheet.':'Trade Sheet preview unavailable.');
-     const table=await response.json();
-     if(!preview.open)openTablePreview({...snapshot,...table},'trade-sheet',snapshot);
+     await showTradeSheet(snapshot);
    }catch(error){
      alert(error.message);
    }finally{
