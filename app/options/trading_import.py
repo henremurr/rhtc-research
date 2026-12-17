@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
-from .trade_pdf import build_cash_activity_report, build_report
+from .trade_pdf import build_cash_activity_report, build_federal_tax_guideline, build_report
 from .account_policy import account_name, account_display, ACCOUNT_TYPES, account_status, import_status, status_label
 from .open_lot_safeguards import deletion_id, guarded_open_lots, delete_guarded_lots
 from .trade_pdf import INCOME_PERIOD_HEADINGS, build_tax_lot_report, build_open_tax_lot_report, weekly_income_rows, weekly_income_totals
@@ -843,6 +843,77 @@ def register(app, database_path):
         return Response(build_tax_lot_report(account_label, year or "All years", report["lots"], ticker=ticker, weekly_income=weekly_income, weekly_detail=weekly_detail, title=title, account_classification=status_label(report["account_status"]), grouping=grouping), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="{filename}"',
                                  "Cache-Control": "private, no-store"})
+
+    @app.get("/api/federal-tax-guideline")
+    def federal_tax_guideline(account: str = "", year: int = 0):
+        if not account and not year:
+            metadata = tax_lot_report(metadata_only=True)
+            return {"periods": metadata["periods"], "account_labels": metadata.get("account_labels", {})}
+        if not account or not 1 <= year <= 9998:
+            raise HTTPException(422, "Select an account and one available tax year.")
+        report = tax_lot_report(account, year)
+        if (account, str(year)) not in report["periods"]:
+            raise HTTPException(422, "Select an account and one available tax year.")
+        status = report["account_status"]
+        taxable = status["tax_status"] == "Taxable"
+        retirement = status["tax_status"] == "Non-taxable"
+        sections = [{"title": "Account and filing documents", "items": [
+            "Use the broker’s final or corrected statements for the selected account and tax year.",
+            "This guideline covers one account. Combine applicable amounts with your other accounts when preparing your federal return.",
+        ]}]
+        if taxable:
+            sections.extend([
+                {"title": "Reconcile closed trades", "items": [
+                    f"{label}: {totals['count']} matched lots. Proceeds ${Decimal(totals['proceeds']):,.2f}, "
+                    f"basis ${Decimal(totals['basis']):,.2f}, gain/loss ${Decimal(totals['gain']):,.2f}."
+                    for label, totals in (("Short-term", report["summary"]["short"]),
+                                          ("Long-term", report["summary"]["long"]))
+                ] + [
+                    "These are dashboard reconciliation totals for lots with calculated gain or loss. "
+                    "Check them against Form 1099-B and the broker’s supplemental statement.",
+                    "Confirm holding period, whether basis was reported to the IRS, wash-sale adjustments, "
+                    "and the treatment of assigned, exercised, or expired options."
+                ]},
+                {"title": "Federal filing checklist", "items": [
+                    "Use the selected year’s Form 8949 instructions to classify sales and determine whether any "
+                    "transactions may be reported directly on Schedule D.",
+                    "Carry the applicable Form 8949 totals to Schedule D. Review any capital-loss carryover separately.",
+                    "Review Forms 1099-DIV and 1099-INT for income reported separately from sales. "
+                    "Check whether Schedule B is required."
+                ]},
+            ])
+        elif retirement:
+            sections.append({"title": "Retirement account checklist", "items": [
+                "Trades inside a tax-advantaged retirement account generally do not go on Form 8949 or Schedule D.",
+                "If you received a distribution or completed a rollover or conversion, reconcile any Form 1099-R "
+                "with the account records. Review Form 8606 if you have nondeductible IRA basis or a reportable conversion."
+            ]})
+        else:
+            sections.append({"title": "Confirm account treatment", "items": [
+                "Confirm whether the account is taxable or tax-advantaged and who files the return before using trading "
+                "activity as a filing input. Use the broker’s annual statements to identify which forms apply."
+            ]})
+        sections.append({"title": "IRS references", "items": [
+            f"Prior-year forms and instructions for {year}: https://www.irs.gov/prior-year-forms-and-instructions",
+            *([
+                "Form 8949: https://www.irs.gov/forms-pubs/about-form-8949",
+                "Schedule D: https://www.irs.gov/forms-pubs/about-schedule-d-form-1040",
+            ] if taxable else [
+                "Form 1099-R: https://www.irs.gov/forms-pubs/about-form-1099-r",
+                "Form 8606: https://www.irs.gov/forms-pubs/about-form-8606",
+            ] if retirement else []),
+        ]})
+        return {"classification": status_label(status), "sections": sections}
+
+    @app.get("/api/federal-tax-guideline/pdf")
+    def federal_tax_guideline_pdf(account: str, year: int = Query(gt=0), download: bool = False):
+        report = federal_tax_guideline(account, year)
+        pdf = build_federal_tax_guideline(account_display(account), year, report)
+        disposition = "attachment" if download else "inline"
+        return Response(pdf, media_type="application/pdf", headers={
+            "Content-Disposition": f'{disposition}; filename="RHTC_Federal_Tax_Filing_Guideline_{year}.pdf"',
+            "Cache-Control": "private, no-store",
+        })
 
     @app.get("/api/open-tax-lot-report")
     def open_tax_lot_report(account: str = "", year: int = 0):
