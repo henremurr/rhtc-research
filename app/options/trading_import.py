@@ -913,6 +913,27 @@ def register(app, database_path):
                 "When sharing documents for reconciliation, you can redact your Social Security number and full "
                 "account number. Keep transaction dates, amounts, and tax reporting boxes visible.",
             ]})
+        if account_name(account) == "Schwab PRCA":
+            sections.extend([
+                {"title": "Schwab PCRA reconciliation notes", "items": [
+                    f"Reconcile {year} Schwab PCRA cash and positions to the Schwab year-end statement "
+                    "and the employer plan recordkeeper’s statement.",
+                    "Match transfers between the PCRA and the parent plan on both statements. "
+                    "Check the recordkeeper’s records to distinguish internal transfers from distributions or rollovers.",
+                    "For any distribution or rollover, reconcile the gross amount, taxable amount, federal withholding, "
+                    "and distribution code on Form 1099-R against the plan records. Check receiving-account records for rollovers.",
+                    "Use closed trades inside the PCRA to reconcile account activity. Trades inside a "
+                    "tax-advantaged retirement plan generally do not go on Form 8949 or Schedule D.",
+                ]},
+                {"title": "Documents to gather", "items": [
+                    f"Schwab’s {year} PCRA year-end statement and transaction history, including transfers and fees.",
+                    f"The employer plan recordkeeper’s {year} statement and any distribution or rollover confirmations.",
+                    f"Any final or corrected {year} Form 1099-R from the plan or its payer. For a rollover, "
+                    "include the receiving plan confirmation or the receiving IRA’s Form 5498 if applicable and available.",
+                    "When sharing documents for reconciliation, you can redact your Social Security number and full "
+                    "account number. Keep transaction dates, amounts, and tax reporting boxes visible.",
+                ]},
+            ])
         sections.append({"title": "IRS references", "items": [
             f"Prior-year forms and instructions for {year}: https://www.irs.gov/prior-year-forms-and-instructions",
             *([
