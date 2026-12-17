@@ -893,6 +893,28 @@ def register(app, database_path):
                 "Confirm whether the account is taxable or tax-advantaged and who files the return before using trading "
                 "activity as a filing input. Use the broker’s annual statements to identify which forms apply."
             ]})
+        if account_name(account) == "Fidelity IRA":
+            sections.extend([
+                {"title": "Fidelity IRA reconciliation notes", "items": [
+                    f"Reconcile {year} IRA contributions and rollovers to Fidelity’s account records and Form 5498 "
+                    "when available. Use the tax year designated for each contribution.",
+                    "For withdrawals, rollovers, or conversions, compare the gross distribution, reported taxable "
+                    "amount, withholding, and distribution code on any Form 1099-R with Fidelity’s records and "
+                    "the receiving account’s confirmation, if applicable.",
+                    "For a traditional IRA with nondeductible basis or a reportable conversion, review Form 8606 "
+                    "and gather prior basis records and year-end values for all applicable traditional, SEP, and SIMPLE IRAs.",
+                    "Use closed trades inside the IRA to reconcile account activity. Trades inside the IRA "
+                    "generally do not go on Form 8949 or Schedule D.",
+                ]},
+                {"title": "Documents to gather", "items": [
+                    f"Fidelity’s {year} IRA year-end statement and contribution, distribution, and transfer history.",
+                    f"Any final or corrected {year} Forms 1099-R and 5498, plus rollover or conversion confirmations "
+                    "from the sending and receiving accounts, as applicable.",
+                    "Prior Forms 8606 and other records of nondeductible basis, if applicable.",
+                    "When sharing documents for reconciliation, you can redact your Social Security number and full "
+                    "account number. Keep transaction dates, amounts, and tax reporting boxes visible.",
+                ]},
+            ])
         if account_name(account) == "Fidelity Brokerage":
             totals = report["summary"].values()
             net = sum((Decimal(term["gain"]) for term in totals), Decimal(0))
