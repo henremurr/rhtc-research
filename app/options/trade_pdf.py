@@ -191,6 +191,26 @@ def weekly_income_totals(weeks):
     return totals
 
 
+def build_federal_tax_guideline(account, year, report):
+    output = BytesIO()
+    title = "Federal Tax Filing Guideline"
+    doc = SimpleDocTemplate(output, pagesize=letter, title=title)
+    ink = colors.HexColor("#182229")
+    heading = ParagraphStyle("GuidelineHeading", fontName="Helvetica-Bold", fontSize=12,
+                             leading=16, textColor=ink, spaceBefore=10, keepWithNext=True)
+    body = ParagraphStyle("GuidelineBody", fontSize=10, leading=14, spaceAfter=6)
+    title_style = ParagraphStyle("GuidelineTitle", parent=heading, fontSize=20, leading=24)
+    story = [
+        Paragraph(title, title_style),
+        Paragraph(escape(f"{account} | Tax year {year} | {report['classification']}"), body),
+    ]
+    for section in report["sections"]:
+        story.append(Paragraph(escape(section["title"]), heading))
+        story.extend(Paragraph(escape(item), body) for item in section["items"])
+    doc.build(story)
+    return output.getvalue()
+
+
 def build_tax_lot_report(account, year, lots, ticker="", weekly_income=False, weekly_detail=False, title="", account_classification="Unknown / Unknown", grouping="weekly"):
     """Create a printable Form 8949 style tax lot schedule."""
     if weekly_income:

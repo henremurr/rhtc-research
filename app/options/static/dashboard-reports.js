@@ -67,7 +67,7 @@
    clearListingFilters.disabled=reportMode!=='trade'||!account.value;
    previewButton.disabled=(reportMode==='trade'&&loadingListingTickers)||!(usesAccountPicker()?selectedIncomeAccounts().length:account.value)||!year.value||(tickerInput.required&&!tickerInput.value);
  }
- function reportRoute(){return isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
+ function reportRoute(){return reportMode==='federal-tax'?'federal-tax-guideline':isCash()?'cash-activity-report':reportMode==='trade'?'trade-report':reportMode==='open-tax'?'open-tax-lot-report':'tax-lot-report';}
  function cashNoteControl(cell,entry,noteState,noteLine){
   const description=document.createElement('span');
   description.textContent=cell.textContent;
@@ -283,7 +283,7 @@
    const options=[...new Set(matchingPeriods.map(([,value])=>value))]
      .sort((a,b)=>Number(b)-Number(a)).map(value=>new Option(value,value));
    if(isWeekly()&&matchingPeriods.length)options.unshift(new Option('All','0'));
-   if(!usesAccountPicker()||(isCash()&&matchingPeriods.length))options.push(new Option('All','0'));
+   if(reportMode!=='federal-tax'&&(!usesAccountPicker()||(isCash()&&matchingPeriods.length)))options.push(new Option('All','0'));
    year.replaceChildren(...options);
    if(options.some(option=>option.value===selectedYear))year.value=selectedYear;
    if(reportMode==='trade')loadListingTickers();else loadTickers();
@@ -336,6 +336,7 @@
  get('open-weekly-income-detail').addEventListener('click',event=>openReport('weekly-detail',event.currentTarget.textContent.trim()));
  get('open-weekly-income-report').addEventListener('click',event=>openReport('weekly-income',event.currentTarget.textContent.trim()));
  get('open-ticker-tax-lot-report').addEventListener('click',event=>openReport('ticker-tax',event.currentTarget.textContent.trim()));
+ get('open-federal-tax-guideline').addEventListener('click',()=>openReport('federal-tax','Federal Tax Filing Guideline'));
  get('open-open-tax-lot-report').addEventListener('click',event=>openReport('open-tax',event.currentTarget.textContent.trim()));
  get('open-cash-activity-report').addEventListener('click',event=>openReport('cash',event.currentTarget.textContent.trim()));
  const preview=get('trade-preview'),expand=get('preview-expand'),pages=get('preview-pages');
@@ -648,7 +649,7 @@
      tradeSheetTrigger.removeAttribute('aria-busy');
    }
  });
- function pdfFilename(){if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?(reportMode==='trade'?'All':'Latest'):year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
+ function pdfFilename(){if(reportMode==='federal-tax')return 'RHTC_Federal_Tax_Filing_Guideline_'+year.value+'.pdf';if(reportMode==='trade-sheet')return 'RHTC_Trade_Sheet.pdf';if(reportMode==='user-guide')return 'RHTC_User_Guide.pdf';if(reportMode==='holdings')return 'RHTC_Holdings_Report.pdf';if(isCash())return 'RHTC_Cash_Activity_Report.pdf';return (reportMode==='trade'?'RHTC_Trade_Report_':reportMode==='open-tax'?'RHTC_Open_Tax_Lots_':isWeekly()?(reportMode==='weekly-detail'?'RHTC_'+incomeGrouping.selectedOptions[0].text+'_Income_Detail_Report_':'RHTC_Weekly_Income_Summary_Report_'):'RHTC_Form_8949_')+(year.value==='0'?(reportMode==='trade'?'All':'Latest'):year.value)+(reportMode==='ticker-tax'?'_'+tickerInput.value.trim().toUpperCase():'')+'.pdf';}
  async function fetchPdf(url,signal){
    const response=await fetch(url,{signal,cache:'no-store'});
    if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('PDF unavailable');
@@ -1060,6 +1061,18 @@
    if(isCash())params.grouping='weekly';
    if(reportMode==='ticker-tax')params.ticker=tickerInput.value.trim().toUpperCase();
    const data=await request('?'+reportQuery(reportMode==='trade'?{...params,selection:'true'}:params));if(next!==sequence||!dialog.open)return;
+   if(reportMode==='federal-tax'){
+    for(const section of data.sections){
+     const heading=document.createElement('h3');heading.textContent=section.title;results.append(heading);
+     const list=document.createElement('ul');
+     for(const item of section.items){
+      const entry=document.createElement('li');entry.textContent=item;list.append(entry);
+     }
+     results.append(list);
+    }
+    showReport(results,params,data.classification,true);
+    return;
+   }
    if(isCash()){
     showCashReport(results,params,data);
     return;
