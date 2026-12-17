@@ -893,6 +893,26 @@ def register(app, database_path):
                 "Confirm whether the account is taxable or tax-advantaged and who files the return before using trading "
                 "activity as a filing input. Use the broker’s annual statements to identify which forms apply."
             ]})
+        if account_name(account) == "Fidelity Brokerage":
+            totals = report["summary"].values()
+            net = sum((Decimal(term["gain"]) for term in totals), Decimal(0))
+            count = sum(term["count"] for term in totals)
+            result = "gain" if net > 0 else "loss" if net < 0 else "gain or loss"
+            sections.append({"title": "Fidelity Brokerage reconciliation notes", "items": [
+                f"Dashboard starting point for {year}: net capital {result} of ${abs(net):,.2f} across "
+                f"{count:,} matched lots with calculated gain or loss. Reconcile this amount against the broker’s records.",
+                "Check holding periods, reported basis, wash-sale adjustments, and option treatment before drafting "
+                "a Form 8949 and Schedule D worksheet. Reconcile dividends and interest and check whether Schedule B applies.",
+            ]})
+            sections.append({"title": "Documents to gather", "items": [
+                f"Fidelity’s final or corrected {year} consolidated Form 1099, including Form 1099-B, supplemental "
+                "lot details, and any Forms 1099-DIV and 1099-INT.",
+                f"The dashboard’s {year} Form 8949 Tax Lots export. Use CSV if available, or the PDF.",
+                f"For a return-wide worksheet, gather tax statements from other applicable accounts and your "
+                f"{year - 1} capital-loss carryover worksheet, if available.",
+                "When sharing documents for reconciliation, you can redact your Social Security number and full "
+                "account number. Keep transaction dates, amounts, and tax reporting boxes visible.",
+            ]})
         sections.append({"title": "IRS references", "items": [
             f"Prior-year forms and instructions for {year}: https://www.irs.gov/prior-year-forms-and-instructions",
             *([
