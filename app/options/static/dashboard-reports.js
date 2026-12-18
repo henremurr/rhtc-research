@@ -487,6 +487,7 @@
    }
    if(snapshot.rows.length){
      const table=document.createElement('table');table.className=isTradeSheet?'trade-sheet-table':'holdings-report-table';
+     if(snapshot.dte_grouped)table.classList.add('trade-sheet-dte-grouped');
      const ledgerHeadings=new Set(isTradeSheet?['Shares held','Held','Action','Last','Action Value','DTE','# Calls','Contracts','Bid / Ask','Cost','Income','Return %','Assigned','Maximum']:[]);
      const header=table.createTHead().insertRow();
      const displayedHeadings=snapshot.headings.map(label=>isTradeSheet&&label==='Contracts'?'# Calls':label);
@@ -515,7 +516,8 @@
        const isGrandTotal=isTotal&&values[0]==='Grand total';
        const spanTotal=isTradeSheet&&isTotal&&values[1]==='';
        if(isTotal)row.classList.add('trade-sheet-total');
-       if(isTradeSheet&&shadeTicker&&!isGrandTotal&&!isMonthSubtotal)row.classList.add('trade-sheet-gold');
+       if(snapshot.dte_grouped&&values[0]==='DTE subtotal')row.classList.add('trade-sheet-dte-subtotal');
+       if(isTradeSheet&&!snapshot.dte_grouped&&shadeTicker&&!isGrandTotal&&!isMonthSubtotal)row.classList.add('trade-sheet-gold');
        values.forEach((value,index)=>{
          if(spanTotal&&index===1)return;
          const cell=row.insertCell();cell.dataset.label=displayedHeadings[index];cell.textContent=value;
