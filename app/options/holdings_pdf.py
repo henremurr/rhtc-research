@@ -11,7 +11,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 
-def build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option_heading, stock_empty, option_empty):
+def build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option_heading, stock_empty, option_empty, *, by_peak=False):
     output = BytesIO()
     width, height = landscape(letter)
     doc = SimpleDocTemplate(output, pagesize=(width, height), leftMargin=30, rightMargin=30,
@@ -73,11 +73,12 @@ def build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option
                             + [value.replace("−", "-") for value in values[numeric_from:]])
                 styles.append(("LINEBELOW", (0, len(rows) - 1), (-1, len(rows) - 1), .35, border))
             if subtotal is not None:
-                add_summary("Account subtotal", subtotal)
+                add_summary("Peak subtotal" if by_peak else "Account subtotal", subtotal)
         add_summary("Total", [value.replace("−", "-") for value in totals])
         return [LongTable(rows, colWidths=widths, repeatRows=2, hAlign="LEFT", style=TableStyle(styles))]
 
-    stock = section(stock_data, stock_heading, stock_empty, [72, 262, 73, 85, 108, 120], 2)
+    stock_widths = [58, 180, 110, 67, 85, 100, 120] if by_peak else [72, 262, 73, 85, 108, 120]
+    stock = section(stock_data, stock_heading, stock_empty, stock_widths, 3 if by_peak else 2)
     options = section(option_data, option_heading, option_empty, [62, 160, 120, 75, 58, 62, 87, 96], 4)
     doc.build([*stock, PageBreak(), *options], onFirstPage=decorate, onLaterPages=decorate)
     return output.getvalue()

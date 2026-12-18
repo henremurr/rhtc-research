@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
+from typing import Literal
 import asyncio
 import json
 import os
@@ -19,6 +20,12 @@ from app.options import api
 router = APIRouter()
 PACIFIC = ZoneInfo("America/Los_Angeles")
 CENT = Decimal("0.01")
+PEAK_LABELS = {
+    "AI/I": "AI / Infrastructure",
+    "EFM/I": "Energy / Infrastructure",
+    "DS/I": "Defense / Space",
+    "Other": "Outside the Peaks",
+}
 
 
 def number(value):
@@ -64,7 +71,7 @@ def holding_rows(watchlist, today):
         account = row.get("account") or "No account"
         basis, shares = number(row.get("share_price")), number(row.get("quantity"))
         if shares:
-            stocks.append((account, symbol, shares, basis, cents(shares * basis) if basis is not None else None))
+            stocks.append((account, symbol, shares, basis, cents(shares * basis) if basis is not None else None, row.get("peak")))
         for call in (row, *(row.get("additional_calls") or [])):
             contracts = number(call.get("lt_qty"))
             if not contracts:
@@ -106,7 +113,7 @@ def known_total(values):
     return sum((value for value in values if value is not None), Decimal(0))
 
 
-def table(headings, groups, totals, section_heading, report_heading, *, numeric_from):
+def table(headings, groups, totals, section_heading, report_heading, *, numeric_from, subtotal_label="Account subtotal"):
     header = "".join(
         f'<th scope="col" class="numeric">{escape(label)}</th>' if column >= numeric_from
         else f'<th scope="col">{escape(label)}</th>'
@@ -127,7 +134,7 @@ def table(headings, groups, totals, section_heading, report_heading, *, numeric_
             )
             body.append(f"<tr>{cells}</tr>")
         if subtotal is not None:
-            body.append(f'<tr class="subtotal"><th scope="row" colspan="{len(headings)-len(subtotal)}">Account subtotal</th>'
+            body.append(f'<tr class="subtotal"><th scope="row" colspan="{len(headings)-len(subtotal)}">{escape(subtotal_label)}</th>'
                         + "".join(f'<td class="numeric">{escape(value)}</td>' for value in subtotal) + "</tr>")
         body.append("</tbody>")
     cells = "".join(f'<td class="numeric">{escape(value)}</td>' for value in totals)
@@ -165,39 +172,45 @@ async def fifty_two_week_highs(symbols):
 
 
 @router.get("/holdings-report", response_class=HTMLResponse)
-async def holdings_report_route(pdf: bool = False):
+async def holdings_report_route(pdf: bool = False, group_by: Literal["account", "peak"] = "account"):
     watchlist = await run_in_threadpool(api.read_watchlist)
     symbols = sorted({row["symbol"] for row in watchlist if row["symbol"] != "CASH" and number(row.get("quantity"))})
     highs = await fifty_two_week_highs([symbol for symbol in symbols if symbol not in api.FIXED_52_WEEK_PRICES])
-    return await run_in_threadpool(active_trading_holdings_report, pdf, watchlist=watchlist, highs=highs)
+    return await run_in_threadpool(active_trading_holdings_report, pdf, watchlist=watchlist, highs=highs, group_by=group_by)
 
 
-def active_trading_holdings_report(pdf: bool = False, *, watchlist=None, highs=None):
+def active_trading_holdings_report(pdf: bool = False, *, watchlist=None, highs=None, group_by="account"):
     generated_at = datetime.now(PACIFIC)
     timestamp = generated_at.strftime("%Y-%m-%d %I:%M %p PT")
     report_heading = (
         '<header class="report-heading"><h1>Current Holdings</h1>'
         f'<p class="report-date"><time datetime="{generated_at.isoformat()}">{timestamp}</time></p></header>'
     )
-    stock_heading = "Stock holdings by account"
+    by_peak = group_by == "peak"
+    stock_heading = f"Stock holdings by {group_by}"
+    subtotal_label = "Peak subtotal" if by_peak else "Account subtotal"
     option_heading = "Options holdings by ticker"
     stocks, options = holding_rows(api.read_watchlist() if watchlist is None else watchlist, generated_at.date())
     highs = {**(highs or {}), **api.FIXED_52_WEEK_PRICES}
     stocks = [(*stock, cents(stock[2] * highs[stock[1]]) if stock[1] in highs else None) for stock in stocks]
     names = company_names()
-    by_account = defaultdict(list)
+    groups = defaultdict(list)
     for stock in stocks:
-        by_account[stock[0]].append(stock)
+        groups[PEAK_LABELS.get(stock[5], "Outside the Peaks") if by_peak else stock[0]].append(stock)
+    if by_peak:
+        groups = {label: sorted(groups[label], key=lambda row: (row[1], row[0].casefold()))
+                  for label in PEAK_LABELS.values() if label in groups}
     def stock_totals(positions):
-        what_if = [row[5] for row in positions]
+        what_if = [row[6] for row in positions]
         return [money(known_total(row[4] for row in positions)),
                 money(sum(what_if, Decimal(0)) if all(value is not None for value in what_if) else None)]
 
     stock_data = (
-        ("Ticker", "Company name", "Shares", "Cost/share", "Position cost", "What If"),
-        [(account, [(symbol, names.get(symbol, "—"), quantity(shares), money(basis), money(cost), money(what_if))
-                    for _, symbol, shares, basis, cost, what_if in positions],
-          stock_totals(positions)) for account, positions in by_account.items()],
+        ("Ticker", "Company name", *(("Account",) if by_peak else ()), "Shares", "Cost/share", "Position cost", "What If"),
+        [(label, [(symbol, names.get(symbol, "—"), *((account,) if by_peak else ()),
+                   quantity(shares), money(basis), money(cost), money(what_if))
+                  for account, symbol, shares, basis, cost, _, what_if in positions],
+          stock_totals(positions)) for label, positions in groups.items()],
         stock_totals(stocks),
     )
     option_data = (
@@ -214,12 +227,12 @@ def active_trading_holdings_report(pdf: bool = False, *, watchlist=None, highs=N
         from app.options.holdings_pdf import build_holdings_pdf
 
         content = build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option_heading,
-                                     stock_empty, option_empty)
+                                     stock_empty, option_empty, by_peak=by_peak)
         return Response(content, media_type="application/pdf", headers={
             "Cache-Control": "no-store",
             "Content-Disposition": 'inline; filename="Current Holdings.pdf"',
         })
-    stock_table = (table(*stock_data, stock_heading, report_heading, numeric_from=2)
+    stock_table = (table(*stock_data, stock_heading, report_heading, numeric_from=3 if by_peak else 2, subtotal_label=subtotal_label)
                    if stocks else f"<p>{stock_empty}</p>")
     option_table = (table(*option_data, option_heading, report_heading, numeric_from=4)
                     if options else f"<p>{option_empty}</p>")
@@ -258,7 +271,11 @@ h2{{break-after:avoid}}}}
 </style>
 <img class="print-watermark" src="/options/static/holdings-watermark.webp" alt="" aria-hidden="true">
 <main class="{'has-stocks' if stocks else ''}"><nav><a href="/options/">Return to dashboard</a>
-<a id="holdings-print" class="pdf-link" href="?pdf=true" target="_blank" rel="noopener">Print / Save PDF</a></nav>
+<a id="holdings-print" class="pdf-link" href="?pdf=true&amp;group_by={group_by}" target="_blank" rel="noopener">Print / Save PDF</a>
+<form method="get"><label>Group by <select name="group_by">
+<option value="account"{' selected' if not by_peak else ''}>Account</option>
+<option value="peak"{' selected' if by_peak else ''}>Peak</option>
+</select></label> <button type="submit">Apply</button></form></nav>
 {report_heading}
 <section class="{'has-holdings' if stocks else ''}"><h2 class="section-heading">{stock_heading}</h2>{stock_table}</section>
 <section class="options-holdings {'has-holdings' if options else ''}">
