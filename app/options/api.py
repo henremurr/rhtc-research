@@ -5033,7 +5033,7 @@ async def trade_sheet_research(data: TradeSheetResearchInput):
 def create_trade_sheet_pdf(data: TradeSheetPdfInput, preview_table: bool = False):
     from app.options.holdings_report import expiry_date
     from app.options.news import now_pacific
-    from app.options.trade_pdf import build_holdings_report
+    from app.options.trade_pdf import build_holdings_report, trade_sheet_dte_subtotals
 
     if (any(len(label) > 40 for label in data.headings)
             or any(len(row) != len(data.headings) or any(len(value) > 120 for value in row) for row in data.rows)
@@ -5134,9 +5134,12 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput, preview_table: bool = False
         sortable.sort(key=lambda entry: entry[0], reverse=data.descending)
         ordered = iter([row for _, row in sortable] + missing)
         rows = [row if index in summary_rows else next(ordered) for index, row in enumerate(rows)]
+    dte_grouped = data.order_by == "DTE" and "DTE" in headings and not data.month_rows
+    if dte_grouped:
+        rows, total_rows = trade_sheet_dte_subtotals(headings, rows, total_rows)
     if preview_table:
         return JSONResponse({
-            "headings": headings, "rows": rows, "total_rows": total_rows,
+            "headings": headings, "rows": rows, "total_rows": total_rows, "dte_grouped": dte_grouped,
         }, headers={"Cache-Control": "private, no-store"})
     pdf = build_holdings_report(
         data.account, data.timestamp, headings, rows, "", "",
@@ -5151,6 +5154,7 @@ def create_trade_sheet_pdf(data: TradeSheetPdfInput, preview_table: bool = False
         month_rows=data.month_rows,
         show_negatives_in_red=True,
         header_background="#806016",
+        dte_grouped=dte_grouped,
         ledger_columns=("Shares held", "Held", "Action", "Last", "Action Value", "DTE", "# Calls",
                         "Bid / Ask", "Cost", "Income",
                         "Return %", "Assigned", "Maximum"),

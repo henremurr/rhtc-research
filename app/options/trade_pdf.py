@@ -680,10 +680,48 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
     return output.getvalue()
 
 
+def trade_sheet_dte_subtotals(headings, rows, total_rows):
+    dte_column = headings.index("DTE")
+    total_rows = set(total_rows)
+    output, totals = [], []
+    for is_total, block in groupby(enumerate(rows), key=lambda entry: entry[0] in total_rows):
+        block_rows = [row for _, row in block]
+        if is_total:
+            totals.extend(range(len(output), len(output) + len(block_rows)))
+            output.extend(block_rows)
+            continue
+        for dte, group in groupby(block_rows, key=lambda row: row[dte_column]):
+            detail = list(group)
+            output.extend(detail)
+            subtotal = [""] * len(headings)
+            subtotal[0] = "DTE subtotal"
+            subtotal[dte_column] = dte
+            amounts = {}
+            for column, heading in enumerate(headings):
+                if heading not in ("# Calls", "Action Value", "Cost", "Income", "Assigned", "Maximum"):
+                    continue
+                values = [row[column].replace("$", "").replace(",", "").replace("−", "-") for row in detail]
+                if not any(values) and heading == "Action Value":
+                    continue
+                if all(re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value)
+                       or (value == "" and heading == "Action Value") for value in values):
+                    amount = sum((Decimal(value or "0") for value in values), Decimal(0))
+                    amounts[heading] = amount
+                    subtotal[column] = f"{amount:,}" if heading == "# Calls" else f"${amount:,.2f}"
+                else:
+                    subtotal[column] = "—"
+            if "Return %" in headings:
+                cost, income = amounts.get("Cost"), amounts.get("Income")
+                subtotal[headings.index("Return %")] = f"{income / cost:.2%}" if cost and income is not None else "—"
+            totals.append(len(output))
+            output.append(subtotal)
+    return output, totals
+
+
 def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
                           title=None, column_widths=None, total_rows=(), analysis=(), month_rows=(),
                           show_negatives_in_red=False, fit_columns=False, ledger_columns=(),
-                          header_background=None):
+                          header_background=None, dte_grouped=False):
     output = BytesIO()
     width, height = landscape(letter)
     title = title or f"Holdings Report for {account}"
@@ -761,8 +799,13 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         is_total = index in total_rows
         is_month_subtotal = is_total and month_rows and (index + 1 in month_rows or index == len(rows) - 2)
         is_grand_total = is_total and row[0] == "Grand total"
-        if shade_ticker and not is_grand_total and not is_month_subtotal:
+        if shade_ticker and not dte_grouped and not is_grand_total and not is_month_subtotal:
             trade_styles.append(("BACKGROUND", (0, table_row), (-1, table_row), colors.HexColor("#FAF3DF")))
+        if dte_grouped and row[0] == "DTE subtotal":
+            trade_styles.extend([
+                ("LINEABOVE", (0, table_row), (-1, table_row), 1, gold),
+                ("NOSPLIT", (0, table_row - 1), (-1, table_row)),
+            ])
         if is_total and row[1] == "":
             trade_styles.append(("SPAN", (0, table_row), (1, table_row)))
         if is_total and not is_grand_total:
@@ -783,7 +826,7 @@ def build_holdings_report(account, timestamp, headings, rows, summary, note, *,
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(header_background) if header_background else ink),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
-        ("LINEBELOW", (0, 1), (-1, -1), .35, colors.lightgrey),
+        *([] if dte_grouped else [("LINEBELOW", (0, 1), (-1, -1), .35, colors.lightgrey)]),
         *column_padding,
         *trade_styles,
     ]))
