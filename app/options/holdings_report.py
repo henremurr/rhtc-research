@@ -5,11 +5,14 @@ from contextlib import closing
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
+import asyncio
 import json
+import os
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from app.options import api
 
@@ -124,8 +127,8 @@ def table(headings, groups, totals, section_heading, report_heading, *, numeric_
             )
             body.append(f"<tr>{cells}</tr>")
         if subtotal is not None:
-            body.append(f'<tr class="subtotal"><th scope="row" colspan="{len(headings)-1}">Account subtotal</th>'
-                        f'<td class="numeric">{escape(subtotal)}</td></tr>')
+            body.append(f'<tr class="subtotal"><th scope="row" colspan="{len(headings)-len(subtotal)}">Account subtotal</th>'
+                        + "".join(f'<td class="numeric">{escape(value)}</td>' for value in subtotal) + "</tr>")
         body.append("</tbody>")
     cells = "".join(f'<td class="numeric">{escape(value)}</td>' for value in totals)
     return (f'<div class="scroll"><table><thead><tr class="print-heading"><td colspan="{len(headings)}">'
@@ -136,8 +139,40 @@ def table(headings, groups, totals, section_heading, report_heading, *, numeric_
             "</table></div>")
 
 
+async def fifty_two_week_highs(symbols):
+    token = os.getenv("TRADIER_API_TOKEN", "").strip()
+    if not token or not symbols:
+        return {}
+    provider = api.Tradier(token)
+    try:
+        results = await asyncio.gather(*(
+            provider.get("/markets/quotes", {"symbols": ",".join(symbols[start:start + 50])})
+            for start in range(0, len(symbols), 50)
+        ), return_exceptions=True)
+    finally:
+        await provider.close()
+    highs = {}
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        quotes = (result.get("quotes") or {}).get("quote") or []
+        for quote in quotes if isinstance(quotes, list) else [quotes]:
+            if isinstance(quote, dict) and quote.get("symbol"):
+                high = number(quote.get("week_52_high"))
+                if high:
+                    highs[quote["symbol"]] = high
+    return highs
+
+
 @router.get("/holdings-report", response_class=HTMLResponse)
-def active_trading_holdings_report(pdf: bool = False):
+async def holdings_report_route(pdf: bool = False):
+    watchlist = await run_in_threadpool(api.read_watchlist)
+    symbols = sorted({row["symbol"] for row in watchlist if row["symbol"] != "CASH" and number(row.get("quantity"))})
+    highs = await fifty_two_week_highs(symbols)
+    return await run_in_threadpool(active_trading_holdings_report, pdf, watchlist=watchlist, highs=highs)
+
+
+def active_trading_holdings_report(pdf: bool = False, *, watchlist=None, highs=None):
     generated_at = datetime.now(PACIFIC)
     timestamp = generated_at.strftime("%Y-%m-%d %I:%M %p PT")
     report_heading = (
@@ -146,17 +181,24 @@ def active_trading_holdings_report(pdf: bool = False):
     )
     stock_heading = "Stock holdings by account"
     option_heading = "Options holdings by ticker"
-    stocks, options = holding_rows(api.read_watchlist(), generated_at.date())
+    stocks, options = holding_rows(api.read_watchlist() if watchlist is None else watchlist, generated_at.date())
+    highs = highs or {}
+    stocks = [(*stock, cents(stock[2] * highs[stock[1]]) if stock[1] in highs else None) for stock in stocks]
     names = company_names()
     by_account = defaultdict(list)
     for stock in stocks:
         by_account[stock[0]].append(stock)
+    def stock_totals(positions):
+        what_if = [row[5] for row in positions]
+        return [money(known_total(row[4] for row in positions)),
+                money(sum(what_if, Decimal(0)) if all(value is not None for value in what_if) else None)]
+
     stock_data = (
-        ("Ticker", "Company name", "Shares", "Cost/share", "Position cost"),
-        [(account, [(symbol, names.get(symbol, "—"), quantity(shares), money(basis), money(cost))
-                    for _, symbol, shares, basis, cost in positions],
-          money(known_total(row[4] for row in positions))) for account, positions in by_account.items()],
-        [money(known_total(row[4] for row in stocks))],
+        ("Ticker", "Company name", "Shares", "Cost/share", "Position cost", "What If"),
+        [(account, [(symbol, names.get(symbol, "—"), quantity(shares), money(basis), money(cost), money(what_if))
+                    for _, symbol, shares, basis, cost, what_if in positions],
+          stock_totals(positions)) for account, positions in by_account.items()],
+        stock_totals(stocks),
     )
     option_data = (
         ("Ticker", "Company name", "Account", "Expiration", "Strike", "Contracts", "Premium collected", "If assigned (net)"),
