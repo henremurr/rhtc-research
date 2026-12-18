@@ -168,7 +168,7 @@ async def fifty_two_week_highs(symbols):
 async def holdings_report_route(pdf: bool = False):
     watchlist = await run_in_threadpool(api.read_watchlist)
     symbols = sorted({row["symbol"] for row in watchlist if row["symbol"] != "CASH" and number(row.get("quantity"))})
-    highs = await fifty_two_week_highs(symbols)
+    highs = await fifty_two_week_highs([symbol for symbol in symbols if symbol not in api.FIXED_52_WEEK_PRICES])
     return await run_in_threadpool(active_trading_holdings_report, pdf, watchlist=watchlist, highs=highs)
 
 
@@ -182,7 +182,7 @@ def active_trading_holdings_report(pdf: bool = False, *, watchlist=None, highs=N
     stock_heading = "Stock holdings by account"
     option_heading = "Options holdings by ticker"
     stocks, options = holding_rows(api.read_watchlist() if watchlist is None else watchlist, generated_at.date())
-    highs = highs or {}
+    highs = {**(highs or {}), **api.FIXED_52_WEEK_PRICES}
     stocks = [(*stock, cents(stock[2] * highs[stock[1]]) if stock[1] in highs else None) for stock in stocks]
     names = company_names()
     by_account = defaultdict(list)
