@@ -73,11 +73,11 @@ def build_holdings_pdf(timestamp, stock_data, option_data, stock_heading, option
                             + [value.replace("−", "-") for value in values[numeric_from:]])
                 styles.append(("LINEBELOW", (0, len(rows) - 1), (-1, len(rows) - 1), .35, border))
             if subtotal is not None:
-                add_summary("Account subtotal", [subtotal])
+                add_summary("Account subtotal", subtotal)
         add_summary("Total", [value.replace("−", "-") for value in totals])
         return [LongTable(rows, colWidths=widths, repeatRows=2, hAlign="LEFT", style=TableStyle(styles))]
 
-    stock = section(stock_data, stock_heading, stock_empty, [82, 338, 80, 100, 120], 2)
+    stock = section(stock_data, stock_heading, stock_empty, [72, 262, 73, 85, 108, 120], 2)
     options = section(option_data, option_heading, option_empty, [62, 160, 120, 75, 58, 62, 87, 96], 4)
     doc.build([*stock, PageBreak(), *options], onFirstPage=decorate, onLaterPages=decorate)
     return output.getvalue()
