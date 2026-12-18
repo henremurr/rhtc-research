@@ -3967,11 +3967,15 @@ async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=55
     return {"prices": prices}
 
 
+FIXED_52_WEEK_PRICES = {"SPAXX": Decimal("1.00")}
+
+
 @app.get("/api/quote/{symbol}")
 async def stock_quote(symbol: str, last_only: bool = False):
     symbol = symbol.upper()
     if not SYMBOL_PATTERN.fullmatch(symbol):
         raise HTTPException(404, "Invalid ticker symbol")
+    fixed_price = FIXED_52_WEEK_PRICES.get(symbol)
     token = os.getenv("TRADIER_API_TOKEN")
     if not token:
         if last_only:
@@ -3982,7 +3986,7 @@ async def stock_quote(symbol: str, last_only: bool = False):
             "symbol": symbol, "description": None, "price": row["price"],
             "change": row["change"], "change_pct": row["change_pct"],
             "bid": None, "ask": None, "volume": None, "average_volume": None,
-            "open": None, "high": None, "low": None, "week_52_high": None, "week_52_low": None, "previous_close": None,
+            "open": None, "high": None, "low": None, "week_52_high": fixed_price, "week_52_low": fixed_price, "previous_close": None,
             "market_cap": None, "price_earnings_ratio": None, "earnings_per_share": None, "profit_margin": None, "revenue": None, "shares_outstanding": None, "total_debt_to_capital": None, "insider_sentiment_mspr": None, "insider_sentiment_month": None, "company_profile": None,
             "quote_time": "DEMO DATA", "source": "demo",
         }
@@ -4015,8 +4019,12 @@ async def stock_quote(symbol: str, last_only: bool = False):
             "open": parse_number(quote.get("open")) if quote.get("open") is not None else None,
             "high": parse_number(quote.get("high")) if quote.get("high") is not None else None,
             "low": parse_number(quote.get("low")) if quote.get("low") is not None else None,
-            "week_52_high": parse_number(quote.get("week_52_high")) if quote.get("week_52_high") is not None else None,
-            "week_52_low": parse_number(quote.get("week_52_low")) if quote.get("week_52_low") is not None else None,
+            "week_52_high": fixed_price if fixed_price is not None else (
+                parse_number(quote["week_52_high"]) if quote.get("week_52_high") is not None else None
+            ),
+            "week_52_low": fixed_price if fixed_price is not None else (
+                parse_number(quote["week_52_low"]) if quote.get("week_52_low") is not None else None
+            ),
             "previous_close": parse_number(quote.get("prevclose")) if quote.get("prevclose") is not None else None,
             **metrics,
             "quote_time": quote.get("trade_date") or quote.get("ask_date") or quote.get("bid_date"),
