@@ -3967,7 +3967,7 @@ async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=55
     return {"prices": prices}
 
 
-FIXED_52_WEEK_PRICES = {"SPAXX": Decimal("1.00")}
+FIXED_52_WEEK_PRICES = dict.fromkeys(("SPAXX", "SWEEP"), Decimal("1.00"))
 
 
 @app.get("/api/quote/{symbol}")
