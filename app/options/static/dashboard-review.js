@@ -189,8 +189,18 @@
       const stock = quote.stock_bid ?? quote.last;
       const assignmentCell = (strike, factor) => {
         const cell = node('td');
-        if (!covered || !Number.isFinite(stock) || !Number.isFinite(strike) || stock * factor <= strike) return cell;
+        if (!covered || !Number.isFinite(stock) || !Number.isFinite(strike)) return cell;
+        const scenarioPrice = stock * factor;
         const hasBasis = Number.isFinite(basis);
+        if (scenarioPrice <= strike) {
+          cell.append(
+            node('div', 'Modeled stock ' + money(scenarioPrice)),
+            node('div', 'Strike ' + money(strike)),
+            node('div', 'Holding cost/share ' + money(basis)),
+            node('strong', 'Not assigned'),
+          );
+          return cell;
+        }
         cell.append(
           node('div', 'Holding cost ' + money(hasBasis ? -basis : null)),
           node('div', 'Assignment +' + money(strike)),
@@ -287,7 +297,7 @@
       if (exitProfit != null && !recommendExit) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
-      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. At expiry, the stock scenarios show assignment only when the modeled stock price exceeds the strike. Net per share is the strike minus recorded holding cost. Option premiums appear under Cash now. The exit row assumes both trades fill.', 'review-status'));
+      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. At expiry, the model assumes assignment when the modeled stock price exceeds the strike. Net per share is the strike minus recorded holding cost. Option premiums appear under Cash now. The exit row assumes both trades fill.', 'review-status'));
     }
     goal.addEventListener('change', render);
     minimum.addEventListener('input', render);
