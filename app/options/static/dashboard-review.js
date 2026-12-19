@@ -220,7 +220,7 @@
       const table = node('table');
       table.setAttribute('aria-label', item.ticker + ' covered call trade outcomes');
       const header = table.createTHead().insertRow();
-      for (const label of ['Trade', 'Cash now', 'Stock −20%', 'Stock +20%']) {
+      for (const label of ['Trade', 'Cash now', 'Gain/loss · Stock −20%', 'Gain/loss · Stock +20%']) {
         const cell = node('th', label);
         cell.scope = 'col';
         header.append(cell);
@@ -230,6 +230,7 @@
         const row = body.insertRow();
         if (recommended) row.classList.add('review-recommended-trade');
         const outcome = factor => money(closed ? cash == null ? null : 0 : scenario(strike, cash, factor));
+        const cashCell = node('td', money(cash));
         const trade = node('th');
         trade.scope = 'row';
         if (recommended) {
@@ -247,10 +248,22 @@
               + 'You also give up any future gains on those shares.';
           trade.append(node('strong', roll ? 'Recommended action · Roll the call'
             : 'Recommended action · Close the position'), steps, node('div', why));
+          const grossProceeds = (roll ? roll.bid : quote.stock_bid) * shares;
+          const gain = roll
+            ? Number.isFinite(premium) ? premium - close : null
+            : exitProfit;
+          cashCell.replaceChildren(
+            node('div', 'Buyback cost ' + money(close)),
+            node('div', (roll ? 'New call premium ' : 'Share sale proceeds ') + money(grossProceeds)),
+            node('strong', (roll ? 'Net roll credit ' : 'Net exit cash ') + money(cash)),
+          );
+          if (Number.isFinite(gain)) {
+            cashCell.append(node('div', (roll ? 'Closing call gain/loss ' : 'Position gain/loss ') + money(gain)));
+          }
         } else {
           trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
         }
-        row.append(trade, node('td', money(cash)), node('td', outcome(0.8)), node('td', outcome(1.2)));
+        row.append(trade, cashCell, node('td', outcome(0.8)), node('td', outcome(1.2)));
       };
       add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
       add('Buy back call, keep shares', [currentCall, closingAsk], close == null ? null : -close, null);
@@ -264,7 +277,7 @@
       }
       comparison.replaceChildren(node('div', stockQuote, 'review-status'), table);
       if (recommendation) comparison.prepend(node('strong', recommendation));
-      if (exitProfit != null) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
+      if (exitProfit != null && !recommendExit) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
       comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. The scenarios show the change from today’s estimated value at each call’s own expiry, assuming no early assignment. The exit row assumes both trades fill.', 'review-status'));
