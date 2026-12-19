@@ -488,14 +488,26 @@ async def ask(data: Question):
             evidence, gaps = await asyncio.to_thread(collect_evidence, question, data.history)
         if urls:
             await linked_evidence(urls, question, data.history, evidence, gaps)
-        answer = await generate(
-            key, INSTRUCTIONS, Answer, "research_answer",
-            {"question": question, "as_of_utc": datetime.now(timezone.utc).isoformat(),
-             "history": [turn.model_dump() for turn in data.history],
-             "dashboard_context": data.dashboard_context.model_dump(mode="json") if data.dashboard_context else None,
-             "evidence": evidence, "coverage_gaps": gaps},
-        )
-        return {**response_payload(answer, evidence, gaps), "source_urls": urls}
+        payload = {
+            "question": question, "as_of_utc": datetime.now(timezone.utc).isoformat(),
+            "history": [turn.model_dump() for turn in data.history],
+            "dashboard_context": data.dashboard_context.model_dump(mode="json") if data.dashboard_context else None,
+            "evidence": evidence, "coverage_gaps": gaps,
+        }
+        instructions = INSTRUCTIONS
+        for attempt in range(2):
+            try:
+                answer = await generate(key, instructions, Answer, "research_answer", payload)
+                return {**response_payload(answer, evidence, gaps), "source_urls": urls}
+            except (ValidationError, ValueError) as error:
+                if attempt:
+                    raise
+                log.warning("Ask Three Peaks retrying after an invalid answer (%s)", type(error).__name__)
+                instructions += (
+                    "\nKeep the answer concise and return the complete requested JSON structure. "
+                    "Use only exact evidence IDs from this request. If the evidence cannot support "
+                    "an answered bottom line, use the insufficient_evidence status."
+                )
     except (ValidationError, ValueError) as error:
         log.warning("Ask Three Peaks returned unusable data (%s)", type(error).__name__)
         raise HTTPException(502, "The research answer could not be verified. Try again or narrow the question.") from None
@@ -589,7 +601,7 @@ def ask_model():
     for name in ("RHTC_ASK_THREE_PEAKS_MODEL", "OPENAI_ANALYSIS_MODEL", "OPENAI_MODEL"):
         if value := os.getenv(name, "").strip():
             return value
-    return "gpt-5-mini"
+    return "gpt-5.4-mini"
 
 
 def provider_message(error):
@@ -629,7 +641,7 @@ async def _generate(key, instructions, output_type, name, payload):
             client, model=ask_model(), workflow="Ask Three Peaks", fallback_variable="RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL",
             instructions=instructions, input=json.dumps(payload, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
-            store=False, max_output_tokens=6500, reasoning={"effort": "low"} if is_brief else None,
+            store=False, max_output_tokens=6500, reasoning={"effort": "low"},
         )
     if result.status != "completed":
         raise ValueError("Incomplete analysis")
