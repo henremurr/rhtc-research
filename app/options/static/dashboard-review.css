@@ -171,3 +171,15 @@
 .review-recommended-trade th > strong { font-size: 1.125em; }
 .review-recommended-trade ol { margin-block: 6px; padding-inline-start: 24px; }
 .review-recommended-trade li + li { margin-block-start: 4px; }
+
+.review-trade-results .review-trade-print-cell {
+  position: relative;
+  padding-block-end: 68px;
+}
+.review-trade-print-cell .review-trade-print-button {
+  position: absolute;
+  inset-inline-start: 6px;
+  inset-block-end: 8px;
+  max-width: calc(100% - 12px);
+  min-height: 44px;
+}
