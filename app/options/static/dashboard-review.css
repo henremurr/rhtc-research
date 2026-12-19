@@ -164,15 +164,10 @@
 .catalyst-reaction-detail { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .catalyst-reaction-detail .catalyst-reaction { width: .8em; height: .8em; }
 
-.review-recommended-action {
-  margin-block: 8px;
-  padding: 12px 16px;
-  border: 1px solid var(--call-alternative-border);
-  border-inline-start-width: 4px;
-  border-radius: 6px;
-  background: var(--call-alternative-background);
-  color: var(--call-alternative-ink);
+.review-trade-results .review-recommended-trade th {
+  font: inherit;
+  letter-spacing: normal;
 }
-.review-recommended-action > strong:first-child { font-size: 1.125em; }
-.review-recommended-action ol { margin-block: 8px; padding-inline-start: 24px; }
-.review-recommended-action li + li { margin-block-start: 4px; }
+.review-recommended-trade th > strong { font-size: 1.125em; }
+.review-recommended-trade ol { margin-block: 6px; padding-inline-start: 24px; }
+.review-recommended-trade li + li { margin-block-start: 4px; }
