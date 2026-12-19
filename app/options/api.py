@@ -3677,20 +3677,21 @@ async def opportunities(
         selected.append(item)
         if len(selected) >= limit:
             break
+    market_items = [item for item in selected if item["symbol"] not in FIXED_52_WEEK_PRICES]
     token = os.getenv("TRADIER_API_TOKEN")
     if not token:
         days = (7, 14, 22, 28, 35, 42, 49, 56, 63, 70, 77)
         expiry = date.today() + timedelta(days=days[expiration_set - 1])
-        rows = [demo_row(r["symbol"], r["peak"], expiry_override=expiry, seed_offset=expiration_set - 1) for r in selected]
+        rows = [demo_row(r["symbol"], r["peak"], expiry_override=expiry, seed_offset=expiration_set - 1) for r in market_items]
         source = "demo"
     elif stock_only:
         source = data_source()
         rows = []
-        if selected:
+        if market_items:
             provider = Tradier(token)
             try:
-                for offset in range(0, len(selected), 50):
-                    batch = selected[offset:offset + 50]
+                for offset in range(0, len(market_items), 50):
+                    batch = market_items[offset:offset + 50]
                     try:
                         payload = await provider.get("/markets/quotes", {"symbols": ",".join(item["symbol"] for item in batch)})
                         quotes = (payload.get("quotes") or {}).get("quote") or []
@@ -3725,12 +3726,20 @@ async def opportunities(
                               else "Quote provider did not return usable data")
                     return {**item, "error": reason, "source": "error", "quote_failed": True}
         try:
-            rows = await asyncio.gather(*(guarded(r) for r in selected))
+            rows = await asyncio.gather(*(guarded(r) for r in market_items))
         finally:
             await provider.close()
         source = data_source()
     if stock_only and source == "demo":
         rows = [{key: row[key] for key in ("symbol", "peak", "price", "change", "change_pct", "source")} for row in rows]
+    cash_rows = [
+        {"symbol": item["symbol"], "peak": item["peak"], "source": "cash holding",
+         "price": float(FIXED_52_WEEK_PRICES[item["symbol"]]), "change": 0, "change_pct": 0}
+        for item in selected if item["symbol"] in FIXED_52_WEEK_PRICES
+    ]
+    if cash_rows:
+        rows_by_symbol = {row["symbol"]: row for row in rows + cash_rows}
+        rows = [rows_by_symbol[item["symbol"]] for item in selected]
     for row in rows:
         holding = next((item for item in selected if item["symbol"] == row.get("symbol")), {})
         row["share_price"] = holding.get("share_price")
