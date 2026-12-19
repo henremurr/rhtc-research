@@ -590,7 +590,7 @@ class OptionsRoutesTest(unittest.TestCase):
 
         responses = FakeResponses()
         fake_openai = types.SimpleNamespace(AsyncOpenAI=lambda **kwargs: types.SimpleNamespace(responses=responses))
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_ANALYSIS_MODEL": "gpt-5-fixture", "OPENAI_TEXT_FALLBACK_MODEL": "gpt-4.1-mini"}, clear=False):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_ANALYSIS_MODEL": "gpt-5-fixture", "OPENAI_TEXT_FALLBACK_MODEL": "gpt-5.4-mini"}, clear=False):
             with patch.dict(sys.modules, {"openai": fake_openai}):
                 result = self.request("POST", "/options/api/symbol-analysis", json={"symbol": "MU", "screen": {"price": 100, "ignored": "secret"}})
         self.assertEqual(result.status_code, 200)
@@ -603,9 +603,9 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertIn("in plain english", responses.kwargs["instructions"].lower())
         self.assertIn("verdict must be weak", responses.kwargs["instructions"].lower())
         self.assertGreaterEqual(responses.kwargs["max_output_tokens"], 12000)
-        self.assertEqual([call["model"] for call in attempts], ["gpt-5-fixture", "gpt-4.1-mini"])
+        self.assertEqual([call["model"] for call in attempts], ["gpt-5-fixture", "gpt-5.4-mini"])
         self.assertEqual(attempts[0]["reasoning"], {"effort": "low"})
-        self.assertNotIn("reasoning", responses.kwargs)
+        self.assertEqual(responses.kwargs["reasoning"], {"effort": "low"})
 
     def test_symbol_analysis_running_average_is_per_symbol_across_strikes(self):
         class FakeResponses:

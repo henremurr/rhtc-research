@@ -589,7 +589,7 @@ def ask_model():
     for name in ("RHTC_ASK_THREE_PEAKS_MODEL", "OPENAI_ANALYSIS_MODEL", "OPENAI_MODEL"):
         if value := os.getenv(name, "").strip():
             return value
-    return "gpt-4.1-mini"
+    return "gpt-5-mini"
 
 
 def provider_message(error):

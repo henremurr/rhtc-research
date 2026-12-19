@@ -184,7 +184,7 @@ def report_response(client, model, fallback_model, activity, checkpoint, save_ch
 from app.application_metrics import workflow as metric_workflow
 
 @metric_workflow("Long Game Report")
-async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error, *, fallback_model="gpt-4.1-mini"):
+async def analyze_long_game(client, model, facts, stock, ceo, news, timestamp, activity, checkpoint, save_checkpoint, describe_error, *, fallback_model="gpt-5.4-mini"):
     held = ", ".join(sorted({row["ticker"] for row in facts["positions"]}))
     response = report_response(client, model, fallback_model, activity, checkpoint, save_checkpoint)
 

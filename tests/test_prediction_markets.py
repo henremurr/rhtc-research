@@ -14,7 +14,7 @@ class PredictionMarketTests(unittest.TestCase):
         from app.options import prediction_markets as pm
 
         old_model = "gpt-5-mini"
-        fallback_model = "gpt-4.1-mini"
+        fallback_model = "gpt-5.4-mini"
         market = {"id": "1", "title": "Will the reactor receive approval?",
                   "description": "An agency announcement settles the market.", "review_aliases": []}
         rejected = NotFoundError(
@@ -61,7 +61,7 @@ class PredictionMarketTests(unittest.TestCase):
         self.assertEqual([call["model"] for call in calls], [old_model, fallback_model, fallback_model])
         self.assertEqual(calls[0]["input"], calls[1]["input"])
         self.assertEqual(calls[0]["reasoning"], {"effort": "low"})
-        self.assertNotIn("reasoning", calls[1])
+        self.assertEqual(calls[1]["reasoning"], {"effort": "low"})
         self.assertEqual(reserve.call_count, 3)
         failure.assert_called_once_with("primary-request", rejected)
         self.assertEqual(saved.call_count, 2)

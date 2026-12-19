@@ -19,15 +19,15 @@ class NewsAnalysisTests(unittest.IsolatedAsyncioTestCase):
             "RHTC_DATA_DIR": directory,
             "OPENAI_API_KEY": "test",
             "OPENAI_ANALYSIS_MODEL": "gpt-5-mini",
-            "RHTC_NEWS_ANALYSIS_FALLBACK_MODEL": "gpt-4.1-mini",
+            "RHTC_NEWS_ANALYSIS_FALLBACK_MODEL": "gpt-5.4-mini",
         }), patch("app.options.api.read_watchlist", return_value=[]), patch("openai.AsyncOpenAI") as client:
             client.return_value.responses.create = create
             result = await news.analyze_news_story(news.NewsAnalysisInput(title="Story", url=citation.url))
 
         primary, retry = [call.kwargs for call in create.await_args_list]
         self.assertEqual(primary["model"], "gpt-5-mini")
-        self.assertEqual(retry["model"], "gpt-4.1-mini")
-        self.assertNotIn("reasoning", retry)
+        self.assertEqual(retry["model"], "gpt-5.4-mini")
+        self.assertEqual(retry["reasoning"], {"effort": "low"})
         self.assertEqual(retry["tools"], [{"type": "web_search"}])
         self.assertEqual(retry["input"], primary["input"])
         self.assertEqual(result["analysis"], "Impact")

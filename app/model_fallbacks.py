@@ -4,7 +4,7 @@ import logging
 import os
 
 logger = logging.getLogger(__name__)
-TEXT_MODELS = ("gpt-4.1-mini", "gpt-5-mini")
+TEXT_MODELS = ("gpt-5.4-mini", "gpt-5-mini")
 
 
 def model_candidates(*models):

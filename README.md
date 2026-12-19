@@ -39,7 +39,7 @@ Bid yield is option bid divided by the underlying share price. The scan chooses 
 
 Prediction-market semantic research can use its own Responses API model via `RHTC_PREDICTION_RESEARCH_MODEL`. When the provider cannot find the model, the worker tries the configured `RHTC_PREDICTION_RESEARCH_FALLBACK_MODEL` and available built-in alternatives within the existing request limits. Runtime logs identify the attempted model and whether validated reviews were saved.
 
-Model fallback settings are independent of the primary model. OpenAI text workflows use their workflow-specific alternate when configured, then `OPENAI_TEXT_FALLBACK_MODEL`, `gpt-4.1-mini`, and `gpt-5-mini`. Speech uses `OPENAI_TTS_FALLBACK_MODEL` and built-in speech models. Perplexity article analysis uses `PERPLEXITY_FALLBACK_MODEL` and built-in Sonar alternatives. Blank and duplicate settings are skipped. Keep at least one compatible model accessible to each provider project.
+Model fallback settings are independent of the primary model. OpenAI text workflows use their workflow-specific alternate when configured, then `OPENAI_TEXT_FALLBACK_MODEL`, `gpt-5.4-mini`, and `gpt-5-mini`. Speech uses `OPENAI_TTS_FALLBACK_MODEL` and built-in speech models. Perplexity article analysis uses `PERPLEXITY_FALLBACK_MODEL` and built-in Sonar alternatives. Blank and duplicate settings are skipped. Keep at least one compatible model accessible to each provider project.
 
 ## Railway deployment
 

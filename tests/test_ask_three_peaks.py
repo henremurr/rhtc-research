@@ -172,7 +172,7 @@ class AskThreePeaksTests(unittest.TestCase):
 
         evidence = [{"id": "S1", "kind": "News", "title": "Filing", "detail": "A filing is available."}]
         with patch.dict(os.environ, {"OPENAI_ANALYSIS_MODEL": "unavailable-model",
-                                     "RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL": "gpt-4.1-mini"}), patch(
+                                     "RHTC_ASK_THREE_PEAKS_FALLBACK_MODEL": "gpt-5.4-mini"}), patch(
             "app.options.api.dashboard_authenticated", return_value=True
         ), patch("app.options.ask_three_peaks.collect_evidence", return_value=(evidence, [])), patch(
             "app.options.ask_three_peaks.AsyncOpenAI", side_effect=model_client
@@ -180,7 +180,7 @@ class AskThreePeaksTests(unittest.TestCase):
             response = self.client.post("/options/api/ask-three-peaks", json={"question": "What changed?"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["bottom_line"]["sources"], ["S1"])
-        self.assertEqual([request["model"] for request in requests], ["unavailable-model", "gpt-4.1-mini"])
+        self.assertEqual([request["model"] for request in requests], ["unavailable-model", "gpt-5.4-mini"])
         self.assertEqual(requests[0]["text"], requests[1]["text"])
         self.assertEqual(requests[0]["input"], requests[1]["input"])
 

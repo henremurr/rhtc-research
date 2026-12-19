@@ -34,8 +34,8 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             if request["model"] == "gpt-5-unavailable":
                 raise ModelUnavailable()
-            self.assertEqual(request["model"], "gpt-4.1-mini")
-            self.assertNotIn("reasoning", request)
+            self.assertEqual(request["model"], "gpt-5.4-mini")
+            self.assertEqual(request["reasoning"], {"effort": "low"})
             return SimpleNamespace(output_text="Analysis text.", status="completed")
 
         analysis, missing = await self.analyze(create, activity, checkpoint)
@@ -43,7 +43,7 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(self.final_heading, analysis)
         self.assertEqual(sum("Continuing with" in line for line in activity), 1)
         self.assertLessEqual(sum(r["model"] == "gpt-5-unavailable" for r in requests), 4)
-        self.assertEqual(sum(r["model"] == "gpt-4.1-mini" for r in requests), 9 + self.section_count)
+        self.assertEqual(sum(r["model"] == "gpt-5.4-mini" for r in requests), 9 + self.section_count)
         requests.clear()
         self.assertEqual(await self.analyze(create, activity, checkpoint), (analysis, 0))
         self.assertTrue(all(r["model"] == "gpt-5-unavailable" for r in requests))
@@ -57,7 +57,7 @@ class LongGameModelFallbackTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ModelUnavailable):
             await self.analyze(create, activity, {})
-        self.assertEqual([r["model"] for r in requests], ["gpt-5-unavailable", "gpt-4.1-mini", "gpt-5-mini"])
+        self.assertEqual([r["model"] for r in requests], ["gpt-5-unavailable", "gpt-5.4-mini", "gpt-5-mini"])
         self.assertFalse(any("shorter excerpts" in line for line in activity))
 
 
