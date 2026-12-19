@@ -14,7 +14,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 from pydantic import BaseModel, Field
 
 from .account_policy import ACCOUNT_TYPES, account_name
@@ -242,13 +242,15 @@ def decision_queue(positions, rules, earnings, today):
                     and (rule["account"] == ALL or label(row["account"]) == rule["account"])]
         if rule["shares"]:
             shares = sum(row["shares"] or 0 for row in matching)
-            queue.append({"ticker": ticker, "title": "Share target reached" if shares >= rule["shares"] else "Share target",
+            queue.append({"id": fingerprint(["shares", rule["id"], rule["shares"], rule["due"], shares >= rule["shares"]]),
+                          "ticker": ticker, "title": "Share target reached" if shares >= rule["shares"] else "Share target",
                           "detail": f"{shares:g} / {rule['shares']} recorded shares · {rule['account']}",
                           "due": rule["due"], "priority": 4 if shares >= rule["shares"] else 1})
         if rule["due"]:
             due = date.fromisoformat(rule["due"])
             if due <= today + timedelta(days=30):
-                queue.append({"ticker": ticker, "title": rule["title"], "detail": rule["confirms"], "due": rule["due"],
+                queue.append({"id": fingerprint(["rule", rule["id"], rule["due"]]),
+                              "ticker": ticker, "title": rule["title"], "detail": rule["confirms"], "due": rule["due"],
                               "priority": 4 if due <= today else 2})
     for row in positions:
         ticker, account = row["ticker"], label(row["account"])
@@ -263,7 +265,8 @@ def decision_queue(positions, rules, earnings, today):
                               and rule["capture"] and rule["account"] in {account, ALL}]
             matching_rules.sort(key=lambda rule: rule["account"] != account)
             target = matching_rules[0]["capture"] if matching_rules else None
-            queue.append({"ticker": ticker, "title": "Earnings before expiry" if overlap else "Covered call",
+            queue.append({"id": fingerprint(["call", row["account"], ticker, call["expiry"], strike, call["contracts"]]),
+                          "ticker": ticker, "title": "Earnings before expiry" if overlap else "Covered call",
                           "detail": f"{account} · {call['contracts']} contract(s) at {call['strike']} · "
                                     f"{(earning or {}).get('date', 'date unavailable')} earnings",
                           "due": call["expiry"], "priority": 5 if overlap else 3 if target else 1,
@@ -361,6 +364,26 @@ def review_calendar(db, today, scope, earnings, positions, rules):
     return result
 
 
+DECISION_DISMISSAL_PREFIX = "review-decision-dismissed:"
+
+
+def visible_decisions(db, positions, rules, earnings, today):
+    dismissed = {row["key"].removeprefix(DECISION_DISMISSAL_PREFIX) for row in db.execute(
+        "SELECT key FROM app_state WHERE key LIKE ?", (DECISION_DISMISSAL_PREFIX + "%",)
+    )}
+    return [item for item in decision_queue(positions, rules, earnings, today) if item["id"] not in dismissed]
+
+
+@router.post("/decisions/{decision_id}/dismiss")
+def dismiss_decision(decision_id: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")]):
+    from . import api
+
+    with closing(api.connect_watchlist_db()) as db, db:
+        db.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES (?,?)",
+                   (DECISION_DISMISSAL_PREFIX + decision_id, "true"))
+    return {"dismissed": decision_id}
+
+
 @router.get("")
 def dashboard_review(response: Response, account: str = ALL, calendar_only: bool = False,
                      positions_only: bool = False):
@@ -376,9 +399,10 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
         with closing(api.connect_watchlist_db()) as db:
             catalysts = review_calendar(db, today, scope, earnings, positions, rules)
             strategic_calendar_prediction.enrich(db, catalysts["events"], now)
-        result = {"catalysts": catalysts}
+            result = {"catalysts": catalysts}
+            if positions_only:
+                result["decisions"] = visible_decisions(db, positions, rules, earnings, today)
         if positions_only:
-            result["decisions"] = decision_queue(positions, rules, earnings, today)
             result["as_of"] = now.isoformat()
             result["buying_power"] = cash_buying_power(scope)
         return result
@@ -391,11 +415,12 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
         strategic_calendar_prediction.enrich(db, catalysts["events"], now)
         generated.update(tracker_suggestions.calendar_proposals(catalysts["events"], today, account, rules=rules))
         suggestions = tracker_suggestions.inbox(db, generated, account, {row["symbol"] for row in scope}, rules, today)
+        decisions = visible_decisions(db, positions, rules, earnings, today)
     reviewed = parse_stamp(previous.get("at"))
     return {"accounts": ACCOUNTS, "reviewed_at": previous.get("at"), "as_of": now.isoformat(),
             "reviewed_date": reviewed.astimezone(PACIFIC).date().isoformat() if reviewed else None,
             "initial_from": (today - timedelta(days=7)).isoformat(),
-            "revision": fingerprint(state), "changes": changes, "suggestions": suggestions, "rules": rules, "decisions": decision_queue(positions, rules, earnings, today),
+            "revision": fingerprint(state), "changes": changes, "suggestions": suggestions, "rules": rules, "decisions": decisions,
             "earnings_as_of": max((event["as_of"] for event in earnings.values()), default=None),
             "prediction_as_of": prediction_as_of, "catalysts": catalysts,
             "financing": financing(account, today, positions, cash_buying_power(scope))}
