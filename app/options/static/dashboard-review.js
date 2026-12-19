@@ -202,14 +202,9 @@
       else if (!covered) recommendation = 'Verify share coverage in your brokerage account before comparing trades.';
       else if (goal.value === 'downside') {
         recommendExit = exit != null && recent(quote.stock_bid_date);
-        recommendation = recommendExit
-          ? 'Best fit for reducing downside: buy back the call and sell the ' + shares + ' covered shares.'
-          : 'No recommendation. A recent stock bid is needed to estimate the exit.';
+        if (!recommendExit) recommendation = 'No recommendation. A recent stock bid is needed to estimate the exit.';
       } else if (best) {
         recommendedRoll = best;
-        recommendation = 'Best weekly-income candidate screened: roll to the ' + currency.format(best.strike)
-          + ' call expiring ' + best.expiry + '. Estimated one-time credit ' + money(best.credit)
-          + ', or ' + money(best.weeklyCredit) + ' per week until expiry.';
       } else recommendation = quote.replacement_search_failed
         ? 'Replacement chains unavailable. Keep the current call under review until quotes can be compared.'
         : 'Keep the current call for now. The screened replacements supplied no verified credit meeting your target.';
@@ -250,7 +245,25 @@
           'Replacement bid ' + money(roll.bid) + ' per share · ' + money(roll.weeklyCredit) + '/week',
         ], roll.credit, roll.strike, {recommended: roll === recommendedRoll});
       }
-      comparison.replaceChildren(node('strong', recommendation), node('div', stockQuote, 'review-status'), table);
+      let action = node('strong', recommendation);
+      if (recommendedRoll || recommendExit) {
+        action = node('div', '', 'review-recommended-action');
+        const steps = node('ol');
+        steps.append(node('li', 'Buy to close ' + currentCall + ' · quoted ask ' + money(quote.ask) + ' per share'));
+        if (recommendedRoll) {
+          steps.append(node('li', 'Sell to open ' + callLabel(recommendedRoll.strike, recommendedRoll.expiry)
+            + ' · quoted bid ' + money(recommendedRoll.bid) + ' per share'));
+        } else {
+          steps.append(node('li', 'Sell ' + shares + ' ' + item.ticker + ' shares · quoted bid '
+            + money(quote.stock_bid) + ' per share'));
+        }
+        const estimate = recommendedRoll
+          ? 'Estimated net credit ' + money(recommendedRoll.credit) + ' · ' + money(recommendedRoll.weeklyCredit) + '/week'
+          : 'Estimated net proceeds ' + money(exit);
+        action.append(node('strong', recommendedRoll ? 'Recommended action · Roll the call'
+          : 'Recommended action · Close the position'), steps, node('strong', estimate));
+      }
+      comparison.replaceChildren(action, node('div', stockQuote, 'review-status'), table);
       if (exitProfit != null) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
