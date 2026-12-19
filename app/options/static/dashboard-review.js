@@ -187,9 +187,17 @@
       const basis = item.call.cost_per_share;
       const exitProfit = exit != null && premium != null && basis != null ? exit + premium - basis * shares : null;
       const stock = quote.stock_bid ?? quote.last;
-      const mark = close == null || stock == null ? null : stock * shares - close;
-      const scenario = (strike, cash, factor) => mark == null || cash == null ? null
-        : Math.min(stock * factor, strike ?? Infinity) * shares + cash - mark;
+      const assignmentCell = (strike, factor) => {
+        const cell = node('td');
+        if (!covered || !Number.isFinite(stock) || !Number.isFinite(strike) || stock * factor <= strike) return cell;
+        const hasBasis = Number.isFinite(basis);
+        cell.append(
+          node('div', 'Holding cost ' + money(hasBasis ? -basis : null)),
+          node('div', 'Assignment +' + money(strike)),
+          node('strong', 'Net ' + money(hasBasis ? strike - basis : null)),
+        );
+        return cell;
+      };
       const rolled = (quote.alternatives ?? []).map(roll => ({...roll, credit: roll.net_per_share * shares,
         weeklyCredit: roll.net_per_share * shares * 7 / dated(roll.expiry)}));
       const best = rolled.find(roll => covered && roll.credit > 0 && recent(roll.bid_date)
@@ -220,16 +228,15 @@
       const table = node('table');
       table.setAttribute('aria-label', item.ticker + ' covered call trade outcomes');
       const header = table.createTHead().insertRow();
-      for (const label of ['Trade', 'Cash now', 'Gain/loss · Stock −20%', 'Gain/loss · Stock +20%']) {
+      for (const label of ['Trade', 'Cash now', 'Stock −20% · Per share', 'Stock +20% · Per share']) {
         const cell = node('th', label);
         cell.scope = 'col';
         header.append(cell);
       }
       const body = table.createTBody();
-      const add = (name, details, cash, strike, {closed = false, recommended = false, roll = null} = {}) => {
+      const add = (name, details, cash, strike, {recommended = false, roll = null} = {}) => {
         const row = body.insertRow();
         if (recommended) row.classList.add('review-recommended-trade');
-        const outcome = factor => money(closed ? cash == null ? null : 0 : scenario(strike, cash, factor));
         const cashCell = node('td', money(cash));
         const trade = node('th');
         trade.scope = 'row';
@@ -263,12 +270,12 @@
         } else {
           trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
         }
-        row.append(trade, cashCell, node('td', outcome(0.8)), node('td', outcome(1.2)));
+        row.append(trade, cashCell, assignmentCell(strike, 0.8), assignmentCell(strike, 1.2));
       };
       add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
       add('Buy back call, keep shares', [currentCall, closingAsk], close == null ? null : -close, null);
       add('Buy back call and sell ' + shares + ' shares', [currentCall, closingAsk], exit, null,
-        {closed: true, recommended: recommendExit});
+        {recommended: recommendExit});
       for (const roll of rolled) {
         add('Roll to ' + callLabel(roll.strike, roll.expiry), [
           'Close ' + currentCall + ' · ask ' + money(quote.ask) + ' per share',
@@ -280,7 +287,7 @@
       if (exitProfit != null && !recommendExit) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
-      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. The scenarios show the change from today’s estimated value at each call’s own expiry, assuming no early assignment. The exit row assumes both trades fill.', 'review-status'));
+      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. At expiry, the stock scenarios show assignment only when the modeled stock price exceeds the strike. Net per share is the strike minus recorded holding cost. Option premiums appear under Cash now. The exit row assumes both trades fill.', 'review-status'));
     }
     goal.addEventListener('change', render);
     minimum.addEventListener('input', render);
