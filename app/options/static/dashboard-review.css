@@ -99,6 +99,11 @@
   color: var(--ink);
   padding: 3px 5px;
 }
+#review-catalysts .catalyst-event.catalyst-covered-call-expiration {
+  color: var(--call-alternative-ink);
+  background: var(--call-alternative-background);
+  border-inline-start-color: var(--call-alternative-border);
+}
 .catalyst-macro { --catalyst-color: #a76cf0; }
 .catalyst-ai { --catalyst-color: #458ded; }
 .catalyst-energy { --catalyst-color: #32a467; }

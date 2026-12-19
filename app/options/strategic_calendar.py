@@ -100,7 +100,7 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
         for call in row.get("saved_calls", []):
             if call.get("contracts"):
                 add(f"{row['ticker']} covered-call expiration", call.get("expiry"), "Portfolio",
-                    "/options/long-game-report", status="recorded", ticker=row["ticker"])
+                    "/options/long-game-report", status="recorded", ticker=row["ticker"], event_type="covered_call_expiration")
     for rule in rules:
         if rule.get("due") and rule.get("status") == "Watching":
             add(rule["title"], rule["due"], rule["peak"] if rule["peak"] != "Cross-Peak" else "Portfolio",

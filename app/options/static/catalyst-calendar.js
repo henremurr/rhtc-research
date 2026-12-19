@@ -377,6 +377,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     const title = eventTitle(event);
     const control = button(title, () => openEvent(variants));
     control.className = 'catalyst-event catalyst-' + categories[label];
+    if (event.event_type === 'covered_call_expiration') control.classList.add('catalyst-covered-call-expiration');
     const mark = event.reaction_mark;
     const marked = mark && reactionLabels[mark.direction];
     if (marked) control.prepend(reactionDot(mark.direction));
