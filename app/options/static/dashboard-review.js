@@ -32,6 +32,10 @@
   let positionsRequest = 0;
   let positionsCheckedAt = 0;
   const positionsStatus = find('review-positions-status');
+  const decisionList = find('review-decisions');
+  const decisionPanel = decisionList.closest('details');
+  let decisionScreen = 0;
+  let pendingDecisions;
 
   function checkCall(item, replacement, fresh = false, alternatives = false) {
     const query = new URLSearchParams({expiry: item.due, strike: item.call.strike});
@@ -41,9 +45,24 @@
       query.set('roll_strike', replacement.strike);
     }
     const url = path + '/call/' + encodeURIComponent(item.ticker) + '?' + query;
-    if (replacement || fresh) return request(url);
-    if (!quoteChecks.has(url)) quoteChecks.set(url, request(url));
+    if (replacement) return request(url);
+    if (fresh || !quoteChecks.has(url)) {
+      const cache = quoteChecks;
+      const pending = request(url);
+      cache.set(url, pending);
+      pending.catch(() => { if (cache.get(url) === pending) cache.delete(url); });
+    }
     return quoteChecks.get(url);
+  }
+
+  function quoteTime(raw) {
+    const numeric = typeof raw === 'number' || /^\d+$/.test(raw ?? '') ? Number(raw) : NaN;
+    return Number.isFinite(numeric) ? numeric * (numeric < 1e12 ? 1000 : 1) : Date.parse(raw);
+  }
+
+  function recent(raw) {
+    const age = Date.now() - quoteTime(raw);
+    return age >= -300000 && age <= 4 * 86400000;
   }
 
   function capturePercent(call, quote) {
@@ -147,26 +166,18 @@
     let quote;
     const shares = item.call.contracts * 100;
     const covered = item.call.shares >= Math.max(shares, item.call.committed_shares ?? shares);
-    const quoteTime = raw => {
-      const numeric = typeof raw === 'number' || /^\d+$/.test(raw ?? '') ? Number(raw) : NaN;
-      return Number.isFinite(numeric) ? numeric * (numeric < 1e12 ? 1000 : 1) : Date.parse(raw);
-    };
-    const recent = raw => {
-      const age = Date.now() - quoteTime(raw);
-      return age >= -300000 && age <= 4 * 86400000;
-    };
     const money = value => Number.isFinite(value) ? currency.format(value) : 'Unavailable';
     const dated = expiry => {
       const today = review?.catalysts?.as_of ?? new Date().toISOString().slice(0, 10);
       return Math.max(1, (Date.parse(expiry) - Date.parse(today)) / 86400000);
     };
-    const load = async () => {
+    const load = async (fresh = false) => {
       reload.disabled = true;
       quote = undefined;
       comparison.replaceChildren();
       feedback.textContent = 'Checking the saved call and available replacements…';
       try {
-        quote = await checkCall(item, null, true, true);
+        quote = await checkCall(item, null, fresh, true);
         render();
       } catch (error) {
         feedback.textContent = error.message;
@@ -174,7 +185,7 @@
         reload.disabled = false;
       }
     };
-    const reload = button('Refresh trade quotes', load);
+    const reload = button('Refresh trade quotes', () => load(true));
     controls.append(goalLabel, minimumLabel, reload);
     panel.append(controls, feedback, comparison);
 
@@ -418,7 +429,7 @@
       ++automatedChecks;
       const capture = node('p', 'Checking premium capture…', 'review-status');
       row.insertBefore(capture, row.querySelector('a'));
-      checkCall(item).then(quote => {
+      checkCall(item, null, false, true).then(quote => {
         const percent = capturePercent(item.call, quote);
         if (percent == null) {
           capture.textContent = 'Closing ask unavailable';
@@ -736,11 +747,55 @@
     updateRuleDetailsControl();
   }
 
+  function isKeepCallDecision(call, quote) {
+    const covered = call.shares >= Math.max(call.contracts * 100, call.committed_shares ?? 0);
+    const reachedCapture = call.target && capturePercent(call, quote) >= call.target;
+    return covered && !reachedCapture && quote.ask > 0 && recent(quote.as_of)
+      && quote.replacement_search_failed === false && Array.isArray(quote.alternatives)
+      && quote.alternatives.every(roll => recent(roll.bid_date) && roll.net_per_share <= 0);
+  }
+
+  async function screenDecisions() {
+    if (!decisionPanel.open || !pendingDecisions) return;
+    const {decisions, screen, reviewSequence} = pendingDecisions;
+    pendingDecisions = undefined;
+    const current = () => screen === decisionScreen && reviewSequence === sequence;
+    const keep = decisions.map(() => true);
+    let next = 0;
+    async function worker() {
+      while (current() && next < decisions.length) {
+        const index = next++;
+        const item = decisions[index];
+        if (item.call) {
+          try {
+            keep[index] = !isKeepCallDecision(item.call, await checkCall(item, null, false, true));
+          } catch {
+            // Unavailable quotes cannot establish that no action is needed.
+          }
+        }
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    if (current()) {
+      compactList('review-decisions', decisions.filter((_, index) => keep[index]), decisionItem,
+        'No decisions need attention for this account.');
+    }
+  }
+
   function renderDecisions(decisions) {
     quoteChecks = new Map();
     automatedChecks = 0;
-    compactList('review-decisions', decisions, decisionItem, 'No tracked decisions or saved open calls for this account.');
+    pendingDecisions = {decisions, screen: ++decisionScreen, reviewSequence: sequence};
+    decisionList.replaceChildren();
+    if (decisions.some(item => item.call)) {
+      const pending = node('p', 'Checking trade alternatives…', 'review-status');
+      pending.setAttribute('role', 'status');
+      decisionList.append(pending);
+    }
+    void screenDecisions();
   }
+
+  decisionPanel.addEventListener('toggle', screenDecisions);
 
   function positionsChecked(asOf) {
     positionsCheckedAt = Date.now();
@@ -776,6 +831,7 @@
 
   async function refresh() {
     const current = ++sequence;
+    pendingDecisions = undefined;
     const scope = account.value;
     review = null;
     updateRemoveSelected();
