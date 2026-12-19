@@ -1,11 +1,13 @@
 """Retire superseded prediction catalogs without accumulating full snapshots."""
 from contextlib import closing
+import logging
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 20261202
+SCHEMA_VERSION = 20261219
+MIN_DAILY_CONTRACTS = 250_000
 _schema_guard = threading.Lock()
 _schema_locks = {}
 
@@ -142,11 +144,42 @@ def cleanup_metrics(db):
     }
 
 
+def meets_volume_floor(row):
+    volume = row.get("volume24h")
+    return volume is not None and volume >= MIN_DAILY_CONTRACTS
+
+
+def remove_low_volume_snapshots(db):
+    """Purge ineligible market records and repair their scan counts atomically."""
+    db.execute("""CREATE TEMP TABLE low_volume_snapshots (
+        stamp TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(stamp,id)) WITHOUT ROWID""")
+    db.execute("""INSERT INTO low_volume_snapshots
+        SELECT stamp,id FROM snapshots
+        WHERE COALESCE(CAST(json_extract(payload,'$.volume24h') AS REAL),0) < ?""",
+        (MIN_DAILY_CONTRACTS,))
+    db.execute("DELETE FROM market_catalog WHERE (stamp,id) IN (SELECT stamp,id FROM low_volume_snapshots)")
+    removed = db.execute("DELETE FROM snapshots WHERE (stamp,id) IN (SELECT stamp,id FROM low_volume_snapshots)").rowcount
+    counts = db.execute("SELECT COUNT(*),stamp FROM low_volume_snapshots GROUP BY stamp").fetchall()
+    db.executemany("UPDATE scans SET count=MAX(0,count-?) WHERE stamp=?", counts)
+    db.execute("DROP TABLE low_volume_snapshots")
+    optional = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE name IN ('ingestion_contract_keys','quote_observations','quote_current')"
+    )}
+    if "ingestion_contract_keys" in optional:
+        db.execute("DELETE FROM ingestion_contract_keys WHERE volume < ?", (MIN_DAILY_CONTRACTS,))
+    for table in ("quote_observations", "quote_current"):
+        if table in optional:
+            db.execute(f"""DELETE FROM {table}
+                WHERE COALESCE(CAST(json_extract(payload,'$.volume24h') AS REAL),0) < ?""", (MIN_DAILY_CONTRACTS,))
+    return removed
+
+
 def ensure_sort_schema(db):
     """Add nullable projection columns without rewriting historical snapshots."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        if db.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
             db.commit()
             return
         columns = {row[1] for row in db.execute("PRAGMA table_info(market_catalog)")}
@@ -165,9 +198,16 @@ def ensure_sort_schema(db):
             db.execute("ALTER TABLE market_catalog ADD COLUMN research_focus INTEGER")
         db.execute("CREATE INDEX IF NOT EXISTS catalog_focus_rank ON market_catalog(stamp,research_focus,quality DESC,liquidity DESC,id) WHERE research_noise=0")
         db.execute("CREATE INDEX IF NOT EXISTS catalog_classification_pending ON market_catalog(stamp,id) WHERE research_noise IS NULL")
-        db.execute("UPDATE market_catalog SET research_noise=NULL,research_focus=NULL WHERE research_noise=0")
-        db.execute("PRAGMA user_version=20261202")
+        if version < 20261202:
+            db.execute("UPDATE market_catalog SET research_noise=NULL,research_focus=NULL WHERE research_noise=0")
+        checkpoint_columns = {row[1] for row in db.execute("PRAGMA table_info(checkpoint)")}
+        if checkpoint_columns and "retrieved" not in checkpoint_columns:
+            db.execute("ALTER TABLE checkpoint ADD COLUMN retrieved INTEGER NOT NULL DEFAULT 0")
+        removed = remove_low_volume_snapshots(db)
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.commit()
+        logging.getLogger("uvicorn.error").info("Prediction volume cleanup removed %d snapshots from %s",
+                                               removed, Path(db.execute("PRAGMA database_list").fetchone()[2]).name)
     except Exception:
         db.rollback()
         raise

@@ -16,12 +16,12 @@ class OptimizationTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def market(self,ticker="A",status="active"):
-        return {"ticker":ticker,"market_type":"binary","status":status,"title":"AI chip","rules_primary":"Rules","updated_time":(ki.now()-timedelta(minutes=3)).isoformat(),"yes_bid_dollars":".6","yes_ask_dollars":".8","yes_bid_size_fp":"10","yes_ask_size_fp":"10"}
+        return {"ticker":ticker,"market_type":"binary","volume_24h_fp":"250000","status":status,"title":"AI chip","rules_primary":"Rules","updated_time":(ki.now()-timedelta(minutes=3)).isoformat(),"yes_bid_dollars":".6","yes_ask_dollars":".8","yes_bid_size_fp":"10","yes_ask_size_fp":"10"}
 
     def seed(self):
         cp=ki.persist(ki.begin(),[self.market()],None)
         ki.finish(cp)
-        cp=pm.persist_page(pm.begin_checkpoint(),[{"id":"1","question":"AI chips","active":True,"closed":False,"outcomes":["Yes","No"],"outcomePrices":[".4",".6"]}],None)
+        cp=pm.persist_page(pm.begin_checkpoint(),[{"id":"1","question":"AI chips","volume24hr":250_000,"active":True,"closed":False,"outcomes":["Yes","No"],"outcomePrices":[".4",".6"]}],None)
         pm.finish_checkpoint(cp)
 
     def test_combined_catalog(self):

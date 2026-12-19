@@ -54,7 +54,7 @@ def begin():
             db.execute("INSERT OR IGNORE INTO scan_settings VALUES(?,100)",(existing["stamp"],))
         else:
             stamp=now().isoformat()
-            db.execute("INSERT INTO checkpoint VALUES(1,?,NULL,0,0)",(stamp,))
+            db.execute("INSERT INTO checkpoint(id,stamp,cursor,pages,exhausted) VALUES(1,?,NULL,0,0)",(stamp,))
             db.execute("INSERT INTO scan_settings VALUES(?,1000)",(stamp,))
         return dict(db.execute("SELECT * FROM checkpoint WHERE id=1").fetchone())
 
@@ -127,7 +127,8 @@ def persist(cp, page, cursor):
     pm.classify_kalshi(rows)
     with prediction_exclusions.write_gate, closing(connect()) as db, db:
         excluded=prediction_exclusions.predicate()
-        rows=[row for row in rows if pm.in_research_scope(row["title"], symbols) and not excluded(row["title"])]
+        rows=[row for row in rows if prediction_storage.meets_volume_floor(row)
+              and pm.in_research_scope(row["title"], symbols) and not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         assert_owner(db, cp)
         if cp["exhausted"]:
@@ -144,8 +145,8 @@ def persist(cp, page, cursor):
         db.executemany("INSERT OR REPLACE INTO snapshots VALUES(?,?,?)",
                        [(cp["stamp"],mid,payload) for mid,_,_,payload in packed])
         db.executemany("INSERT OR REPLACE INTO market_catalog (stamp,id,fingerprint,topics,tickers,search_text,liquidity,quality,prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready,research_noise,research_focus) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [pm.catalog_record(cp["stamp"],r) for r in rows])
-        db.execute("UPDATE checkpoint SET cursor=?,pages=pages+1,exhausted=? WHERE id=1",
-                   (cursor, int(not cursor)))
+        db.execute("UPDATE checkpoint SET cursor=?,pages=pages+1,exhausted=?,retrieved=retrieved+? WHERE id=1",
+                   (cursor, int(not cursor), len(page)))
         return dict(db.execute("SELECT * FROM checkpoint WHERE id=1").fetchone())
 
 
@@ -157,7 +158,7 @@ def finish(cp):
         if not cp["exhausted"]:
             raise ValueError("Cannot publish incomplete Kalshi scan")
         count = db.execute("SELECT COUNT(*) FROM snapshots WHERE stamp=?", (cp["stamp"],)).fetchone()[0]
-        if not count:
+        if not (count or cp["retrieved"]):
             # Discard an exhausted empty attempt so the next cycle can retry.
             db.execute("DELETE FROM cursors WHERE stamp=?", (cp["stamp"],))
             db.execute("DELETE FROM checkpoint WHERE id=1")
@@ -168,7 +169,7 @@ def finish(cp):
             db.execute("DELETE FROM checkpoint WHERE id=1")
         pm.clear_ingestion_keys(db, cp["stamp"])
         db.execute("DELETE FROM scan_settings WHERE stamp=?",(cp["stamp"],))
-    if not count:
+    if not (count or cp["retrieved"]):
         raise ValueError("Empty Kalshi scan; prior completed scan retained")
     return count
 

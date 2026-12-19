@@ -20,12 +20,12 @@ class PredictionExclusionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch("app.options.api.watchlist_db_path",return_value=Path(tmp)/"watch.sqlite3"):
             title="Russia Ukraine ceasefire agreement March 31 2027"
             cp=pm.begin_checkpoint()
-            page=[{"id":"bad","question":title,"description":"Terms","active":True,"closed":False},
-                  {"id":"good","question":"Nuclear power licensing decision","description":"Terms","active":True,"closed":False}]
+            page=[{"id":"bad","question":title,"description":"Terms","active":True,"closed":False,"volume24hr":250_000},
+                  {"id":"good","question":"Nuclear power licensing decision","description":"Terms","active":True,"closed":False,"volume24hr":250_000}]
             cp=pm.persist_page(cp,page,None)
             self.assertEqual(pm.finish_checkpoint(cp),2)
             kcp=ki.begin()
-            kp=[{"ticker":"BAD","title":title,"market_type":"binary","status":"active"},{"ticker":"GOOD","title":"Nuclear reactor licensing","market_type":"binary","status":"active"}]
+            kp=[{"ticker":"BAD","title":title,"market_type":"binary","status":"active","volume_24h_fp":"250000"},{"ticker":"GOOD","title":"Nuclear reactor licensing","market_type":"binary","status":"active","volume_24h_fp":"250000"}]
             kcp=ki.persist(kcp,kp,None)
             self.assertEqual(ki.finish(kcp),2)
             rule=ex.add_rule(title)

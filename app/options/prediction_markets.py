@@ -249,7 +249,8 @@ def persist_page(cp, page, next_cursor):
     observed = datetime.now(timezone.utc).isoformat()
     with prediction_exclusions.write_gate, closing(connect()) as db, db:
         excluded=prediction_exclusions.predicate()
-        rows=[row for row in rows if in_research_scope(row["title"], symbols) and not excluded(row["title"])]
+        rows=[row for row in rows if prediction_storage.meets_volume_floor(row)
+              and in_research_scope(row["title"], symbols) and not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone()
         if current is None or dict(current)!=cp:
@@ -275,8 +276,8 @@ def finish_checkpoint(cp):
         if current is None or dict(current)!=cp or not cp["exhausted"]:
             raise ValueError("Cannot publish an incomplete scan")
         count = db.execute("SELECT COUNT(*) FROM snapshots WHERE stamp=?",(cp["stamp"],)).fetchone()[0]
-        if not count:
-            raise ValueError("Empty active scan; previous complete snapshot retained")
+        if not cp["retrieved"]:
+            raise ValueError("Empty provider scan; previous complete snapshot retained")
         prediction_storage.publish_rolling_scan(db, cp["stamp"])
         db.execute("INSERT INTO scans VALUES (?,?)",(cp["stamp"],count))
         clear_ingestion_keys(db, cp["stamp"])
@@ -1698,7 +1699,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["direct-contract-scope-v3",str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
+    payload=json.dumps(["direct-contract-scope-volume-v4",str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
