@@ -77,13 +77,13 @@ class PredictionStorageTests(unittest.TestCase):
                 CREATE TABLE scans(stamp TEXT PRIMARY KEY,count INTEGER);
                 CREATE TABLE quote_current(id TEXT PRIMARY KEY,payload TEXT);
                 INSERT INTO snapshots VALUES
-                    ('scan','low','{"volume24h":89999.99}'),
-                    ('scan','boundary','{"volume24h":90000}'),
+                    ('scan','low','{"volume24h":29999.99}'),
+                    ('scan','boundary','{"volume24h":30000}'),
                     ('scan','missing','{}'),
-                    ('pending','low','{"volume24h":89999.98}');
+                    ('pending','low','{"volume24h":29999.98}');
                 INSERT INTO market_catalog SELECT stamp,id FROM snapshots;
                 INSERT INTO scans VALUES ('scan',3);
-                INSERT INTO quote_current VALUES ('low','{"volume24h":5}'), ('boundary','{"volume24h":90000}');
+                INSERT INTO quote_current VALUES ('low','{"volume24h":5}'), ('boundary','{"volume24h":30000}');
             """)
             with db:
                 self.assertEqual(prediction_storage.remove_low_volume_snapshots(db), 3)
@@ -91,6 +91,32 @@ class PredictionStorageTests(unittest.TestCase):
             for table in ("snapshots", "market_catalog", "quote_current"):
                 self.assertEqual(db.execute(f"SELECT id FROM {table}").fetchall(), [("boundary",)])
             self.assertEqual(db.execute("SELECT count FROM scans").fetchone()[0], 1)
+
+    def test_floor_upgrade_restarts_both_providers_without_unpublishing_results(self):
+        from app.options import kalshi_ingestion, prediction_markets
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "app.options.api.watchlist_db_path", return_value=Path(directory) / "watch.sqlite3"
+        ):
+            for connect, begin, checkpoint, cursors in (
+                (prediction_markets.connect, prediction_markets.begin_checkpoint, "scan_checkpoint", "scan_cursors"),
+                (kalshi_ingestion.connect, kalshi_ingestion.begin, "checkpoint", "cursors"),
+            ):
+                old = begin()["stamp"]
+                with closing(connect()) as db, db:
+                    db.execute("INSERT INTO scans VALUES ('published',1)")
+                    db.execute(f"UPDATE {checkpoint} SET cursor='old-cursor',pages=12 WHERE id=1")
+                    db.execute(f"INSERT INTO {cursors} VALUES (?,'old-cursor')", (old,))
+                    db.execute("PRAGMA user_version=20261219")
+                restarted = begin()
+                self.assertNotEqual(restarted["stamp"], old)
+                self.assertIsNone(restarted["cursor"])
+                self.assertEqual(restarted["pages"], 0)
+                self.assertEqual(begin(), restarted)
+                with closing(connect()) as db:
+                    self.assertEqual(db.execute("SELECT stamp,count FROM scans").fetchone()[:], ("published", 1))
+                    self.assertEqual(db.execute("SELECT retired FROM rolling_prediction_scans WHERE stamp=?", (old,)).fetchone()[0], 1)
+                    self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {cursors}").fetchone()[0], 0)
 
     def test_research_projection_is_bounded_and_indexed_at_production_scale(self):
         import time

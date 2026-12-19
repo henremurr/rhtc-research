@@ -6,8 +6,8 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 20261219
-MIN_DAILY_CONTRACTS = 90_000
+SCHEMA_VERSION = 20261220
+MIN_DAILY_CONTRACTS = 30_000
 _schema_guard = threading.Lock()
 _schema_locks = {}
 
@@ -174,6 +174,31 @@ def remove_low_volume_snapshots(db):
     return removed
 
 
+def restart_volume_scan(db):
+    """Queue discovery from page one while the last completed catalog stays live."""
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    kalshi = "checkpoint" in tables
+    checkpoint, cursors = ("checkpoint", "cursors") if kalshi else ("scan_checkpoint", "scan_cursors")
+    if checkpoint not in tables:
+        return
+    previous = db.execute(f"SELECT stamp FROM {checkpoint} WHERE id=1").fetchone()
+    if not previous and not db.execute("SELECT 1 FROM scans LIMIT 1").fetchone():
+        return
+    if previous:
+        stamp = previous[0]
+        db.execute("INSERT OR IGNORE INTO rolling_prediction_scans(stamp,retired) VALUES (?,1)", (stamp,))
+        db.execute(f"DELETE FROM {cursors} WHERE stamp=?", (stamp,))
+        db.execute(f"DELETE FROM {checkpoint} WHERE id=1")
+        for table in ("ingestion_contract_keys", "scan_settings"):
+            if table in tables:
+                db.execute(f"DELETE FROM {table} WHERE stamp=?", (stamp,))
+    stamp = datetime.now(timezone.utc).isoformat()
+    db.execute(f"""INSERT INTO {checkpoint}(id,stamp,cursor,pages,retrieved,exhausted)
+        VALUES (1,?,NULL,0,0,0)""", (stamp,))
+    if kalshi:
+        db.execute("INSERT INTO scan_settings VALUES (?,1000)", (stamp,))
+
+
 def ensure_sort_schema(db):
     """Add nullable projection columns without rewriting historical snapshots."""
     db.execute("BEGIN IMMEDIATE")
@@ -203,11 +228,14 @@ def ensure_sort_schema(db):
         checkpoint_columns = {row[1] for row in db.execute("PRAGMA table_info(checkpoint)")}
         if checkpoint_columns and "retrieved" not in checkpoint_columns:
             db.execute("ALTER TABLE checkpoint ADD COLUMN retrieved INTEGER NOT NULL DEFAULT 0")
-        removed = remove_low_volume_snapshots(db)
+        removed = remove_low_volume_snapshots(db) if version < 20261219 else 0
+        if 0 < version < 20261220:
+            restart_volume_scan(db)
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.commit()
-        logging.getLogger("uvicorn.error").info("Prediction volume cleanup removed %d snapshots from %s",
-                                               removed, Path(db.execute("PRAGMA database_list").fetchone()[2]).name)
+        if version < 20261219:
+            logging.getLogger("uvicorn.error").info("Prediction volume cleanup removed %d snapshots from %s",
+                                                   removed, Path(db.execute("PRAGMA database_list").fetchone()[2]).name)
     except Exception:
         db.rollback()
         raise

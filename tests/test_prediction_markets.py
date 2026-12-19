@@ -311,10 +311,10 @@ class PredictionMarketTests(unittest.TestCase):
             "app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"
         ), patch("app.options.api.read_watchlist", return_value=[]):
             base = {"question": "Will the nuclear reactor be approved?", "active": True, "closed": False}
-            page = [dict(base, id="eligible", volume24hr=90_000),
-                    dict(base, id="low", volume24hr=89_999.99),
+            page = [dict(base, id="eligible", volume24hr=30_000),
+                    dict(base, id="low", volume24hr=29_999.99),
                     dict(base, id="missing"),
-                    dict(base, id="rediscovered", volume24hr=98_673.66,
+                    dict(base, id="rediscovered", volume24hr=45_000,
                          question="Will an AI model top the benchmark?")]
             self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page, None)), 2)
             self.assertEqual({row["id"] for row in pm.latest()[1]}, {"eligible", "rediscovered"})
