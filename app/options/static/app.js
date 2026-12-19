@@ -3288,13 +3288,17 @@ function closeStockReportViewer(){
   $('#detail-stock-reports').hidden=true;
 }
 
-async function analyzeDisplayedSymbols(){
+const failedCallAnalyses = new Set();
+async function analyzeDisplayedSymbols(retryOnly = false){
   const button=$('#analyze-displayed-btn'),stockButton=$('#analyze-displayed-stocks-btn'),progress=$('#batch-analysis-status');
   const symbols=[...new Set([...document.querySelectorAll('#rows .ticker-details-btn')].map(el=>el.textContent.trim()).filter(Boolean))];
+  const retryButton=$('#retry-call-analysis-btn');
+  if(button.disabled||stockButton.disabled)return;
   const rowsBySymbol=new Map(state.rows.map(row=>[row.symbol,row]));
   const sets=[];
   const skipped=[];
   for(const symbol of symbols){
+    if(retryOnly&&!failedCallAnalyses.has(symbol))continue;
     const stockRow=rowsBySymbol.get(symbol);
     const row=stockRow&&screenerPinnedRow(stockRow);
     if(!hasAnalyzableCallData(row)){
@@ -3304,11 +3308,13 @@ async function analyzeDisplayedSymbols(){
     sets.push({symbol,calls:[analysisScreenForRow(row)]});
   }
   if(!sets.length){
-    progress.textContent='There are no quoted pinned calls to analyze.';
+    progress.textContent=retryOnly?'No failed calls with a quoted pin in this view.':'There are no quoted pinned calls to analyze.';
     progress.title=skipped.join('\n');
     toast(progress.textContent);
     return;
   }
+  failedCallAnalyses.clear();
+  retryButton.hidden=true;
   const failures=[];
   let updated=0;
   progress.removeAttribute('title');
@@ -3325,7 +3331,9 @@ async function analyzeDisplayedSymbols(){
         state.watchlist=state.watchlist.map(row=>row.symbol===symbol?{...row,call_score:data.call_score}:row);
         updated++;
       }catch(error){
-        const reason=error.name==='AbortError'?'Analysis request timed out.':error.message;
+        const reason=error.name==='AbortError'?'Analysis request timed out.':
+          error instanceof TypeError?'Connection interrupted while loading the analysis.':error.message;
+        failedCallAnalyses.add(symbol);
         failures.push(`${symbol}: ${reason}`);
       }
     }
@@ -3339,6 +3347,7 @@ async function analyzeDisplayedSymbols(){
     toast(summary);
   }finally{
     button.disabled=false;stockButton.disabled=false;
+    retryButton.hidden=!failedCallAnalyses.size;
     if(updated)renderRows();
   }
 }
@@ -5229,7 +5238,7 @@ function hideInfrastructureInventory(){
 
 $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#infra-refresh').addEventListener('click',runInfrastructureInventory);
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
-$('#analyze-displayed-btn').addEventListener('click',analyzeDisplayedSymbols);$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
+$('#analyze-displayed-btn').addEventListener('click',()=>analyzeDisplayedSymbols());$('#retry-call-analysis-btn').addEventListener('click',()=>analyzeDisplayedSymbols(true));$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
 const tickerSearch=$('#search');
 const quotedTickerDialog=$('#quoted-ticker-dialog');
 const quotedTickerForm=$('#quoted-ticker-form');
