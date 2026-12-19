@@ -211,8 +211,15 @@
         : 'Keep the current call for now. The screened replacements supplied no verified credit meeting your target.';
       feedback.textContent = [quote.source === 'tradier_sandbox' ? 'Tradier sandbox · delayed' : 'Tradier quotes',
         quote.as_of ? 'Closing ask ' + stamp(quoteTime(quote.as_of)) : 'Quote time unavailable'].join(' · ');
+      const contracts = item.call.contracts;
+      const callLabel = (strike, expiry) =>
+        item.ticker + ' ' + money(strike) + ' call · ' + expiry + ' · ' + contracts
+        + (contracts === 1 ? ' contract' : ' contracts');
+      const currentCall = callLabel(item.call.strike, item.due);
+      const closingAsk = 'Closing ask ' + money(quote.ask) + ' per share';
+      const stockQuote = item.ticker + ' last ' + money(quote.last) + ' · stock bid ' + money(quote.stock_bid);
       const table = node('table');
-      table.setAttribute('aria-label', 'Covered call trade outcomes');
+      table.setAttribute('aria-label', item.ticker + ' covered call trade outcomes');
       const header = table.createTHead().insertRow();
       for (const label of ['Trade', 'Cash now', 'Stock −20%', 'Stock +20%']) {
         const cell = node('th', label);
@@ -220,19 +227,24 @@
         header.append(cell);
       }
       const body = table.createTBody();
-      const add = (name, cash, strike, closed = false) => {
+      const add = (name, details, cash, strike, closed = false) => {
         const row = body.insertRow();
         const outcome = factor => money(closed ? cash == null ? null : 0 : scenario(strike, cash, factor));
-        row.append(node('td', name), node('td', money(cash)), node('td', outcome(0.8)), node('td', outcome(1.2)));
+        const trade = node('th');
+        trade.scope = 'row';
+        trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
+        row.append(trade, node('td', money(cash)), node('td', outcome(0.8)), node('td', outcome(1.2)));
       };
-      add('Keep covered call', 0, item.call.strike);
-      add('Buy back call, keep shares', close == null ? null : -close, null);
-      add('Buy back call and sell ' + shares + ' shares', exit, null, true);
+      add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
+      add('Buy back call, keep shares', [currentCall, closingAsk], close == null ? null : -close, null);
+      add('Buy back call and sell ' + shares + ' shares', [currentCall, closingAsk], exit, null, true);
       for (const roll of rolled) {
-        add('Roll to ' + money(roll.strike) + ' · ' + roll.expiry + ' · ' + money(roll.weeklyCredit) + '/week',
-          roll.credit, roll.strike);
+        add('Roll to ' + callLabel(roll.strike, roll.expiry), [
+          'Close ' + currentCall + ' · ask ' + money(quote.ask) + ' per share',
+          'Replacement bid ' + money(roll.bid) + ' per share · ' + money(roll.weeklyCredit) + '/week',
+        ], roll.credit, roll.strike);
       }
-      comparison.replaceChildren(node('strong', recommendation), table);
+      comparison.replaceChildren(node('strong', recommendation), node('div', stockQuote, 'review-status'), table);
       if (exitProfit != null) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
