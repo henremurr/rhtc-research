@@ -5,7 +5,7 @@ import logging
 from contextlib import closing
 from datetime import timedelta
 import httpx
-from app.options import kalshi_ingestion as ki, kalshi_provider as kp
+from app.options import kalshi_ingestion as ki, kalshi_provider as kp, prediction_storage
 
 log=logging.getLogger(__name__)
 lock=asyncio.Lock()
@@ -68,6 +68,8 @@ def persist(requested,markets):
         state=market.get("status")
         if not isinstance(state,str) or not state:
             raise ValueError("Missing quote lifecycle state")
+        if not prediction_storage.meets_volume_floor(row):
+            continue
         key,blob,_=ki.compact(row)
         metadata.append((key,blob))
         # Keep exact contract metadata identity with the quote. Do not

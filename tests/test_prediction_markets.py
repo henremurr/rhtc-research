@@ -124,7 +124,7 @@ class PredictionMarketTests(unittest.TestCase):
             {"id": "4", "question": "Different company", "description": "A company named Roklo"},
         ]
         for row in rows:
-            row.update(active=True, closed=False)
+            row.update(active=True, closed=False, volume24hr=250_000)
         with tempfile.TemporaryDirectory() as folder, \
              patch("app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"), \
              patch("app.options.api.read_watchlist", return_value=[]):
@@ -151,10 +151,10 @@ class PredictionMarketTests(unittest.TestCase):
         base = {"question": "Will the nuclear reactor receive approval?",
                 "description": "Settled based on the published agency decision.",
                 "endDate": "2027-01-01T00:00:00Z", "outcomes": ["Yes", "No"],
-                "outcomePrices": ["0.6", "0.4"], "active": True, "closed": False}
-        rows = [{**base, "id": "low", "volume24hr": 10},
-                {**base, "id": "high", "volume24hr": 40},
-                {**base, "id": "later", "endDate": "2027-02-01T00:00:00Z", "volume24hr": 20}]
+                "outcomePrices": ["0.6", "0.4"], "active": True, "closed": False, "volume24hr": 250_000}
+        rows = [{**base, "id": "low", "volume24hr": 250_010},
+                {**base, "id": "high", "volume24hr": 250_040},
+                {**base, "id": "later", "endDate": "2027-02-01T00:00:00Z", "volume24hr": 250_020}]
         rows.extend({**base, "id": str(i), "question": f"Will nuclear reactor {i} receive approval?"}
                     for i in range(501))
         with tempfile.TemporaryDirectory() as folder, \
@@ -169,8 +169,8 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual(result["duplicates_removed"], 0)
             self.assertEqual(len(result["tiles"]), 503)
             tiles = {row[1]: row[2:] for row in result["tiles"]}
-            self.assertEqual(tiles["high"], (0.6, 40.0))
-            self.assertEqual(tiles["later"], (0.6, 20.0))
+            self.assertEqual(tiles["high"], (0.6, 250_040.0))
+            self.assertEqual(tiles["later"], (0.6, 250_020.0))
             self.assertNotIn("low", tiles)
             self.assertEqual(pm.heat_map_contract(id="high", provider="polymarket")["id"], "high")
             with pm.connect() as db:
@@ -197,7 +197,7 @@ class PredictionMarketTests(unittest.TestCase):
             rows.append({"id": mid, "question": f"Will average **gas prices** be above ${price}?",
                          "description": f"Resolves Yes when observed national gas prices are above ${price}.",
                          "endDate": deadline, "outcomes": ["Yes", "No"],
-                         "outcomePrices": ["0.6", "0.4"], "volume24hr": volume,
+                         "outcomePrices": ["0.6", "0.4"], "volume24hr": 250_000 + volume,
                          "active": True, "closed": False})
         with tempfile.TemporaryDirectory() as folder, \
              patch("app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"), \
@@ -212,7 +212,7 @@ class PredictionMarketTests(unittest.TestCase):
             self.assertEqual(set(tiles), {"high"})
             self.assertEqual(tiles["high"][4][1][4], "2027-02-01")
             self.assertEqual(tiles["high"][4][0][:3],
-                             ["Will average gas prices be above $3.4850?", .6, 175.0])
+                             ["Will average gas prices be above $3.4850?", .6, 250_175.0])
             deduplicated = pm._markets_uncached(offset=0, limit=10, deduplicate=True)
             self.assertEqual(deduplicated["count"], 1)
 
@@ -283,7 +283,7 @@ class PredictionMarketTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"):
                 cp=pm.begin_checkpoint()
-                page=[{"id":"1","question":"AI chips","active":True,"closed":False},
+                page=[{"id":"1","question":"AI chips","active":True,"closed":False,"volume24hr":250_000},
                       {"id":"2","question":"Closed","active":True,"closed":True}]
                 cp=pm.persist_page(cp,page,"next")
                 self.assertEqual(pm.checkpoint(),cp)
@@ -294,12 +294,30 @@ class PredictionMarketTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pm.persist_page(cp,page,"next")
                 self.assertEqual(pm.checkpoint(),cp)
-                cp=pm.persist_page(cp,[{"id":"3","question":"Nuclear reactor approval","active":True,"closed":False}],None)
+                cp=pm.persist_page(cp,[{"id":"3","question":"Nuclear reactor approval","active":True,"closed":False,"volume24hr":250_000}],None)
                 self.assertEqual(pm.finish_checkpoint(cp),2)
                 self.assertIsNone(pm.checkpoint())
                 scan,rows=pm.latest()
                 self.assertEqual(scan["count"],2)
                 self.assertEqual({r["id"] for r in rows},{"1","3"})
+
+    def test_ingestion_rejects_subthreshold_and_missing_daily_volume(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.options import prediction_markets as pm
+
+        with tempfile.TemporaryDirectory() as folder, patch(
+            "app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"
+        ), patch("app.options.api.read_watchlist", return_value=[]):
+            base = {"question": "Will the nuclear reactor be approved?", "active": True, "closed": False}
+            page = [dict(base, id="eligible", volume24hr=250_000),
+                    dict(base, id="low", volume24hr=249_999.99),
+                    dict(base, id="missing")]
+            self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page, None)), 1)
+            self.assertEqual([row["id"] for row in pm.latest()[1]], ["eligible"])
+            self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page[1:], None)), 0)
+            self.assertEqual(pm.latest()[1], [])
 
     def test_daily_request_cap(self):
         import tempfile
@@ -471,7 +489,7 @@ class PredictionMarketTests(unittest.TestCase):
         from app.options import prediction_markets as pm
         with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"):
             records=[{"id":"held","question":"Will $OKLO obtain nuclear approval?"},{"id":"reviewed","question":"Will nuclear power expand?"},{"id":"noise","question":"Will NBA use AI?"},{"id":"macro","question":"Will inflation rise?"}]
-            cp=pm.persist_page(pm.begin_checkpoint(),[dict(x,active=True,closed=False) for x in records],None)
+            cp=pm.persist_page(pm.begin_checkpoint(),[dict(x,active=True,closed=False,volume24hr=250_000) for x in records],None)
             pm.finish_checkpoint(cp)
             with closing(pm.connect()) as db,db:
                 row=pm.normalize(records[1])
@@ -494,7 +512,7 @@ class PredictionMarketTests(unittest.TestCase):
         from app.options import prediction_markets as pm
         with tempfile.TemporaryDirectory() as folder, patch("app.options.api.watchlist_db_path",return_value=Path(folder)/"watch.sqlite3"), patch("app.options.api.read_watchlist",return_value=[]):
             records=[{"id":"sport","question":"Will FC Test win on 2026-11-29?","description":"AI infrastructure sponsor"},{"id":"research","question":"Will nuclear power expand?"},{"id":"other","question":"Will a contestant wear a hat?"}]
-            cp=pm.persist_page(pm.begin_checkpoint(),[dict(x,active=True,closed=False) for x in records],None)
+            cp=pm.persist_page(pm.begin_checkpoint(),[dict(x,active=True,closed=False,volume24hr=250_000) for x in records],None)
             pm.finish_checkpoint(cp)
             result=pm.markets(offset=0,limit=1)
             self.assertEqual(result["count"],1)

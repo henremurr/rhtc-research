@@ -55,8 +55,9 @@ class PredictionStorageTests(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE market_catalog(stamp TEXT,id TEXT,search_text TEXT DEFAULT '',topics TEXT DEFAULT '[]',tickers TEXT DEFAULT '[]',quality INTEGER DEFAULT 0,liquidity REAL DEFAULT 0,PRIMARY KEY(stamp,id));
                 CREATE TABLE snapshots(stamp TEXT,id TEXT,payload TEXT,PRIMARY KEY(stamp,id));
+                CREATE TABLE scans(stamp TEXT PRIMARY KEY,count INTEGER);
             """)
-            payload=json.dumps({"probabilities":{"YES":.7,"No":.3},"volume24h":12,"liquidity":0})
+            payload=json.dumps({"probabilities":{"YES":.7,"No":.3},"volume24h":250_000,"liquidity":0})
             with db:
                 db.execute("INSERT INTO market_catalog(stamp,id) VALUES ('s','a')")
                 db.execute("INSERT INTO snapshots VALUES ('s','a',?)",(payload,))
@@ -65,13 +66,38 @@ class PredictionStorageTests(unittest.TestCase):
             with db:
                 self.assertFalse(prediction_storage.backfill_sort_columns(db,"s",1))
                 self.assertTrue(prediction_storage.backfill_sort_columns(db,"s",1))
-            self.assertEqual(db.execute("SELECT prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready FROM market_catalog").fetchone(),(.7,.3,12,0,1))
+            self.assertEqual(db.execute("SELECT prob_yes,prob_no,volume_sort,liquidity_sort,sort_ready FROM market_catalog").fetchone(),(.7,.3,250_000,0,1))
             self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()[0],payload)
+
+    def test_volume_migration_purges_legacy_snapshots_and_repairs_scan_counts(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE snapshots(stamp TEXT,id TEXT,payload TEXT,PRIMARY KEY(stamp,id));
+                CREATE TABLE market_catalog(stamp TEXT,id TEXT,PRIMARY KEY(stamp,id));
+                CREATE TABLE scans(stamp TEXT PRIMARY KEY,count INTEGER);
+                CREATE TABLE quote_current(id TEXT PRIMARY KEY,payload TEXT);
+                INSERT INTO snapshots VALUES
+                    ('scan','low','{"volume24h":98673.66}'),
+                    ('scan','boundary','{"volume24h":250000}'),
+                    ('scan','missing','{}'),
+                    ('pending','low','{"volume24h":249999.99}');
+                INSERT INTO market_catalog SELECT stamp,id FROM snapshots;
+                INSERT INTO scans VALUES ('scan',3);
+                INSERT INTO quote_current VALUES ('low','{"volume24h":5}'), ('boundary','{"volume24h":250000}');
+            """)
+            with db:
+                self.assertEqual(prediction_storage.remove_low_volume_snapshots(db), 3)
+                self.assertEqual(prediction_storage.remove_low_volume_snapshots(db), 0)
+            for table in ("snapshots", "market_catalog", "quote_current"):
+                self.assertEqual(db.execute(f"SELECT id FROM {table}").fetchall(), [("boundary",)])
+            self.assertEqual(db.execute("SELECT count FROM scans").fetchone()[0], 1)
 
     def test_research_projection_is_bounded_and_indexed_at_production_scale(self):
         import time
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE market_catalog(stamp TEXT,id TEXT,search_text TEXT,topics TEXT,tickers TEXT,quality INTEGER,liquidity REAL,PRIMARY KEY(stamp,id))")
+            db.execute("CREATE TABLE snapshots(stamp TEXT,id TEXT,payload TEXT,PRIMARY KEY(stamp,id))")
+            db.execute("CREATE TABLE scans(stamp TEXT PRIMARY KEY,count INTEGER)")
             prediction_storage.ensure_sort_schema(db)
             with db:
                 db.executemany("INSERT INTO market_catalog(stamp,id,search_text,topics,tickers,quality,liquidity,research_noise,research_focus) VALUES (?,?,?,?,?,?,?,?,?)",(
@@ -105,7 +131,7 @@ class PredictionStorageTests(unittest.TestCase):
                 calls.append(1)
                 time.sleep(.05)
                 db.execute("CREATE TABLE fixture (id INTEGER)")
-                db.execute("PRAGMA user_version=20261202")
+                db.execute(f"PRAGMA user_version={prediction_storage.SCHEMA_VERSION}")
                 db.commit()
             def worker(_):
                 barrier.wait(timeout=5)
@@ -124,11 +150,11 @@ class PredictionStorageTests(unittest.TestCase):
                 if len(attempts)==1:
                     raise sqlite3.OperationalError("database is locked")
                 db.execute("CREATE TABLE fixture (id INTEGER)")
-                db.execute("PRAGMA user_version=20261202")
+                db.execute(f"PRAGMA user_version={prediction_storage.SCHEMA_VERSION}")
                 db.commit()
             with patch.object(prediction_storage.time,"sleep"):
                 with closing(prediction_storage.connect_initialized(path,initialize)) as db:
-                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],20261202)
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],prediction_storage.SCHEMA_VERSION)
             self.assertEqual(len(attempts),2)
             with self.assertRaises(sqlite3.ProgrammingError):
                 attempts[0].execute("SELECT 1")

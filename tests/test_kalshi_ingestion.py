@@ -10,7 +10,7 @@ from app.options import kalshi_ingestion as k
 
 
 def market(ticker):
-    return {"ticker": ticker, "title": f"Nuclear reactor {ticker} approval", "market_type": "binary", "status": "active"}
+    return {"ticker": ticker, "title": f"Nuclear reactor {ticker} approval", "market_type": "binary", "status": "active", "volume_24h_fp": "250000"}
 
 
 class KalshiIngestionTests(unittest.TestCase):
@@ -41,6 +41,14 @@ class KalshiIngestionTests(unittest.TestCase):
         cp = k.persist(k.begin(), [first], "next")
         self.assertEqual(k.finish(k.persist(cp, [second], None)), 1)
         self.assertEqual([row["id"] for row in k.latest()[1]], ["kalshi:A"])
+
+    def test_low_volume_scan_replaces_prior_with_empty_catalog(self):
+        k.finish(k.persist(k.begin(), [market("A")], None))
+        page = [dict(market("A"), volume_24h_fp="249999.99")]
+        self.assertEqual(k.finish(k.persist(k.begin(), page, None)), 0)
+        scan, rows = k.latest()
+        self.assertEqual(scan["count"], 0)
+        self.assertEqual(rows, [])
 
     def test_empty_attempt_preserves_prior(self):
         cp = k.persist(k.begin(), [market("A")], None)
@@ -137,7 +145,7 @@ class KalshiIngestionTests(unittest.TestCase):
 
     def test_checkpoint_page_size_preservation(self):
         with closing(k.connect()) as db,db:
-            db.execute("INSERT INTO checkpoint VALUES(1,?, ?,5,0)",(k.now().isoformat(),"legacy-cursor"))
+            db.execute("INSERT INTO checkpoint(id,stamp,cursor,pages,exhausted) VALUES(1,?, ?,5,0)",(k.now().isoformat(),"legacy-cursor"))
         cp=k.begin()
         self.assertEqual(k.page_size(cp),100)
         self.assertEqual(cp["cursor"],"legacy-cursor")
