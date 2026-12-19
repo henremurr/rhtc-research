@@ -238,7 +238,7 @@
       const table = node('table');
       table.setAttribute('aria-label', item.ticker + ' covered call trade outcomes');
       const header = table.createTHead().insertRow();
-      for (const label of ['Trade', 'Cash now', 'Stock −20% · Per share', 'Stock +20% · Per share']) {
+      for (const label of ['Trade', 'Cash and option P/L', 'Stock −20% · Per share', 'Stock +20% · Per share']) {
         const cell = node('th', label);
         cell.scope = 'col';
         header.append(cell);
@@ -265,17 +265,25 @@
               + 'You also give up any future gains on those shares.';
           trade.append(node('strong', roll ? 'Recommended action · Roll the call'
             : 'Recommended action · Close the position'), steps, node('div', why));
-          const grossProceeds = (roll ? roll.bid : quote.stock_bid) * shares;
-          const gain = roll
-            ? Number.isFinite(premium) ? premium - close : null
-            : exitProfit;
-          cashCell.replaceChildren(
-            node('div', 'Buyback cost ' + money(close)),
-            node('div', (roll ? 'New call premium ' : 'Share sale proceeds ') + money(grossProceeds)),
-            node('strong', (roll ? 'Net roll credit ' : 'Net exit cash ') + money(cash)),
-          );
-          if (Number.isFinite(gain)) {
-            cashCell.append(node('div', (roll ? 'Closing call gain/loss ' : 'Position gain/loss ') + money(gain)));
+          if (roll) {
+            const hasPremium = Number.isFinite(premium);
+            cashCell.replaceChildren(
+              node('div', 'Old call premium received ' + money(premium)),
+              node('div', 'Buyback cost ' + money(-close)),
+              node('div', 'New call premium +' + money(roll.bid * shares)),
+              node('strong', 'Net option gain/loss ' + money(hasPremium ? premium + cash : null)),
+              node('div', 'Assumes the new call expires worthless.'),
+              node('div', 'Net cash today ' + money(cash)),
+            );
+          } else {
+            cashCell.replaceChildren(
+              node('div', 'Buyback cost ' + money(close)),
+              node('div', 'Share sale proceeds ' + money(quote.stock_bid * shares)),
+              node('strong', 'Net exit cash ' + money(cash)),
+            );
+            if (Number.isFinite(exitProfit)) {
+              cashCell.append(node('div', 'Position gain/loss ' + money(exitProfit)));
+            }
           }
         } else {
           trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
@@ -288,7 +296,7 @@
           const [title, steps, why] = trade.children;
           const sections = [
             {title: title.textContent, items: [...lines(steps).map((step, index) => (index + 1) + '. ' + step), why.textContent]},
-            {title: 'Cash now', items: lines(cashCell)},
+            {title: roll ? 'Roll premium and cash breakdown' : 'Cash now', items: lines(cashCell)},
             {title: 'Stock −20% · Per share', items: lines(down)},
             {title: 'Stock +20% · Per share', items: lines(up)},
             {title: 'Quote and scenario assumptions', items: [feedback.textContent,
@@ -330,7 +338,7 @@
       if (exitProfit != null && !recommendExit) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
-      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. At expiry, the model assumes assignment when the modeled stock price exceeds the strike. Net per share is the strike minus recorded holding cost. Option premiums appear under Cash now. The exit row assumes both trades fill.', 'review-status'));
+      comparison.append(node('p', 'Cash estimates use quoted bid and ask before fees or taxes. Weekly credit spreads a one-time credit over the weeks to expiry. At expiry, the model assumes assignment when the modeled stock price exceeds the strike. Net per share is the strike minus recorded holding cost. Option premiums appear under Cash and option P/L. The exit row assumes both trades fill.', 'review-status'));
     }
     goal.addEventListener('change', render);
     minimum.addEventListener('input', render);
