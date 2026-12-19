@@ -195,14 +195,18 @@
       const best = rolled.find(roll => covered && roll.credit > 0 && recent(roll.bid_date)
         && roll.weeklyCredit >= (minimum.valueAsNumber || 0));
       const askCurrent = close != null && recent(quote.as_of);
+      let recommendedRoll;
+      let recommendExit = false;
       let recommendation;
       if (!askCurrent) recommendation = 'No recommendation. A recent closing ask is unavailable.';
       else if (!covered) recommendation = 'Verify share coverage in your brokerage account before comparing trades.';
       else if (goal.value === 'downside') {
-        recommendation = exit != null && recent(quote.stock_bid_date)
+        recommendExit = exit != null && recent(quote.stock_bid_date);
+        recommendation = recommendExit
           ? 'Best fit for reducing downside: buy back the call and sell the ' + shares + ' covered shares.'
           : 'No recommendation. A recent stock bid is needed to estimate the exit.';
       } else if (best) {
+        recommendedRoll = best;
         recommendation = 'Best weekly-income candidate screened: roll to the ' + currency.format(best.strike)
           + ' call expiring ' + best.expiry + '. Estimated one-time credit ' + money(best.credit)
           + ', or ' + money(best.weeklyCredit) + ' per week until expiry.';
@@ -227,22 +231,24 @@
         header.append(cell);
       }
       const body = table.createTBody();
-      const add = (name, details, cash, strike, closed = false) => {
+      const add = (name, details, cash, strike, {closed = false, recommended = false} = {}) => {
         const row = body.insertRow();
+        if (recommended) row.classList.add('review-recommended-trade');
         const outcome = factor => money(closed ? cash == null ? null : 0 : scenario(strike, cash, factor));
         const trade = node('th');
         trade.scope = 'row';
-        trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
+        trade.append(node('strong', recommended ? 'Recommended · ' + name : name), ...details.map(detail => node('div', detail, 'review-status')));
         row.append(trade, node('td', money(cash)), node('td', outcome(0.8)), node('td', outcome(1.2)));
       };
       add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
       add('Buy back call, keep shares', [currentCall, closingAsk], close == null ? null : -close, null);
-      add('Buy back call and sell ' + shares + ' shares', [currentCall, closingAsk], exit, null, true);
+      add('Buy back call and sell ' + shares + ' shares', [currentCall, closingAsk], exit, null,
+        {closed: true, recommended: recommendExit});
       for (const roll of rolled) {
         add('Roll to ' + callLabel(roll.strike, roll.expiry), [
           'Close ' + currentCall + ' · ask ' + money(quote.ask) + ' per share',
           'Replacement bid ' + money(roll.bid) + ' per share · ' + money(roll.weeklyCredit) + '/week',
-        ], roll.credit, roll.strike);
+        ], roll.credit, roll.strike, {recommended: roll === recommendedRoll});
       }
       comparison.replaceChildren(node('strong', recommendation), node('div', stockQuote, 'review-status'), table);
       if (exitProfit != null) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)

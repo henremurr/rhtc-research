@@ -146,6 +146,14 @@
 .review-trade-results table { border-collapse: collapse; width: 100%; margin-block: 6px; table-layout: fixed; }
 .review-trade-results :is(th, td) { padding: 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .review-trade-results th:first-child { width: 48%; }
+.review-trade-results .review-recommended-trade :is(th, td) {
+  background: var(--call-alternative-background);
+  color: var(--call-alternative-ink);
+}
+.review-trade-results .review-recommended-trade .review-status { color: inherit; }
+.review-trade-results .review-recommended-trade th {
+  box-shadow: inset 3px 0 var(--call-alternative-border);
+}
 
 .catalyst-reaction { display: inline-block; width: .6em; height: .6em; margin-inline-end: .35em; border-radius: 50%; background: var(--reaction-color); vertical-align: .05em; }
 .catalyst-reaction-positive { --reaction-color: #4dd68c; }
