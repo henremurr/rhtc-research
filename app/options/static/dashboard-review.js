@@ -226,13 +226,30 @@
         header.append(cell);
       }
       const body = table.createTBody();
-      const add = (name, details, cash, strike, {closed = false, recommended = false} = {}) => {
+      const add = (name, details, cash, strike, {closed = false, recommended = false, roll = null} = {}) => {
         const row = body.insertRow();
         if (recommended) row.classList.add('review-recommended-trade');
         const outcome = factor => money(closed ? cash == null ? null : 0 : scenario(strike, cash, factor));
         const trade = node('th');
         trade.scope = 'row';
-        trade.append(node('strong', recommended ? 'Recommended · ' + name : name), ...details.map(detail => node('div', detail, 'review-status')));
+        if (recommended) {
+          const steps = node('ol');
+          steps.append(node('li', 'Buy to close ' + currentCall + ' · quoted ask ' + money(quote.ask) + ' per share'));
+          const nextStep = roll
+            ? 'Sell to open ' + callLabel(roll.strike, roll.expiry) + ' · quoted bid ' + money(roll.bid) + ' per share'
+            : 'Sell ' + shares + ' ' + item.ticker + ' shares · quoted bid ' + money(quote.stock_bid) + ' per share';
+          steps.append(node('li', nextStep));
+          const why = roll
+            ? 'Why this fits weekly income: This roll ranks highest among screened rolls with recent quotes that meet your target. '
+              + 'The one-time net credit works out to ' + money(roll.weeklyCredit)
+              + ' per week through expiry. The shares remain exposed to losses and the new call caps upside above its strike.'
+            : 'Why this reduces downside: Selling the covered shares removes their exposure to further declines once both legs fill. '
+              + 'You also give up any future gains on those shares.';
+          trade.append(node('strong', roll ? 'Recommended action · Roll the call'
+            : 'Recommended action · Close the position'), steps, node('div', why));
+        } else {
+          trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
+        }
         row.append(trade, node('td', money(cash)), node('td', outcome(0.8)), node('td', outcome(1.2)));
       };
       add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
@@ -243,27 +260,10 @@
         add('Roll to ' + callLabel(roll.strike, roll.expiry), [
           'Close ' + currentCall + ' · ask ' + money(quote.ask) + ' per share',
           'Replacement bid ' + money(roll.bid) + ' per share · ' + money(roll.weeklyCredit) + '/week',
-        ], roll.credit, roll.strike, {recommended: roll === recommendedRoll});
+        ], roll.credit, roll.strike, {recommended: roll === recommendedRoll, roll});
       }
-      let action = node('strong', recommendation);
-      if (recommendedRoll || recommendExit) {
-        action = node('div', '', 'review-recommended-action');
-        const steps = node('ol');
-        steps.append(node('li', 'Buy to close ' + currentCall + ' · quoted ask ' + money(quote.ask) + ' per share'));
-        if (recommendedRoll) {
-          steps.append(node('li', 'Sell to open ' + callLabel(recommendedRoll.strike, recommendedRoll.expiry)
-            + ' · quoted bid ' + money(recommendedRoll.bid) + ' per share'));
-        } else {
-          steps.append(node('li', 'Sell ' + shares + ' ' + item.ticker + ' shares · quoted bid '
-            + money(quote.stock_bid) + ' per share'));
-        }
-        const estimate = recommendedRoll
-          ? 'Estimated net credit ' + money(recommendedRoll.credit) + ' · ' + money(recommendedRoll.weeklyCredit) + '/week'
-          : 'Estimated net proceeds ' + money(exit);
-        action.append(node('strong', recommendedRoll ? 'Recommended action · Roll the call'
-          : 'Recommended action · Close the position'), steps, node('strong', estimate));
-      }
-      comparison.replaceChildren(action, node('div', stockQuote, 'review-status'), table);
+      comparison.replaceChildren(node('div', stockQuote, 'review-status'), table);
+      if (recommendation) comparison.prepend(node('strong', recommendation));
       if (exitProfit != null) comparison.append(node('p', 'Estimated gain/loss if you close both legs now: ' + money(exitProfit)
         + ' using the recorded share basis and original premium.'));
       if (Number.isFinite(premium)) comparison.append(node('p', 'Original premium already received: ' + money(premium) + '.'));
