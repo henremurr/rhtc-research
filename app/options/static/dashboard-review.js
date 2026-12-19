@@ -223,9 +223,9 @@
         if (!recommendExit) recommendation = 'No recommendation. A recent stock bid is needed to estimate the exit.';
       } else if (best) {
         recommendedRoll = best;
-      } else recommendation = quote.replacement_search_failed
-        ? 'Replacement chains unavailable. Keep the current call under review until quotes can be compared.'
-        : 'Keep the current call for now. The screened replacements supplied no verified credit meeting your target.';
+      } else if (quote.replacement_search_failed) {
+        recommendation = 'Replacement quotes are unavailable.';
+      }
       feedback.textContent = [quote.source === 'tradier_sandbox' ? 'Tradier sandbox · delayed' : 'Tradier quotes',
         quote.as_of ? 'Closing ask ' + stamp(quoteTime(quote.as_of)) : 'Quote time unavailable'].join(' · ');
       const contracts = item.call.contracts;
