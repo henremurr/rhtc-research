@@ -77,13 +77,13 @@ class PredictionStorageTests(unittest.TestCase):
                 CREATE TABLE scans(stamp TEXT PRIMARY KEY,count INTEGER);
                 CREATE TABLE quote_current(id TEXT PRIMARY KEY,payload TEXT);
                 INSERT INTO snapshots VALUES
-                    ('scan','low','{"volume24h":98673.66}'),
-                    ('scan','boundary','{"volume24h":250000}'),
+                    ('scan','low','{"volume24h":89999.99}'),
+                    ('scan','boundary','{"volume24h":90000}'),
                     ('scan','missing','{}'),
-                    ('pending','low','{"volume24h":249999.99}');
+                    ('pending','low','{"volume24h":89999.98}');
                 INSERT INTO market_catalog SELECT stamp,id FROM snapshots;
                 INSERT INTO scans VALUES ('scan',3);
-                INSERT INTO quote_current VALUES ('low','{"volume24h":5}'), ('boundary','{"volume24h":250000}');
+                INSERT INTO quote_current VALUES ('low','{"volume24h":5}'), ('boundary','{"volume24h":90000}');
             """)
             with db:
                 self.assertEqual(prediction_storage.remove_low_volume_snapshots(db), 3)

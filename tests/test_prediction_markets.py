@@ -311,12 +311,14 @@ class PredictionMarketTests(unittest.TestCase):
             "app.options.api.watchlist_db_path", return_value=Path(folder) / "watch.sqlite3"
         ), patch("app.options.api.read_watchlist", return_value=[]):
             base = {"question": "Will the nuclear reactor be approved?", "active": True, "closed": False}
-            page = [dict(base, id="eligible", volume24hr=250_000),
-                    dict(base, id="low", volume24hr=249_999.99),
-                    dict(base, id="missing")]
-            self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page, None)), 1)
-            self.assertEqual([row["id"] for row in pm.latest()[1]], ["eligible"])
-            self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page[1:], None)), 0)
+            page = [dict(base, id="eligible", volume24hr=90_000),
+                    dict(base, id="low", volume24hr=89_999.99),
+                    dict(base, id="missing"),
+                    dict(base, id="rediscovered", volume24hr=98_673.66,
+                         question="Will an AI model top the benchmark?")]
+            self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page, None)), 2)
+            self.assertEqual({row["id"] for row in pm.latest()[1]}, {"eligible", "rediscovered"})
+            self.assertEqual(pm.finish_checkpoint(pm.persist_page(pm.begin_checkpoint(), page[1:3], None)), 0)
             self.assertEqual(pm.latest()[1], [])
 
     def test_daily_request_cap(self):

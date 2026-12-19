@@ -1699,7 +1699,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["direct-contract-scope-volume-v4",str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
+    payload=json.dumps(["direct-contract-scope-volume-v4",prediction_storage.MIN_DAILY_CONTRACTS,str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
