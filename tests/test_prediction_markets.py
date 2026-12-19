@@ -4,6 +4,40 @@ import httpx
 from app.options.prediction_markets import discover, normalize
 
 class PredictionMarketTests(unittest.TestCase):
+    def test_manual_refresh_reuses_running_and_queued_provider_scans(self):
+        from unittest.mock import patch
+        from app.options import kalshi_ingestion, prediction_markets as pm
+
+        async def exercise():
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def refresh_kalshi():
+                async with kalshi_ingestion.lock:
+                    started.set()
+                    await release.wait()
+
+            with patch.object(pm, "lock", asyncio.Lock()), patch.object(pm, "manual_scans", set()), patch.object(
+                kalshi_ingestion, "lock", asyncio.Lock()
+            ), patch.object(kalshi_ingestion, "refresh", side_effect=refresh_kalshi) as refresh:
+                async with pm.lock:
+                    running = await pm.refresh_markets("polymarket")
+                    self.assertEqual(running, {"status": "running", "providers": [],
+                                               "running_providers": ["polymarket"]})
+                    mixed = await pm.refresh_markets("all")
+                    self.assertEqual(mixed["providers"], ["kalshi"])
+                    self.assertEqual(mixed["running_providers"], ["polymarket"])
+                    repeated = await pm.refresh_markets("all")
+                    self.assertEqual(repeated["status"], "running")
+                    self.assertEqual(repeated["running_providers"], ["polymarket", "kalshi"])
+                    await started.wait()
+                    release.set()
+                    await asyncio.sleep(0)
+                    refresh.assert_awaited_once()
+                    self.assertEqual(pm.manual_scans, set())
+
+        asyncio.run(exercise())
+
     def test_semantic_research_retries_model_404_with_a_budgeted_fallback(self):
         import json
         from contextlib import ExitStack
