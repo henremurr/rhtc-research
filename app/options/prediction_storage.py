@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 SCHEMA_VERSION = 20261219
-MIN_DAILY_CONTRACTS = 250_000
+MIN_DAILY_CONTRACTS = 90_000
 _schema_guard = threading.Lock()
 _schema_locks = {}
 
