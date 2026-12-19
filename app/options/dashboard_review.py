@@ -662,7 +662,7 @@ async def call_quote(ticker: str, expiry: date, strike: float = Query(gt=0, lt=1
         replacements.sort(key=lambda row: (
             -row["net_per_share"] / (date.fromisoformat(row["expiry"]) - today).days,
             row["expiry"], -row["strike"]))
-        return replacements[:5]
+        return replacements[:5], any(isinstance(options, Exception) for options in chains)
 
     replacements = []
     replacement_search_failed = False
@@ -677,7 +677,7 @@ async def call_quote(ticker: str, expiry: date, strike: float = Query(gt=0, lt=1
         underlying = (stock.get("quotes") or {}).get("quote") or {}
         if alternatives and (close_ask := valid_price(quotes[0].get("ask"))) is not None:
             try:
-                replacements = await find_replacements(close_ask)
+                replacements, replacement_search_failed = await find_replacements(close_ask)
             except (ValueError, TypeError, AttributeError, httpx.HTTPError):
                 replacement_search_failed = True
     except Exception as exc:
