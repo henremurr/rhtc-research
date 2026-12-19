@@ -14,6 +14,13 @@ function parseMaxSpend(value){const raw=String(value??'').replace(/[$,\s]/g,'');
 function formatMaxSpend(value){return '$'+Math.round(value).toLocaleString('en-US')}
 function quantityForPrice(price){const spend=parseMaxSpend($('#max-spend').value);const ceiling=spend/100;const last=Number(price);return Number.isFinite(ceiling)&&Number.isFinite(last)&&last>0?Math.trunc(ceiling/last):1}
 function incomeForRow(row, quantity = screenerQuantity(row)){const bid=Number(row.bid),ask=Number(row.ask);if(row.error||!Number.isFinite(bid)||!Number.isFinite(ask))return null;return ((bid+ask)/2)*100*quantity}
+function incomePerDte(row, income = row.recordedCall
+  ? row.recordedCall.premium
+  : Number(row.price) > 0 ? incomeForRow(row) : null){
+  if(income==null||income===''||!Number.isFinite(row.dte)||row.dte<=0)return null;
+  const amount=Number(income);
+  return Number.isFinite(amount)?amount/row.dte:null;
+}
 function contractLabel(r){const expiry=String(r.expiry||'').replaceAll('-','');const strike=Number(r.strike);if(/^\d{8}$/.test(expiry)&&Number.isFinite(strike)){let value=String(strike);if(value.includes('e'))value=strike.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');if(!value.includes('.'))value+='.0';return `${expiry}-${value}`}return r.contract||`${r.symbol} ${r.expiry} $${r.strike} C`}
 function safe(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function safeCitationHref(value) {
@@ -588,6 +595,12 @@ function renderRows(){
     rows.sort((a,b)=>{const ai=combinedRhtcScore(a),bi=combinedRhtcScore(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
   }else if(state.sort==='income'){
     rows.sort((a,b)=>{const ai=incomeForRow(a),bi=incomeForRow(b);if(ai===null)return bi===null?0:1;if(bi===null)return -1;return bi-ai});
+  }else if(state.sort==='income_dte'){
+    rows.sort((a,b)=>{
+      const left=incomePerDte(a),right=incomePerDte(b);
+      if(left===null)return right===null?0:1;
+      return right===null?-1:right-left;
+    });
   }else if(state.sort==='dte'){
     const dte=row=>Number.isFinite(row.dte)&&(!row.error||row.recordedCall||row.savedPin)?row.dte:Infinity;
     rows.sort((a,b)=>(dte(a)-dte(b))||a.symbol.localeCompare(b.symbol));
@@ -596,19 +609,20 @@ function renderRows(){
   }
   visibleScreenerCalls.length = 0;
   if(!rows.length){
-    $('#rows').innerHTML='<tr><td colspan="14" class="empty">'+screenerEmptyMarkup()+'</td></tr>';
+    $('#rows').innerHTML='<tr><td colspan="15" class="empty">'+screenerEmptyMarkup()+'</td></tr>';
     updateScreenerTotals();
     $('#showing').textContent='0 rows';
     return;
   }
   const orderedRows=state.mode==='history'?rows.slice().reverse().slice(0,180):rows;
   const limitedRows=orderedRows.slice(0,Number(state.displayLimit)||300);
-  const showGroupedRows=state.mode!=='history'&&(state.accounts.length!==1||state.peaks.length>0);
+  const showGroupedRows=state.mode!=='history'&&state.sort!=='income_dte'&&(state.accounts.length!==1||state.peaks.length>0);
   const subset=showGroupedRows?groupScreenerRowsByTicker(limitedRows):limitedRows;
   $('#rows').innerHTML=subset.map((r,index)=>{
     const continuation=showGroupedRows&&subset[index-1]?.symbol===r.symbol;
     const key = screenerCallKey(r);
     const error=r.error,noListedExpiration=Boolean(error&&/No listed expiration/i.test(error)),yieldVal=Number(r.premium_yield||0),qtyValue=r.recordedCall?(r.recordedCall.quantity??null):Number(r.price)>0?screenerQuantity(r):null,income=r.recordedCall?(r.recordedCall.premium??null):incomeForRow(r,qtyValue),incomeClass=income===null?'income-neutral':income>parseMaxSpend($('#max-spend').value)*.02?'income-high':'income-neutral';
+    const perDay=incomePerDte(r,income);
     let qty = (r.pinSlot&&error&&!r.recordedCall) || noListedExpiration || qtyValue === null ? '—' : qtyValue.toLocaleString();
     const locked = Boolean(r.savedPin || r.recordedCall);
     if (locked || (income !== null && qtyValue !== null)) {
@@ -643,7 +657,7 @@ function renderRows(){
       ? '<small>'+(r.recordedCall?'Recorded':saved.assume_hundred?'Pinned / Assuming 100':'Pinned')+' · '+safe(saved.account||'No account')+'</small>'+
         (error?'<small>'+safe(error)+'</small>':'')
       : '';
-    return `<tr class="${continuation?'call-set-alternative':'call-set-start'}">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${callStatus}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="number income-value ${incomeClass}">${income===null?'—':fmt(income)}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
+    return `<tr class="${continuation?'call-set-alternative':'call-set-start'}">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${callStatus}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="number income-value ${incomeClass}">${income===null?'—':fmt(income)}</span></td><td data-label="I/DTE"><span class="number">${perDay===null?'—':fmt(perDay)}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
   }).join('');
   if (state.mode === 'history') updateScreenerTotals();
   else {
@@ -684,7 +698,7 @@ function screenerRequests(){
   const exactTicker=preset?.ticker||state.query.trim().toUpperCase();
   const explicitWatchlistSearch=state.watchlist.some(row=>row.symbol===exactTicker);
   function request(peak, accounts){
-    const query=new URLSearchParams({peak,q:state.query,sort:state.sort==='rhtc_score'?'income':state.sort,
+    const query=new URLSearchParams({peak,q:state.query,sort:['rhtc_score','income_dte'].includes(state.sort)?'income':state.sort,
       limit:'200',stock_only:'true',holdings_only:String(state.costOnly)});
     for(const account of accounts)query.append('accounts',account);
     if(preset)query.set('saved_filter',preset.name);
@@ -740,7 +754,7 @@ async function loadRows({snapshot=false,reuse=false}={}){
   icon.classList.add('spin');
   state.source='loading';
   updateSourceStatus();
-  $('#rows').innerHTML='<tr><td colspan="14" class="loading"><span class="watchlist-loading" role="status">Loading watchlist…</span></td></tr>';
+  $('#rows').innerHTML='<tr><td colspan="15" class="loading"><span class="watchlist-loading" role="status">Loading watchlist…</span></td></tr>';
   visibleScreenerCalls.length = 0;
   updateScreenerTotals();
   try{
