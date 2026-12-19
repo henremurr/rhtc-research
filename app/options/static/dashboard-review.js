@@ -280,7 +280,38 @@
         } else {
           trade.append(node('strong', name), ...details.map(detail => node('div', detail, 'review-status')));
         }
-        row.append(trade, cashCell, assignmentCell(strike, 0.8), assignmentCell(strike, 1.2));
+        const down = assignmentCell(strike, 0.8);
+        const up = assignmentCell(strike, 1.2);
+        row.append(trade, cashCell, down, up);
+        if (recommended) {
+          const lines = element => Array.from(element.children, child => child.textContent);
+          const [title, steps, why] = trade.children;
+          const sections = [
+            {title: title.textContent, items: [...lines(steps).map((step, index) => (index + 1) + '. ' + step), why.textContent]},
+            {title: 'Cash now', items: lines(cashCell)},
+            {title: 'Stock −20% · Per share', items: lines(down)},
+            {title: 'Stock +20% · Per share', items: lines(up)},
+            {title: 'Quote and scenario assumptions', items: [feedback.textContent,
+              'Cash estimates are before fees and taxes. At expiry, the model assumes assignment above the strike.']},
+          ].filter(section => section.items.length);
+          const print = button('Print preview', async () => {
+            print.disabled = true;
+            printStatus.textContent = 'Preparing PDF…';
+            try {
+              await window.openRecommendedTradePreview({
+                subtitle: [item.call.account, stockQuote].filter(Boolean).join(' · '), sections,
+              }, print);
+              printStatus.textContent = '';
+            } catch (error) {
+              printStatus.textContent = error.message;
+            } finally {
+              print.disabled = false;
+            }
+          });
+          const printStatus = node('div', '', 'review-status');
+          printStatus.setAttribute('role', 'status');
+          up.append(print, printStatus);
+        }
       };
       add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
       add('Buy back call, keep shares', [currentCall, closingAsk], close == null ? null : -close, null);

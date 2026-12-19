@@ -409,6 +409,69 @@
    previewDownload.textContent=url?'Save PDF':combinedPdfAction?'Print or save PDF':'Download PDF';
  }
  let printRequest,printFile,preparedPdfUrl;
+ let recommendedTradeTrigger;
+ window.openRecommendedTradePreview=async(snapshot,trigger)=>{
+   const response=await fetch('/options/api/dashboard-review/recommended-trade/pdf',{
+     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)
+   });
+   if(response.status===401)throw Error('Sign in again to prepare the PDF.');
+   if(!response.ok||!response.headers.get('Content-Type')?.includes('application/pdf'))throw Error('Could not prepare the recommended trade PDF. Try again.');
+   const pdf=await response.blob();
+   if(!trigger.isConnected||preview.open)return;
+   clear();
+   reportMode='recommended-trade';
+   recommendedTradeTrigger=trigger;
+   const title='Recommended Covered Call Trade';
+   const filename='RHTC_Recommended_Trade.pdf';
+   const element=(tag,value)=>{
+     const result=document.createElement(tag);
+     result.textContent=value;
+     return result;
+   };
+   const heading=element('h2',title);
+   heading.id='preview-title';
+   const copy=element('button','Copy trade details');
+   copy.type='button';
+   copy.className='trade-action';
+   copy.onclick=async()=>{
+     try{
+       await navigator.clipboard.writeText([title,snapshot.subtitle,...snapshot.sections.flatMap(section=>
+         ['',section.title,...section.items])].join('\n'));
+       printStatus.textContent='Trade details copied.';
+     }catch{
+       printStatus.textContent='Could not copy the trade details. Open the PDF to select and copy text.';
+     }
+   };
+   preparedPdfUrl=URL.createObjectURL(pdf);
+   printFile=new File([pdf],filename,{type:'application/pdf'});
+   previewDownload.href=preparedPdfUrl;
+   previewDownload.download=filename;
+   previewDownload.hidden=false;
+   setInlinePrintPdf(preparedPdfUrl);
+   if(navigator.canShare?.({files:[printFile]}))previewDownload.textContent='Share PDF';
+   printButton.hidden=true;
+   incomeGrouping.hidden=true;
+   tradeTicker.hidden=true;
+   cashNoteFilter.hidden=true;
+   pages.replaceChildren(heading,copy);
+   if(appleMobile){
+     pages.append(element('p',snapshot.subtitle));
+     for(const section of snapshot.sections){
+       pages.append(element('h3',section.title),...section.items.map(item=>element('div',item)));
+     }
+   }else{
+     const frame=document.createElement('iframe');
+     frame.title=title+' PDF';
+     frame.src=preparedPdfUrl;
+     frame.style.cssText='display:block;width:100%;height:70vh;border:0;margin-top:12px';
+     pages.append(frame);
+   }
+   pages.hidden=false;
+   printStatus.textContent='';
+   preview.showModal();
+   pages.scrollTop=0;
+   get('preview-close').focus();
+ };
  const holdingsTrigger=get('holdings-preview-open'),tradeSheetTrigger=get('trade-sheet-open');
  const guideDialog=get('user-guide-report-dialog'),guidePreview=get('user-guide-preview-open'),guideStatus=get('user-guide-report-status');
  let guideRequest;
@@ -679,7 +742,7 @@
    const url=event.currentTarget.href;
    const file=printFile;
    const feedback=printStatus;
-   if(!combinedPdfAction&&window.showSaveFilePicker){
+   if(!combinedPdfAction&&window.showSaveFilePicker&&(reportMode!=='recommended-trade'||!file||!navigator.canShare?.({files:[file]}))){
      event.preventDefault();
      try{
        const handle=await window.showSaveFilePicker({
@@ -718,6 +781,11 @@
  printButton.onclick=()=>window.print();
  function closePreview(){
    preview.close();
+   if(reportMode==='recommended-trade'){
+     recommendedTradeTrigger?.focus();
+     recommendedTradeTrigger=undefined;
+     return;
+   }
    if(reportMode==='user-guide'){
      guideDialog.showModal();
      guidePreview.focus();
@@ -734,7 +802,7 @@
  }
  get('preview-close').onclick=closePreview;
  preview.addEventListener('cancel',event=>{event.preventDefault();closePreview();});
- get('preview-return').onclick=()=>{if(reportMode==='trade-sheet'){closePreview();return;}preview.close();clear();if(reportMode==='holdings')window.hideSymbols();get('guide-menu-toggle').focus();};
+ get('preview-return').onclick=()=>{if(reportMode==='trade-sheet'||reportMode==='recommended-trade'){closePreview();return;}preview.close();clear();if(reportMode==='holdings')window.hideSymbols();get('guide-menu-toggle').focus();};
  preview.addEventListener('close',()=>{
    setInlinePrintPdf();
    if(preparedPdfUrl){
