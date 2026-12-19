@@ -310,7 +310,9 @@
           });
           const printStatus = node('div', '', 'review-status');
           printStatus.setAttribute('role', 'status');
-          up.append(print, printStatus);
+          down.classList.add('review-trade-print-cell');
+          print.classList.add('review-trade-print-button');
+          down.append(print, printStatus);
         }
       };
       add('Keep covered call', [currentCall, closingAsk], 0, item.call.strike);
