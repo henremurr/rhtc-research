@@ -3976,6 +3976,12 @@ async def stock_quote(symbol: str, last_only: bool = False):
     if not SYMBOL_PATTERN.fullmatch(symbol):
         raise HTTPException(404, "Invalid ticker symbol")
     fixed_price = FIXED_52_WEEK_PRICES.get(symbol)
+    if symbol == "SWEEP":
+        quote = {"symbol": symbol, "price": float(fixed_price), "source": "cash holding"}
+        if not last_only:
+            quote.update(description="Cash sweep", change=0, change_pct=0,
+                         week_52_high=quote["price"], week_52_low=quote["price"])
+        return quote
     token = os.getenv("TRADIER_API_TOKEN")
     if not token:
         if last_only:
