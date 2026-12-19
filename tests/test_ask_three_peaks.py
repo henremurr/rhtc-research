@@ -233,6 +233,24 @@ class AskThreePeaksTests(unittest.TestCase):
         self.assertEqual(fetch_source.await_count, 2)
         self.assertIn("previous research question", provider.await_args.args[-1]["question"])
 
+    def test_ask_retries_unknown_evidence_reference(self):
+        record = {"id": "S1", "kind": "News"}
+        valid = Answer(status="answered", bottom_line=Point(text="Backlog grew.", sources=["S1"]),
+                       developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[])
+        invalid = valid.model_copy(update={"bottom_line": Point(text="Backlog grew.", sources=["S99"])})
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.collect_evidence", return_value=([record], [])
+        ) as collect, patch(
+            "app.options.ask_three_peaks.generate", new_callable=AsyncMock, side_effect=[invalid, valid]
+        ) as provider:
+            response = self.client.post("/options/api/ask-three-peaks", json={"question": "What changed?"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sources"], [record])
+        collect.assert_called_once()
+        self.assertEqual(provider.await_count, 2)
+        self.assertIn("exact evidence IDs", provider.await_args.args[1])
+
     def test_ask_route_forwards_followup_and_saved_citations(self):
         record = {"id": "S1", "kind": "News", "title": "Saved article", "date": "2026-06-17",
                   "url": "https://example.com/news", "detail": "An event occurred."}
