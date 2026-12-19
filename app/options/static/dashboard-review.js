@@ -777,7 +777,9 @@
     }
     await Promise.all([worker(), worker()]);
     if (current()) {
-      compactList('review-decisions', decisions.filter((_, index) => keep[index]), decisionItem,
+      const visible = decisions.filter((_, index) => keep[index]);
+      visible.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+      compactList('review-decisions', visible, decisionItem,
         'No decisions need attention for this account.');
     }
   }
