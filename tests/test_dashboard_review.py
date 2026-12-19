@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app.options import api, news
 from app.options.ask_three_peaks import DashboardContext, collect_evidence
@@ -50,6 +51,29 @@ class DashboardReviewTests(unittest.TestCase):
         return self.client.post(PATH + "/checkpoint", params={
             "account": account, "through": data["as_of"], "revision": data["revision"]
         })
+
+    def test_recommended_trade_preview_returns_private_printable_pdf(self):
+        snapshot = {
+            "subtitle": "Fidelity Brokerage · AAOI",
+            "sections": [
+                {"title": "Recommended action", "items": ["Buy to close two calls", "Sell to open two calls"]},
+                {"title": "Cash now", "items": ["Net roll credit $520.00"]},
+                {"title": "Stock −20% · Per share", "items": ["Not assigned"]},
+            ],
+        }
+        response = self.client.post(PATH + "/recommended-trade/pdf", json=snapshot)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertTrue(response.headers["content-disposition"].startswith("inline;"))
+        pdf = PdfReader(io.BytesIO(response.content))
+        content = pdf.pages[0].extract_text()
+        for line in ("Fidelity Brokerage", "Buy to close two calls", "Net roll credit $520.00",
+                     "Stock -20%", "Not assigned"):
+            self.assertIn(line, content)
+        with patch("app.options.api.dashboard_authenticated", return_value=False):
+            blocked = self.client.post(PATH + "/recommended-trade/pdf", json=snapshot)
+        self.assertEqual(blocked.status_code, 401)
 
     def test_account_review_keeps_checkpoint_and_records_milestone_revision(self):
         rule = {"account": "Fidelity Brokerage", "ticker": "OKLO", "peak": "EFM/I",

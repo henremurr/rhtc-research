@@ -584,6 +584,28 @@ async def brokerage_exposure(response: Response):
             "source": api.data_source()}
 
 
+class TradePrintSection(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    items: list[Annotated[str, Field(min_length=1, max_length=1200)]] = Field(max_length=10)
+
+
+class TradePrintSnapshot(BaseModel):
+    subtitle: str = Field(max_length=400)
+    sections: list[TradePrintSection] = Field(min_length=1, max_length=6)
+
+
+@router.post("/recommended-trade/pdf")
+def recommended_trade_pdf(snapshot: TradePrintSnapshot):
+    from .trade_pdf import build_section_report
+
+    pdf = build_section_report("Recommended Covered Call Trade", snapshot.subtitle,
+                               [section.model_dump() for section in snapshot.sections])
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": 'inline; filename="RHTC_Recommended_Trade.pdf"',
+        "Cache-Control": "no-store",
+    })
+
+
 @router.get("/call/{ticker}")
 async def call_quote(ticker: str, expiry: date, strike: float = Query(gt=0, lt=1_000_000),
                      roll_expiry: date | None = None, roll_strike: float | None = Query(None, gt=0, lt=1_000_000),

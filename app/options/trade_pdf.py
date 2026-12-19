@@ -192,8 +192,13 @@ def weekly_income_totals(weeks):
 
 
 def build_federal_tax_guideline(account, year, report):
+    return build_section_report("Federal Tax Filing Guideline",
+                                f"{account} | Tax year {year} | {report['classification']}",
+                                report["sections"])
+
+
+def build_section_report(title, subtitle, sections):
     output = BytesIO()
-    title = "Federal Tax Filing Guideline"
     doc = SimpleDocTemplate(output, pagesize=letter, title=title)
     ink = colors.HexColor("#182229")
     heading = ParagraphStyle("GuidelineHeading", fontName="Helvetica-Bold", fontSize=12,
@@ -202,11 +207,11 @@ def build_federal_tax_guideline(account, year, report):
     title_style = ParagraphStyle("GuidelineTitle", parent=heading, fontSize=20, leading=24)
     story = [
         Paragraph(title, title_style),
-        Paragraph(escape(f"{account} | Tax year {year} | {report['classification']}"), body),
+        Paragraph(escape(normalize_pdf_text(subtitle)), body),
     ]
-    for section in report["sections"]:
-        story.append(Paragraph(escape(section["title"]), heading))
-        story.extend(Paragraph(escape(item), body) for item in section["items"])
+    for section in sections:
+        story.append(Paragraph(escape(normalize_pdf_text(section["title"])), heading))
+        story.extend(Paragraph(escape(normalize_pdf_text(item)), body) for item in section["items"])
     doc.build(story)
     return output.getvalue()
 
