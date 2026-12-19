@@ -36,6 +36,8 @@
   const decisionPanel = decisionList.closest('details');
   let decisionScreen = 0;
   let pendingDecisions;
+  let visibleDecisions = [];
+  const dismissedDecisions = new Set();
 
   function checkCall(item, replacement, fresh = false, alternatives = false) {
     const query = new URLSearchParams({expiry: item.due, strike: item.call.strike});
@@ -421,14 +423,31 @@
 
   function decisionItem(item) {
     const row = node('article', '', 'review-item');
+    const actions = node('div', '', 'review-actions');
+    const dismissStatus = node('span', '', 'review-status');
+    dismissStatus.setAttribute('role', 'status');
+    const dismiss = button('Dismiss', async () => {
+      dismiss.disabled = true;
+      try {
+        await request(path + '/decisions/' + encodeURIComponent(item.id) + '/dismiss', {method: 'POST'});
+        dismissedDecisions.add(item.id);
+        if (visibleDecisions.some(decision => decision.id === item.id)) drawDecisions();
+      } catch (error) {
+        dismissStatus.textContent = error.message;
+      } finally {
+        dismiss.disabled = false;
+      }
+    });
+    dismiss.setAttribute('aria-label', 'Dismiss ' + [item.ticker, item.title].filter(Boolean).join(' · '));
+    actions.append(link('Ask about this', askUrl(item.title, {ticker: item.ticker, scope: item.call?.account || account.value})),
+      dismiss, dismissStatus);
     row.append(node('strong', [item.ticker, item.title].filter(Boolean).join(' · ')),
-      node('p', [item.due, item.detail].filter(Boolean).join(' · '), 'review-status'),
-      link('Ask about this', askUrl(item.title, {ticker: item.ticker, scope: item.call?.account || account.value})));
+      node('p', [item.due, item.detail].filter(Boolean).join(' · '), 'review-status'), actions);
     if (item.call) row.append(callForm(item));
     if (item.call?.target && item.call.saved_premium > 0 && automatedChecks < 8) {
       ++automatedChecks;
       const capture = node('p', 'Checking premium capture…', 'review-status');
-      row.insertBefore(capture, row.querySelector('a'));
+      row.insertBefore(capture, actions);
       checkCall(item, null, false, true).then(quote => {
         const percent = capturePercent(item.call, quote);
         if (percent == null) {
@@ -755,6 +774,15 @@
       && quote.alternatives.every(roll => recent(roll.bid_date) && roll.net_per_share <= 0);
   }
 
+  function drawDecisions() {
+    const wasExpanded = decisionList.querySelector(':scope > details')?.open;
+    automatedChecks = 0;
+    compactList('review-decisions', visibleDecisions.filter(item => !dismissedDecisions.has(item.id)), decisionItem,
+      'No decisions need attention for this account.');
+    const more = decisionList.querySelector(':scope > details');
+    if (more && wasExpanded) more.open = true;
+  }
+
   async function screenDecisions() {
     if (!decisionPanel.open || !pendingDecisions) return;
     const {decisions, screen, reviewSequence} = pendingDecisions;
@@ -766,7 +794,9 @@
       while (current() && next < decisions.length) {
         const index = next++;
         const item = decisions[index];
-        if (item.call) {
+        if (dismissedDecisions.has(item.id)) {
+          keep[index] = false;
+        } else if (item.call) {
           try {
             keep[index] = !isKeepCallDecision(item.call, await checkCall(item, null, false, true));
           } catch {
@@ -779,14 +809,15 @@
     if (current()) {
       const visible = decisions.filter((_, index) => keep[index]);
       visible.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-      compactList('review-decisions', visible, decisionItem,
-        'No decisions need attention for this account.');
+      visibleDecisions = visible;
+      drawDecisions();
     }
   }
 
   function renderDecisions(decisions) {
     quoteChecks = new Map();
     automatedChecks = 0;
+    visibleDecisions = [];
     pendingDecisions = {decisions, screen: ++decisionScreen, reviewSequence: sequence};
     decisionList.replaceChildren();
     if (decisions.some(item => item.call)) {
@@ -834,6 +865,7 @@
   async function refresh() {
     const current = ++sequence;
     pendingDecisions = undefined;
+    visibleDecisions = [];
     const scope = account.value;
     review = null;
     updateRemoveSelected();

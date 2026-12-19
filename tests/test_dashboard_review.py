@@ -75,6 +75,23 @@ class DashboardReviewTests(unittest.TestCase):
             blocked = self.client.post(PATH + "/recommended-trade/pdf", json=snapshot)
         self.assertEqual(blocked.status_code, 401)
 
+    def test_dismiss_decision_persists_without_removing_the_call(self):
+        account = "Fidelity Brokerage"
+        before = self.get_review(account)
+        decision = next(item for item in before["decisions"] if item["call"])
+        dismiss = PATH + f"/decisions/{decision['id']}/dismiss"
+        for _ in range(2):
+            response = self.client.post(dismiss)
+            self.assertEqual(response.status_code, 200, response.text)
+        for scope in (account, "All Accounts"):
+            for params in ({"account": scope}, {"account": scope, "positions_only": "true"}):
+                response = self.client.get(PATH, params=params)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(decision["id"], [item["id"] for item in response.json()["decisions"]])
+        after = self.get_review(account)
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual(after["catalysts"]["events"], before["catalysts"]["events"])
+
     def test_account_review_keeps_checkpoint_and_records_milestone_revision(self):
         rule = {"account": "Fidelity Brokerage", "ticker": "OKLO", "peak": "EFM/I",
                 "title": "Aurora milestone", "window": "Q1", "confirms": "Published decision",
