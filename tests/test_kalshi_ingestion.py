@@ -44,7 +44,7 @@ class KalshiIngestionTests(unittest.TestCase):
 
     def test_low_volume_scan_replaces_prior_with_empty_catalog(self):
         k.finish(k.persist(k.begin(), [market("A")], None))
-        page = [dict(market("A"), volume_24h_fp="89999.99")]
+        page = [dict(market("A"), volume_24h_fp="29999.99")]
         self.assertEqual(k.finish(k.persist(k.begin(), page, None)), 0)
         scan, rows = k.latest()
         self.assertEqual(scan["count"], 0)
