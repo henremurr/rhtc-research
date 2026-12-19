@@ -852,6 +852,10 @@ def mark_research_saved():
     with closing(connect()) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS prediction_research_progress (id INTEGER PRIMARY KEY CHECK(id=1), last_saved TEXT NOT NULL)")
         db.execute("INSERT OR REPLACE INTO prediction_research_progress VALUES (1,?)",(stamp,))
+    invalidate_market_pages()
+
+
+def invalidate_market_pages():
     try:
         with closing(_page_db()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY CHECK(id=1), stamp REAL NOT NULL)")
@@ -1799,7 +1803,10 @@ def markets(topic: str = "All", exposure: str = "All", q: str = "", offset: int 
     try:
         args=(topic,exposure,q,offset,limit,deduplicate,sort,provider)
         # Direct Python callers and isolated regression fixtures retain synchronous semantics.
-        return _cached_catalog(args,background_cold=True) if request is not None else _cached_catalog(args)
+        result = _cached_catalog(args, background_cold=request is not None)
+        running = [name for name, scan_lock, _ in scan_workers(provider)
+                   if scan_lock.locked() or name in manual_scans]
+        return {**result, "scanning": bool(running), "scanning_providers": running}
     except Exception:
         failed=True
         raise
@@ -1880,24 +1887,41 @@ def exclusion_status(rule_id:int):
         raise HTTPException(404,"Unknown exclusion")
     return result
 
+manual_scans = set()
+
+
+def scan_workers(provider):
+    from app.options import kalshi_ingestion
+
+    return [(name, scan_lock, worker)
+            for name, scan_lock, worker in (
+                ("polymarket", lock, refresh),
+                ("kalshi", kalshi_ingestion.lock, kalshi_ingestion.refresh),
+            ) if provider in ("all", name)]
+
+
 @router.post("/refresh",status_code=202)
 async def refresh_markets(provider: Literal["all", "polymarket", "kalshi"] = "polymarket"):
-    from app.options import kalshi_ingestion
-    workers = []
-    if provider != "kalshi" and not lock.locked():
-        workers.append(("polymarket", refresh))
-    if provider != "polymarket" and not kalshi_ingestion.lock.locked():
-        workers.append(("kalshi", kalshi_ingestion.refresh))
-    if not workers:
-        raise HTTPException(409,"Requested scans already running")
-    async def run(name, worker):
+    async def run(name, scan_lock, worker):
         try:
-            await worker()
+            # A scheduled scan can acquire the lock before a manual task starts.
+            if not scan_lock.locked():
+                await worker()
         except Exception:
             log.exception("Manual %s scan failed; previous snapshot retained", name)
-    for name, worker in workers:
-        asyncio.create_task(run(name, worker))
-    return {"status":"queued","providers":[name for name,_ in workers]}
+        finally:
+            manual_scans.discard(name)
+
+    queued, running = [], []
+    for name, scan_lock, worker in scan_workers(provider):
+        if scan_lock.locked() or name in manual_scans:
+            running.append(name)
+        else:
+            manual_scans.add(name)
+            queued.append(name)
+            asyncio.create_task(run(name, scan_lock, worker))
+    return {"status": "queued" if queued else "running", "providers": queued,
+            "running_providers": running}
 
 from fastapi.responses import FileResponse
 page_router = APIRouter()

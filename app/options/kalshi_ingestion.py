@@ -283,6 +283,8 @@ async def refresh():
                         log.warning("Kalshi discovery progress: %d pages", cp["pages"])
                     await asyncio.sleep(.1)
             count = await asyncio.to_thread(finish, cp)
+            from app.options.prediction_markets import invalidate_market_pages
+            await asyncio.to_thread(invalidate_market_pages)
             await asyncio.to_thread(status, "completed", pages=cp["pages"], active=count)
             log.warning("Kalshi discovery completed: %d active markets, %d pages", count, cp["pages"])
             from app.options.prediction_health import request_refresh

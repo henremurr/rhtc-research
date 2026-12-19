@@ -4,7 +4,7 @@ const footer=document.querySelector('.float');
 function resizeFooter(){document.documentElement.style.setProperty('--footer-height',footer.getBoundingClientRect().height+'px');}
 if(window.ResizeObserver)new ResizeObserver(resizeFooter).observe(footer);
 window.addEventListener('resize',resizeFooter);resizeFooter();
-const el=id=>document.getElementById(id),pageSize=50;let offset=0,total=0,serial=0,deduplicate=false,activeRequest,lastResultsKey='';
+const el=id=>document.getElementById(id),pageSize=50;let offset=0,total=0,serial=0,deduplicate=false,activeRequest,lastResultsKey='',refreshPosting=false;
 function line(parent,label,value){if(value===null||value===undefined||value===''||Array.isArray(value)&&!value.length)return;const p=document.createElement('p'),b=document.createElement('strong');b.textContent=label+': ';p.append(b,document.createTextNode(String(value)));parent.append(p)}
 const pct=n=>Number.isFinite(n)?(n*100).toFixed(1)+'%':'Unavailable';
 const expanded=new Set(),confirmedExclusions=[];
@@ -480,13 +480,13 @@ if(resultsKey!==lastResultsKey){
   el('prev').disabled=true;
   el('next').disabled=true;
 }
-const r=await fetch('/options/api/prediction-markets?'+params,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Unable to retrieve market research ('+r.status+')');const data=await r.json();if(request!==serial)return;if(data.dedup_pending||data.catalog_pending){el('status').textContent=data.dedup_pending?'Grouping equivalent contracts in background…':'Preparing research results in background…';setTimeout(()=>{if(request===serial&&!document.hidden)load()},3000);return;}if(data.index_pending&&resultsKey===lastResultsKey&&el('rows').childElementCount){el('status').textContent='Catalog indexing in progress; showing previously loaded results.';return;}lastResultsKey=resultsKey;total=data.count;el('rows').replaceChildren(...data.markets.filter(m=>!locallyExcluded(m.title)).map(render));if(data.index_pending){el('status').textContent='Catalog indexing in progress. '+total.toLocaleString()+' contracts retained; results will be available after indexing.';el('prev').disabled=true;el('next').disabled=true;setTimeout(()=>{if(request===serial&&!document.hidden)load()},10000);return;}
+const r=await fetch('/options/api/prediction-markets?'+params,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Unable to retrieve market research ('+r.status+')');const data=await r.json();if(request!==serial)return;const selectedProviders=el('provider').value==='all'?['polymarket','kalshi']:[el('provider').value];el('refresh').disabled=refreshPosting||selectedProviders.every(provider=>data.scanning_providers?.includes(provider));if(data.dedup_pending||data.catalog_pending){el('status').textContent=data.dedup_pending?'Grouping equivalent contracts in background…':'Preparing research results in background…';setTimeout(()=>{if(request===serial&&!document.hidden)load()},3000);return;}if(data.index_pending&&resultsKey===lastResultsKey&&el('rows').childElementCount){el('status').textContent='Catalog indexing in progress; showing previously loaded results.';return;}lastResultsKey=resultsKey;total=data.count;el('rows').replaceChildren(...data.markets.filter(m=>!locallyExcluded(m.title)).map(render));if(data.index_pending){el('status').textContent='Catalog indexing in progress. '+total.toLocaleString()+' contracts retained; results will be available after indexing.';el('prev').disabled=true;el('next').disabled=true;setTimeout(()=>{if(request===serial&&!document.hidden)load()},10000);return;}
 if(data.classification_pending){setTimeout(()=>{if(request===serial&&!document.hidden)load()},10000);}if(data.scan&&total===0&&!data.classification_pending){
   const empty=document.createElement('p');
   empty.textContent=data.direct_search?'No contracts directly match the search and current filters.':'No markets match the current filters.';
   el('rows').append(empty);
 }
-el('status').textContent=(data.scan?(data.scan.partial?'Partial scan started: ':'Last complete scan: ')+new Date(data.scan.stamp).toLocaleString()+' · '+data.scan.count+' markets discovered · '+data.reviewed+(data.direct_search?' matching contracts semantically reviewed · Showing ':' semantically reviewed · Showing ')+(total?offset+1:0)+'–'+Math.min(offset+pageSize,total)+' of '+total:'No completed scan yet')+(data.scanning?' · Scan running':'')+(data.reviewing?' · Semantic review running':'');if(data.classification_pending)el('status').textContent+=' · Research classification rebuilding; results are incomplete';if(data.cached_result)el('status').textContent+=' · Cached '+data.cache_age_seconds+'s ago'+(data.cache_refreshing?' · Refresh queued':'');if(deduplicate)el('status').textContent+=' · '+(data.duplicates_removed||0).toLocaleString()+' duplicate contracts hidden'+(data.open_interest_note?' · '+data.open_interest_note:'');const st=data.scan_status;if(st){el('status').textContent+=' · Scan status: '+(st.state==='running'&&!data.scanning?'Interrupted or stale':st.state)+' · '+(st.pages??0)+' pages · '+(st.discovered??0)+' markets retrieved'+(st.error?' · '+st.error:'');}if(data.kalshi_status){const ks=data.kalshi_status;el('status').textContent+=' · Kalshi: '+ks.state+(ks.error?' · '+ks.error:'');const kscan=data.provider_scans?.kalshi;if(kscan)el('status').textContent+=' · '+kscan.count+' markets · '+new Date(kscan.stamp).toLocaleString();}const rs=data.research_status;if(rs){el('status').textContent+=' · Research: '+rs.state+(rs.reviewed!=null?' · '+rs.reviewed+' saved this cycle':'')+(rs.pending!=null?' · '+rs.pending+' pending':'')+(rs.last_saved?' · Last successful analysis: '+new Date(rs.last_saved).toLocaleString():' · Last successful analysis: not recorded')+(rs.reason?' · '+rs.reason:'');}const u=data.ai_usage;if(u){el('status').textContent+=' · AI today: '+u.requests+'/'+u.request_limit+' requests · '+(u.input_tokens+u.output_tokens).toLocaleString()+' tokens'+(u.estimated_usd==null?' · Cost unavailable':' · Estimated cost USD '+u.estimated_usd.toFixed(4))+(u.in_flight?' · '+u.in_flight+' in progress':'')+(u.unresolved_usage?' · '+u.unresolved_usage+' unresolved usage':'')+(u.rejected?' · '+u.rejected+' rejected':'');}el('refresh').disabled=data.scanning;el('prev').disabled=offset===0;el('next').disabled=offset+pageSize>=total}catch(e){
+el('status').textContent=(data.scan?(data.scan.partial?'Partial scan started: ':'Last complete scan: ')+new Date(data.scan.stamp).toLocaleString()+' · '+data.scan.count+' markets discovered · '+data.reviewed+(data.direct_search?' matching contracts semantically reviewed · Showing ':' semantically reviewed · Showing ')+(total?offset+1:0)+'–'+Math.min(offset+pageSize,total)+' of '+total:'No completed scan yet')+(data.scanning?' · Scan running':'')+(data.reviewing?' · Semantic review running':'');if(data.classification_pending)el('status').textContent+=' · Research classification rebuilding; results are incomplete';if(data.cached_result)el('status').textContent+=' · Cached '+data.cache_age_seconds+'s ago'+(data.cache_refreshing?' · Refresh queued':'');if(deduplicate)el('status').textContent+=' · '+(data.duplicates_removed||0).toLocaleString()+' duplicate contracts hidden'+(data.open_interest_note?' · '+data.open_interest_note:'');const st=data.scan_status;if(st){el('status').textContent+=' · Scan status: '+(st.state==='running'&&!data.scanning_providers?.includes('polymarket')?'Interrupted or stale':st.state)+' · '+(st.pages??0)+' pages · '+(st.discovered??0)+' markets retrieved'+(st.error?' · '+st.error:'');}if(data.kalshi_status){const ks=data.kalshi_status;el('status').textContent+=' · Kalshi: '+ks.state+(ks.error?' · '+ks.error:'');const kscan=data.provider_scans?.kalshi;if(kscan)el('status').textContent+=' · '+kscan.count+' markets · '+new Date(kscan.stamp).toLocaleString();}const rs=data.research_status;if(rs){el('status').textContent+=' · Research: '+rs.state+(rs.reviewed!=null?' · '+rs.reviewed+' saved this cycle':'')+(rs.pending!=null?' · '+rs.pending+' pending':'')+(rs.last_saved?' · Last successful analysis: '+new Date(rs.last_saved).toLocaleString():' · Last successful analysis: not recorded')+(rs.reason?' · '+rs.reason:'');}const u=data.ai_usage;if(u){el('status').textContent+=' · AI today: '+u.requests+'/'+u.request_limit+' requests · '+(u.input_tokens+u.output_tokens).toLocaleString()+' tokens'+(u.estimated_usd==null?' · Cost unavailable':' · Estimated cost USD '+u.estimated_usd.toFixed(4))+(u.in_flight?' · '+u.in_flight+' in progress':'')+(u.unresolved_usage?' · '+u.unresolved_usage+' unresolved usage':'')+(u.rejected?' · '+u.rejected+' rejected':'');}el('prev').disabled=offset===0;el('next').disabled=offset+pageSize>=total}catch(e){
   if(request===serial)el('status').textContent=controller.signal.aborted?'The request timed out. Tap Reload results to retry.':e.message;
 }finally{
   clearTimeout(timeout);
@@ -506,4 +506,27 @@ el('deduplicate').onclick=()=>{
   offset=0;
   load();
 };
-el('print').onclick=()=>window.print();el('refresh').onclick=async()=>{el('refresh').disabled=true;try{const r=await fetch('/options/api/prediction-markets/refresh?'+new URLSearchParams({provider:el('provider').value}),{method:'POST'});if(!r.ok)throw Error('Refresh unavailable ('+r.status+')');el('status').textContent='Scan queued. Previously saved data remains available.';setTimeout(load,2000)}catch(e){el('status').textContent=e.message}finally{el('refresh').disabled=false}};load();setInterval(()=>{if(!document.hidden&&!activeRequest&&!heatMode)load()},60000);
+el('print').onclick=()=>window.print();
+el('refresh').onclick=async()=>{
+  if (refreshPosting) return;
+  refreshPosting=true;
+  el('refresh').disabled=true;
+  try {
+    const provider=el('provider').value;
+    const response=await fetch('/options/api/prediction-markets/refresh?'+new URLSearchParams({provider}),{method:'POST'});
+    const data=await response.json().catch(()=>({}));
+    const alreadyRunning=data.status==='running'||(response.status===409&&data.detail==='Requested scans already running');
+    if(!response.ok&&!alreadyRunning)throw Error(data.detail||'Refresh unavailable ('+response.status+')');
+    el('status').textContent=alreadyRunning
+      ? 'A market scan is already running. Showing saved results until it finishes.'
+      : 'Scan queued. Showing saved results until it finishes.';
+    setTimeout(()=>{if(!activeRequest)load();},2000);
+  }catch(error){
+    el('status').textContent=error.message;
+  }finally{
+    refreshPosting=false;
+    el('refresh').disabled=false;
+  }
+};
+load();
+setInterval(()=>{if(!document.hidden&&!activeRequest&&!heatMode)load()},60000);
