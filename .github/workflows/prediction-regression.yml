@@ -20,6 +20,10 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt 'pytest>=8,<10'
       - run: python -m compileall -q app
+      - name: Tax expense and security regression
+        run: |
+          python -m unittest discover -s tests -p test_tax_expenses.py -v
+          node --check app/options/static/tax_expenses.js
       - name: Dashboard security regression
         run: python -m unittest discover -s tests -p test_dashboard_security.py -v
       - name: Dashboard review and contextual research regression
