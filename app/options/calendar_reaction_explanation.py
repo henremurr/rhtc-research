@@ -46,6 +46,9 @@ def public_sources(results, start, end):
     return sources[:8]
 
 
+from app.application_metrics import workflow
+
+@workflow("Calendar Reaction")
 async def explain(event, today, search_key, analysis_key):
     mark = event["reaction_mark"]
     day = date.fromisoformat(event["date"])

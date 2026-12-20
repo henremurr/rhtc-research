@@ -117,3 +117,5 @@ confirmation. Uploads automatically prefer this saved token over the legacy
 survives deployments. Changing the client secret requires reconnecting the channel.
 The connection is shared by authorized users of this single-channel dashboard.
 Record this flow followed by a confirmed upload for the OAuth verification demo.
+
+See [API cost governance](docs/api-governance.md) for the audit, rates, validation plan and rollback.

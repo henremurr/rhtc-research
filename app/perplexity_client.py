@@ -82,14 +82,17 @@ Rules:
 
     models = iter(model_candidates(model, os.getenv("PERPLEXITY_FALLBACK_MODEL"), "sonar", "sonar-pro"))
     payload["model"] = next(models)
+    attempts = 0
     rate_retries = 0
     async with semaphore:
         while rate_retries < 4:
+            attempts += 1
             response = await client.post(
                 PERPLEXITY_URL,
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
+                    "x-rhtc-retry": str(attempts-1),
                 },
                 json=payload,
             )

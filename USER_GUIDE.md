@@ -544,3 +544,11 @@ PR #276 adds execution fixtures for News Summary, The Long Game, Stock Analysis,
 - The daily AI budget remains 100 requests and a 1,000,000-token threshold. Default batch size is 16. Actual yield and token efficiency are measured when research resumes.
 - Production baseline observed November 28: 153,940 Polymarket and 191,447 Kalshi contracts; combined count 345,387 before deduplication. Storage including sidecars: 880.78 and 454.83 MiB respectively. Indexed 100-row storage reads: 6.14 and 61.49 ms respectively. These are pre-optimization observations, not post-release performance claims.
 - The recovery release throttles background index backfill and exposes catalog indexing and paused-research state. During recovery, check live provider ingestion progress, checkpoint status, index completeness, and worker state in Infrastructure Audit. The audit’s 100-row indexed storage sample excludes end-to-end dashboard latency.
+
+## API Cost Management
+
+Open **Infrastructure Audit → API Cost Management** or use the link in Application Metrics. The page refreshes once a minute while visible. UTC totals include estimated reservations. At $2/day routine automation defers and priority fact checks can continue. The $3 daily and $90 monthly limits also apply to manual work. Large requests can be deferred before the threshold. Stored reports and market data remain available.
+
+The automatic queue starts with up to eight stories per scan, favoring held tickers and highly relevant news. Deferred articles stay pending. The default daily limit is 36 search calls for News Fact Check and 100 per other module. Limit names must match the activity table. A fact check can reserve six searches. To pause automated AI, clear Enable automatic AI processing and save. Manual override lasts one hour from saving and applies to all signed-in users. Clear it and save to end early. Policy changes appear below the form.
+
+Set cache minutes to zero to disable reuse. Use Reconcile provider bills to enter a closed UTC day's actual total. The latest entry for a provider and day replaces earlier entries in the comparison. Billing entries do not rewrite admission history. The baseline comparison is OpenAI only. A negative saving means spend increased.
