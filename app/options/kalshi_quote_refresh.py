@@ -59,6 +59,8 @@ def persist(requested,markets):
     seen=set()
     rows=[]
     metadata=[]
+    from app.options.prediction_schedule import settings
+    minimum=settings().minimum_volume
     for market in markets:
         row=kp.normalize(market)
         mid=row["id"]
@@ -68,7 +70,7 @@ def persist(requested,markets):
         state=market.get("status")
         if not isinstance(state,str) or not state:
             raise ValueError("Missing quote lifecycle state")
-        if not prediction_storage.meets_volume_floor(row):
+        if not prediction_storage.meets_volume_floor(row, minimum):
             continue
         key,blob,_=ki.compact(row)
         metadata.append((key,blob))

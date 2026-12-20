@@ -144,9 +144,28 @@ def cleanup_metrics(db):
     }
 
 
-def meets_volume_floor(row):
+def meets_volume_floor(row, minimum=None):
+    if minimum is None:
+        from app.options.prediction_schedule import settings
+        minimum=settings().minimum_volume
     volume = row.get("volume24h")
-    return volume is not None and volume >= MIN_DAILY_CONTRACTS
+    return volume is not None and volume >= minimum
+
+
+def recorded_scan_floor(db, stamp):
+    # Legacy completed and interrupted scans retain their original threshold.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scan_volume_policy'").fetchone():
+        return MIN_DAILY_CONTRACTS
+    row=db.execute("SELECT minimum FROM scan_volume_policy WHERE stamp=?",(stamp,)).fetchone()
+    return row[0] if row else MIN_DAILY_CONTRACTS
+
+
+def pin_scan_floor(db, stamp, new=False):
+    db.execute("CREATE TABLE IF NOT EXISTS scan_volume_policy(stamp TEXT PRIMARY KEY,minimum INTEGER NOT NULL)")
+    if new:
+        from app.options.prediction_schedule import settings
+        db.execute("INSERT OR IGNORE INTO scan_volume_policy VALUES(?,?)",(stamp,settings().minimum_volume))
+    return recorded_scan_floor(db,stamp)
 
 
 def remove_low_volume_snapshots(db):

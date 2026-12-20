@@ -21,7 +21,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from app.model_fallbacks import analysis_model, model_unavailable, text_models
 import httpx
-from app.options import prediction_storage, prediction_exclusions
+from app.options import prediction_storage, prediction_exclusions, prediction_schedule
 from app.application_metrics import workflow as metric_workflow
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -210,8 +210,11 @@ def checkpoint():
 def begin_checkpoint():
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("INSERT OR IGNORE INTO scan_checkpoint VALUES (1,?,NULL,0,0,0)",(datetime.now(timezone.utc).isoformat(),))
-        return dict(db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone())
+        stamp=datetime.now(timezone.utc).isoformat()
+        created=db.execute("INSERT OR IGNORE INTO scan_checkpoint VALUES (1,?,NULL,0,0,0)",(stamp,)).rowcount
+        cp=dict(db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone())
+        prediction_storage.pin_scan_floor(db,cp["stamp"],new=bool(created))
+        return cp
 
 # Legacy snapshots remain readable; new records reference immutable metadata.
 # Descriptions are content-addressed, so even markets with identical rules
@@ -249,7 +252,8 @@ def persist_page(cp, page, next_cursor):
     observed = datetime.now(timezone.utc).isoformat()
     with prediction_exclusions.write_gate, closing(connect()) as db, db:
         excluded=prediction_exclusions.predicate()
-        rows=[row for row in rows if prediction_storage.meets_volume_floor(row)
+        minimum=prediction_storage.recorded_scan_floor(db,cp["stamp"])
+        rows=[row for row in rows if prediction_storage.meets_volume_floor(row,minimum)
               and in_research_scope(row["title"], symbols) and not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT * FROM scan_checkpoint WHERE id=1").fetchone()
@@ -319,6 +323,7 @@ async def refresh():
                     await asyncio.to_thread(save_status,"running",pages=cp["pages"],discovered=cp["retrieved"])
                     await asyncio.sleep(.1)
             count=await asyncio.to_thread(finish_checkpoint,cp)
+            await asyncio.to_thread(invalidate_market_pages)
             await asyncio.to_thread(save_status,"completed",pages=cp["pages"],discovered=cp["retrieved"],active=count)
             log.warning("Prediction discovery completed: %d active markets, %d pages, %d retrieved",count,cp["pages"],cp["retrieved"])
             from app.options.prediction_health import request_refresh
@@ -337,14 +342,16 @@ async def refresh():
 def ingestion_due():
     with closing(connect()) as db:
         latest = db.execute("SELECT MAX(stamp) FROM scans").fetchone()[0]
-    return bool(checkpoint() or not latest or (datetime.now(timezone.utc)-datetime.fromisoformat(latest)) >= prediction_storage.FULL_REFRESH_INTERVAL)
+    return bool(checkpoint() or not latest or (datetime.now(timezone.utc)-datetime.fromisoformat(latest)) >= prediction_schedule.interval("polymarket"))
 
 @metric_workflow("Polymarket Ingestion")
 async def scheduler():
     while True:
         try:
             await asyncio.to_thread(prediction_storage.reclaim_rolling_pages, connect)
-            if await asyncio.to_thread(ingestion_due):
+            if (await asyncio.to_thread(prediction_schedule.scan_enabled,"polymarket")
+                    and await asyncio.to_thread(ingestion_due)
+                    and not lock.locked() and "polymarket" not in manual_scans):
                 await refresh()
         except Exception:
             log.exception("Prediction market scan failed; retaining prior complete scan")
@@ -377,10 +384,12 @@ async def research_scheduler():
     await asyncio.to_thread(recover_request_ledger)
     while True:
         try:
-            await enrich_pending()
+            if (not enrichment_lock.locked() and not manual_research_running
+                    and await asyncio.to_thread(prediction_schedule.claim_research)):
+                await enrich_pending()
         except Exception:
             log.exception("Prediction research cycle failed")
-        await asyncio.sleep(900)
+        await asyncio.sleep(60)
 
 def snapshot_info(db,include_partial=False):
     scan=db.execute("SELECT stamp,count FROM scans ORDER BY stamp DESC LIMIT 1").fetchone()
@@ -1706,7 +1715,7 @@ def _page_db():
 def _page_key(args):
     from app.options.api import read_watchlist, watchlist_db_path
     # Portfolio edits and account changes must invalidate previously mapped pages.
-    payload=json.dumps(["direct-contract-scope-volume-v4",prediction_storage.MIN_DAILY_CONTRACTS,str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
+    payload=json.dumps(["direct-contract-scope-volume-v4",prediction_schedule.settings().minimum_volume,str(watchlist_db_path()),args,read_watchlist(),[rid for rid,_ in prediction_exclusions.rules()]],sort_keys=True,default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 def page_generation():
@@ -1891,6 +1900,7 @@ def exclusion_status(rule_id:int):
     return result
 
 manual_scans = set()
+manual_research_running = False
 
 
 def scan_workers(provider):
@@ -1925,6 +1935,27 @@ async def refresh_markets(provider: Literal["all", "polymarket", "kalshi"] = "po
             asyncio.create_task(run(name, scan_lock, worker))
     return {"status": "queued" if queued else "running", "providers": queued,
             "running_providers": running}
+
+@router.post("/research/run",status_code=202)
+async def run_research_now(request: Request):
+    global manual_research_running
+    if request.headers.get("X-RHTC-Action")!="prediction-schedule":
+        raise HTTPException(400,"Use the scheduler control interface.")
+    if enrichment_lock.locked() or manual_research_running:
+        return {"status":"running"}
+    manual_research_running=True
+    async def run():
+        global manual_research_running
+        try:
+            await asyncio.to_thread(prediction_schedule.claim_research,True)
+            await enrich_pending()
+        except Exception:
+            log.exception("Manual prediction research failed")
+        finally:
+            manual_research_running=False
+    asyncio.create_task(run())
+    return {"status":"queued"}
+
 
 from fastapi.responses import FileResponse
 page_router = APIRouter()

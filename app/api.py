@@ -42,6 +42,8 @@ app = FastAPI(
 )
 options_app.include_router(prediction_router)
 options_app.include_router(prediction_page_router)
+from app.options.prediction_schedule import router as prediction_schedule_router
+options_app.include_router(prediction_schedule_router)
 options_app.include_router(metrics_router)
 app.mount("/options", options_app)
 app.add_middleware(RequestMetricsMiddleware)
