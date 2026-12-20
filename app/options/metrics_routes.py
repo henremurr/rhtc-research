@@ -190,3 +190,31 @@ def reconcile(bill: DailyBill, x_rhtc_action: str = Header("")):
         db.execute("INSERT INTO billing VALUES (?,?,?,?)",
                    (time.time(), bill.day.isoformat(), bill.provider, bill.usd))
     return cost_report()
+
+
+class CostCSVInput(BaseModel):
+    files: list[str] = Field(min_length=1,max_length=16)
+    confirm: bool = False
+    token: str | None = Field(default=None,max_length=64)
+
+
+@router.post("/api/costs/import")
+def import_cost_csv(data: CostCSVInput,x_rhtc_action: str = Header("")):
+    from app import cost_csv
+    if x_rhtc_action!="update-costs":
+        raise HTTPException(400,"Use the API Cost dashboard.")
+    try:
+        result=cost_csv.preview_or_save(data.files,data.confirm,data.token)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422,str(exc)) from None
+    return JSONResponse(result,headers={"Cache-Control":"private, no-store"})
+
+
+@router.get("/api/costs/periods")
+def cost_periods(end: date | None = Query(None)):
+    from app import cost_csv
+    try:
+        result=cost_csv.summary(end)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422,str(exc)) from None
+    return JSONResponse(result,headers={"Cache-Control":"private, no-store"})
