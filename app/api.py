@@ -95,6 +95,10 @@ async def apply_html_content_security_policy(request: Request, call_next):
 @app.on_event("startup")
 async def start_news_scheduler() -> None:
     from app.options.strategic_calendar_feeds import scheduler as calendar_scheduler
+    from app import costs, application_metrics
+    application_metrics._enabled = True
+    application_metrics.install_http_observers()
+    token = costs.scheduled.set(True)
     app.state.calendar_scheduler = asyncio.create_task(calendar_scheduler())
     app.state.metrics_collector = asyncio.create_task(collector())
     app.state.news_scheduler = start_daily_news_scheduler()
@@ -107,6 +111,7 @@ async def start_news_scheduler() -> None:
     app.state.prediction_health_scheduler = asyncio.create_task(prediction_health_scheduler())
     app.state.prediction_maintenance_scheduler = asyncio.create_task(prediction_maintenance_scheduler())
     app.state.prediction_catalog_scheduler = asyncio.create_task(prediction_catalog_scheduler())
+    costs.scheduled.reset(token)
 
 
 @app.on_event("shutdown")

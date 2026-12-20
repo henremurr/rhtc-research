@@ -355,6 +355,9 @@ async def _verify(symbol, response):
     return result
 
 
+from app.application_metrics import workflow
+
+@workflow("Funded Backlog")
 async def _lookup(symbol, key):
     try:
         async with AsyncOpenAI(api_key=key, timeout=35, max_retries=0) as client:

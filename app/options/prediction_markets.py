@@ -1002,6 +1002,9 @@ async def enrich_pending():
                     code=getattr(exc,"status_code",None)
                     last_error=f"AI provider HTTP {code}" if code else type(exc).__name__
                     provider_code = getattr(exc, "code", None)
+                    if provider_code == "budget_deferred":
+                        await asyncio.to_thread(research_status,"budget limited",reason="API Cost Management limit reached")
+                        return
                     if provider_code in ("model_not_found", "invalid_request_error", "not_found"):
                         last_error += f" ({provider_code})"
                     log.warning("Prediction semantic batch failed (%s), size %d, model %r; preserving completed reviews",

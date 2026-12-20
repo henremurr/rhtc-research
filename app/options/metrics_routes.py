@@ -1,5 +1,12 @@
 """Authenticated options dashboard metrics routes."""
 from pathlib import Path
+import time
+from datetime import date, datetime, timezone
+from typing import Literal
+
+from app import costs
+from fastapi import Header
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
@@ -33,8 +40,6 @@ def application_metrics_data(period: str = Query("current")):
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
-from datetime import datetime, timezone
-from pydantic import BaseModel, Field
 
 
 class MetricsReportInput(BaseModel):
@@ -148,3 +153,40 @@ async def research_efficiency_pdf(data: MetricsReportInput):
     result=await create_ticker_report_pdf(TickerReportPdfInput(symbol="RHTC",title="Research Acquisition Efficiency",generated_at=stamp(data.end),sections=sections))
     result.headers["Content-Disposition"]='attachment; filename="RHTC_Research_Efficiency.pdf"'
     return result
+
+
+
+
+@router.get("/api-costs", include_in_schema=False)
+def cost_page():
+    return FileResponse(Path(__file__).parent / "templates" / "costs.html",
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/api/costs")
+def cost_report():
+    return JSONResponse(costs.report(), headers={"Cache-Control": "private, no-store"})
+
+
+@router.put("/api/costs")
+def update_costs(policy: costs.Policy, x_rhtc_action: str = Header("")):
+    if x_rhtc_action != "update-costs" or policy.override_until > time.time()+3600:
+        raise HTTPException(400, "Use the dashboard to change policy or override for up to one hour.")
+    costs.save(policy)
+    return cost_report()
+
+
+class DailyBill(BaseModel):
+    day: date
+    provider: Literal["OpenAI", "Perplexity"]
+    usd: float = Field(ge=0, allow_inf_nan=False)
+
+
+@router.post("/api/costs/billing")
+def reconcile(bill: DailyBill, x_rhtc_action: str = Header("")):
+    if x_rhtc_action != "update-costs" or bill.day >= datetime.now(timezone.utc).date():
+        raise HTTPException(400, "Enter a closed UTC billing day.")
+    with costs.ledger(True) as db:
+        db.execute("INSERT INTO billing VALUES (?,?,?,?)",
+                   (time.time(), bill.day.isoformat(), bill.provider, bill.usd))
+    return cost_report()

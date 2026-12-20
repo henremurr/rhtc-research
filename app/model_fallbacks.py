@@ -1,9 +1,13 @@
 """Model candidates and bounded retries for provider model changes."""
 
+import asyncio
 import logging
+import time
+from app import costs
 import os
 
 logger = logging.getLogger(__name__)
+_unavailable_until = {}
 TEXT_MODELS = ("gpt-5.4-mini", "gpt-5-mini")
 
 
@@ -24,9 +28,17 @@ def model_unavailable(error):
 
 
 async def try_models(models, request, *, workflow, retry_server_errors=False):
+    # Scope negative caching to the workflow and only to live collector sessions.
+    from app import application_metrics
+    if application_metrics._enabled:
+        models = tuple(m for m in models if _unavailable_until.get((workflow,m),0) <= time.monotonic()) or models
     for index, model in enumerate(models):
         try:
-            return await request(model)
+            token = costs.retry.set(index)
+            try:
+                return await request(model)
+            finally:
+                costs.retry.reset(token)
         except Exception as error:
             status = getattr(error, "status_code", None)
             retryable = model_unavailable(error) or (
@@ -34,6 +46,10 @@ async def try_models(models, request, *, workflow, retry_server_errors=False):
             )
             if not retryable or index == len(models) - 1:
                 raise
+            if model_unavailable(error) and application_metrics._enabled:
+                _unavailable_until[workflow,model] = time.monotonic()+900
+            if status != 404:
+                await asyncio.sleep(min(4, .5 * 2**index))
             logger.warning("%s model %s failed (status=%s, request_id=%s). Retrying with %s.",
                            workflow, model, status, getattr(error, "request_id", None), models[index + 1])
     raise ValueError("No model candidates configured")

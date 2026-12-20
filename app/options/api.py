@@ -4293,6 +4293,8 @@ def openai_error_message(exc: Exception) -> str:
     text = str(exc).lower()
     if status == 401:
         return "OpenAI rejected the API key. Create a new key and replace OPENAI_API_KEY in Railway."
+    if code == "budget_deferred":
+        return "Research deferred. Check API Cost Management for limits or an active request."
     if code == "credit_balance_exhausted":
         return "OpenAI API credits are exhausted. Add credits in API Billing, then retry."
     if status == 429 and (code == "insufficient_quota" or "quota" in text or "billing" in text):

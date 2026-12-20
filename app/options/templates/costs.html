@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RHTC · API Cost Management</title><link rel="stylesheet" href="/options/static/application_metrics.css">
+<style>
+.cards,.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px}
+.cards div,form,details{background:var(--panel);padding:14px;border:1px solid var(--line);border-radius:10px}
+strong{display:block;font-size:24px;color:var(--gold)}input,textarea{box-sizing:border-box;width:100%;padding:10px;font-size:16px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+input[type=checkbox]{width:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}.overflow{overflow:auto}
+meter{width:100%;accent-color:var(--green)}.bar{display:grid;grid-template-columns:6em 1fr 5em;align-items:center;gap:8px}
+</style><script defer src="/options/static/costs.js"></script></head>
+<body><header><div class="brand">RHTC · THREE PEAKS RESEARCH</div><h1>API Cost Management</h1></header>
+<nav class="toolbar"><a href="/options/">Dashboard</a><a href="/options/application-metrics">Application Metrics</a><button id="refresh">Refresh</button></nav>
+<main><p id="notice" role="alert">Loading ledger…</p><div id="totals" class="cards"></div>
+<p>UTC calendar periods from ledger activation. Estimates include open reservations and use provider costs when reported. Unpriced AI uses a provisional allowance. Market data subscriptions are excluded. Forecast extrapolates recorded month-to-date spend.</p>
+<h2>Monthly activity</h2><div id="activity" class="cards"></div><p id="comparison"></p>
+<div class="overflow"><table><thead><tr><th>Provider</th><th>Model</th><th>Module</th><th>Trigger</th><th>USD</th><th>Reported USD</th><th>Requests</th><th>Searches</th><th>Cache hits</th><th>Input</th><th>Cached</th><th>Output</th><th>Reasoning</th><th>Retries</th></tr></thead><tbody id="rows"></tbody></table></div>
+<h2>Daily spend · up to 90 active days</h2><div id="history"></div>
+<h2>Reconcile provider bills</h2><form id="bill"><div class="fields"><label>Closed UTC day<input required type="date" name="day"></label><label>Provider <select name="provider"><option>OpenAI</option><option>Perplexity</option></select></label><label>Billed USD<input type="number" step="any" min="0" required name="usd"></label></div><button>Record daily total</button></form><pre id="reconciled"></pre>
+<h2>Spending policy</h2><form id="policy"><div class="fields" id="fields"></div>
+<p><label>Daily search limits by module. Use * for the default. Each request reserves its maximum search count.
+<textarea name="limits" rows="4" required></textarea></label></p>
+<p><label><input type="checkbox" name="automatic"> Enable automatic AI processing</label></p>
+<p><label><input type="checkbox" name="override"> Allow manual requests above budgets and search limits for 60 minutes</label></p>
+<button>Save policy</button></form><details><summary>Recent policy changes · UTC</summary><pre id="audit"></pre></details></main></body></html>

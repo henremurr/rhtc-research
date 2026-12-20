@@ -153,7 +153,10 @@ def usage_fields(payload):
 GPT_5_MINI_RATE = {"input_per_million": .25, "cached_input_per_million": .025,
                   "output_per_million": 2}
 DEFAULT_RATES = {
-    "OpenAI": {"gpt-5-mini": GPT_5_MINI_RATE, "gpt-5-mini-2025-08-07": GPT_5_MINI_RATE},
+    "OpenAI": {
+        "gpt-4.1-mini": {"input_per_million": .4, "cached_input_per_million": .1, "output_per_million": 1.6},
+        "gpt-5.4-mini": {"input_per_million": .75, "cached_input_per_million": .075, "output_per_million": 4.5},
+        "gpt-5-mini": GPT_5_MINI_RATE, "gpt-5-mini-2025-08-07": GPT_5_MINI_RATE},
     "Perplexity": {
         "Search": {"request_only": True, "per_request": .005},
         "Search Fast": {"request_only": True, "per_request": .001},
@@ -274,6 +277,19 @@ def install_http_observers():
     async def async_send(self, request, *args, **kwargs):
         if not _enabled:
             return await original_async(self, request, *args, **kwargs)
+        from app import costs
+        provider = provider_for(request.url.host)
+        ticket = None
+        if provider in AI | {"Finnhub", "Tradier"}:
+            try:
+                ticket = await asyncio.to_thread(costs.reserve, request, provider, _scope.get())
+            except Exception:
+                log.error("API cost admission unavailable for %s", provider)
+                if provider in AI:
+                    return httpx.Response(503, request=request, headers={"x-should-retry":"false"},
+                                          json={"error":{"message":"Cost ledger unavailable"}})
+            if ticket and ticket[1] != "pending":
+                return costs.local_response(ticket, request)
         start = time.perf_counter()
         response = None
         status = 0
@@ -286,6 +302,11 @@ def install_http_observers():
             raise
         finally:
             _observe(request, response, status, start)
+            if ticket:
+                try:
+                    await asyncio.to_thread(costs.finish, ticket, provider, response, (time.perf_counter()-start)*1000)
+                except Exception:
+                    log.error("API settlement unavailable for %s, retaining reservation", provider)
 
     @functools.wraps(original_sync)
     def sync_send(self, request, *args, **kwargs):
@@ -482,11 +503,16 @@ async def collector():
     _enabled = True
     install_http_observers()
     last = 0
+    last_cost_hour = None
     try:
         while True:
             try:
                 await asyncio.to_thread(flush)
                 now = int(time.time())
+                if now // 3600 != last_cost_hour:
+                    from app import costs
+                    await asyncio.to_thread(costs.hourly_summary)
+                    last_cost_hour = now // 3600
                 if now-last>=BUCKET:
                     await asyncio.to_thread(sample_resources,now)
                     last = now
