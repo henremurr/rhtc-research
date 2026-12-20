@@ -67,3 +67,73 @@ el('bill').onsubmit=async e=>{
   show(await r.json(),false);
  }catch(err){el('reconciled').textContent=err.message;}
 };
+
+const periodProvider=el('period-provider'), periodEnd=el('period-end');
+const closedDay=new Date(Date.now()).toISOString().slice(0,10);
+const yesterday=new Date(Date.parse(closedDay+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+periodEnd.max=yesterday;periodEnd.value=yesterday;
+const integer=x=>x==null?'—':Number(x).toLocaleString();
+const dollars=x=>x==null?'—':Number(x).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
+let periodData=null;
+function renderPeriods(){
+ if(!periodData)return;
+ const provider=periodProvider.value, includesOpenAI=provider!=='Perplexity',selected=provider==='All providers'?['OpenAI','Perplexity']:[provider];
+ const body=el('period-rows');body.replaceChildren();
+ for(const r of periodData.ranges){
+  const a=r.activity,covered=includesOpenAI&&a.days>0;
+  const bills=selected.map(p=>r.actual[p]).filter(Boolean);
+  const ledger=selected.map(p=>r.local[p]).filter(Boolean);
+  const sum=(list,k)=>list.reduce((acc,v)=>acc+(v[k]||0),0);
+  const actual=bills.length?sum(bills,'usd'):null;
+  const fullyCovered=selected.every(p=>r.actual[p]?.days===r.days);
+  const coverage=selected.map(p=>p+' '+(r.actual[p]?.days||0)+'/'+r.days+' d').join('; ');
+  const activitySuffix=covered?' ('+a.days+'/'+r.days+' d'+(provider==='All providers'?'; OpenAI only':'')+')':'';
+  const tr=add(body,'tr');
+  for(const v of [r.days===1?'24h':r.days+'d',r.start+' – '+r.end,
+   covered?integer(a.inputs+a.outputs)+activitySuffix:'—',
+   covered?integer(a.cached)+activitySuffix:'—',covered?integer(a.requests)+activitySuffix:'—',
+   actual==null?'—':dollars(actual)+' ('+coverage+')',
+   fullyCovered?dollars(actual/r.days):'—',
+   ledger.length?dollars(sum(ledger,'estimated')):'—',
+   ledger.some(v=>v.token_records)?integer(sum(ledger,'inputs')+sum(ledger,'outputs')):'—',
+   ledger.length?integer(sum(ledger,'searches')):'—'])add(tr,'td',v);
+ }
+ const coverage=(label,c)=>label+': '+(c.days?c.start+' to '+c.end+' · '+c.days+' days · updated '+new Date(c.updated*1000).toLocaleString():'No imported/recorded days');
+ el('import-coverage').textContent=coverage('OpenAI Activity',periodData.activity_coverage)+' | '+coverage('OpenAI Cost',periodData.cost_coverage);
+}
+async function loadPeriods(){
+ try{
+  const r=await fetch('/options/api/costs/periods?'+new URLSearchParams({end:periodEnd.value}),{cache:'no-store'});
+  if(!r.ok)throw Error('Unable to load usage periods ('+r.status+')');
+  periodData=await r.json();renderPeriods();
+ }catch(e){el('import-coverage').textContent=e.message;}
+}
+periodProvider.onchange=renderPeriods;periodEnd.onchange=loadPeriods;
+el('refresh').addEventListener('click',loadPeriods);
+loadPeriods();
+let pendingFiles=null,pendingToken=null,csvBusy=false;
+const csvResult=el('csv-result'), csvFiles=el('csv-files'), csvConfirm=el('csv-confirm'), csvSave=el('csv-save');
+function toggleCSV(){csvSave.disabled=csvBusy||!pendingToken||!csvConfirm.checked;el('csv-preview').disabled=csvBusy;csvFiles.disabled=csvBusy;}
+function invalidateCSV(){pendingFiles=null;pendingToken=null;csvConfirm.checked=false;csvResult.replaceChildren();toggleCSV();}
+csvFiles.onchange=invalidateCSV;csvConfirm.onchange=toggleCSV;
+async function importCSV(confirm){
+ csvBusy=true;toggleCSV();
+ try{
+  if(!confirm){
+   const files=Array.from(csvFiles.files);
+   if(!files.length||files.length>16||files.reduce((s,f)=>s+f.size,0)>5000000)throw Error('Select up to 16 files, totaling at most 5 MB.');
+   pendingFiles=await Promise.all(files.map(f=>f.text()));pendingToken=null;csvConfirm.checked=false;
+  }
+  const r=await fetch('/options/api/costs/import',{method:'POST',headers:{'Content-Type':'application/json','X-RHTC-Action':'update-costs'},body:JSON.stringify({files:pendingFiles,confirm,token:pendingToken})});
+  const d=await r.json();
+  if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'CSV import failed ('+r.status+')');
+  csvResult.replaceChildren();
+  add(csvResult,'p',(confirm?'Import saved. ':'Preview: ')+d.activity_days+' activity days, '+d.cost_days+' cost days, '+integer(d.tokens)+' tokens, '+dollars(d.billed_usd)+' billed. '+d.new+' new, '+d.replace+' replacements, '+d.unchanged+' unchanged. '+d.duplicate_files+' duplicate files skipped; '+d.skipped_open_rows+' open-day rows excluded.');
+  for(const f of d.files)add(csvResult,'p',f.kind+' · '+f.days+' days · '+(f.start||'—')+' to '+(f.end||'—')+' · '+f.projects+' identified projects');
+  pendingToken=confirm?null:d.token;
+  if(confirm){pendingFiles=null;csvConfirm.checked=false;await load(false,false);await loadPeriods();}
+ }catch(e){pendingToken=null;csvResult.textContent=e.message;}
+ finally{csvBusy=false;toggleCSV();}
+}
+el('csv-import').onsubmit=e=>{e.preventDefault();importCSV(false);};csvSave.onclick=()=>importCSV(true);
+el('bill').addEventListener('submit',()=>setTimeout(loadPeriods,1500));

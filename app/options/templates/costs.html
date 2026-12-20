@@ -12,6 +12,19 @@ meter{width:100%;accent-color:var(--green)}.bar{display:grid;grid-template-colum
 <nav class="toolbar"><a href="/options/">Dashboard</a><a href="/options/application-metrics">Application Metrics</a><button id="refresh">Refresh</button></nav>
 <main><p id="notice" role="alert">Loading ledger…</p><div id="totals" class="cards"></div>
 <p>UTC calendar periods from ledger activation. Estimates include open reservations and use provider costs when reported. Unpriced AI uses a provisional allowance. Market data subscriptions are excluded. Forecast extrapolates recorded month-to-date spend.</p>
+<h2>Provider usage &amp; spend</h2>
+<div class="fields"><label>Provider <select id="period-provider"><option>OpenAI</option><option>Perplexity</option><option>All providers</option></select></label><label>Through closed UTC day <input type="date" id="period-end"></label></div>
+<p class="note">24h is the last complete UTC day. Imported Activity counts include input and output tokens; cached inputs are a subset. Actual billed costs and RHTC ledger estimates are independent, not additive. Coverage counts show missing days.</p>
+<div class="overflow"><table><thead><tr><th>Period</th><th>UTC range</th><th>Provider tokens</th><th>Cached input</th><th>Provider requests</th><th>Actual USD</th><th>Actual avg/day</th><th>RHTC ledger USD</th><th>RHTC tokens</th><th>RHTC searches incl. holds</th></tr></thead><tbody id="period-rows"></tbody></table></div>
+<p id="import-coverage" class="note"></p>
+<h2>Import OpenAI CSV exports</h2><form id="csv-import">
+<label>Activity and Cost CSV files <input id="csv-files" type="file" accept=".csv,text/csv" multiple required></label>
+<p class="note">Select complete daily exports for the RHTC billing scope. All project rows within each file are aggregated; incomplete current UTC day rows are skipped. Repeated dates with different totals require a separate, confirmed replacement. Cost imports populate the existing billing ledger and CPA review automatically.</p>
+<button id="csv-preview" type="submit">Preview import</button>
+<div id="csv-result" role="status" aria-live="polite"></div>
+<p><label><input type="checkbox" id="csv-confirm"> I confirm each file includes the complete RHTC provider totals for its dates; replace any differing existing daily totals.</label></p>
+<button id="csv-save" type="button" disabled>Confirm import</button>
+</form>
 <h2>Monthly activity</h2><div id="activity" class="cards"></div><p id="comparison"></p>
 <div class="overflow"><table><thead><tr><th>Provider</th><th>Model</th><th>Module</th><th>Trigger</th><th>USD</th><th>Reported USD</th><th>Requests</th><th>Searches</th><th>Cache hits</th><th>Input</th><th>Cached</th><th>Output</th><th>Reasoning</th><th>Retries</th></tr></thead><tbody id="rows"></tbody></table></div>
 <h2>Daily spend · up to 90 active days</h2><div id="history"></div>

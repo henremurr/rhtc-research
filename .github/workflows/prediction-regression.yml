@@ -41,6 +41,8 @@ jobs:
       - run: node --check app/options/static/application_metrics.js
       - run: python -m unittest discover -s tests -p test_prediction_markets.py -v
       - run: python -m unittest discover -s tests -p test_prediction_schedule.py -v
+      - run: python -m unittest discover -s tests -p test_cost_csv.py -v
+      - run: node --check app/options/static/costs.js
       - run: node --check app/options/static/prediction_schedule.js
       - run: node --test tests/test_prediction_schedule_navigation.cjs
       - run: python -m unittest discover -s tests -p test_prediction_storage.py -v
