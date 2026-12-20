@@ -9,7 +9,7 @@ import zlib
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import httpx
-from app.options import kalshi_provider, prediction_storage, prediction_exclusions
+from app.options import kalshi_provider, prediction_storage, prediction_exclusions, prediction_schedule
 
 log = logging.getLogger(__name__)
 lock = asyncio.Lock()
@@ -56,7 +56,9 @@ def begin():
             stamp=now().isoformat()
             db.execute("INSERT INTO checkpoint(id,stamp,cursor,pages,exhausted) VALUES(1,?,NULL,0,0)",(stamp,))
             db.execute("INSERT INTO scan_settings VALUES(?,1000)",(stamp,))
-        return dict(db.execute("SELECT * FROM checkpoint WHERE id=1").fetchone())
+        cp=dict(db.execute("SELECT * FROM checkpoint WHERE id=1").fetchone())
+        prediction_storage.pin_scan_floor(db,cp["stamp"],new=not bool(existing))
+        return cp
 
 
 def page_size(cp):
@@ -127,7 +129,8 @@ def persist(cp, page, cursor):
     pm.classify_kalshi(rows)
     with prediction_exclusions.write_gate, closing(connect()) as db, db:
         excluded=prediction_exclusions.predicate()
-        rows=[row for row in rows if prediction_storage.meets_volume_floor(row)
+        minimum=prediction_storage.recorded_scan_floor(db,cp["stamp"])
+        rows=[row for row in rows if prediction_storage.meets_volume_floor(row,minimum)
               and pm.in_research_scope(row["title"], symbols) and not excluded(row["title"])]
         db.execute("BEGIN IMMEDIATE")
         assert_owner(db, cp)
@@ -256,7 +259,7 @@ def due():
         if db.execute("SELECT 1 FROM checkpoint").fetchone():
             return True
         stamp = db.execute("SELECT MAX(stamp) FROM scans").fetchone()[0]
-        return not stamp or (now() - datetime.fromisoformat(stamp)) >= prediction_storage.FULL_REFRESH_INTERVAL
+        return not stamp or (now() - datetime.fromisoformat(stamp)) >= prediction_schedule.interval("kalshi")
 
 
 def headroom():
@@ -305,7 +308,10 @@ async def scheduler():
     while True:
         try:
             await asyncio.to_thread(prediction_storage.reclaim_rolling_pages, connect)
-            if await asyncio.to_thread(due):
+            from app.options.prediction_markets import manual_scans
+            if (await asyncio.to_thread(prediction_schedule.scan_enabled,"kalshi")
+                    and await asyncio.to_thread(due)
+                    and not lock.locked() and "kalshi" not in manual_scans):
                 await refresh()
         except Exception:
             log.exception("Kalshi scan failed; retaining prior complete snapshot")

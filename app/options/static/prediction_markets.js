@@ -530,3 +530,14 @@ el('refresh').onclick=async()=>{
 };
 load();
 setInterval(()=>{if(!document.hidden&&!activeRequest&&!heatMode)load()},60000);
+
+// Scheduling settings are read separately from catalog data, avoiding stale hardcoded limits.
+async function loadScheduleSummary(){
+  try {
+    const r=await fetch('/options/api/prediction-schedule',{cache:'no-store'});
+    if(!r.ok)return;
+    const d=await r.json();
+    el('minimum-volume').textContent='Configured minimum 24h volume: '+d.policy.minimum_volume.toLocaleString()+' (applies to new scans)';
+  }catch(_){}
+}
+loadScheduleSummary();

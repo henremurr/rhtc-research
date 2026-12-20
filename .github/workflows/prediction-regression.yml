@@ -40,6 +40,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_application_metrics.py -v
       - run: node --check app/options/static/application_metrics.js
       - run: python -m unittest discover -s tests -p test_prediction_markets.py -v
+      - run: python -m unittest discover -s tests -p test_prediction_schedule.py -v
+      - run: node --check app/options/static/prediction_schedule.js
       - run: python -m unittest discover -s tests -p test_prediction_storage.py -v
       - run: python -m unittest discover -s tests -p test_prediction_exclusions.py -v
       - run: python -m unittest discover -s tests -p test_forward_intelligence.py -v
