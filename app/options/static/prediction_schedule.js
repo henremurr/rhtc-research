@@ -40,4 +40,16 @@ $("source").onchange=toggle;$("reload").onclick=reload;
 async function run(path){busy=true;toggle();try{const result=await fetchJSON(path,{method:"POST",headers});$("notice").textContent=result.status==="running"?"Already running; existing work retained.":"Run queued. Status updates automatically.";const d=await fetchJSON("prediction-schedule");render(d);}catch(e){$("notice").textContent=e.message;}finally{busy=false;toggle();}}
 $("run").onclick=()=>{if(dirty){$("notice").textContent="Save your schedule changes first, or reopen this page to discard them.";return;}run("prediction-markets/refresh?"+new URLSearchParams({provider:$("source").value}));};
 $("research-run").onclick=()=>run("prediction-markets/research/run");
+// Preserve the previous page and its browser history when arriving from RHTC.
+$("return-previous").addEventListener("click",event=>{
+ if(event.defaultPrevented||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ try{
+  const previous=new URL(document.referrer);
+  const here=new URL(window.location.href);
+  if(previous.origin===here.origin&&(previous.pathname==="/"||previous.pathname.startsWith("/options/"))&&previous.pathname!==here.pathname&&window.history.length>1){
+   event.preventDefault();
+   window.history.back();
+  }
+ }catch(_){/* Direct visits fall back to the Prediction markets link. */}
+});
 reload();setInterval(()=>{if(!document.hidden&&!busy)reload();},15000);
