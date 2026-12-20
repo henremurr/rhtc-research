@@ -8,3 +8,6 @@ register(options_app, watchlist_db_path)
 options_app.include_router(dashboard_review_router)
 
 options_app.include_router(holdings_report_router)
+
+from app.options.tax_expenses import router as tax_expenses_router
+options_app.include_router(tax_expenses_router)
