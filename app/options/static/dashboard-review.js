@@ -774,11 +774,23 @@
       && quote.alternatives.every(roll => recent(roll.bid_date) && roll.net_per_share <= 0);
   }
 
+  function decisionAccountLabel(scope) {
+    if (scope === 'Schwab PRCA') return 'Schwab PCRA';
+    if (scope === 'No account') return 'Unassigned holdings';
+    return scope;
+  }
+
+  function decisionEmptyMessage(scope) {
+    if (scope === 'All Accounts') return 'No decisions need attention across all accounts.';
+    if (scope === 'No account') return 'No decisions need attention for unassigned holdings.';
+    return 'No decisions need attention for ' + decisionAccountLabel(scope) + '.';
+  }
+
   function drawDecisions() {
     const wasExpanded = decisionList.querySelector(':scope > details')?.open;
     automatedChecks = 0;
     compactList('review-decisions', visibleDecisions.filter(item => !dismissedDecisions.has(item.id)), decisionItem,
-      'No decisions need attention for this account.');
+      decisionEmptyMessage(account.value));
     const more = decisionList.querySelector(':scope > details');
     if (more && wasExpanded) more.open = true;
   }
@@ -872,6 +884,7 @@
     calendar.setScope(scope);
     mark.disabled = true;
     status.textContent = 'Loading review…';
+    find('review-decision-account').textContent = decisionAccountLabel(scope);
     positionsStatus.textContent = 'Checking holdings…';
     for (const id of ['review-changes', 'review-decisions', 'review-rules', 'review-suggestions']) {
       find(id).replaceChildren();
