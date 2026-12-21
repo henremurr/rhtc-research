@@ -3150,6 +3150,52 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
         }
 
 
+def news_ticker_matcher(symbols, corporate_rows):
+    """Local, conservative watchlist matches using existing article and newsroom metadata."""
+    symbols = set(symbols) - {"CASH"}
+    aliases = defaultdict(set)
+    domains = defaultdict(set)
+    suffix = re.compile(r"(?:[,\s]+(?:incorporated|inc|corporation|corp|limited|ltd|plc|llc|company|co)\.?)$", re.I)
+    for room in corporate_rows:
+        symbol = room["symbol"]
+        company = (room.get("company") or "").strip()
+        short = company
+        while (trimmed := suffix.sub("", short).strip(" ,.")) != short:
+            short = trimmed
+        if symbol in symbols:
+            for name in {company, short}:
+                if len(name) >= 3:
+                    aliases[name.casefold()].add(symbol)
+        # Keep all registered owners when checking whether a domain is shared.
+        if room.get("domain"):
+            domains[room["domain"]].add(symbol)
+    alias_pattern = re.compile(r"(?<!\w)(?:" + "|".join(
+        re.escape(name) for name in sorted(aliases, key=lambda value: (-len(value), value))
+    ) + r")(?!\w)", re.I) if aliases else None
+    explicit = re.compile(r"(?:\$|\b(?:NASDAQ|NYSE(?:\s+AMERICAN)?|AMEX|OTC)\s*:\s*)([A-Z][A-Z0-9.-]{0,9})(?![\w.-])", re.I)
+    parenthesized = re.compile(r"\(([A-Z][A-Z0-9.-]{0,9})\)")
+    bare = re.compile(r"(?<![\w.-])[A-Z][A-Z0-9.-]{2,9}(?![\w.-])")
+    # These sector terms are too ambiguous without a qualified ticker or company name.
+    ambiguous = {"AI", "ARM", "ALL", "CAT", "CASH", "CEO", "LNG", "IT", "ON", "NOW", "USA", "US", "A", "PL", "MU", "BA", "NET", "HUB", "PATH", "OPEN"}
+    unqualified = symbols - ambiguous
+    # Bare short company names that coincide with ticker-like acronyms are also ambiguous.
+    def matches(row, domain):
+        raw = html.unescape(f"{row.get('title') or ''} {row.get('snippet') or ''}")
+        result = {m.group(1).rstrip(".").upper() for m in explicit.finditer(raw)} & symbols
+        result.update({m.group().rstrip(".") for m in bare.finditer(raw)} & unqualified)
+        result.update(set(parenthesized.findall(raw)) & unqualified)
+        if alias_pattern:
+            for match in alias_pattern.finditer(raw):
+                name = match.group().casefold()
+                if name.upper() not in ambiguous:
+                    result.update(aliases[name])
+        owners = domains.get(domain, set())
+        if len(owners) == 1:
+            result.update(owners & symbols)
+        return sorted(result)
+    return matches
+
+
 @router.get("")
 async def get_news(
     peak: str | None = Query(default=None, max_length=20),
@@ -3259,7 +3305,7 @@ async def get_news(
         query += " AND " + relevance_filter
         facet_filters.append(relevance_filter)
     query += " ORDER BY last_seen_at DESC, COALESCE(NULLIF(published_at,''), first_seen_at) DESC"
-    symbols = news_watchlist_symbols() if rank_missing else None
+    symbols = news_watchlist_symbols() if rank_missing or not summary_preview else None
     with closing(connect_db()) as connection:
         if rank_missing:
             unranked_rows = [dict(row) for row in connection.execute(
@@ -3312,11 +3358,14 @@ async def get_news(
             ) ORDER BY topic COLLATE NOCASE"""
         )]
     with closing(connect_db()) as connection:
-        corporate_rows = [dict(r) for r in connection.execute("SELECT w.symbol,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)") if r["domain"]]
-        corporate_domains = {r["domain"] for r in corporate_rows}
+        corporate_rows = [dict(r) for r in connection.execute("SELECT w.symbol,w.company,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)")]
+        corporate_domains = {r["domain"] for r in corporate_rows if r["domain"]}
+    match_tickers = news_ticker_matcher(symbols or set(), corporate_rows)
     for row in rows:
         row["fact_check"] = json.loads(row["fact_check"]) if row["fact_check"] else None
-        row["source_type"] = "Official Corporate News" if corporate_source_domain(row["source"], corporate_rows, corporate_domains) in corporate_domains else ""
+        domain = corporate_source_domain(row["source"], corporate_rows, corporate_domains)
+        row["source_type"] = "Official Corporate News" if domain in corporate_domains else ""
+        row["tickers"] = match_tickers(row, domain)
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
         "items": rows,

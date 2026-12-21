@@ -29,6 +29,9 @@
 #news-items[hidden],#news-list-scope[hidden],.news-topic-map-actions button[hidden]{display:none}
 #news-list-scope{margin:0;padding:12px;border-top:1px solid var(--line);font:600 14px var(--sans);color:var(--ink);scroll-margin-top:85px}
 .news-topic-map-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.news-map-grouping{display:flex;align-items:center;gap:6px;margin-left:auto}
+.news-map-grouping button[aria-pressed="true"]{border-color:#c6a75e;color:#e3c77d;background:#332d22}
+#news-ticker-map-note{font-size:12px;color:var(--muted);margin:0 0 8px}
 #news-topic-map{height:clamp(280px,55vh,560px);display:flex;overflow:hidden}
 #news-topic-map:empty{display:none}
 .news-topic-map-split{display:flex;min-width:0;min-height:0;width:100%;height:100%}
@@ -253,10 +256,15 @@
               <button class="news-search-submit" id="list-all-news" type="button">List all stories</button>
               <button class="news-search-submit" id="clear-selected-news" type="button" hidden>Clear topic selection</button>
               <button class="news-delete-btn" id="delete-selected-news" type="button" disabled>Permanently delete selected stories</button>
-              <button class="news-search-submit" id="fact-check-news" type="button" title="Fact-check saved stories in the selected topics" disabled>Fact Check</button>
+              <button class="news-search-submit" id="fact-check-news" type="button" title="Fact-check saved stories in the selected groups" disabled>Fact Check</button>
               <button class="news-search-submit" id="stop-fact-check-news" type="button" hidden>Stop after current story</button>
               <span id="news-topic-selection" role="status"></span>
+              <div class="news-map-grouping" role="group" aria-label="Heat map grouping">
+                <button class="news-search-submit" id="group-news-topic" type="button" aria-pressed="true">Topic</button>
+                <button class="news-search-submit" id="group-news-ticker" type="button" aria-pressed="false">Ticker</button>
+              </div>
             </div>
+            <p id="news-ticker-map-note" hidden>Watchlist matches from saved news. Stories may appear under multiple tickers; selected stories are counted only once.</p>
             <output id="news-fact-check-status" role="status"></output>
             <div id="news-topic-map"></div>
           </section>
@@ -459,7 +467,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=strategic-equity-20261221"></script>
+<script src="/options/static/app.js?v=news-map-grouping-20261221"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
