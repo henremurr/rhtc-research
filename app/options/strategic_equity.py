@@ -33,7 +33,7 @@ _CATALOG = {
 }
 
 
-def strategic_equity(symbol: str) -> dict[str, str] | None:
+def strategic_equity(symbol: str) -> dict[str, str | bool] | None:
     """Return reviewed equity metadata for a ticker, independent of account."""
     entry = _CATALOG.get(symbol.strip().upper())
     if entry is None:
@@ -41,6 +41,7 @@ def strategic_equity(symbol: str) -> dict[str, str] | None:
     status, exposure, details, source = entry
     return {
         "classification": CLASSIFICATION,
+        "qualifies": exposure == "Direct" and status in {"Closed", "Partially closed", "Definitive"},
         "status": status,
         "exposure": exposure,
         "details": details,

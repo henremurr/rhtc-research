@@ -4,6 +4,10 @@ from app.options.strategic_equity import strategic_equity, CLASSIFICATION
 def test_strategic_equity_distinguishes_direct_and_related():
     assert strategic_equity(" intc ")["classification"] == CLASSIFICATION
     assert strategic_equity("INTC")["status"] == "Closed"
+    assert strategic_equity("INTC")["qualifies"] is True
+    assert strategic_equity("RGTI")["qualifies"] is True
+    assert strategic_equity("LHX")["qualifies"] is False
+    assert strategic_equity("WOLF")["qualifies"] is False
     assert strategic_equity("LHX")["exposure"] == "Related"
     assert strategic_equity("CCJ")["status"] == "Proposed"
     assert strategic_equity("WOLF")["status"] == "Conditional"

@@ -215,11 +215,11 @@ async function refreshWatchlistLastPrices(rows){
 }
 function strategicEquityMarkup(row){
   const equity=row.strategic_equity;
-  if(!equity)return '';
+  if(!equity?.qualifies)return '';
   const title=[equity.classification,equity.exposure,equity.status,equity.details,'As of '+equity.as_of].join(' · ');
-  return '<small class="symbol-strategic-equity" title="'+safe(title)+'" aria-label="'+safe(title)+'">US equity · '+safe(equity.exposure==='Related'?'Related':equity.status)+'</small>';
+  return '<small class="symbol-strategic-equity" title="'+safe(title)+'" aria-label="'+safe(title)+'">US equity · '+safe('Y')+'</small>';
 }
-function getFilteredSymbolRows(){const query=$('#symbol-filter').value.trim().toUpperCase();const selectedFilter=$('#symbol-peak-filter').value;const sortBy=$('#symbol-order-by').value||'pg';const holdingsOnly=selectedFilter==='Holdings';const callsWritten=selectedFilter==='Show calls written';const addCalls=selectedFilter==='Add calls';const accountTracker=selectedFilter==='Account Tracker';const accountFilter=selectedFilter.startsWith('account:')?selectedFilter.slice(8):null;return state.watchlist.filter(r=>(!query||r.symbol.includes(query))&&(selectedFilter==='All'||(selectedFilter==='strategic-equity'?Boolean(r.strategic_equity):holdingsOnly?hasHoldingDetails(r):callsWritten?holdingCalls(r).length>0:addCalls?((r.account||'')!=='Schwab PRCA'&&canAddCoveredCall(r)):accountTracker?Boolean(String(r.pg||'').trim()):accountFilter!==null?(hasPositiveQuantity(r)&&(accountFilter==='No account'?!r.account:r.account===accountFilter)):r.peak===selectedFilter))).slice().sort((a,b)=>compareManagerRows(a,b,sortBy))}
+function getFilteredSymbolRows(){const query=$('#symbol-filter').value.trim().toUpperCase();const selectedFilter=$('#symbol-peak-filter').value;const sortBy=$('#symbol-order-by').value||'pg';const holdingsOnly=selectedFilter==='Holdings';const callsWritten=selectedFilter==='Show calls written';const addCalls=selectedFilter==='Add calls';const accountTracker=selectedFilter==='Account Tracker';const accountFilter=selectedFilter.startsWith('account:')?selectedFilter.slice(8):null;return state.watchlist.filter(r=>(!query||r.symbol.includes(query))&&(selectedFilter==='All'||(selectedFilter==='strategic-equity'?r.strategic_equity?.qualifies===true:holdingsOnly?hasHoldingDetails(r):callsWritten?holdingCalls(r).length>0:addCalls?((r.account||'')!=='Schwab PRCA'&&canAddCoveredCall(r)):accountTracker?Boolean(String(r.pg||'').trim()):accountFilter!==null?(hasPositiveQuantity(r)&&(accountFilter==='No account'?!r.account:r.account===accountFilter)):r.peak===selectedFilter))).slice().sort((a,b)=>compareManagerRows(a,b,sortBy))}
 function renderSymbolList(){const query=$('#symbol-filter').value.trim().toUpperCase();const selectedFilter=$('#symbol-peak-filter').value;const sortBy=$('#symbol-order-by').value||'pg';const holdingsOnly=selectedFilter==='Holdings';const callsWritten=selectedFilter==='Show calls written';const addCalls=selectedFilter==='Add calls';const accountTracker=selectedFilter==='Account Tracker';const accountFilter=selectedFilter.startsWith('account:')?selectedFilter.slice(8):null;const symbols=getFilteredSymbolRows();
   $('#watchlist-screen-controls').hidden=symbols.length===0;
   const countLabel=selectedFilter==='strategic-equity'?'strategic equity tickers':holdingsOnly?'holdings with details':callsWritten?'calls written':addCalls?'add call candidates':accountTracker?'PG values':accountFilter!==null?accountFilter:selectedFilter==='All'?'symbols':`${peakName(selectedFilter)} symbols`;const sortLabel=sortBy==='buffett'?'Buffett score':sortBy==='ceo-risk'?'CEO Risk':sortBy==='rhtc-score'?'RHTC Score':sortBy==='pg'?'PG':sortBy==='tier'?'tier':sortBy==='expy'?'expiry':sortBy==='account'?'account':sortBy==='symbol-desc'?'Ticker Z-A':'Ticker A-Z';$('#symbol-count').textContent=`${symbols.length} ${countLabel} · sorted by ${sortLabel}`;
@@ -2213,13 +2213,9 @@ function companyDescriptionParagraphs(value){
   return paragraphs;
 }
 function renderStrategicEquityFact(info){
-  const equity=info.strategic_equity;
   const reviewed=Object.prototype.hasOwnProperty.call(info,'strategic_equity');
-  const flag=equity?'Y':reviewed?'N':'—';
-  const detail=equity?equity.exposure+' · '+equity.status+' · '+equity.details:reviewed?'No identified equity deal':'Classification unavailable';
-  const date=info.strategic_equity_as_of||equity?.as_of;
-  const source=equity&&typeof equity.source==='string'&&/^https:\/\//i.test(equity.source)?'<a href="'+safe(equity.source)+'" target="_blank" rel="noopener noreferrer">Source ↗</a>':'';
-  return '<div class="company-equity-fact"><div class="company-equity-heading"><small>U.S. Government Strategic Equity Investment</small><b class="company-equity-flag" data-flag="'+flag+'">'+flag+'</b></div><div class="company-equity-details">'+safe(detail)+(date?' · As of '+safe(date):'')+(source?' · '+source:'')+'</div></div>';
+  const flag=info.strategic_equity?.qualifies?'Y':reviewed?'N':'—';
+  return '<div class="company-equity-fact"><div class="company-equity-heading"><small>U.S. Government Strategic Equity Investment</small><b class="company-equity-flag" data-flag="'+flag+'">'+flag+'</b></div></div>';
 }
 function renderCompanyOverview(profile,symbol,quoteName){
   const info=profile&&typeof profile==='object'?profile:{};
