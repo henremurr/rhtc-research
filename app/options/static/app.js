@@ -4537,22 +4537,24 @@ $('#reclassify-other').addEventListener('click',async event=>{
   const button=event.currentTarget;
   const stories=selectedOtherStories();
   if(!stories.length||reclassifyingOther||newsCleanupRunning)return;
-  if(!confirm(`Reanalyze ${stories.length} selected stories and save the best matching topic for each? Stories without a match will stay in Other.`))return;
+  if(!confirm(`Classify ${stories.length} selected stories? Local matching runs first; only unresolved stories need a bounded AI batch. Stories without a match stay in Other.`))return;
   reclassifyingOther=true;
   button.disabled=true;
   let updated=0,unchanged=0,skipped=0;
   try{
-    for(const [index,story] of stories.entries()){
-      button.textContent=`Analyzing ${index+1} of ${stories.length}…`;
-      const response=await fetch('/options/api/news/topic/reclassify-other',{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:story.url})
+    let deferred=0;
+    for(let index=0;index<stories.length;index+=20){
+      const batch=stories.slice(index,index+20);
+      button.textContent=`Classifying ${Math.min(index+batch.length,stories.length)} of ${stories.length}…`;
+      const response=await fetch('/options/api/news/topic/reclassify-other-batch',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({urls:batch.map(story=>story.url)})
       });
-      if([404,409].includes(response.status)){skipped++;continue}
       if(!response.ok)throw Error(await readApiError(response,'Topic analysis failed.'));
       const result=await response.json();
-      if(result.status==='updated')updated++;else unchanged++;
+      updated+=result.updated;unchanged+=result.unchanged;skipped+=result.skipped;deferred+=result.deferred;
+      if(result.deferred)break; // Respect budget deferrals; do not queue paid retries.
     }
-    toast(`${updated} reclassified · ${unchanged} stayed in Other · ${skipped} skipped`);
+    toast(`${updated} reclassified · ${unchanged} stayed in Other · ${skipped} skipped${deferred?' · remaining analysis deferred by budget or provider':''}`);
   }catch(error){
     toast(`${updated} reclassified before stopping. ${error.message}`);
   }finally{

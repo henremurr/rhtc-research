@@ -36,6 +36,7 @@ jobs:
           node --check app/options/static/ask_three_peaks.js
       - name: News source manager regression
         run: python -m unittest discover -s tests -p test_news_sources.py -v
+      - run: python -m unittest discover -s tests -p test_news_topic_ingestion.py -v
       - name: Application metrics regression
         run: python -m unittest discover -s tests -p test_application_metrics.py -v
       - run: node --check app/options/static/application_metrics.js
