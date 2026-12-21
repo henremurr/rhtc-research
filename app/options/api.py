@@ -211,6 +211,7 @@ GROUPS = {
 WATCHLIST = [{"symbol": s, "peak": peak} for peak, symbols in GROUPS.items() for s in symbols.split()]
 VALID_PEAKS = {"AI/I", "EFM/I", "DS/I", "Other"}
 from app.options.account_policy import account_status, ANALYSIS_POLICY
+from app.options.strategic_equity import AS_OF as STRATEGIC_EQUITY_AS_OF, strategic_equity
 
 VALID_ACCOUNTS = {"", "Fidelity Brokerage", "Fidelity IRA", "Schwab PRCA", "Vanguard 401k", "Vanguard IRA-M"}
 SYMBOL_PATTERN = re.compile(r"^[A-Z][A-Z0-9.-]{0,9}$")
@@ -385,6 +386,7 @@ def read_watchlist() -> list[dict[str, Any]]:
             row.update(score_fields(row["stock_score"],row["call_score"],row["forward_intelligence"]))
             row["additional_calls"] = json.loads(row.pop("additional_calls_json"))
             row.update(account_status(row.get("account")))
+            row["strategic_equity"] = strategic_equity(row["symbol"])
         return rows
 
 
@@ -3989,6 +3991,7 @@ async def stock_quote(symbol: str, last_only: bool = False):
         quote = {"symbol": symbol, "price": float(fixed_price), "source": "cash holding"}
         if not last_only:
             quote.update(description="Cash sweep", change=0, change_pct=0,
+                         strategic_equity=strategic_equity(symbol), strategic_equity_as_of=STRATEGIC_EQUITY_AS_OF,
                          week_52_high=quote["price"], week_52_low=quote["price"])
         return quote
     token = os.getenv("TRADIER_API_TOKEN")
@@ -4004,6 +4007,7 @@ async def stock_quote(symbol: str, last_only: bool = False):
             "open": None, "high": None, "low": None, "week_52_high": fixed_price, "week_52_low": fixed_price, "previous_close": None,
             "market_cap": None, "price_earnings_ratio": None, "earnings_per_share": None, "profit_margin": None, "revenue": None, "shares_outstanding": None, "total_debt_to_capital": None, "insider_sentiment_mspr": None, "insider_sentiment_month": None, "company_profile": None,
             "quote_time": "DEMO DATA", "source": "demo",
+            "strategic_equity": strategic_equity(symbol), "strategic_equity_as_of": STRATEGIC_EQUITY_AS_OF,
         }
     provider = Tradier(token)
     try:
@@ -4042,6 +4046,8 @@ async def stock_quote(symbol: str, last_only: bool = False):
             ),
             "previous_close": parse_number(quote.get("prevclose")) if quote.get("prevclose") is not None else None,
             **metrics,
+            "strategic_equity": strategic_equity(symbol),
+            "strategic_equity_as_of": STRATEGIC_EQUITY_AS_OF,
             "quote_time": quote.get("trade_date") or quote.get("ask_date") or quote.get("bid_date"),
             "source": data_source(),
         }
@@ -4137,7 +4143,8 @@ async def stock_company_profile(symbol: str):
     enriched = metrics.copy()
     enriched["company_profile"] = profile
     _FINNHUB_METRICS_CACHE[symbol] = (time.monotonic(), enriched)
-    return profile
+    return {**profile, "strategic_equity": strategic_equity(symbol),
+            "strategic_equity_as_of": STRATEGIC_EQUITY_AS_OF}
 
 
 @app.get("/api/chain/{symbol}")
