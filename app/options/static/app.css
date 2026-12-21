@@ -2958,3 +2958,19 @@ body.news-mode .income-timeline { display: none; }
   #earnings-year { appearance: textfield; text-align: center; }
   #earnings-year::-webkit-inner-spin-button { display: none; }
 }
+
+/* Strategic equity is a secondary ticker classification, not a fourth Peak. */
+.symbol-peak-details{display:flex;flex-direction:column;gap:2px;min-width:0;overflow:hidden}
+.symbol-peak-details .symbol-strategic-equity{font-size:10px!important;font-weight:700;color:#946116;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+:root[data-theme="dark"] .symbol-entry:not(.editing) .symbol-peak-details .symbol-strategic-equity{color:#e8bb63}
+
+.company-equity-fact{padding:11px 12px;margin:12px 0;border:1px solid #e3dac6;border-radius:6px;background:#fffdf8}
+.company-equity-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.company-equity-heading small{font:600 11px/1.4 var(--sans);color:#6b5832}
+.company-equity-flag{font:700 16px var(--mono);color:#69737f}
+.company-equity-flag[data-flag="Y"]{color:#167849}
+.company-equity-details{font:11px/1.5 var(--sans);color:#6d7782;margin-top:3px;overflow-wrap:anywhere}
+:root[data-theme="dark"] .company-equity-fact{border-color:#4a4231;background:#211f1a}
+:root[data-theme="dark"] .company-equity-heading small{color:#d4bd81}
+:root[data-theme="dark"] .company-equity-details,:root[data-theme="dark"] .company-equity-flag{color:#aab5c2}
+:root[data-theme="dark"] .company-equity-flag[data-flag="Y"]{color:#79d7a1}
