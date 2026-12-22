@@ -390,12 +390,15 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(rows[0]["title"], "Latest title")
         self.assertEqual(rows[0]["first_seen_at"], "2026-09-28T10:00:00-07:00")
         self.assertEqual(rows[0]["last_seen_at"], "2026-09-28T12:00:00-07:00")
-    def test_news_analysis_is_authenticated_and_maps_story_to_watchlist_and_thesis(self):
+    def test_news_analysis_is_authenticated_and_restricts_brief_to_selected_scope(self):
         payload = {
             "title": "New grid equipment contract",
             "url": "https://example.com/grid-award",
             "snippet": "The company won a contract to reinforce regional transmission.",
             "published_at": "2026-09-27",
+            "peak": "EFM/I",
+            "topics": ["Grid & Transmission"],
+            "tickers": ["ET"],
         }
         denied = self.request("POST", "/options/api/news/analyze", authenticated=False, json=payload)
         self.assertEqual(denied.status_code, 401)
@@ -423,14 +426,16 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual(result.json()["citations"], [{"title": "Company release", "url": "https://source.example.com/release"}])
         self.assertEqual(responses.kwargs["tools"], [{"type": "web_search"}])
         self.assertIn("ET", responses.kwargs["input"])
-        self.assertIn("NOC", responses.kwargs["input"])
+        self.assertNotIn("NOC", responses.kwargs["input"])
+        self.assertIn("Grid & Transmission", responses.kwargs["input"])
+        self.assertIn("EFM/I", responses.kwargs["input"])
         self.assertNotIn("18.5", responses.kwargs["input"])
-        self.assertIn("AI/I", responses.kwargs["instructions"])
-        self.assertIn("EFM/I", responses.kwargs["instructions"])
-        self.assertIn("DS/I", responses.kwargs["instructions"])
-        self.assertIn("untrusted source material", responses.kwargs["instructions"])
-        self.assertIn("Overall Three Peaks thesis", responses.kwargs["instructions"])
-        self.assertIn("direct/indirect", responses.kwargs["instructions"])
+        self.assertIn("untrusted data", responses.kwargs["instructions"])
+        self.assertIn("250 words", responses.kwargs["instructions"])
+        self.assertIn("## Key points", responses.kwargs["instructions"])
+        self.assertIn("## Actions", responses.kwargs["instructions"])
+        self.assertIn("## Takeaway", responses.kwargs["instructions"])
+        self.assertEqual(responses.kwargs["max_tool_calls"], 2)
 
     def test_news_analysis_rejects_invalid_article_url_and_reports_missing_key(self):
         invalid = self.request("POST", "/options/api/news/analyze", json={"title": "Story", "url": "javascript:alert(1)"})

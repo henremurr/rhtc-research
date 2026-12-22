@@ -638,6 +638,30 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(news.NewsSummaryInput(urls=["https://example.com"]).peak, "All Peaks")
         self.assertEqual(news.NewsSummaryInput(urls=["https://example.com"], peak="EFM/I").peak, "EFM/I")
 
+    def test_executive_brief_scope_intersection_and_unmatched(self):
+        scope = news.brief_scope(news.NewsSummaryInput(
+            urls=["https://example.com"], peak="DS/I", topics=["Aerospace"], tickers=["RKLB", "PL"]))
+        story = {"peak": "DS/I", "topic": "Aerospace", "tickers": ["RKLB", "NVDA"]}
+        self.assertTrue(news.story_in_brief_scope(story, scope))
+        self.assertFalse(news.story_in_brief_scope({**story, "peak": "AI/I"}, scope))
+        self.assertFalse(news.story_in_brief_scope({**story, "topic": "Other"}, scope))
+        self.assertFalse(news.story_in_brief_scope({**story, "tickers": ["NVDA"]}, scope))
+        self.assertTrue(news.story_in_brief_scope({"tickers": []},
+            {"peak": "All Peaks", "topics": [], "tickers": ["No ticker matched"]}))
+
+    def test_executive_brief_bounded_evidence_and_length(self):
+        sources = [{"peak": "AI/I", "ref": str(i), "relevance": i, "published_at": "2026-12-21"}
+                   for i in range(60)]
+        sources.append({"peak": "DS/I", "ref": "minority", "relevance": 1, "published_at": "2026-12-21"})
+        selected = news.select_brief_evidence(sources)
+        self.assertEqual(len(selected), 50)
+        self.assertIn("minority", [source["ref"] for source in selected])
+        self.assertEqual(selected[0]["ref"], "59")
+        brief = news.compact_news_brief("## Key points\n" + "word " * 400 +
+            "\n## Actions\nNo action indicated.\n## Takeaway\nKeep monitoring.")
+        self.assertLessEqual(len(brief.split()), 250)
+        self.assertIn("## Takeaway\nKeep monitoring.", brief)
+
     def test_rolling_news_story_ranges(self):
         import asyncio
         from datetime import datetime, timedelta, timezone

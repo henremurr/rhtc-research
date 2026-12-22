@@ -99,3 +99,12 @@ test('multiple ticker accounts restrict all list actions to union of assigned sy
   vm.runInContext("newsMapGrouping='ticker';selectedNewsTickerAccounts.clear()",ctx);
   assert.equal(ctx.newsStoriesInAccountScope().length,5);
 });
+
+test('brief scope combines selected peak, topic and ticker, respecting selected accounts',()=>{
+  const ctx=vm.createContext({$:()=>({value:'DS/I'}),selectedTopicFilters:new Set(['Aerospace']),newsMapGrouping:'ticker',topicMapMode:'map',selectedNewsGroups:new Set(['RKLB']),newsAccountTickerSet:()=>new Set(['RKLB','PL'])});
+  vm.runInContext(source.slice(source.indexOf('function currentNewsBriefScope('),source.indexOf('async function analyzeNewsStory(')),ctx);
+  const plain=x=>JSON.parse(JSON.stringify(x));
+  assert.deepEqual(plain(ctx.currentNewsBriefScope()),{peak:'DS/I',topics:['Aerospace'],tickers:['RKLB']});
+  assert.deepEqual(plain(ctx.currentNewsBriefScope('ticker',new Set(),new Set(['PL','RKLB']))),{peak:'DS/I',topics:['Aerospace'],tickers:['PL','RKLB']});
+  assert.deepEqual(plain(ctx.currentNewsBriefScope('topic',new Set(['Aerospace']),null)),{peak:'DS/I',topics:['Aerospace'],tickers:[]});
+});
