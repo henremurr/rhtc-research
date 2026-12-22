@@ -475,6 +475,20 @@ async def run(trigger="manual"):
         return result
 
 
+def analyzed_urls(c):
+    return [r[0] for r in c.execute("""SELECT d.url FROM govinfo_documents d
+        JOIN govinfo_briefings b ON b.url=d.url AND b.modified=d.modified
+        JOIN news_items n ON n.url=d.url ORDER BY d.url""")]
+
+
+@router.get("/analyzed")
+def analyzed():
+    with read_connection() as c:
+        if not has_govinfo_tables(c) or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='govinfo_briefings'").fetchone():
+            return {"analyzed_urls":[]}
+        return {"analyzed_urls":analyzed_urls(c)}
+
+
 @router.get("/status")
 def status():
     stamp=now()
@@ -485,13 +499,14 @@ def status():
         history=[{**dict(r),"result":json.loads(r["result"])} for r in c.execute("SELECT * FROM govinfo_runs ORDER BY started DESC LIMIT 10")]
         papers=[json.loads(r[0]) for r in c.execute("SELECT metadata FROM govinfo_documents JOIN news_items USING(url) ORDER BY published_at DESC LIMIT 30")]
         total=c.execute("SELECT COUNT(*) FROM govinfo_documents JOIN news_items USING(url)").fetchone()[0]
+        reviewed=analyzed_urls(c)
         from . import news
         matcher=news.news_ticker_matcher(watchlist_symbols(c),[dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")])
         for paper in papers:
             paper["tickers"]=matcher({"title":paper["title"],"snippet":paper["excerpt"]},"")
     reset = datetime.combine(stamp.astimezone(timezone.utc).date()+timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     return {"reset_at":reset.isoformat(),"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
-            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"override_limit":OVERRIDE_LIMIT,"record_limit":RECORD_LIMIT,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
+            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"override_limit":OVERRIDE_LIMIT,"record_limit":RECORD_LIMIT,"api_cost_usd":0,"history":history,"documents":papers,"total":total,"analyzed_urls":reviewed}
 
 
 @router.put("/config")
