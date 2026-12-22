@@ -158,6 +158,24 @@
    const periodHeading=document.createElement('h3');
    periodHeading.textContent=period.label+' · Net '+dollars.format(Number(period.subtotal));
    results.append(periodHeading);
+   const summary=document.createElement('div');summary.dataset.cashSummary='';
+   const summaryTable=document.createElement('table');summaryTable.className='cash-summary-table';
+   const summaryLabels=['Activity type','Transactions','Net amount'];
+   const summaryHead=summaryTable.createTHead().insertRow();
+   summaryLabels.forEach(label=>{const th=document.createElement('th');th.scope='col';th.textContent=label;summaryHead.append(th);});
+   const summaryBody=summaryTable.createTBody();
+   for(const group of period.groups){
+    const row=summaryBody.insertRow();
+    [group.type,group.rows.length,dollars.format(Number(group.subtotal))].forEach((value,index)=>{
+     const cell=row.insertCell();cell.dataset.label=summaryLabels[index];cell.textContent=value;
+    });
+   }
+   summary.append(summaryTable);
+   summary.hidden=params.show_details!=='false';
+   results.append(summary);
+   const details=document.createElement('div');details.dataset.cashDetail='';
+   details.hidden=params.show_details==='false';
+   results.append(details);
    for(const group of period.groups){
     const heading=document.createElement('h4');heading.textContent=group.type;
     const wrap=document.createElement('div');wrap.style.overflowX='auto';
@@ -181,7 +199,7 @@
     const footer=table.createTFoot().insertRow();
     const label=document.createElement('th');label.colSpan=labels.length-1;label.scope='row';label.textContent='Subtotal';
     footer.append(label);footer.insertCell().textContent=dollars.format(Number(group.subtotal));
-    wrap.append(table);results.append(heading,wrap);
+    wrap.append(table);details.append(heading,wrap);
    }
   }
   showReport(results,params,data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':(params.no_notes||params.note_query?'No transactions match the Notes filter.':'No cash activity for the selected accounts and year.'),Boolean(data.groups.length));
@@ -193,6 +211,12 @@
    printStatus.textContent='';
    incomeParams=reportMode==='weekly-detail'||isCash()?params:undefined;
    incomeGrouping.hidden=!incomeParams;
+   const annualOption=incomeGrouping.querySelector('option[value="annual"]');
+   annualOption.hidden=annualOption.disabled=!isCash();
+   cashDetails.hidden=!isCash()||!hasRows;
+   cashDetails.disabled=false;
+   cashDetails.textContent=params.show_details==='false'?'Show details':'Hide details';
+   cashDetails.setAttribute('aria-pressed',String(params.show_details!=='false'));
    cashNoteFilter.hidden=!isCash();
    cashNoNotes.checked=params.no_notes==='true';
    cashNoteSearch.disabled=cashNoNotes.checked;
@@ -214,18 +238,7 @@
    const note=document.createElement('p');note.textContent=params.transaction_types?message+' Types: '+params.transaction_types.split(',').join(', ')+'.':message;
    pages.replaceChildren(logo,title,caption,note,results);
    pages.hidden=false;
-   setInlinePrintPdf();
-   previewDownload.hidden=!hasRows;
-   printButton.hidden=combinedPdfAction&&hasRows;
-   if(hasRows){
-     const pdfUrl='/options/api/'+reportRoute()+'/pdf?'+reportQuery({...params,title:title.textContent});
-     previewDownload.href=pdfUrl+'&download=true';
-     previewDownload.download=pdfFilename();
-     if(appleMobile)setInlinePrintPdf(pdfUrl);
-     if(canShareFiles&&(appleMobile||!window.showSaveFilePicker))preparePrintFile(previewDownload.href,previewDownload.download);
-   }else{
-     previewDownload.removeAttribute('href');
-   }
+   updateReportPdf(params,title.textContent,hasRows);
    status.textContent='';
    if(!preview.open){
      dialog.close();
@@ -233,6 +246,24 @@
      get('preview-close').focus();
    }
    pages.scrollTop=0;
+ }
+ function updateReportPdf(params,title,hasRows){
+   printRequest?.abort();
+   printRequest=undefined;
+   printFile=undefined;
+   printStatus.textContent='';
+   setInlinePrintPdf();
+   previewDownload.hidden=!hasRows;
+   printButton.hidden=combinedPdfAction&&hasRows;
+   if(hasRows){
+     const pdfUrl='/options/api/'+reportRoute()+'/pdf?'+reportQuery({...params,title});
+     previewDownload.href=pdfUrl+'&download=true';
+     previewDownload.download=pdfFilename();
+     if(appleMobile)setInlinePrintPdf(pdfUrl);
+     if(canShareFiles&&(appleMobile||!window.showSaveFilePicker))preparePrintFile(previewDownload.href,previewDownload.download);
+   }else{
+     previewDownload.removeAttribute('href');
+   }
  }
  async function loadListingTickers(){
    const revision=++tickerRequest,selected=new Set(selectedListingTickers());
@@ -344,7 +375,8 @@
  const inlinePrintPdf=get('preview-open-print-pdf');
  const previewDownload=get('preview-download'),incomeGrouping=get('preview-income-grouping');
  const tradeTicker=get('preview-trade-ticker');
- const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter'};
+ const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter',annual:'Year'};
+ const cashDetails=get('preview-cash-details');
  let incomeParams;
  const cashNoteFilter=get('preview-cash-note-filter');
  const cashNoteSearch=get('preview-cash-note-search');
@@ -366,12 +398,24 @@
    else if(cashNoteSearch.value.trim())params.note_query=cashNoteSearch.value.trim();
    void reloadPeriodReport(params,cashNoteApply);
  });
+ cashDetails.addEventListener('click',()=>{
+   if(!isCash()||!incomeParams)return;
+   const show=incomeParams.show_details==='false';
+   incomeParams.show_details=String(show);
+   for(const detail of pages.querySelectorAll('[data-cash-detail]'))detail.hidden=!show;
+   for(const summary of pages.querySelectorAll('[data-cash-summary]'))summary.hidden=show;
+   cashDetails.textContent=show?'Hide details':'Show details';
+   cashDetails.setAttribute('aria-pressed',String(show));
+   updateReportPdf(incomeParams,get('preview-title').textContent,true);
+   pages.scrollTop=0;
+ });
  incomeGrouping.addEventListener('change',()=>{
    void reloadPeriodReport({...incomeParams,grouping:incomeGrouping.value},incomeGrouping);
  });
  async function reloadPeriodReport(params,control){
    const previous=incomeParams;
    incomeGrouping.disabled=true;
+   cashDetails.disabled=true;
    cashNoteApply.disabled=true;
    printStatus.textContent='Loading report…';
    const isCurrent=()=>preview.open&&incomeParams===previous;
@@ -392,6 +436,7 @@
      }
    }finally{
      cashNoteApply.disabled=false;
+     cashDetails.disabled=false;
    }
  }
  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||
@@ -810,6 +855,7 @@
      preparedPdfUrl=undefined;
    }
    incomeParams=undefined;
+   cashDetails.hidden=true;
    tradeTicker.hidden=true;
    tradeTicker.onchange=null;
    tradeTicker.disabled=false;
