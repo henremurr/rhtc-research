@@ -47,6 +47,73 @@ async function govRequest(path,method='GET',body){
  const r=await fetch('/options/api/news/govinfo/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
  const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);return d;
 }
+
+// On-demand document controls; text is always inserted as text, never HTML.
+const govDocDialog=document.createElement('dialog');
+govDocDialog.id='govinfo-document-dialog';
+govDocDialog.style.cssText='width:min(92vw,1000px);max-height:85dvh;overflow:auto;background:#171f28;color:#e5eaf0;border:1px solid #d5b56b;border-radius:12px;padding:20px;';
+document.body.append(govDocDialog);
+const govDocBar=node('div','',govDocDialog);govDocBar.className='source-filter-grid';
+const govDocClose=node('button','Close / return',govDocBar);govDocClose.type='button';govDocClose.className='news-search-submit';govDocClose.onclick=()=>govDocDialog.close();
+const govDocLink=node('a','Open official GovInfo record',govDocBar);govDocLink.target='_blank';govDocLink.rel='noopener noreferrer';
+const govDocTitle=node('h3','GovInfo document',govDocDialog);
+const govDocStatus=node('p','',govDocDialog);govDocStatus.setAttribute('role','status');
+const govDocBody=node('div','',govDocDialog);govDocBody.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;';
+let govDocBusy=false;
+function govDocumentControls(url,parent){
+ const controls=node('div','',parent);controls.className='govinfo-document-controls';
+ controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;';
+ for(const [action,label] of [['view','View Full Text'],['save','Save Full Text'],['analyze','Analyze Document']]){
+  const button=node('button',label,controls);button.type='button';button.className='news-search-submit';
+  button.onclick=()=>govOpenDocument(url,action);
+ }
+}
+async function govOpenDocument(url,action){
+ if(govDocBusy)return;
+ if(action==='analyze'&&!confirm('Create or reuse a two-minute AI briefing? A new analysis may incur OpenAI cost; existing spending limits apply. No web searches.'))return;
+ govDocBusy=true;
+ govDocTitle.textContent='GovInfo document';govDocLink.href=url;govDocBody.replaceChildren();
+ govDocStatus.textContent=action==='analyze'?'Preparing briefing…':'Retrieving official document…';
+ if(!govDocDialog.open)govDocDialog.showModal();
+ try{
+  let result;
+  try{result=await govRequest('document','POST',{url,action});}
+  catch(e){
+   if(!/daily limit reached/i.test(e.message)||!confirm('GovInfo daily allowance exhausted. Override for one official text request? Provider limits still apply.'))throw e;
+   result=await govRequest('document','POST',{url,action,override:true});
+  }
+  govDocTitle.textContent=result.title;
+  const saveState=result.saved?'Saved to RHTC':'Not saved — use Save Full Text to retain';
+  if(action==='analyze'){
+   const cost=result.estimated_cost_usd;
+   govDocStatus.textContent=(result.cached?'Cached briefing · $0 additional AI cost':'Estimated AI cost: '+(cost==null?'unavailable':'$'+Number(cost).toFixed(4)))+' · '+saveState+(result.partial?' · Long document: analysis uses beginning and end excerpts; middle omitted.':' · Full retrieved text reviewed');
+   for(const line of result.briefing.split('\n')){
+    if(/^##\s/.test(line)){node('h4',line.replace(/^##\s+/,''),govDocBody);continue;}
+    if(!line.trim())continue;
+    const flag=line.match(/^\s*(?:[-*•]\s*)?\[(positive|negative|neutral)\]\s*/i);
+    const p=node('p','',govDocBody);
+    if(flag){const bullet=node('span','● ',p);bullet.style.color=({positive:'#65d79a',negative:'#ff6871',neutral:'#fff'})[flag[1].toLowerCase()];bullet.setAttribute('aria-label',flag[1]);p.append(document.createTextNode(line.slice(flag[0].length)));}
+    else p.textContent=line;
+   }
+  }else{
+   govDocStatus.textContent=saveState+' · No paid AI used';
+   govDocBody.textContent=result.text;
+  }
+ }catch(e){govDocStatus.textContent=e.message;}
+ finally{govDocBusy=false;}
+}
+// News Feed cards are replaced on each filter/render. Add controls only to stored GovInfo record links.
+const govFeed=document.getElementById('news-items');
+function addGovInfoFeedControls(){
+ if(!govFeed)return;
+ for(const card of govFeed.querySelectorAll('.news-item')){
+  const url=card.dataset.newsUrl||'';
+  if(!/^https:\/\/www\.govinfo\.gov\/app\/details\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/.test(url)||card.querySelector('.govinfo-document-controls'))continue;
+  const target=card.querySelector('.news-item-actions');if(target)govDocumentControls(url,target);
+ }
+}
+if(govFeed){new MutationObserver(addGovInfoFeedControls).observe(govFeed,{childList:true});addGovInfoFeedControls();}
+
 function govRender(d,config=true){
  if(config){
  govEnabled.checked=d.config.enabled;govTime.value=d.config.time_pt;govLimit.value=d.config.daily_limit;

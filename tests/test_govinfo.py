@@ -133,5 +133,43 @@ class TestGovInfo(unittest.TestCase):
         self.assertEqual(application_metrics.estimate_cost("GovInfo","Unspecified",None,None,None,"HTTP"),0)
         self.assertEqual(application_metrics.provider_for("api.govinfo.gov.evil.test"),"Other external")
 
+
+    def test_document_actions_cache_save_revision_and_manual_analysis(self):
+        stamp=datetime(2026,12,22,13,0,tzinfo=timezone.utc)
+        raw={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
+        d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp}), patch.object(govinfo,"TEXT_CACHE",govinfo.OrderedDict()):
+            from app.options.api import connect_watchlist_db
+            with closing(connect_watchlist_db()):
+                pass
+            with closing(govinfo.db()) as c:
+                govinfo.store_documents(c,[d],stamp.isoformat())
+                c.commit()
+            def action(name):
+                return asyncio.run(govinfo.document_action(govinfo.DocumentAction(url=d["url"],action=name)))
+            with patch.object(govinfo,"fetch_document_text",new=AsyncMock(return_value="Full official text")) as fetch, patch.object(govinfo,"generate_document_brief",new=AsyncMock(return_value={"briefing":"## Key points\\n- Positive","partial":False,"estimated_cost_usd":0.01})) as analyze:
+                self.assertEqual(action("view")["text"],"Full official text")
+                self.assertFalse(action("view")["saved"])
+                self.assertTrue(action("save")["saved"])
+                self.assertEqual(fetch.await_count,1)
+                self.assertEqual(analyze.await_count,0)
+                govinfo.TEXT_CACHE.clear()
+                self.assertTrue(action("view")["saved"])
+                self.assertEqual(fetch.await_count,1)
+                self.assertFalse(action("analyze")["cached"])
+                self.assertTrue(action("analyze")["cached"])
+                self.assertEqual(analyze.await_count,1)
+                with closing(govinfo.db()) as c:
+                    c.execute("UPDATE govinfo_documents SET modified=?,metadata=? WHERE url=?",("new",__import__("json").dumps({**d,"modified":"new"}),d["url"]))
+                    c.commit()
+                self.assertFalse(action("view")["saved"])
+                self.assertEqual(fetch.await_count,2)
+                self.assertFalse(action("analyze")["cached"])
+                self.assertEqual(analyze.await_count,2)
+
+    def test_official_text_parser(self):
+        text=govinfo.official_text("<html><head><title>hidden</title></head><body><pre>SEC. 1. Test &amp; data.\\nSEC. 2. End.</pre><script>bad()</script></body></html>")
+        self.assertEqual(text,"SEC. 1. Test & data.\\nSEC. 2. End.")
+
 if __name__=="__main__":
     unittest.main()
