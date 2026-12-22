@@ -149,6 +149,58 @@ class CashAnnualReport(unittest.TestCase):
 
 
 class CashDuplicateReview(unittest.TestCase):
+    def test_manual_cash_review_decisions_and_archival(self):
+        from app.options.trading_import import HEADERS, import_history
+        import csv
+        from io import StringIO
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.sqlite"
+            stream = StringIO()
+            writer = csv.writer(stream)
+            writer.writerow(HEADERS)
+            for _ in range(2):
+                writer.writerow(["12/15/2026", "Electronic Funds Transfer Paid", "", "", "Cash",
+                                 "", "", "", "", "", "-100", "Processing", ""])
+            payload = stream.getvalue().encode()
+            import_history(path, "A", payload)
+            import_history(path, "B", payload)
+            app = FastAPI()
+            register(app, lambda: path)
+            client = TestClient(app)
+            params = {"account": "A", "year": 2026, "grouping": "annual"}
+            def report():
+                return client.get("/api/cash-activity-report", params=params).json()
+            group = report()["duplicate_candidates"][0]
+            self.assertTrue(group["manual_reconcile"])
+            endpoint = "/api/cash-activity-report/review-group"
+            headers = {"X-RHTC-Confirm": "review-cash-group"}
+            body = {"accounts": ["A"], "year": 2026, "revision": group["revision"]}
+            self.assertEqual(client.post(endpoint, json={**body, "decision":"archive"}).status_code, 400)
+            self.assertEqual(client.post(endpoint, json={**body, "accounts":["B"], "decision":"archive"}, headers=headers).status_code, 409)
+            for decision in ("defer", "keep", "defer"):
+                result = client.post(endpoint, json={**body, "decision":decision}, headers=headers)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(report()["duplicate_candidates"][0]["decision"], decision)
+                self.assertEqual(Decimal(report()["activity_periods"][0]["subtotal"]), Decimal("-200"))
+            with sqlite3.connect(path) as db:
+                db.execute("ALTER TABLE trading_transactions ADD COLUMN cash_note TEXT")
+                db.execute("UPDATE trading_transactions SET cash_note='Verified' WHERE account='A' AND occurrence=2")
+            self.assertEqual(client.post(endpoint, json={**body, "decision":"archive"}, headers=headers).status_code, 409)
+            body["revision"] = report()["duplicate_candidates"][0]["revision"]
+            result = client.post(endpoint, json={**body, "decision":"archive"}, headers=headers)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["archived"], 1)
+            self.assertEqual(report()["duplicate_candidates"], [])
+            self.assertEqual(report()["activity_periods"][0]["count"], 1)
+            self.assertEqual(Decimal(report()["activity_periods"][0]["subtotal"]), Decimal("-100"))
+            self.assertEqual(report()["reconciliation"]["previously_archived"], 1)
+            self.assertEqual(import_history(path, "A", payload)["added"], 0)
+            self.assertEqual(client.post(endpoint, json={**body, "decision":"archive"}, headers=headers).status_code, 409)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT occurrence,cash_note FROM trading_transactions WHERE account='A'").fetchall(), [(1,"Verified")])
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE account='B'").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM cash_manual_archived_identity").fetchone()[0], 1)
+
     def test_balance_supported_repeats_remain_in_totals(self):
         from app.options.trading_import import HEADERS, import_history, balance_supports_separate_occurrences
         import csv
@@ -171,6 +223,10 @@ class CashDuplicateReview(unittest.TestCase):
             self.assertEqual(Decimal(report["activity_periods"][0]["subtotal"]), Decimal("-1000"))
             candidate = report["duplicate_candidates"][0]
             self.assertTrue(candidate["balance_supported"])
+            self.assertFalse(candidate["manual_reconcile"])
+            self.assertEqual(client.post("/api/cash-activity-report/review-group",
+                json={"accounts":["A"], "year":2026, "revision":candidate["revision"], "decision":"archive"},
+                headers={"X-RHTC-Confirm":"review-cash-group"}).status_code, 409)
             self.assertEqual(report["reconciliation"]["pairs"], 0)
             self.assertEqual(report["reconciliation"]["previously_archived"], 0)
             entries = candidate["entries"]
