@@ -39,6 +39,7 @@ STAGES = {"ih":"Introduced in House", "is":"Introduced in Senate", "rh":"Reporte
 LOCK = asyncio.Lock()
 MANUAL_TASK = None
 MAX_PAGES = 100
+OVERRIDE_LIMIT = 30
 
 
 class Config(BaseModel):
@@ -262,7 +263,7 @@ def claim(trigger):
         enabled = c.execute("SELECT enabled FROM news_source_settings WHERE domain='govinfo.gov'").fetchone()[0]
         utc_day = stamp.astimezone(timezone.utc).date().isoformat()
         used = c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE day=?", (utc_day,)).fetchone()[0]
-        if used >= config.daily_limit:
+        if trigger != "manual_override" and used >= config.daily_limit:
             return None
         if not enabled or (trigger == "scheduled" and (not config.enabled or stamp.strftime("%H:%M") < config.time_pt)):
             return None
@@ -281,6 +282,10 @@ class RequestLimit(Exception):
     pass
 
 
+class ProviderRateLimit(Exception):
+    pass
+
+
 async def request(client, run_id, method, path, payload=None):
     from .news import source_event
     stamp = now()
@@ -289,7 +294,14 @@ async def request(client, run_id, method, path, payload=None):
         cap = read_config(c).daily_limit
         day = stamp.astimezone(timezone.utc).date().isoformat()
         used = c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE day=?",(day,)).fetchone()[0]
-        if used >= cap:
+        run = c.execute("SELECT trigger FROM govinfo_runs WHERE id=? AND finished IS NULL", (run_id,)).fetchone()
+        if not run:
+            raise RequestLimit()
+        if run[0] == "manual_override":
+            run_used = c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE run_id=?", (run_id,)).fetchone()[0]
+            if run_used >= OVERRIDE_LIMIT:
+                raise RequestLimit()
+        elif used >= cap:
             raise RequestLimit()
         rid = c.execute("INSERT INTO govinfo_requests(stamp,day,run_id,operation) VALUES(?,?,?,?)",
             (stamp.isoformat(),day,run_id,"search" if method=="POST" else "metadata")).lastrowid
@@ -299,6 +311,8 @@ async def request(client, run_id, method, path, payload=None):
     try:
         r = await client.request(method, BASE+path, json=payload)
         status = r.status_code
+        if status == 429:
+            raise ProviderRateLimit()
         r.raise_for_status()
         if path.endswith("/htm"):
             return {"text":r.text[:1_000_000]}
@@ -366,7 +380,7 @@ async def run(trigger="manual"):
                             result["duplicates"] += duplicates
                             result["matched"] = len(docs)
                         except RequestLimit:
-                            result["status"]="daily limit reached"
+                            result["status"]="override request limit reached" if trigger=="manual_override" else "daily limit reached"
                             break
                         except (httpx.HTTPError,ValueError) as exc:
                             result["collections"][collection]={"error":f"HTTP {exc.response.status_code}" if isinstance(exc,httpx.HTTPStatusError) else "request failed"}
@@ -405,7 +419,10 @@ async def run(trigger="manual"):
                             store_documents(c,[d],stamp.isoformat(),enrichment=True)
                             c.commit()
         except RequestLimit:
-            result["status"]="daily limit reached"
+            result["status"]="override request limit reached" if trigger=="manual_override" else "daily limit reached"
+        except ProviderRateLimit:
+            result["status"]="provider rate limited (HTTP 429)"
+            result["error"]="GovInfo rejected the request; wait before retrying."
         except (httpx.HTTPError,ValueError):
             result["status"]="request failed"
         except Exception as exc:
@@ -438,7 +455,7 @@ def status():
             paper["tickers"]=matcher({"title":paper["title"],"snippet":paper["excerpt"]},"")
     reset = datetime.combine(stamp.astimezone(timezone.utc).date()+timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     return {"reset_at":reset.isoformat(),"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
-            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
+            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"override_limit":OVERRIDE_LIMIT,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
 
 
 @router.put("/config")
@@ -453,12 +470,29 @@ def configure(config: Config):
 
 @router.post("/run")
 async def run_now():
+    return await start_manual("manual")
+
+
+@router.post("/run-override")
+async def run_override():
+    return await start_manual("manual_override")
+
+
+async def start_manual(trigger):
     global MANUAL_TASK
     if LOCK.locked() or (MANUAL_TASK and not MANUAL_TASK.done()):
         return {"status":"already running"}
     if not os.getenv("GOVINFO_API_KEY"):
         return {"status":"not configured"}
-    MANUAL_TASK = asyncio.create_task(run("manual"))
+    with closing(db()) as c:
+        if not c.execute("SELECT enabled FROM news_source_settings WHERE domain='govinfo.gov'").fetchone()[0]:
+            return {"status":"source disabled"}
+        if trigger == "manual":
+            day = now().astimezone(timezone.utc).date().isoformat()
+            used = c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE day=?", (day,)).fetchone()[0]
+            if used >= read_config(c).daily_limit:
+                return {"status":"daily limit reached"}
+    MANUAL_TASK = asyncio.create_task(run(trigger))
     return {"status":"started"}
 
 
