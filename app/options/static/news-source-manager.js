@@ -39,7 +39,7 @@ const govCollections=node('fieldset','',govPanel);node('legend','Collections',go
 const govButtons=node('div','',govPanel);govButtons.className='source-filter-grid';
 const govButton=title=>{const b=node('button',title,govButtons);b.type='button';b.className='news-search-submit';return b;};
 const govSave=govButton('Save GovInfo schedule'),govRun=govButton('Run GovInfo now'),govOverride=govButton('Run now — override daily limit'),govTest=govButton('Test GovInfo API'),govRefresh=govButton('Refresh GovInfo');
-node('p','Initial lookback: 90 days; subsequent updates: 7 days. No paid AI calls during ingestion. Publication dates are not funding awards or scheduled event dates.',govPanel);
+node('p','Up to 500 records per collection (4,000 across all eight). Initial lookback: 90 days; subsequent updates: 7 days. No paid AI calls during ingestion. Publication dates are not funding awards or scheduled event dates.',govPanel);
 node('p','Manual override: up to 30 requests per confirmed run, even after the normal daily allowance is exhausted. GovInfo provider limits still apply; all requests are counted.',govPanel);
 const govHistory=node('div','',govPanel),govRecords=node('div','',govPanel);
 let govBusy=false,govOverrideLimit=30;
@@ -60,7 +60,7 @@ function govRender(d,config=true){
  if(d.used_today_utc>=d.config.daily_limit&&d.reset_at)govStatus.textContent+=' · Daily allowance resets '+dateLabel(d.reset_at)+' PT';
  govHistory.replaceChildren();node('h4','Recent scans and API tests',govHistory);
  for(const h of d.history){const r=h.result||{};node('p',dateLabel(h.started)+' PT · '+h.trigger+' · '+(r.status||'running')+' · '+(r.requests??0)+' requests · '+(r.added??0)+' new'+(r.error?' · '+r.error:'')+(h.trigger==='test'?' · '+(r.search_results??0)+' search results':''),govHistory);
- for(const [code,detail] of Object.entries(r.collections||{}))node('p',code+': '+(detail.error||((detail.retrieved??0)+' retrieved'+(detail.bounded?' (bounded page)':''))),govHistory);}
+ for(const [code,detail] of Object.entries(r.collections||{}))node('p',code+': '+(detail.error||((detail.retrieved??0)+' retrieved'+(detail.limit!=null?' / '+detail.limit+' limit':'')+(detail.available!=null?' · '+detail.available+' available':'')+(detail.relevant!=null?' · '+detail.relevant+' relevant · '+detail.duplicates+' duplicates · '+detail.added+' new':'')+(detail.bounded?' (bounded page)':''))),govHistory);}
  govRecords.replaceChildren();node('h4','Recent official documents',govRecords);
  for(const doc of d.documents){const p=node('p','',govRecords);const a=node('a',doc.title,p);a.href=doc.url;a.target='_blank';a.rel='noopener noreferrer';p.append(document.createTextNode(' · '+doc.published_at+' · '+doc.peak+' · '+doc.stage+(doc.agency?' · '+doc.agency:'')+(doc.tickers?.length?' · Watchlist: '+doc.tickers.join(', '):'')));}
 }
