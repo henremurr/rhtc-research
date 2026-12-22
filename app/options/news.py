@@ -3965,7 +3965,7 @@ def remove_duplicate_news(report: Callable[[str, int, int], None], *, scan_only:
 
     with closing(connect_db()) as connection:
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items ORDER BY first_seen_at,url"
+            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items WHERE COALESCE(source,'') != 'govinfo.gov' ORDER BY first_seen_at,url"
         )]
         words_by_url = {row["url"]: set(content_words(row)) for row in rows}
         document_frequency: dict[str, int] = {}
