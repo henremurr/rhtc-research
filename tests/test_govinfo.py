@@ -4,7 +4,9 @@ import asyncio
 import os
 import tempfile
 from contextlib import closing
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, MagicMock
+from types import SimpleNamespace
+from fastapi import HTTPException
 from app.options import govinfo
 from app import application_metrics
 
@@ -171,6 +173,36 @@ class TestGovInfo(unittest.TestCase):
                 self.assertFalse(action("analyze")["cached"])
                 self.assertEqual(analyze.await_count,2)
                 self.assertEqual(govinfo.analyzed()["analyzed_urls"],[d["url"]])
+
+    def test_document_analysis_uses_shared_model_fallback_and_no_search(self):
+        from app import model_fallbacks
+        doc={"title":"NASA Authorization Act","stage":"Passed House"}
+        class ProviderError(Exception):
+            def __init__(self,status,code):
+                self.status_code=status
+                self.code=code
+        response=SimpleNamespace(output_text="## Key points\n- [positive] Test\n## Takeaway\n- [neutral] Monitor",usage=None)
+        request=AsyncMock(side_effect=[ProviderError(404,"model_not_found"),response])
+        client=MagicMock()
+        client.responses.create=request
+        client.__aenter__=AsyncMock(return_value=client)
+        client.__aexit__=AsyncMock(return_value=False)
+        with patch.dict(os.environ,{"OPENAI_API_KEY":"fixture","OPENAI_ANALYSIS_MODEL":"fixture-unavailable","OPENAI_TEXT_FALLBACK_MODEL":"fixture-fallback"}), patch.object(application_metrics,"_enabled",False), patch("openai.AsyncOpenAI",return_value=client):
+            result=asyncio.run(govinfo.generate_document_brief(doc,"Official text",{"RKLB"}))
+            self.assertIn("Test",result["briefing"])
+            self.assertEqual(request.await_count,2)
+            self.assertEqual([call.kwargs["model"] for call in request.await_args_list],["fixture-unavailable","fixture-fallback"])
+            for call in request.await_args_list:
+                self.assertNotIn("reasoning",call.kwargs)
+                self.assertNotIn("tools",call.kwargs)
+                self.assertFalse(call.kwargs["store"])
+            request.reset_mock(side_effect=True)
+            request.side_effect=ProviderError(403,"budget_deferred")
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(govinfo.generate_document_brief(doc,"Official text",set()))
+            self.assertEqual(caught.exception.status_code,403)
+            self.assertIn("API Cost Management",caught.exception.detail)
+            self.assertEqual(request.await_count,1)
 
     def test_official_text_parser(self):
         text=govinfo.official_text("<html><head><title>hidden</title></head><body><pre>SEC. 1. Test &amp; data.\\nSEC. 2. End.</pre><script>bad()</script></body></html>")
