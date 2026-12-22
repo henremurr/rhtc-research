@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -742,17 +743,33 @@ class NewsSourceManagerTests(unittest.TestCase):
         from io import BytesIO
         from pypdf import PdfReader
         analysis = "## Key points\n- [POSITIVE] Contract awarded [S0001][S0002].\n## Takeaway\n- [NEUTRAL] Watch progress [S0001, S0002]."
-        data = news.NewsSummaryPdfInput(analysis=analysis, story_count=2, references=[
+        data = news.NewsSummaryPdfInput(analysis=analysis, story_count=2, estimated_cost_usd=0.0123, references=[
             {"ref": "S0001", "url": "https://example.com/news1"},
             {"ref": "S0002", "url": "https://example.com/news2"}])
         result = asyncio.run(news.create_news_summary_pdf(data))
         text = " ".join(page.extract_text() for page in PdfReader(BytesIO(result.body)).pages)
+        self.assertIn("Estimated OpenAI cost: $0.0123", text)
         self.assertIn("Contract awarded.", text)
         self.assertIn("Watch progress.", text)
         self.assertNotIn("S0001", text)
         self.assertNotIn("source", text.lower())
         self.assertEqual(data.analysis, analysis)
         self.assertEqual(len(data.references), 2)
+
+    def test_summary_cost_from_actual_usage_and_configured_rates(self):
+        from types import SimpleNamespace
+        rates = {"OpenAI": {"gpt-5.4-mini": {
+            "input_per_million": 0.75, "cached_input_per_million": 0.075, "output_per_million": 4.5}}}
+        response = SimpleNamespace(model="gpt-5.4-mini-2026-03-17", usage={
+            "input_tokens": 10000, "output_tokens": 1000,
+            "input_tokens_details": {"cached_tokens": 2000},
+            "output_tokens_details": {"reasoning_tokens": 400}})
+        with patch.dict(os.environ, {"RHTC_METRICS_RATES_JSON": json.dumps(rates)}):
+            self.assertAlmostEqual(news.news_summary_response_cost(response), 0.01065)
+            self.assertIsNone(news.news_summary_response_cost(SimpleNamespace(model="unknown", usage=response.usage)))
+            self.assertIsNone(news.news_summary_response_cost(SimpleNamespace(model="gpt-5.4-mini")))
+        self.assertEqual(news.news_summary_cost_label(None), "Estimated OpenAI cost: unavailable")
+        self.assertEqual(news.news_summary_cost_label(0.000001), "Estimated OpenAI cost: <$0.0001")
 
     def test_scan_lifecycle_cancel_and_resume(self):
         import asyncio

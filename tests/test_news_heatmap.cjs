@@ -129,3 +129,12 @@ test('brief removes adjacent citation labels from presentation while keeping raw
   assert.match(raw,/\[S0001\]/);
   assert.match(source,/escapeHtml\(stripNewsBriefCitations\(value\)\)/);
 });
+
+test('summary displays precise estimated cost without misrepresenting unavailable usage',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('function newsSummaryCostLabel('),source.indexOf('function printNewsSummary(')),ctx);
+  assert.equal(ctx.newsSummaryCostLabel(0.01234),'Estimated OpenAI cost: $0.0123');
+  assert.equal(ctx.newsSummaryCostLabel(0.000001),'Estimated OpenAI cost: <$0.0001');
+  assert.equal(ctx.newsSummaryCostLabel(null),'Estimated OpenAI cost: unavailable');
+  assert.equal(ctx.newsSummaryCostLabel(0),'Estimated OpenAI cost: $0.0000');
+});

@@ -137,6 +137,7 @@ class NewsSummaryPdfInput(BaseModel):
     analysis: str = Field(min_length=1, max_length=30000)
     story_count: int = Field(ge=1, le=9999)
     reviewed_story_count: int | None = Field(default=None, ge=1, le=9999)
+    estimated_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     generated_at: str = Field(default="", max_length=80)
     scope: str = Field(default="", max_length=1200)
     references: list[NewsSummaryPdfReference] = Field(default_factory=list, max_length=2500)
@@ -4581,6 +4582,34 @@ def compact_news_brief(text):
     return " ".join(text.split()[:NEWS_BRIEF_MAX_WORDS-1]) + "…"
 
 
+def news_summary_response_cost(response):
+    """Estimate the successful generation using provider usage and existing configured rates."""
+    from app.application_metrics import estimate_cost, rate_table, usage_fields
+
+    model = getattr(response, "model", None)
+    usage = getattr(response, "usage", None)
+    if not isinstance(model, str) or usage is None:
+        return None
+    if hasattr(usage, "model_dump"):
+        usage = usage.model_dump()
+    inp, out, cached, _, reported = usage_fields({"usage": usage})
+    if reported is not None:
+        return reported
+    rates = rate_table().get("OpenAI", {})
+    rate_model = model
+    if isinstance(rates, dict) and model not in rates:
+        # Providers may return a dated snapshot even when an alias was requested.
+        rate_model = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
+    return estimate_cost("OpenAI", rate_model, inp, out, cached, "Responses")
+
+
+def news_summary_cost_label(value):
+    if value is None:
+        return "Estimated OpenAI cost: unavailable"
+    amount = "<$0.0001" if 0 < value < 0.0001 else f"${value:.4f}"
+    return f"Estimated OpenAI cost: {amount}"
+
+
 @metric_workflow("News Summary")
 async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None) -> dict[str, Any]:
     """Create a printable, cited synthesis of the stories currently in the feed."""
@@ -4692,6 +4721,7 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
         "analysis": analysis,
         "story_count": len(stories),
         "reviewed_story_count": len(references),
+        "estimated_cost_usd": news_summary_response_cost(response),
         "evidence_counts": evidence_counts,
         "references": references,
         "generated_at": now_pacific().isoformat(),
@@ -4857,7 +4887,7 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
         except ValueError:
             generated_label = data.generated_at
     story = [
-        Paragraph(f"{data.story_count} filtered stories · {data.reviewed_story_count or data.story_count} reviewed · {markup(generated_label)}", meta_style),
+        Paragraph(f"{data.story_count} filtered stories · {data.reviewed_story_count or data.story_count} reviewed · {markup(generated_label)} · {markup(news_summary_cost_label(data.estimated_cost_usd))}", meta_style),
         Paragraph(f"Filters: {markup(data.scope or 'All stories')}", meta_style),
         Spacer(1, 8),
     ]
