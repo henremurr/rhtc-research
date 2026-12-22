@@ -171,5 +171,26 @@ class TestGovInfo(unittest.TestCase):
         text=govinfo.official_text("<html><head><title>hidden</title></head><body><pre>SEC. 1. Test &amp; data.\\nSEC. 2. End.</pre><script>bad()</script></body></html>")
         self.assertEqual(text,"SEC. 1. Test & data.\\nSEC. 2. End.")
 
+    def test_dashboard_govinfo_reads_inside_existing_write_transaction(self):
+        stamp=datetime(2026,12,22,13,0,tzinfo=timezone.utc)
+        raw={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-20","lastModified":"2026-12-21T00:00:00Z"}
+        d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp,"GOVINFO_API_KEY":"fixture"}):
+            from app.options.api import connect_watchlist_db
+            with closing(connect_watchlist_db()):
+                pass
+            with closing(govinfo.db()) as c:
+                govinfo.store_documents(c,[d],stamp.isoformat())
+                c.commit()
+                c.execute("BEGIN IMMEDIATE")
+                with patch.object(govinfo,"db",side_effect=AssertionError("Dashboard must not open a second writer")):
+                    self.assertEqual(len(govinfo.calendar_records(stamp.date(),c)),1)
+                    self.assertEqual(govinfo.calendar_health(c)["count"],1)
+                    govinfo.holding_reviews([{"ticker":"NASA","shares":100}],stamp.date(),c)
+                    self.assertEqual(len(govinfo.calendar_records(stamp.date())),1)
+                    govinfo.holding_reviews([{"ticker":"NASA","shares":100}],stamp.date())
+                self.assertTrue(c.in_transaction)
+                c.rollback()
+
 if __name__=="__main__":
     unittest.main()
