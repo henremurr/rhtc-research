@@ -19,8 +19,18 @@ test('GovInfo renders empty and populated scan results without shadowing payload
  assert.equal(ctx.govRun.disabled,false);const row=ctx.govRecords.children[1];
  assert.equal(row.children[0].children[0].textContent,'NASA bill');
  const buttons=row.children[1].children;
- assert.deepEqual(buttons.map(b=>b.textContent),['View Full Text','Save Full Text','Analyze Document']);
+ assert.deepEqual(buttons.map(b=>b.textContent),['Analyze']);
  for(const b of buttons)b.onclick();
- assert.deepEqual(JSON.parse(JSON.stringify(actions)),['view','save','analyze'].map(action=>({url:'https://www.govinfo.gov/app/details/BILLS-119hr7273eh',action})));
+ assert.deepEqual(JSON.parse(JSON.stringify(actions)),['analyze'].map(action=>({url:'https://www.govinfo.gov/app/details/BILLS-119hr7273eh',action})));
  ctx.govRender(data);assert.equal(ctx.govRecords.children.length,1);
+});
+
+test('Analyze retrieves briefing once and enables printing only after success',async()=>{
+ const action=source.slice(source.indexOf('async function govOpenDocument('),source.indexOf('// Build a safe, standalone print preview'));
+ const el=()=>({textContent:'',children:[],style:{},setAttribute(){},replaceChildren(){this.children=[]},append(...args){this.children.push(...args)}});
+ const calls=[];const ctx={govDocBusy:false,govDocPrint:{hidden:true},govDocTitle:el(),govDocLink:el(),govDocBody:el(),govDocStatus:el(),govDocDialog:{open:false,showModal(){this.open=true}},confirm:()=>true,govRequest:async(...args)=>{calls.push(args);return {title:'Bill',briefing:'## Key points\\n- [positive] Evidence',estimated_cost_usd:0.01,partial:false}},document:{createTextNode:x=>x},node:(tag,text,parent)=>{const e=el();e.textContent=text;parent.append(e);return e}};
+ vm.createContext(ctx);vm.runInContext(action,ctx);
+ await ctx.govOpenDocument('https://www.govinfo.gov/app/details/BILLS-119hr7273eh','analyze');
+ assert.equal(ctx.govDocPrint.hidden,false);assert.equal(calls.length,1);assert.equal(calls[0][2].action,'analyze');assert.match(ctx.govDocStatus.textContent,/0.0100/);
+ ctx.govRequest=async()=>{throw Error('failure')};await ctx.govOpenDocument('https://www.govinfo.gov/app/details/BILLS-119hr7273eh','analyze');assert.equal(ctx.govDocPrint.hidden,true);
 });
