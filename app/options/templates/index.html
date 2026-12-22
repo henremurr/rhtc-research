@@ -41,10 +41,15 @@
 .news-ticker-map-tile strong{font-weight:600;overflow-wrap:anywhere;text-align:center}
 .news-ticker-map-tile[aria-pressed="true"]{background:#176044;border-color:#74d6a5}
 .news-ticker-map-tile:focus-visible,#news-unmatched-tickers:focus-visible{outline:2px solid #ffd878;outline-offset:-2px}
-#news-ticker-grid-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+#news-ticker-grid-controls{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 8px}
 #news-ticker-grid-controls[hidden]{display:none}
-#news-ticker-accounts{position:relative}
-#news-ticker-account-items{max-height:min(320px,45vh);overflow:auto}
+/* Keep the account picker in normal flow: the news card clips absolute popups. */
+#news-ticker-account-control{height:auto;max-width:100%;min-width:0;align-items:flex-start}
+#news-ticker-account-control>span{padding-top:10px}
+#news-ticker-accounts{position:relative;min-width:0}
+#news-ticker-accounts>.news-relevance-options{position:static;box-sizing:border-box;min-width:0;width:min(260px,68vw);max-width:100%;white-space:normal}
+#news-ticker-account-items{max-height:min(320px,45vh);overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+#news-ticker-accounts:not([open])>.news-relevance-options{display:none}
 #news-ticker-account-label{cursor:pointer;white-space:nowrap}
 #news-ticker-order-label{margin-left:auto}
 #news-unmatched-tickers{margin:0}
@@ -283,7 +288,7 @@
             <p id="news-ticker-map-note" hidden>All matched tickers · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
             <div id="news-ticker-grid-controls" hidden>
               <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
-              <div class="review-limit-control"><span>Accounts</span><details id="news-ticker-accounts"><summary class="news-search-submit" id="news-ticker-account-label">All tickers</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="Ticker accounts"><button class="news-search-submit" id="clear-news-ticker-accounts" type="button">All tickers</button><div id="news-ticker-account-items"></div></fieldset></details></div>
+              <div class="review-limit-control" id="news-ticker-account-control"><span>Accounts</span><details id="news-ticker-accounts"><summary class="news-search-submit" id="news-ticker-account-label">All tickers</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="Ticker accounts"><button class="news-search-submit" id="clear-news-ticker-accounts" type="button">All tickers</button><div id="news-ticker-account-items"></div></fieldset></details></div>
               <label class="review-limit-control" id="news-ticker-order-label"><span>Order by</span><select id="news-ticker-order"><option value="ticker">Ticker (A–Z)</option><option value="count">Story count (highest first)</option></select></label>
             </div>
             <output id="news-fact-check-status" role="status"></output>
