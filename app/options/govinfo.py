@@ -223,10 +223,10 @@ def store_documents(c, records, stamp):
         if c.execute("SELECT 1 FROM permanently_deleted_news WHERE url=?", (url,)).fetchone():
             continue
         old = c.execute("SELECT modified FROM govinfo_documents WHERE url=?", (url,)).fetchone()
-        if old and old[0] == d["modified"]:
+        exists = c.execute("SELECT 1 FROM news_items WHERE url=?", (url,)).fetchone()
+        if old and old[0] == d["modified"] and exists:
             duplicates += 1
             continue
-        exists = c.execute("SELECT 1 FROM news_items WHERE url=?", (url,)).fetchone()
         snippet = evidence(d)
         c.execute("""INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at,relevance_score)
             VALUES(?,?,'govinfo.gov',?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET
