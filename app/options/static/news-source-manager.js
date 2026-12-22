@@ -25,6 +25,52 @@ scheduleField('save').onclick=async()=>{try{showSchedule(await scheduleRequest('
 document.getElementById('source-retry-failed').onclick=async()=>{if(typeof window.rhtcScanNews==='function'){await window.rhtcScanNews('','scheduler',true);await load();}};
 scheduleField('now').onclick=async()=>{scheduleField('now').disabled=true;scheduleStatus.textContent='Scanning…';try{if(typeof window.rhtcScanNews==='function'){await window.rhtcScanNews('','scheduler');}else{const r=await fetch('/options/api/news/scan?origin=scheduler',{method:'POST'});if(!r.ok)throw Error('HTTP '+r.status);}await load();if(typeof loadNews==='function')await loadNews({quiet:true});}catch(e){scheduleStatus.textContent='Scan failed: '+e.message;}finally{await refreshSchedule(false);}};
 setInterval(()=>{if(dialog.open&&schedulePanel.open)refreshSchedule(false);},15000);
+// GovInfo is independent of the paid news scan and never calls AI automatically.
+const govPanel=document.createElement('details');govPanel.id='govinfo-control';
+schedulePanel.after(govPanel);
+node('summary','Government & Regulatory Intelligence — GovInfo',govPanel);
+const govStatus=node('p','Loading…',govPanel);
+const govFields=node('div','',govPanel);
+const govInput=(title,type)=>{const label=node('label',title+' ',govFields);const input=document.createElement('input');input.type=type;label.append(input);return input;};
+const govEnabled=govInput('Automatic daily scan','checkbox');
+const govTime=govInput('Pacific scan time','time');
+const govLimit=govInput('Maximum requests per UTC day (1–30)','number');govLimit.min='1';govLimit.max='30';
+const govCollections=node('fieldset','',govPanel);node('legend','Collections',govCollections);
+const govButtons=node('div','',govPanel);
+const govButton=title=>{const b=node('button',title,govButtons);b.type='button';return b;};
+const govSave=govButton('Save GovInfo schedule'),govRun=govButton('Run GovInfo now'),govTest=govButton('Test GovInfo API'),govRefresh=govButton('Refresh GovInfo');
+node('p','Initial lookback: 90 days; subsequent updates: 7 days. No paid AI calls during ingestion. Publication dates are not funding awards or scheduled event dates.',govPanel);
+const govHistory=node('div','',govPanel),govRecords=node('div','',govPanel);
+let govBusy=false;
+async function govRequest(path,method='GET',body){
+ const r=await fetch('/options/api/news/govinfo/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);return d;
+}
+function govRender(d,config=true){
+ if(config){
+ govEnabled.checked=d.config.enabled;govTime.value=d.config.time_pt;govLimit.value=d.config.daily_limit;
+ govCollections.replaceChildren();node('legend','Collections',govCollections);
+ for(const [code,name] of Object.entries(d.collections)){const label=node('label', '',govCollections);const cb=document.createElement('input');cb.type='checkbox';cb.value=code;cb.checked=d.config.collections.includes(code);label.append(cb,document.createTextNode(' '+name+'  '));}
+ }
+ govStatus.textContent=(d.configured?'API key configured':'API key missing')+' · '+(d.source_enabled?'Source enabled':'Source disabled in source list')+' · '+d.used_today_utc+'/'+d.config.daily_limit+' requests today (UTC) · $0 GovInfo API fee · '+d.total+' stored documents'+(d.running?' · Running':'');
+ govRun.disabled=govTest.disabled=govBusy||d.running||!d.configured||!d.source_enabled||d.used_today_utc>=d.config.daily_limit;
+ govHistory.replaceChildren();node('h4','Recent scans and API tests',govHistory);
+ for(const h of d.history){const r=h.result||{};node('p',dateLabel(h.started)+' PT · '+h.trigger+' · '+(r.status||'running')+' · '+(r.requests??0)+' requests · '+(r.added??0)+' new'+(h.trigger==='test'?' · '+(r.search_results??0)+' search results':''),govHistory);
+ for(const [code,detail] of Object.entries(r.collections||{}))node('p',code+': '+(detail.error||((detail.retrieved??0)+' retrieved'+(detail.bounded?' (bounded page)':''))),govHistory);}
+ govRecords.replaceChildren();node('h4','Recent official documents',govRecords);
+ for(const d of d.documents){const p=node('p','',govRecords);const a=node('a',d.title,p);a.href=d.url;a.target='_blank';a.rel='noopener noreferrer';p.append(document.createTextNode(' · '+d.published_at+' · '+d.peak+' · '+d.stage+(d.agency?' · '+d.agency:'')+(d.tickers?.length?' · Watchlist: '+d.tickers.join(', '):'')));}
+}
+async function govLoad(config=true){try{govRender(await govRequest('status'),config)}catch(e){govStatus.textContent='GovInfo unavailable: '+e.message;}}
+govPanel.addEventListener('toggle',()=>{if(govPanel.open)govLoad();});
+govRefresh.onclick=()=>govLoad();
+govSave.onclick=async()=>{try{const collections=[...govCollections.querySelectorAll('input:checked')].map(c=>c.value);govRender(await govRequest('config','PUT',{enabled:govEnabled.checked,time_pt:govTime.value,daily_limit:Number(govLimit.value),collections}));}catch(e){govStatus.textContent='Save failed: '+e.message;}};
+async function govAction(path){
+ govBusy=true;govRun.disabled=govTest.disabled=true;govStatus.textContent=path==='test'?'Testing official API…':'Scanning official documents…';
+ try{const r=await govRequest(path,'POST');await govLoad(false);govStatus.textContent+=' · '+r.status;if(path==='run'){await load();if(typeof loadNews==='function')await loadNews({quiet:true});}}
+ catch(e){govStatus.textContent='GovInfo request failed: '+e.message;}
+ finally{govBusy=false;await govLoad(false);}
+}
+govRun.onclick=()=>govAction('run');govTest.onclick=()=>govAction('test');
 const filterIds=['search','type','peak','status'];
 const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
 let sourceCards=[];
