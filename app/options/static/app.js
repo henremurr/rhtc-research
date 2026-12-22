@@ -4479,6 +4479,7 @@ let topicMapOrder=[];
 let topicMapMode='map';
 const selectedNewsGroups=new Set();
 let newsMapGrouping='topic';
+let newsTickerOrder='ticker';
 const newsTopicName=story=>story.topic||'Other topics';
 function newsGroupNames(story,grouping=newsMapGrouping){
   if(grouping==='topic')return [newsTopicName(story)];
@@ -4496,6 +4497,7 @@ function setNewsMapGrouping(grouping){
   $('#group-news-ticker').setAttribute('aria-pressed',String(grouping==='ticker'));
   $('#news-topic-map-panel').setAttribute('aria-label',grouping==='topic'?'Topic heat map':'Ticker heat map');
   $('#news-ticker-map-note').hidden=grouping!=='ticker';
+  $('#news-ticker-grid-controls').hidden=grouping!=='ticker';
   renderNewsTopicMap(topicMapStories);
 }
 
@@ -4520,7 +4522,7 @@ function renderTickerMap(counts,map){
   unmatchedButton.textContent='No ticker matched · '+unmatched.toLocaleString();
   unmatchedButton.setAttribute('aria-pressed',String(selectedNewsGroups.has('No ticker matched')));
   const entries=[...counts].filter(([name])=>name!=='No ticker matched')
-    .sort(([a],[b])=>a.localeCompare(b));
+    .sort(([a,countA],[b,countB])=>(newsTickerOrder==='count'?countB-countA:0)||a.localeCompare(b));
   const largest=Math.max(1,...entries.map(([,count])=>count));
   map.replaceChildren(...entries.map(([name,count])=>{
     const tile=document.createElement('button');
@@ -4695,6 +4697,10 @@ function renderNewsTopicMap(items){
   showNewsTopicList();
 }
 
+$('#news-ticker-order').addEventListener('change',event=>{
+  newsTickerOrder=event.target.value==='count'?'count':'ticker';
+  renderNewsTopicMap(topicMapStories);
+});
 $('#news-unmatched-tickers').addEventListener('click',()=>{
   toggleNewsMapGroup('No ticker matched');
   $('#news-unmatched-tickers').setAttribute('aria-pressed',String(selectedNewsGroups.has('No ticker matched')));

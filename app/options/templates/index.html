@@ -40,7 +40,10 @@
 .news-ticker-map-tile strong{font-weight:600;overflow-wrap:anywhere;text-align:center}
 .news-ticker-map-tile[aria-pressed="true"]{background:#176044;border-color:#74d6a5}
 .news-ticker-map-tile:focus-visible,#news-unmatched-tickers:focus-visible{outline:2px solid #ffd878;outline-offset:-2px}
-#news-unmatched-tickers{margin:0 0 8px}
+#news-ticker-grid-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+#news-ticker-grid-controls[hidden]{display:none}
+#news-ticker-order-label{margin-left:auto}
+#news-unmatched-tickers{margin:0}
 #news-unmatched-tickers[aria-pressed="true"]{background:#176044;border-color:#74d6a5;color:#fff7df}
 #news-unmatched-tickers[hidden]{display:none}
 .news-topic-map-split{display:flex;min-width:0;min-height:0;width:100%;height:100%}
@@ -274,7 +277,10 @@
               </div>
             </div>
             <p id="news-ticker-map-note" hidden>All matched tickers · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
-            <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
+            <div id="news-ticker-grid-controls" hidden>
+              <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
+              <label class="review-limit-control" id="news-ticker-order-label"><span>Order by</span><select id="news-ticker-order"><option value="ticker">Ticker (A–Z)</option><option value="count">Story count (highest first)</option></select></label>
+            </div>
             <output id="news-fact-check-status" role="status"></output>
             <div id="news-topic-map"></div>
           </section>
@@ -477,7 +483,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=news-ticker-readable-20261221"></script>
+<script src="/options/static/app.js?v=news-ticker-order-20261221"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
