@@ -5,7 +5,7 @@ import asyncio
 from collections import OrderedDict
 from html.parser import HTMLParser
 import hashlib
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 import html
 import json
@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import time
+import sqlite3
 from uuid import uuid4
 
 import httpx
@@ -546,10 +547,28 @@ async def scheduler():
         await asyncio.sleep(60)
 
 
-def calendar_records(today):
+def read_connection(connection=None):
+    """Use the caller's connection or a genuinely read-only SQLite connection.
+    GovInfo dashboard consumers must not initialize schemas or acquire a second writer.
+    """
+    if connection is not None:
+        return nullcontext(connection)
+    from .news import db_path
+    c=sqlite3.connect(db_path().resolve().as_uri()+"?mode=ro",uri=True,timeout=3)
+    c.row_factory=sqlite3.Row
+    return closing(c)
+
+
+def has_govinfo_tables(c):
+    return c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('govinfo_documents','govinfo_runs','news_items')").fetchone()[0]==3
+
+
+def calendar_records(today, connection=None):
     if not os.getenv("GOVINFO_API_KEY"):
         return []
-    with closing(db()) as c:
+    with read_connection(connection) as c:
+        if not has_govinfo_tables(c):
+            return []
         rows=c.execute("""SELECT metadata FROM govinfo_documents JOIN news_items USING(url)
             WHERE published_at>=? ORDER BY published_at DESC LIMIT 100""",((today-timedelta(days=90)).isoformat(),)).fetchall()
     events=[]
@@ -564,14 +583,16 @@ def calendar_records(today):
     return events
 
 
-def holding_reviews(positions,today):
+def holding_reviews(positions,today,connection=None):
     """Only explicit matched holdings, no implied investment advice."""
     import hashlib
     from . import news
     held={r["ticker"] for r in positions if (r.get("shares") or 0)>0}
     if not held or not os.getenv("GOVINFO_API_KEY"):
         return []
-    with closing(db()) as c:
+    with read_connection(connection) as c:
+        if not has_govinfo_tables(c):
+            return []
         rooms=[dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")]
         matcher=news.news_ticker_matcher(held,rooms)
         rows=c.execute("""SELECT metadata FROM govinfo_documents JOIN news_items USING(url)
@@ -610,10 +631,12 @@ def tracker_proposals(positions,today,account,rules):
     return result
 
 
-def calendar_health():
+def calendar_health(connection=None):
     if not os.getenv("GOVINFO_API_KEY"):
         return {"category":"Portfolio","name":"GovInfo","url":"https://www.govinfo.gov/","coverage":"not configured"}
-    with closing(db()) as c:
+    with read_connection(connection) as c:
+        if not has_govinfo_tables(c):
+            return {"category":"Portfolio","name":"GovInfo","url":"https://www.govinfo.gov/","coverage":"awaiting first scan","count":0}
         row=c.execute("SELECT started,finished,result FROM govinfo_runs WHERE trigger IN ('scheduled','manual','manual_override') ORDER BY started DESC LIMIT 1").fetchone()
         count=c.execute("SELECT COUNT(*) FROM govinfo_documents JOIN news_items USING(url)").fetchone()[0]
     r=json.loads(row["result"]) if row else {}
