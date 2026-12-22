@@ -486,6 +486,7 @@ def holding_reviews(positions,today):
 
 
 def tracker_proposals(positions,today,account,rules):
+    import hashlib
     from .dashboard_review import Rule
     result={}
     for item in holding_reviews(positions,today):
@@ -497,7 +498,8 @@ def tracker_proposals(positions,today,account,rules):
                   confirms="Official source establishes a material effect on this holding.",
                   weakens="The proposed action changes, lacks funding, or does not apply to this holding.",
                   source=item["source"]).model_dump(mode="json")
-        result[item["id"]]={"id":item["id"],"rule":rule,"reason":item["detail"]}
+        ident=hashlib.sha256((account+"|"+item["id"]).encode()).hexdigest()
+        result[ident]={"id":ident,"rule":rule,"reason":item["detail"]}
     return result
 
 
