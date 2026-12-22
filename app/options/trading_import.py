@@ -322,6 +322,8 @@ def cash_activity_periods(rows, grouping):
             label = f"Week {period}"
         elif grouping == "monthly":
             period, label = day.month, day.strftime("%B")
+        elif grouping == "annual":
+            period, label = 1, ""
         else:
             period = (day.month - 1) // 3 + 1
             label = f"Q{period}"
@@ -331,7 +333,7 @@ def cash_activity_periods(rows, grouping):
         groups = cash_activity_groups(entries)
         if groups:
             result.append({
-                "label": f"{label} {year}",
+                "label": f"{label} {year}" if label else str(year),
                 "groups": groups,
                 "count": sum(len(group["rows"]) for group in groups),
                 "subtotal": str(sum(Decimal(group["subtotal"]) for group in groups)),
@@ -1014,7 +1016,7 @@ def register(app, database_path):
     @app.get("/api/cash-activity-report")
     def cash_activity_report(broker: str = "", account: str = "", year: int | None = None,
                              accounts: Annotated[list[str] | None, Query()] = None,
-                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None,
+                             grouping: Literal["weekly", "monthly", "quarterly", "annual"] | None = None,
                              no_notes: bool = False, note_query: str = ""):
         selected = list(dict.fromkeys(accounts or ([account] if account else [])))
         if (accounts and year is None) or (year is not None and not 0 <= year <= 9999):
@@ -1109,8 +1111,8 @@ def register(app, database_path):
     @app.get("/api/cash-activity-report/pdf")
     def cash_activity_pdf(broker: str = "", account: str = "", download: bool = False, title: str = "",
                           year: int | None = None, accounts: Annotated[list[str] | None, Query()] = None,
-                             grouping: Literal["weekly", "monthly", "quarterly"] | None = None,
-                             no_notes: bool = False, note_query: str = ""):
+                             grouping: Literal["weekly", "monthly", "quarterly", "annual"] | None = None,
+                             no_notes: bool = False, note_query: str = "", show_details: bool = True):
         report = cash_activity_report(broker, account, year, accounts, grouping, no_notes, note_query)
         groups = report["groups"]
         if not groups:
@@ -1121,7 +1123,7 @@ def register(app, database_path):
         return Response(build_cash_activity_report(broker, labels, groups, title=title,
                                                    account_classification=classification, year=year or 0,
                                                    show_account=len(set(accounts or [])) > 1,
-                                                   activity_periods=report["activity_periods"], grouping=grouping), media_type="application/pdf",
+                                                   activity_periods=report["activity_periods"], grouping=grouping, show_details=show_details), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 
