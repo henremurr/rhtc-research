@@ -108,3 +108,14 @@ test('brief scope combines selected peak, topic and ticker, respecting selected 
   assert.deepEqual(plain(ctx.currentNewsBriefScope('ticker',new Set(),new Set(['PL','RKLB']))),{peak:'DS/I',topics:['Aerospace'],tickers:['PL','RKLB']});
   assert.deepEqual(plain(ctx.currentNewsBriefScope('topic',new Set(['Aerospace']),null)),{peak:'DS/I',topics:['Aerospace'],tickers:[]});
 });
+
+test('brief sentiment colors only list markers, strips metadata, and defaults to neutral',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('function newsBriefBullet('),source.indexOf('function renderAnalysis(')),ctx);
+  const escape=x=>x.replace(/</g,'&lt;');
+  assert.equal(ctx.newsBriefListItem('[POSITIVE] Award',escape),'<li class="brief-positive" title="positive">Award</li>');
+  assert.equal(ctx.newsBriefListItem('[NEGATIVE] Delay',escape),'<li class="brief-negative" title="negative">Delay</li>');
+  assert.equal(ctx.newsBriefListItem('Monitor <data>',escape),'<li class="brief-neutral" title="neutral">Monitor &lt;data></li>');
+  assert.match(source,/body\[data-theme="dark"\] \.brief-neutral::marker\{color:#fff\}/);
+  assert.match(source,/list\.map\(item=>newsBriefListItem\(item\.text,renderInline/);
+});

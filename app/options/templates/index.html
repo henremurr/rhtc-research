@@ -14,6 +14,7 @@
   <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
   <script src="/options/static/dashboard-review.js?v=34" defer></script>
   <style>
+.brief-positive::marker{color:#16834d}.brief-negative::marker{color:#c52d38}.brief-neutral::marker{color:#17202b}body[data-theme="dark"] .brief-positive::marker{color:#63d994}body[data-theme="dark"] .brief-negative::marker{color:#ff6674}body[data-theme="dark"] .brief-neutral::marker{color:#fff}
 #news-source-filter,#news-topic-filter{position:relative}
 #news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
 .news-source-filter-options{min-width:min(230px,80vw);width:max-content;max-width:min(350px,80vw)}
@@ -487,7 +488,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=news-brief-20261221"></script>
+<script src="/options/static/app.js?v=news-brief-sentiment-20261221"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

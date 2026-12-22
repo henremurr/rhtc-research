@@ -4470,12 +4470,16 @@ NEWS_BRIEF_INSTRUCTIONS = (
     "and never invent figures, dates, live quotations or positions. Deduplicate overlapping coverage. "
     "Provide conditional research actions only when supported; no personalized orders or guarantees. "
     "Do not claim any trade is executable from news alone. Use plain English and no filler. "
-    "Use exactly these three Markdown headings and no others, in at most 250 words total:\n"
+    "Use exactly these three Markdown headings and no others, in at most 250 words total. "
+    "Start every bullet in every section with exactly one sentiment tag: [POSITIVE], [NEGATIVE], "
+    "or [NEUTRAL], for example '- [POSITIVE] ...'. Classify the actual implication for the selected "
+    "subject, not the tone or the direction of a suggested action. Mixed, uncertain, monitoring-only, "
+    "and no-action findings are neutral. Do not add a separate sentiment section.\n"
     "## Key points\n3–4 short bullets (fewer if evidence is limited), each covering a distinct "
     "material development and its direct implication for the scope.\n"
     "## Actions\nAt most two short conditional monitoring or verification actions, if warranted. "
-    "Otherwise simply say No action indicated.\n"
-    "## Takeaway\nOne concise decision-relevant sentence. No extra sections or questions."
+    "Otherwise use - [NEUTRAL] No action indicated.\n"
+    "## Takeaway\nOne sentiment-tagged bullet containing a concise decision-relevant sentence. No extra sections or questions."
 )
 
 
@@ -4521,21 +4525,58 @@ def select_brief_evidence(sources, limit=NEWS_BRIEF_MAX_STORIES):
     return selected
 
 
+BRIEF_SENTIMENT = re.compile(r"^\[(POSITIVE|NEGATIVE|NEUTRAL)\]\s*", re.I)
+
+
+def brief_bullet_sentiment(value):
+    """Only accept explicitly classified values; unknown or legacy text is neutral."""
+    match = BRIEF_SENTIMENT.match(value)
+    return (match.group(1).lower(), value[match.end():]) if match else ("neutral", value)
+
+
+def normalize_news_brief_bullets(text):
+    """Give each briefing item a bullet; preserve legacy non-brief analysis."""
+    result = []
+    section = None
+    for raw in text.strip().splitlines():
+        heading = re.match(r"^#{1,4}\s+(.+)$", raw.strip())
+        if heading:
+            section = heading.group(1).casefold()
+            result.append(raw)
+        elif raw.strip() and section in {"key points", "actions", "takeaway", "key takeaway"}:
+            value = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", raw.strip())
+            sentiment, value = brief_bullet_sentiment(value)
+            if value:
+                result.append(f"- [{sentiment.upper()}] {value}")
+        else:
+            result.append(raw)
+    return "\n".join(result)
+
+
 def compact_news_brief(text):
-    """Enforce a readable upper bound, preserving the closing takeaway if present."""
-    text = text.strip()
+    """Enforce a readable upper bound without losing bullet formatting or takeaway."""
+    text = normalize_news_brief_bullets(text)
     if len(text.split()) <= NEWS_BRIEF_MAX_WORDS:
         return text
-    sections = re.split(r"(?im)^##\s+(Key points|Actions|Takeaway)\s*$", text)
+    sections = re.split(r"(?im)^##\s+(Key points|Actions|(?:Key )?Takeaway)\s*$", text)
     if len(sections) == 7:
         result = []
         for i, budget in ((1, 155), (3, 55), (5, 30)):
-            words = sections[i+1].strip().split()
-            if len(words) <= budget:
-                body = sections[i+1].strip()
-            else:
-                body = " ".join(words[:budget]).rstrip(",;:") + "…"
-            result.append("## " + sections[i] + "\n" + body)
+            body = []
+            remaining = budget
+            for line in sections[i+1].strip().splitlines():
+                words = line.split()
+                if not words:
+                    continue
+                if len(words) <= remaining:
+                    body.append(line)
+                    remaining -= len(words)
+                elif remaining > 3:
+                    body.append(" ".join(words[:remaining]).rstrip(",;:") + "…")
+                    break
+                else:
+                    break
+            result.append("## " + sections[i] + "\n" + "\n".join(body))
         return "\n\n".join(result)
     return " ".join(text.split()[:NEWS_BRIEF_MAX_WORDS-1]) + "…"
 
@@ -4855,12 +4896,14 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
     def flush_bullets():
         if bullet_lines:
             for depth, line in bullet_lines:
+                sentiment, line = brief_bullet_sentiment(line)
+                marker_color = {"positive": "#16834d", "negative": "#c52d38", "neutral": "#17202b"}[sentiment]
                 indent = 18 + current_depth * 12 + depth * 12
-                style = ParagraphStyle("RHTCBullet", parent=body_style, leftIndent=indent, firstLineIndent=0, bulletIndent=indent-10, spaceAfter=6)
+                style = ParagraphStyle("RHTCBullet", parent=body_style, leftIndent=indent, firstLineIndent=0, bulletIndent=indent-10, bulletColor=colors.HexColor(marker_color), spaceAfter=6)
                 story.append(Paragraph(markup(line), style, bulletText="•"))
             bullet_lines.clear()
 
-    for raw_line in normalize_summary_layout(data.analysis).replace("\r", "").split("\n"):
+    for raw_line in normalize_news_brief_bullets(normalize_summary_layout(data.analysis)).replace("\r", "").split("\n"):
         line = raw_line.strip()
         if not line:
             flush_paragraph()

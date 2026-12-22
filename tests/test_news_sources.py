@@ -660,7 +660,18 @@ class NewsSourceManagerTests(unittest.TestCase):
         brief = news.compact_news_brief("## Key points\n" + "word " * 400 +
             "\n## Actions\nNo action indicated.\n## Takeaway\nKeep monitoring.")
         self.assertLessEqual(len(brief.split()), 250)
-        self.assertIn("## Takeaway\nKeep monitoring.", brief)
+        self.assertIn("## Takeaway\n- [NEUTRAL] Keep monitoring.", brief)
+
+    def test_brief_sentiment_bullets_and_takeaway(self):
+        brief = news.compact_news_brief(
+            "## Key points\n- [POSITIVE] New contract.\n- [NEGATIVE] Delayed schedule.\n"
+            "## Actions\nMonitor schedule.\n## Takeaway\n[POSITIVE] Growth opportunity.")
+        self.assertIn("- [POSITIVE] New contract.", brief)
+        self.assertIn("- [NEGATIVE] Delayed schedule.", brief)
+        self.assertIn("- [NEUTRAL] Monitor schedule.", brief)
+        self.assertIn("## Takeaway\n- [POSITIVE] Growth opportunity.", brief)
+        self.assertEqual(news.brief_bullet_sentiment("[NEGATIVE] Delayed."), ("negative", "Delayed."))
+        self.assertEqual(news.brief_bullet_sentiment("Unlabeled"), ("neutral", "Unlabeled"))
 
     def test_rolling_news_story_ranges(self):
         import asyncio
