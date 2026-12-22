@@ -161,6 +161,38 @@
   const auditNote=document.createElement('p');
   auditNote.textContent=candidates.length+' matching groups in the selected accounts and dates, before note filtering. Compare the import formats, occurrence numbers, balances and original brokerage statement. Matching rows may be legitimate separate transactions. No records or totals have been changed.';
   review.append(auditTitle,auditNote);
+  const reconciliation=data.reconciliation;
+  if(reconciliation&&(reconciliation.pairs||reconciliation.blocked)){
+   const heading=document.createElement('h4');heading.textContent='Exact Fidelity cross-format matches';
+   const explanation=document.createElement('p');
+   explanation.textContent=reconciliation.pairs+' confirmed identity pairs ('+reconciliation.cash_pairs+' cash, '+reconciliation.other_pairs+' other transactions) in the selected accounts and year. The original Fidelity record is retained, missing notes or metadata are preserved, and both original versions are archived. Different occurrences and unresolved matches remain untouched.'+(reconciliation.blocked?' '+reconciliation.blocked+' conflicting pairs require manual review.':'');
+   review.append(heading,explanation);
+   if(reconciliation.pairs){
+    const reconcile=document.createElement('button');reconcile.type='button';reconcile.className='trade-action';
+    reconcile.textContent='Reconcile '+reconciliation.pairs+' exact duplicate pairs';
+    const feedback=document.createElement('p');feedback.setAttribute('role','status');
+    reconcile.onclick=async()=>{
+     const scope=params.accounts.map(reportAccountLabel).join(', ')+' · '+(params.year==='0'?'All years':params.year);
+     if(!window.confirm('Reconcile '+reconciliation.pairs+' confirmed duplicate pairs across all transaction types for '+scope+'? This archives both original versions, removes only the matching IRA-format copies from active history, and corrects totals in all reports. Continue?'))return;
+     reconcile.disabled=true;incomeGrouping.disabled=true;cashDetails.disabled=true;cashNoteApply.disabled=true;
+     feedback.textContent='Reconciling…';
+     try{
+      const response=await fetch('/options/api/cash-activity-report/reconcile-duplicates',{
+       method:'POST',headers:{'Content-Type':'application/json','X-RHTC-Confirm':'archive-fidelity-duplicates'},
+       body:JSON.stringify({accounts:params.accounts,year:Number(params.year),revision:reconciliation.revision})
+      });
+      const result=await response.json();
+      if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Reconciliation failed.');
+      if(preview.open&&incomeParams===params){
+       const refreshed=await reloadPeriodReport(params,cashDuplicates);
+       printStatus.textContent=result.archived+' duplicate copies archived. '+(refreshed?'Report refreshed.':'Reopen the report to refresh totals.');
+      }
+     }catch(error){feedback.textContent=error.message;}
+     finally{reconcile.disabled=false;incomeGrouping.disabled=false;cashDetails.disabled=false;cashNoteApply.disabled=false;}
+    };
+    review.append(reconcile,feedback);
+   }
+  }
   for(const group of candidates){
    const title=document.createElement('h4');
    title.textContent=group.date+' · '+group.account+' · '+(group.amount===null?'—':dollars.format(Number(group.amount)))+' · '+group.entries.length+' matching entries'+(group.multiple_formats?' · Multiple import formats':'');
@@ -230,8 +262,9 @@
   }
   const message=data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':(params.no_notes||params.note_query?'No transactions match the Notes filter.':'No cash activity for the selected accounts and year.');
   showReport(results,params,message+(candidates.length?' Possible duplicates are included in stored totals; review against brokerage statements.':''),Boolean(data.groups.length));
-  cashDuplicates.hidden=!candidates.length;
-  cashDuplicates.textContent='Review duplicates ('+candidates.length+' groups)';
+  cashDuplicates.hidden=!(candidates.length||reconciliation?.pairs||reconciliation?.blocked);
+  cashDuplicates.dataset.groupCount=String(candidates.length);
+  cashDuplicates.textContent='Review duplicates ('+candidates.length+' cash groups)';
   cashDuplicates.setAttribute('aria-expanded','false');
  }
  function showReport(results, params, message, hasRows){
@@ -435,7 +468,7 @@
    if(!review)return;
    review.hidden=!review.hidden;
    cashDuplicates.setAttribute('aria-expanded',String(!review.hidden));
-   cashDuplicates.textContent=review.hidden?'Review duplicates ('+review.querySelectorAll('h4').length+' groups)':'Close duplicate review';
+   cashDuplicates.textContent=review.hidden?'Review duplicates ('+cashDuplicates.dataset.groupCount+' cash groups)':'Close duplicate review';
    if(!review.hidden)pages.scrollTop=0;
  });
  cashDetails.addEventListener('click',()=>{
@@ -466,6 +499,7 @@
        if(isCash())showCashReport(results,params,data);
        else showIncomeReport(results,params,data);
        control?.focus();
+       return true;
      }
    }catch(error){
      if(isCurrent()){
@@ -478,6 +512,7 @@
      cashNoteApply.disabled=false;
      cashDetails.disabled=false;
    }
+   return false;
  }
  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||
    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);

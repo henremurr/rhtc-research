@@ -191,12 +191,39 @@ def import_history(path, account, payload, broker="Fidelity"):
         if "broker" not in {col[1] for col in db.execute("PRAGMA table_info(trading_transactions)")}:
             db.execute("ALTER TABLE trading_transactions ADD COLUMN broker TEXT NOT NULL DEFAULT 'Fidelity'")
         db.execute("CREATE INDEX IF NOT EXISTS trading_account_date ON trading_transactions(account, trade_date, symbol)")
-        if embedded:
-            db.execute("""UPDATE trading_transactions SET fingerprint='ira:' || fingerprint
-                          WHERE broker='Fidelity IRA' AND length(fingerprint)=64""")
+        insert_sql = f"INSERT INTO trading_transactions(account,fingerprint,occurrence,{COLUMNS},broker)"
+        placeholders = ",".join(["?"] * 17)
         before_insert = db.total_changes
-        db.executemany(f"INSERT INTO trading_transactions(account,fingerprint,occurrence,{COLUMNS},broker) VALUES ({','.join(['?']*17)}) ON CONFLICT(account,fingerprint,occurrence) DO NOTHING", records)
-        inserted = db.total_changes - before_insert
+        if broker in ("Fidelity", "Fidelity IRA"):
+            # Both import formats hash the same economic fields. Match the
+            # legacy prefix as well as the unprefixed fingerprint, per account
+            # and occurrence. Do not rewrite existing transaction identities.
+            identities = [(record[0], record[1].removeprefix("ira:"),
+                           "ira:" + record[1].removeprefix("ira:"), record[2])
+                          for record in records]
+            db.executemany(
+                f"{insert_sql} SELECT {placeholders} WHERE NOT EXISTS ("
+                "SELECT 1 FROM trading_transactions WHERE account=? AND fingerprint IN (?,?) "
+                "AND occurrence=? AND broker IN ('Fidelity','Fidelity IRA')) "
+                "ON CONFLICT(account,fingerprint,occurrence) DO NOTHING",
+                (record + identity for record, identity in zip(records, identities)),
+            )
+            inserted = db.total_changes - before_insert
+            # An overlapping export may supply a previously missing balance
+            # or settlement date. Fill only missing metadata, never change notes.
+            db.executemany(
+                "UPDATE trading_transactions SET cash_balance=COALESCE(NULLIF(cash_balance,''),?), "
+                "settlement_date=COALESCE(NULLIF(settlement_date,''),?) "
+                "WHERE account=? AND fingerprint IN (?,?) AND occurrence=? "
+                "AND broker IN ('Fidelity','Fidelity IRA') "
+                "AND ((COALESCE(cash_balance,'')='' AND ?<>'') OR "
+                "(COALESCE(settlement_date,'')='' AND ?<>''))",
+                ((record[14], record[15], *identity, record[14], record[15])
+                 for record, identity in zip(records, identities)),
+            )
+        else:
+            db.executemany(f"{insert_sql} VALUES ({placeholders}) ON CONFLICT(account,fingerprint,occurrence) DO NOTHING", records)
+            inserted = db.total_changes - before_insert
         return {"added": inserted, "skipped": len(records) - inserted}
 
 
@@ -341,6 +368,85 @@ def cash_duplicate_candidates(rows):
             "multiple_formats": len(formats) > 1, "entries": entries,
         })
     return result
+
+
+class FidelityReconciliationRequest(BaseModel):
+    accounts: list[str] = Field(min_length=1, max_length=100)
+    year: int = Field(ge=0, le=9999)
+    revision: str = Field(min_length=64, max_length=64)
+
+
+def fidelity_duplicate_plan(db, accounts, year):
+    """Match only exact cross-format identities, never amount/date lookalikes."""
+    columns = [r[1] for r in db.execute("PRAGMA table_info(trading_transactions)")]
+    required = {"account", "fingerprint", "occurrence", "broker", *COLUMNS.split(",")}
+    pairs, blocked = [], 0
+    if accounts and required.issubset(columns):
+        names = columns
+        def qualified(alias, name):
+            return alias + '."' + name.replace('"', '""') + '"'
+        fields = ",".join(qualified("f", name) for name in names)
+        ira_fields = ",".join(qualified("i", name) for name in names)
+        placeholders = ",".join("?" for _ in accounts)
+        query = (
+            f"SELECT {fields},{ira_fields} FROM trading_transactions f "
+            "JOIN trading_transactions i ON i.account=f.account AND i.occurrence=f.occurrence "
+            "AND i.fingerprint='ira:' || f.fingerprint "
+            "WHERE f.broker='Fidelity' AND i.broker='Fidelity IRA' "
+            f"AND f.account IN ({placeholders}) AND length(f.fingerprint)=64 "
+        )
+        values = list(accounts)
+        if year:
+            query += "AND substr(f.trade_date,1,4)=? "
+            values.append(f"{year:04d}")
+        query += "ORDER BY f.account,f.fingerprint,f.occurrence"
+        for row in db.execute(query, values):
+            keep, duplicate = (dict(zip(names, row[:len(names)])), dict(zip(names, row[len(names):])))
+            economic_fields = COLUMNS.split(",")[:11]
+            if (not re.fullmatch(r"[0-9a-f]{64}", keep["fingerprint"])
+                    or any(keep[name] != duplicate[name] for name in economic_fields)
+                    or any(keep.get(name) and duplicate.get(name) and keep[name] != duplicate[name]
+                           for name in ("cash_note", "cash_balance", "settlement_date"))):
+                blocked += 1
+                continue
+            pairs.append((keep, duplicate))
+    revision = hashlib.sha256(json.dumps([pairs, blocked], sort_keys=True, default=str).encode()).hexdigest()
+    cash_count = sum(cash_activity_type(keep["action"], keep["symbol"], keep["description"],
+                     Decimal(str(keep["amount"])) if keep["amount"] not in ("", None) else None) is not None
+                     for keep, _ in pairs)
+    return pairs, {"pairs": len(pairs), "cash_pairs": cash_count,
+                   "other_pairs": len(pairs) - cash_count, "blocked": blocked, "revision": revision}
+
+
+def reconcile_fidelity_duplicates(db, accounts, year, revision):
+    pairs, plan = fidelity_duplicate_plan(db, accounts, year)
+    if plan["revision"] != revision:
+        raise HTTPException(409, "Transactions changed. Reopen the report and review the updated reconciliation.")
+    if not pairs:
+        return {"archived": 0}
+    db.execute("""CREATE TABLE IF NOT EXISTS fidelity_duplicate_archive (
+        id INTEGER PRIMARY KEY, archived_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        account TEXT NOT NULL, fingerprint TEXT NOT NULL, occurrence INTEGER NOT NULL,
+        retained_original TEXT NOT NULL, duplicate_original TEXT NOT NULL
+    )""")
+    for keep, duplicate in pairs:
+        db.execute(
+            "INSERT INTO fidelity_duplicate_archive(account,fingerprint,occurrence,retained_original,duplicate_original) VALUES (?,?,?,?,?)",
+            (keep["account"], keep["fingerprint"], keep["occurrence"],
+             json.dumps(keep, sort_keys=True, default=str), json.dumps(duplicate, sort_keys=True, default=str)),
+        )
+        key = (keep["account"], keep["fingerprint"], keep["occurrence"])
+        for field in ("cash_note", "cash_balance", "settlement_date"):
+            if field in keep and not keep[field] and duplicate.get(field):
+                db.execute(f"UPDATE trading_transactions SET {field}=? WHERE account=? AND fingerprint=? AND occurrence=?",
+                           (duplicate[field], *key))
+        removed = db.execute(
+            "DELETE FROM trading_transactions WHERE account=? AND fingerprint=? AND occurrence=? AND broker='Fidelity IRA'",
+            (duplicate["account"], duplicate["fingerprint"], duplicate["occurrence"]),
+        )
+        if removed.rowcount != 1:
+            raise HTTPException(409, "Duplicate changed. No reconciliation was committed.")
+    return {"archived": len(pairs), "cash_pairs": plan["cash_pairs"], "other_pairs": plan["other_pairs"]}
 
 
 def cash_activity_periods(rows, grouping):
@@ -1068,6 +1174,7 @@ def register(app, database_path):
             groups = []
             activity_periods = []
             duplicate_candidates = []
+            reconciliation = fidelity_duplicate_plan(db, selected, year)[1] if selected and not broker else None
             if selected:
                 placeholders = ", ".join("?" for _ in selected)
                 filters = [f"account IN ({placeholders})"]
@@ -1100,7 +1207,17 @@ def register(app, database_path):
                     activity_periods = cash_activity_periods(entries, grouping)
             return {"accounts": legacy_accounts, "periods": periods,
                     "account_labels": {account_id: account_display(account_id) for _, account_id in legacy_accounts},
-                    "groups": groups, "activity_periods": activity_periods, "duplicate_candidates": duplicate_candidates, "account_status": import_status(broker, account)}
+                    "groups": groups, "activity_periods": activity_periods, "duplicate_candidates": duplicate_candidates,
+                    "reconciliation": reconciliation, "account_status": import_status(broker, account)}
+
+    @app.post("/api/cash-activity-report/reconcile-duplicates")
+    def reconcile_duplicates(data: FidelityReconciliationRequest, request: Request):
+        if request.headers.get("X-RHTC-Confirm") != "archive-fidelity-duplicates":
+            raise HTTPException(400, "Confirm duplicate reconciliation first.")
+        accounts = list(dict.fromkeys(data.accounts))
+        with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return reconcile_fidelity_duplicates(db, accounts, data.year, data.revision)
 
     def write_cash_transaction_notes(transactions, note):
         if any(ord(character) < 32 for character in note):
