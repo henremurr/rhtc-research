@@ -737,6 +737,23 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(result.media_type, "application/pdf")
         self.assertTrue(result.body.startswith(b"%PDF"))
 
+    def test_brief_pdf_hides_inline_sources_without_changing_evidence(self):
+        import asyncio
+        from io import BytesIO
+        from pypdf import PdfReader
+        analysis = "## Key points\n- [POSITIVE] Contract awarded [S0001][S0002].\n## Takeaway\n- [NEUTRAL] Watch progress [S0001, S0002]."
+        data = news.NewsSummaryPdfInput(analysis=analysis, story_count=2, references=[
+            {"ref": "S0001", "url": "https://example.com/news1"},
+            {"ref": "S0002", "url": "https://example.com/news2"}])
+        result = asyncio.run(news.create_news_summary_pdf(data))
+        text = " ".join(page.extract_text() for page in PdfReader(BytesIO(result.body)).pages)
+        self.assertIn("Contract awarded.", text)
+        self.assertIn("Watch progress.", text)
+        self.assertNotIn("S0001", text)
+        self.assertNotIn("source", text.lower())
+        self.assertEqual(data.analysis, analysis)
+        self.assertEqual(len(data.references), 2)
+
     def test_scan_lifecycle_cancel_and_resume(self):
         import asyncio
         from fastapi import HTTPException

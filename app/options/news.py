@@ -4766,6 +4766,13 @@ def normalize_summary_layout(analysis: str) -> str:
     return "\n".join(corrected)
 
 
+def strip_news_brief_citations(value: str) -> str:
+    """Hide reference markers in presentation only; preserve the underlying evidence."""
+    text = re.sub(r"\[S\d{4}(?:\s*[,;]\s*S\d{4})*\]", "", value, flags=re.I)
+    text = re.sub(r"[ \t]+([.,;:!?])", r"\1", text)
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+
+
 @router.post("/summarize/pdf")
 async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
     """Render a branded PDF that mobile browsers can open, share, and save."""
@@ -4837,22 +4844,9 @@ async def create_news_summary_pdf(data: NewsSummaryPdfInput) -> Response:
             output.append(ascii_text or " ")
         return re.sub(r"\s+", " ", "".join(output))
 
-    safe_urls = {
-        ref.ref: ref.url.strip()
-        for ref in data.references
-        if urlparse(ref.url.strip()).scheme in {"http", "https"} and urlparse(ref.url.strip()).hostname
-    }
-
     def markup(value: str) -> str:
-        text = html.escape(pdf_text(value), quote=False)
-        text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
-
-        def cite(match):
-            ref_id = match.group(1)
-            url = safe_urls.get(ref_id)
-            return f'<link href="{html.escape(url, quote=True)}" color="#755d25">source</link>' if url else ""
-
-        return re.sub(r"\[(S\d{4})\]", cite, text)
+        text = html.escape(pdf_text(strip_news_brief_citations(value)), quote=False)
+        return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
 
     generated_label = "Date unavailable"
     if data.generated_at:
