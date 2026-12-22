@@ -55,6 +55,7 @@ govDocDialog.style.cssText='width:min(92vw,1000px);max-height:85dvh;overflow:aut
 document.body.append(govDocDialog);
 const govDocBar=node('div','',govDocDialog);govDocBar.className='source-filter-grid';
 const govDocClose=node('button','Close / return',govDocBar);govDocClose.type='button';govDocClose.className='news-search-submit';govDocClose.onclick=()=>govDocDialog.close();
+const govDocPrint=node('button','Print preview',govDocBar);govDocPrint.type='button';govDocPrint.className='news-search-submit';govDocPrint.hidden=true;govDocPrint.onclick=()=>govPrintPreview();
 const govDocLink=node('a','Open official GovInfo record',govDocBar);govDocLink.target='_blank';govDocLink.rel='noopener noreferrer';
 const govDocTitle=node('h3','GovInfo document',govDocDialog);
 const govDocStatus=node('p','',govDocDialog);govDocStatus.setAttribute('role','status');
@@ -63,15 +64,13 @@ let govDocBusy=false;
 function govDocumentControls(url,parent){
  const controls=node('div','',parent);controls.className='govinfo-document-controls';
  controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;';
- for(const [action,label] of [['view','View Full Text'],['save','Save Full Text'],['analyze','Analyze Document']]){
-  const button=node('button',label,controls);button.type='button';button.className='news-search-submit';
-  button.onclick=()=>govOpenDocument(url,action);
- }
+ const button=node('button','Analyze',controls);button.type='button';button.className='news-search-submit';
+ button.onclick=()=>govOpenDocument(url,'analyze');
 }
 async function govOpenDocument(url,action){
  if(govDocBusy)return;
  if(action==='analyze'&&!confirm('Create or reuse a two-minute AI briefing? A new analysis may incur OpenAI cost; existing spending limits apply. No web searches.'))return;
- govDocBusy=true;
+ govDocBusy=true;govDocPrint.hidden=true;
  govDocTitle.textContent='GovInfo document';govDocLink.href=url;govDocBody.replaceChildren();
  govDocStatus.textContent=action==='analyze'?'Preparing briefing…':'Retrieving official document…';
  if(!govDocDialog.open)govDocDialog.showModal();
@@ -83,7 +82,7 @@ async function govOpenDocument(url,action){
    result=await govRequest('document','POST',{url,action,override:true});
   }
   govDocTitle.textContent=result.title;
-  const saveState=result.saved?'Saved to RHTC':'Not saved — use Save Full Text to retain';
+  const saveState=result.saved?'Full text saved to RHTC':'Official text retrieved on demand';
   if(action==='analyze'){
    const cost=result.estimated_cost_usd;
    govDocStatus.textContent=(result.cached?'Cached briefing · $0 additional AI cost':'Estimated AI cost: '+(cost==null?'unavailable':'$'+Number(cost).toFixed(4)))+' · '+saveState+(result.partial?' · Long document: analysis uses beginning and end excerpts; middle omitted.':' · Full retrieved text reviewed');
@@ -95,12 +94,31 @@ async function govOpenDocument(url,action){
     if(flag){const bullet=node('span','● ',p);bullet.style.color=({positive:'#65d79a',negative:'#ff6871',neutral:'#fff'})[flag[1].toLowerCase()];bullet.setAttribute('aria-label',flag[1]);p.append(document.createTextNode(line.slice(flag[0].length)));}
     else p.textContent=line;
    }
+   govDocPrint.hidden=false;
   }else{
    govDocStatus.textContent=saveState+' · No paid AI used';
    govDocBody.textContent=result.text;
   }
  }catch(e){govDocStatus.textContent=e.message;}
  finally{govDocBusy=false;}
+}
+// Build a safe, standalone print preview from the already-rendered briefing. No API call.
+function govPrintPreview(){
+ if(govDocPrint.hidden)return;
+ const preview=window.open('','_blank');
+ if(!preview){govDocStatus.textContent+=' · Allow pop-ups to open print preview.';return;}
+ const d=preview.document;
+ d.title='RHTC GovInfo Briefing';
+ const add=(tag,value,parent)=>{const e=d.createElement(tag);e.textContent=value;parent.append(e);return e;};
+ const style=add('style','body{margin:32px auto;max-width:850px;padding:0 20px;color:#17202b;background:#fff;font:16px/1.6 Arial,sans-serif}h1{font-size:25px}h3{font-size:20px}h4{font-size:19px;border-bottom:1px solid #ad8a40;margin-bottom:8px}p{margin:8px 0;overflow-wrap:anywhere}button{padding:10px 16px;cursor:pointer;background:#d5b56b;color:#17202b;border:1px solid #ad8a40;border-radius:6px}a{color:#72551a} .meta{color:#526070;font-size:14px}@media print{button{display:none}body{margin:0;padding:0;max-width:none}h4{break-after:avoid}p{break-inside:avoid}}',d.head);
+ const print=add('button','Print / Save as PDF',d.body);print.type='button';print.onclick=()=>preview.print();
+ add('h1','RHTC · Three Peaks GovInfo Briefing',d.body);
+ add('h3',govDocTitle.textContent,d.body);
+ const meta=add('p',govDocStatus.textContent,d.body);meta.className='meta';
+ const source=add('a','Official GovInfo filing',d.body);source.href=govDocLink.href;source.rel='noopener noreferrer';source.target='_blank';
+ const content=d.importNode(govDocBody,true);content.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;';
+ for(const marker of content.querySelectorAll('span[aria-label]')){marker.style.color=({positive:'#087e43',negative:'#b51d2a',neutral:'#333'})[marker.getAttribute('aria-label')]||'#333';}
+ d.body.append(content);preview.opener=null;
 }
 // News Feed cards are replaced on each filter/render. Add controls only to stored GovInfo record links.
 const govFeed=document.getElementById('news-items');
