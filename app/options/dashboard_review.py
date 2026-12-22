@@ -348,8 +348,8 @@ def review_calendar(db, today, scope, earnings, positions, rules):
 
     state = load(db, strategic_calendar.KEY, {})
     result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
-        [*strategic_calendar.records(state), *govinfo.calendar_records(today)], state.get("feeds", {}) if isinstance(state, dict) else {})
-    result["sources"].append(govinfo.calendar_health())
+        [*strategic_calendar.records(state), *govinfo.calendar_records(today, db)], state.get("feeds", {}) if isinstance(state, dict) else {})
+    result["sources"].append(govinfo.calendar_health(db))
     calendar_reaction_marks.enrich(result, load(db, calendar_reaction_marks.KEY, {}), today)
     reported = {(event["ticker"], event["date"]): event for event in result["events"]
                 if event["date"] <= today.isoformat() and event["ticker"]
@@ -373,7 +373,7 @@ def visible_decisions(db, positions, rules, earnings, today):
         "SELECT key FROM app_state WHERE key LIKE ?", (DECISION_DISMISSAL_PREFIX + "%",)
     )}
     from . import govinfo
-    queue = decision_queue(positions, rules, earnings, today) + govinfo.holding_reviews(positions,today)
+    queue = decision_queue(positions, rules, earnings, today) + govinfo.holding_reviews(positions,today,db)
     return sorted([item for item in queue if item["id"] not in dismissed],key=lambda item:(-item["priority"],item["due"] or "9999",item["ticker"]))
 
 
