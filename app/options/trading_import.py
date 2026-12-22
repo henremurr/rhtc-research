@@ -313,6 +313,36 @@ def cash_activity_groups(rows):
             for kind, items in groups.items() if items]
 
 
+def cash_duplicate_candidates(rows):
+    """Identify possible duplicate cash entries, without modifying counts or history."""
+    buckets = {}
+    for day, action, symbol, description, raw_amount, account, fingerprint, occurrence, note, broker, account_type, balance, settlement in rows:
+        amount = Decimal(str(raw_amount)) if raw_amount not in (None, "") else None
+        if cash_activity_type(action, symbol, description, amount) is None:
+            continue
+        # Keep accounts, signed amounts and descriptions distinct. Identical
+        # fills or withdrawals may be genuine, even within one account.
+        key = (account, day, action, symbol, description, amount)
+        buckets.setdefault(key, []).append({
+            "format": broker, "occurrence": occurrence,
+            "fingerprint": fingerprint,
+            "account_type": account_type, "cash_balance": balance,
+            "settlement_date": settlement, "note": note or "",
+        })
+    result = []
+    for (account, day, action, symbol, description, amount), entries in buckets.items():
+        if len(entries) < 2:
+            continue
+        formats = {entry["format"] for entry in entries}
+        result.append({
+            "account": account_display(account), "date": day, "action": action,
+            "symbol": symbol, "description": description,
+            "amount": str(amount) if amount is not None else None,
+            "multiple_formats": len(formats) > 1, "entries": entries,
+        })
+    return result
+
+
 def cash_activity_periods(rows, grouping):
     buckets = {}
     for row in rows:
@@ -1026,7 +1056,7 @@ def register(app, database_path):
                 raise HTTPException(422, "Choose an account type.")
             columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
             if not columns:
-                return {"accounts": [], "periods": [], "groups": [], "activity_periods": []}
+                return {"accounts": [], "periods": [], "groups": [], "activity_periods": [], "duplicate_candidates": []}
             broker_column = "broker" if "broker" in columns else "'Fidelity'"
             legacy_accounts = db.execute(
                 f"SELECT DISTINCT {broker_column}, account FROM trading_transactions ORDER BY 1, 2"
@@ -1037,6 +1067,7 @@ def register(app, database_path):
             ).fetchall()
             groups = []
             activity_periods = []
+            duplicate_candidates = []
             if selected:
                 placeholders = ", ".join("?" for _ in selected)
                 filters = [f"account IN ({placeholders})"]
@@ -1048,13 +1079,17 @@ def register(app, database_path):
                     filters.append("substr(trade_date, 1, 4)=?")
                     values.append(f"{year:04d}")
                 note_column = "cash_note" if "cash_note" in columns else "NULL"
+                audit_columns = ", ".join(name if name in columns else "NULL"
+                                          for name in ("account_type", "cash_balance", "settlement_date"))
                 rows = db.execute(
                     "SELECT trade_date, action, symbol, description, amount, account, "
-                    f"fingerprint, occurrence, {note_column} FROM trading_transactions "
+                    f"fingerprint, occurrence, {note_column}, {broker_column}, {audit_columns} FROM trading_transactions "
                     f"WHERE {' AND '.join(filters)} ORDER BY trade_date, rowid",
                     values,
                 )
-                entries = rows.fetchall()
+                source_rows = rows.fetchall()
+                duplicate_candidates = cash_duplicate_candidates(source_rows)
+                entries = [row[:9] for row in source_rows]
                 query = note_query.strip().casefold()
                 if no_notes:
                     entries = [entry for entry in entries if not (entry[-1] or "").strip()]
@@ -1065,7 +1100,7 @@ def register(app, database_path):
                     activity_periods = cash_activity_periods(entries, grouping)
             return {"accounts": legacy_accounts, "periods": periods,
                     "account_labels": {account_id: account_display(account_id) for _, account_id in legacy_accounts},
-                    "groups": groups, "activity_periods": activity_periods, "account_status": import_status(broker, account)}
+                    "groups": groups, "activity_periods": activity_periods, "duplicate_candidates": duplicate_candidates, "account_status": import_status(broker, account)}
 
     def write_cash_transaction_notes(transactions, note):
         if any(ord(character) < 32 for character in note):
@@ -1123,7 +1158,8 @@ def register(app, database_path):
         return Response(build_cash_activity_report(broker, labels, groups, title=title,
                                                    account_classification=classification, year=year or 0,
                                                    show_account=len(set(accounts or [])) > 1,
-                                                   activity_periods=report["activity_periods"], grouping=grouping, show_details=show_details), media_type="application/pdf",
+                                                   activity_periods=report["activity_periods"], grouping=grouping, show_details=show_details,
+                                                   duplicate_candidate_count=len(report["duplicate_candidates"])), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 
