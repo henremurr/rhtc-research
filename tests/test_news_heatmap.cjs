@@ -143,3 +143,11 @@ test('summary displays precise estimated cost without misrepresenting unavailabl
   assert.equal(ctx.newsSummaryCostLabel(null),'Estimated OpenAI cost: unavailable');
   assert.equal(ctx.newsSummaryCostLabel(0),'Estimated OpenAI cost: $0.0000');
 });
+
+test('ticker account menu expands the news panel rather than being clipped on small result sets',()=>{
+  const template=fs.readFileSync('app/options/templates/index.html','utf8');
+  assert.match(template,/id="news-ticker-account-control"><span>Accounts<\/span><details id="news-ticker-accounts"/);
+  assert.match(template,/#news-ticker-account-control\{height:auto;/);
+  assert.match(template,/#news-ticker-accounts>\.news-relevance-options\{position:static;/);
+  assert.match(template,/#news-ticker-account-items\{[^}]*overflow-y:auto;[^}]*touch-action:pan-y/);
+});
