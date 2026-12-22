@@ -4503,6 +4503,43 @@ function storiesInSelectedNewsGroups(){
   return topicMapStories.filter(story=>newsGroupNames(story).some(name=>selectedNewsGroups.has(name)));
 }
 
+function toggleNewsMapGroup(name){
+  if(selectedNewsGroups.has(name))selectedNewsGroups.delete(name);else selectedNewsGroups.add(name);
+  if(topicMapMode!=='map'){
+    topicMapMode=selectedNewsGroups.size?'selected':'map';
+    showNewsTopicList();
+  }
+  updateTopicMapSelection();
+}
+
+function renderTickerMap(counts,map){
+  // A large unmatched group must not crowd out individual companies.
+  const unmatched=counts.get('No ticker matched')||0;
+  const unmatchedButton=$('#news-unmatched-tickers');
+  unmatchedButton.hidden=!unmatched;
+  unmatchedButton.textContent='No ticker matched · '+unmatched.toLocaleString();
+  unmatchedButton.setAttribute('aria-pressed',String(selectedNewsGroups.has('No ticker matched')));
+  const entries=[...counts].filter(([name])=>name!=='No ticker matched')
+    .sort(([a],[b])=>a.localeCompare(b));
+  const largest=Math.max(1,...entries.map(([,count])=>count));
+  map.replaceChildren(...entries.map(([name,count])=>{
+    const tile=document.createElement('button');
+    tile.type='button';
+    tile.className='news-ticker-map-tile';
+    tile.title=name+', '+count+' '+(count===1?'story':'stories');
+    tile.setAttribute('aria-label',tile.title);
+    tile.style.setProperty('--topic-light',(18+13*Math.sqrt(count/largest))+'%');
+    const sync=()=>tile.setAttribute('aria-pressed',String(selectedNewsGroups.has(name)));
+    sync();
+    tile.addEventListener('click',()=>{toggleNewsMapGroup(name);sync()});
+    const ticker=document.createElement('strong'),number=document.createElement('span');
+    ticker.textContent=name;
+    number.textContent=count.toLocaleString();
+    tile.append(ticker,number);
+    return tile;
+  }));
+}
+
 function renderTopicMapBranch(topics,width,height){
   if(topics.length===1){
     const {name,count,light}=topics[0];
@@ -4525,13 +4562,8 @@ function renderTopicMapBranch(topics,width,height){
     };
     syncSelection();
     select.addEventListener('click',()=>{
-      if(selectedNewsGroups.has(name))selectedNewsGroups.delete(name);else selectedNewsGroups.add(name);
+      toggleNewsMapGroup(name);
       syncSelection();
-      if(topicMapMode!=='map'){
-        topicMapMode=selectedNewsGroups.size?'selected':'map';
-        showNewsTopicList();
-      }
-      updateTopicMapSelection();
     });
     controls.append(select);
     tile.append(controls);
@@ -4650,7 +4682,11 @@ function renderNewsTopicMap(items){
   if(topicMapMode==='selected'&&!selectedNewsGroups.size)topicMapMode='map';
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
   panel.hidden=!counts.size;
-  if(topicMapOrder.length){
+  map.classList.toggle('ticker-grid',newsMapGrouping==='ticker');
+  $('#news-unmatched-tickers').hidden=true;
+  if(newsMapGrouping==='ticker'){
+    renderTickerMap(counts,map);
+  }else if(topicMapOrder.length){
     const largest=Math.max(...counts.values());
     const topics=topicMapOrder.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
     map.replaceChildren(renderTopicMapBranch(topics,map.clientWidth||600,map.clientHeight||350));
@@ -4659,6 +4695,10 @@ function renderNewsTopicMap(items){
   showNewsTopicList();
 }
 
+$('#news-unmatched-tickers').addEventListener('click',()=>{
+  toggleNewsMapGroup('No ticker matched');
+  $('#news-unmatched-tickers').setAttribute('aria-pressed',String(selectedNewsGroups.has('No ticker matched')));
+});
 $('#group-news-topic').addEventListener('click',()=>setNewsMapGrouping('topic'));
 $('#group-news-ticker').addEventListener('click',()=>setNewsMapGrouping('ticker'));
 
