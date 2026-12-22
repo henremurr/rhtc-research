@@ -837,18 +837,33 @@ async def generate_document_brief(doc, content, portfolio):
     costs=[]
     context={"title":doc["title"],"stage":doc["stage"],"portfolio":portfolio}
     async def ask(client, rules, payload, tokens):
-        response=await response_with_fallback(
-            client,workflow="GovInfo Document Analysis",instructions=rules,
-            input=json.dumps(payload,ensure_ascii=False),max_output_tokens=tokens,store=False)
-        costs.append(news_summary_response_cost(response))
-        output=(getattr(response,"output_text","") or "").strip()
-        if not output or getattr(response,"status",None) in ("incomplete","failed","cancelled"):
-            raise HTTPException(502,"Document analysis incomplete. No completed briefing was saved.")
-        return output
+        # Responses output budget includes reasoning as well as the visible briefing.
+        # Allow one bounded retry only for a provider-confirmed token ceiling.
+        for attempt, ceiling in enumerate((tokens, tokens * 2)):
+            response=await response_with_fallback(
+                client,workflow="GovInfo Document Analysis",instructions=rules,
+                input=json.dumps(payload,ensure_ascii=False),max_output_tokens=ceiling,
+                reasoning={"effort":"low"},store=False)
+            costs.append(news_summary_response_cost(response))
+            output=(getattr(response,"output_text","") or "").strip()
+            status=getattr(response,"status",None)
+            if output and status not in ("incomplete","failed","cancelled","in_progress","queued"):
+                return output
+            details=getattr(response,"incomplete_details",None)
+            reason=details.get("reason") if isinstance(details,dict) else getattr(details,"reason",None)
+            exhausted=status=="incomplete" and reason=="max_output_tokens"
+            # Only log fixed classifications, never text or provider payload.
+            log.warning("GovInfo briefing unfinished: outcome=%s attempt=%s output_cap=%s",
+                        "token_limit" if exhausted else "other",attempt+1,ceiling)
+            if exhausted and attempt==0:
+                continue
+            if exhausted:
+                raise HTTPException(502,"AI output limit reached after one retry. No completed briefing was saved.")
+            raise HTTPException(502,"AI did not return a complete document briefing. No completed briefing was saved.")
     try:
         async with AsyncOpenAI(api_key=key,timeout=150,max_retries=0) as client:
             if len(sections)==1:
-                brief=await ask(client,instructions,{**context,"official_text":sections[0]},2400)
+                brief=await ask(client,instructions,{**context,"official_text":sections[0]},6000)
             else:
                 notes=[]
                 extraction=("Extract substantive evidence from the ENTIRE supplied contiguous section of an official document. "
@@ -859,7 +874,7 @@ async def generate_document_brief(doc, content, portfolio):
                             "Do not assume this is the whole document.")
                 for i,section in enumerate(sections,1):
                     notes.append(await ask(client,extraction,{"title":doc["title"],"stage":doc["stage"],"section":i,
-                        "total_sections":len(sections),"official_text":section},2200))
+                        "total_sections":len(sections),"official_text":section},6000))
                 brief=await ask(client,instructions,{**context,"evidence_from_all_sections":notes,
                     "section_count":len(sections)},2400)
     except HTTPException:
