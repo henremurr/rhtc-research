@@ -340,6 +340,23 @@ def cash_activity_groups(rows):
             for kind, items in groups.items() if items]
 
 
+def balance_supports_separate_occurrences(entries, amount):
+    """Conservative evidence of separate movements, not proof or deletion."""
+    if amount is None or not amount or len(entries) < 2:
+        return False
+    if (len({e["format"] for e in entries}) != 1
+            or len({e["fingerprint"] for e in entries}) != 1):
+        return False
+    try:
+        occurrences = sorted(int(e["occurrence"]) for e in entries)
+        if occurrences != list(range(occurrences[0], occurrences[0] + len(entries))):
+            return False
+        balances = sorted(custom_csv_decimal(str(e["cash_balance"]), "dot") for e in entries)
+        return all(after - before == abs(amount) for before, after in zip(balances, balances[1:]))
+    except (ValueError, TypeError, InvalidOperation):
+        return False
+
+
 def cash_duplicate_candidates(rows):
     """Identify possible duplicate cash entries, without modifying counts or history."""
     buckets = {}
@@ -365,7 +382,9 @@ def cash_duplicate_candidates(rows):
             "account": account_display(account), "date": day, "action": action,
             "symbol": symbol, "description": description,
             "amount": str(amount) if amount is not None else None,
-            "multiple_formats": len(formats) > 1, "entries": entries,
+            "multiple_formats": len(formats) > 1,
+            "balance_supported": balance_supports_separate_occurrences(entries, amount),
+            "entries": entries,
         })
     return result
 
@@ -414,8 +433,18 @@ def fidelity_duplicate_plan(db, accounts, year):
     cash_count = sum(cash_activity_type(keep["action"], keep["symbol"], keep["description"],
                      Decimal(str(keep["amount"])) if keep["amount"] not in ("", None) else None) is not None
                      for keep, _ in pairs)
+    archived = 0
+    if accounts and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fidelity_duplicate_archive'").fetchone():
+        placeholders = ",".join("?" for _ in accounts)
+        query = f"SELECT count(*) FROM fidelity_duplicate_archive WHERE account IN ({placeholders})"
+        values = list(accounts)
+        if year:
+            query += " AND substr(json_extract(retained_original,'$.trade_date'),1,4)=?"
+            values.append(f"{year:04d}")
+        archived = db.execute(query, values).fetchone()[0]
     return pairs, {"pairs": len(pairs), "cash_pairs": cash_count,
-                   "other_pairs": len(pairs) - cash_count, "blocked": blocked, "revision": revision}
+                   "other_pairs": len(pairs) - cash_count, "blocked": blocked,
+                   "previously_archived": archived, "revision": revision}
 
 
 def reconcile_fidelity_duplicates(db, accounts, year, revision):
@@ -1276,7 +1305,7 @@ def register(app, database_path):
                                                    account_classification=classification, year=year or 0,
                                                    show_account=len(set(accounts or [])) > 1,
                                                    activity_periods=report["activity_periods"], grouping=grouping, show_details=show_details,
-                                                   duplicate_candidate_count=len(report["duplicate_candidates"])), media_type="application/pdf",
+                                                   duplicate_candidate_count=sum(not group["balance_supported"] for group in report["duplicate_candidates"])), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 
