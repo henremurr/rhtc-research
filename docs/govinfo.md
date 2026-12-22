@@ -30,3 +30,7 @@ No automatic equity-investment classification or assumption of an awarded or fun
 Bill versions are distinct, and an enrolled bill does not prove enactment; an official public law does.
 Government dates extracted from metadata or explicit notice text should be checked against original documents.
 Existing user topic overrides and permanent news deletions are retained.
+
+### Manual document research
+
+Use View Full Text, Save Full Text or Analyze Document on a GovInfo news item or in the News Source Manager. Retrieval uses the official package or granule HTML endpoint and is counted against the normal GovInfo request limit; an explicit one-request override is available. Text viewing uses a bounded 30-minute in-memory cache; Save retains the current document revision in SQLite. Text over 4 MiB or unavailable HTML is not silently truncated: open the official record. Analysis is user-triggered only, uses the configured OpenAI analysis model with no web tools or automatic retries, and is subject to API Cost Management. It reuses a stored briefing for the same revision, reports estimated usage cost, and labels analysis of documents above 40,000 characters as excerpt-based. No new paid AI is used by scans, viewing, or saving.
