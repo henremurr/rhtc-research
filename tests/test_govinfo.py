@@ -149,7 +149,7 @@ class TestGovInfo(unittest.TestCase):
                 c.commit()
             def action(name):
                 return asyncio.run(govinfo.document_action(govinfo.DocumentAction(url=d["url"],action=name)))
-            with patch.object(govinfo,"fetch_document_text",new=AsyncMock(return_value="Full official text")) as fetch, patch.object(govinfo,"generate_document_brief",new=AsyncMock(return_value={"briefing":"## Key points\\n- Positive","partial":False,"estimated_cost_usd":0.01})) as analyze:
+            with patch.object(govinfo,"fetch_document_text",new=AsyncMock(return_value="Full official text")) as fetch, patch.object(govinfo,"generate_document_brief",new=AsyncMock(return_value={"briefing":"## Key points\\n- Positive","partial":False,"analysis_version":govinfo.ANALYSIS_VERSION,"estimated_cost_usd":0.01})) as analyze:
                 self.assertEqual(action("view")["text"],"Full official text")
                 self.assertFalse(action("view")["saved"])
                 self.assertTrue(action("save")["saved"])
@@ -159,6 +159,10 @@ class TestGovInfo(unittest.TestCase):
                 govinfo.TEXT_CACHE.clear()
                 self.assertTrue(action("view")["saved"])
                 self.assertEqual(fetch.await_count,1)
+                with closing(govinfo.db()) as c:
+                    c.execute("INSERT INTO govinfo_briefings VALUES(?,?,?,?)",(d["url"],d["modified"],"old",'{"partial":true,"briefing":"old"}'))
+                    c.commit()
+                self.assertEqual(govinfo.analyzed()["analyzed_urls"],[])
                 self.assertFalse(action("analyze")["cached"])
                 self.assertTrue(action("analyze")["cached"])
                 self.assertEqual(analyze.await_count,1)
@@ -188,7 +192,7 @@ class TestGovInfo(unittest.TestCase):
         client.__aenter__=AsyncMock(return_value=client)
         client.__aexit__=AsyncMock(return_value=False)
         with patch.dict(os.environ,{"OPENAI_API_KEY":"fixture","OPENAI_ANALYSIS_MODEL":"fixture-unavailable","OPENAI_TEXT_FALLBACK_MODEL":"fixture-fallback"}), patch.object(application_metrics,"_enabled",False), patch("openai.AsyncOpenAI",return_value=client):
-            result=asyncio.run(govinfo.generate_document_brief(doc,"Official text",{"RKLB"}))
+            result=asyncio.run(govinfo.generate_document_brief(doc,"Official text",[{"ticker":"RKLB","held":True}]))
             self.assertIn("Test",result["briefing"])
             self.assertEqual(request.await_count,2)
             self.assertEqual([call.kwargs["model"] for call in request.await_args_list],["fixture-unavailable","fixture-fallback"])
@@ -199,10 +203,32 @@ class TestGovInfo(unittest.TestCase):
             request.reset_mock(side_effect=True)
             request.side_effect=ProviderError(403,"budget_deferred")
             with self.assertRaises(HTTPException) as caught:
-                asyncio.run(govinfo.generate_document_brief(doc,"Official text",set()))
+                asyncio.run(govinfo.generate_document_brief(doc,"Official text",[]))
             self.assertEqual(caught.exception.status_code,403)
             self.assertIn("API Cost Management",caught.exception.detail)
             self.assertEqual(request.await_count,1)
+
+    def test_full_document_sections_and_economic_prompt(self):
+        import json
+        content="Beginning provision\n"+"Middle exception\n"*20+"Final provision"
+        portfolio=[{"ticker":"NVDA","held":True},{"ticker":"AMD","held":False}]
+        doc={"title":"Export controls","stage":"Enrolled bill"}
+        response=SimpleNamespace(output_text="## Economic transmission\n- [neutral] Test",usage=None,status="completed")
+        request=AsyncMock(return_value=response)
+        client=MagicMock()
+        client.__aenter__=AsyncMock(return_value=client)
+        client.__aexit__=AsyncMock(return_value=False)
+        with patch.object(govinfo,"ANALYSIS_CHARS",100), patch.dict(os.environ,{"OPENAI_API_KEY":"fixture"}), patch("openai.AsyncOpenAI",return_value=client), patch("app.model_fallbacks.response_with_fallback",new=request), patch("app.options.news.news_summary_response_cost",return_value=0.01):
+            result=asyncio.run(govinfo.generate_document_brief(doc,content,portfolio))
+        inputs=[json.loads(call.kwargs["input"]) for call in request.await_args_list]
+        self.assertEqual("".join(item["official_text"] for item in inputs[:-1]),content)
+        self.assertEqual(len(inputs[-1]["evidence_from_all_sections"]),result["sections_reviewed"])
+        self.assertEqual(inputs[-1]["portfolio"],portfolio)
+        self.assertEqual(result["reviewed_characters"],len(content))
+        self.assertAlmostEqual(result["estimated_cost_usd"],len(inputs)*0.01)
+        self.assertFalse(result["partial"])
+        self.assertIn("profitability",request.await_args_list[-1].kwargs["instructions"])
+        self.assertIn("why lawmakers",request.await_args_list[-1].kwargs["instructions"])
 
     def test_official_text_parser(self):
         text=govinfo.official_text("<html><head><title>hidden</title></head><body><pre>SEC. 1. Test &amp; data.\\nSEC. 2. End.</pre><script>bad()</script></body></html>")
