@@ -155,13 +155,14 @@
   const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Notes','Amount'];
   const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
   const candidates=data.duplicate_candidates||[];
-  const unresolved=candidates.filter(group=>!group.balance_supported);
+  const unresolved=candidates.filter(group=>!group.balance_supported&&group.decision!=='keep');
+  const confirmed=candidates.filter(group=>!group.balance_supported&&group.decision==='keep');
   const supported=candidates.filter(group=>group.balance_supported);
   const review=document.createElement('section');
   review.className='cash-duplicate-review';review.id='cash-duplicate-review';review.hidden=true;
   const auditTitle=document.createElement('h3');auditTitle.textContent='Transaction reconciliation';
   const auditNote=document.createElement('p');
-  auditNote.textContent=unresolved.length+' cash groups needing review · '+supported.length+' repeated groups supported by different running balances. Counts are for the selected accounts and dates, before note filtering.';
+  auditNote.textContent=unresolved.length+' cash groups needing review · '+supported.length+' repeated groups supported by different running balances · '+confirmed.length+' groups confirmed to keep. Counts are for the selected accounts and dates, before note filtering.';
   review.append(auditTitle,auditNote);
   const reconciliation=data.reconciliation;
   if(reconciliation){
@@ -208,7 +209,13 @@
   supportedTitle.textContent='Show '+supported.length+' balance-supported repeated transaction groups (retained)';
   const supportedNote=document.createElement('p');supportedNote.textContent='Each group has distinct occurrences with running balances separated by the transaction amount. This supports separate transactions; no entries have been removed or excluded from totals.';
   supportedDetails.append(supportedTitle,supportedNote);
-  for(const group of [...unresolved,...supported]){
+  const keptDetails=document.createElement('details');
+  const keptTitle=document.createElement('summary');
+  keptTitle.textContent='Show '+confirmed.length+' manually confirmed groups (retained)';
+  keptDetails.append(keptTitle);
+  const manualButtons=[];
+  let reviewSaving=false;
+  for(const group of [...unresolved,...confirmed,...supported]){
    const title=document.createElement('h4');
    title.textContent=group.date+' · '+group.account+' · '+(group.amount===null?'—':dollars.format(Number(group.amount)))+' · '+group.entries.length+' matching entries'+(group.multiple_formats?' · Multiple import formats':'');
    const description=document.createElement('p');description.textContent=[group.action,group.symbol,group.description].filter(Boolean).join(' · ');
@@ -225,8 +232,49 @@
     });
    }
    wrap.append(table);
-   (group.balance_supported?supportedDetails:review).append(title,description,wrap);
+   const target=group.balance_supported?supportedDetails:group.decision==='keep'?keptDetails:review;
+   target.append(title,description,wrap);
+   if(!group.balance_supported&&!group.multiple_formats&&group.revision){
+    const controls=document.createElement('div');controls.className='cash-review-controls';
+    const feedback=document.createElement('p');feedback.setAttribute('role','status');
+    feedback.textContent=group.decision==='defer'?'Deferred — both records remain in totals.':group.decision==='keep'?'Confirmed — all records remain in totals.':'';
+    const choices=[['keep',group.entries.length===2?'Keep both':'Keep all'],['archive','Reconcile duplicates'],['defer','Defer']];
+    for(const [decision,label] of choices){
+     const button=document.createElement('button');button.type='button';button.className='trade-action';button.textContent=label;
+     const unavailable=decision==='archive'&&!group.manual_reconcile;
+     button.disabled=unavailable;
+     if(unavailable)button.title='Archival requires two matching occurrences without conflicting source metadata.';
+     manualButtons.push([button,unavailable]);
+     button.onclick=async()=>{
+      if(reviewSaving)return;
+      const context=group.date+' · '+group.account+' · '+dollars.format(Number(group.amount));
+      if(decision==='archive'&&!window.confirm('Confirm from your brokerage statement that only ONE transaction occurred: '+context+'? Keep occurrence 1, archive occurrence 2, and correct report totals. Reimporting this duplicate occurrence will be suppressed.'))return;
+      reviewSaving=true;manualButtons.forEach(([b])=>b.disabled=true);
+      incomeGrouping.disabled=true;cashDetails.disabled=true;cashNoteApply.disabled=true;
+      feedback.textContent='Saving decision…';
+      try{
+       const response=await fetch('/options/api/cash-activity-report/review-group',{
+        method:'POST',headers:{'Content-Type':'application/json','X-RHTC-Confirm':'review-cash-group'},
+        body:JSON.stringify({accounts:params.accounts,year:Number(params.year),revision:group.revision,decision})
+       });
+       const result=await response.json();
+       if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Review failed.');
+       if(preview.open&&incomeParams===params){
+        const refreshed=await reloadPeriodReport(params,cashDuplicates);
+        if(refreshed)cashDuplicates.click();
+        const message=decision==='archive'?'Duplicate archived; one transaction retained.':decision==='keep'?'Confirmed; all transactions retained.':'Deferred; all transactions retained.';
+        printStatus.textContent=message+(refreshed?' Report refreshed.':' Reopen the report to refresh totals.');
+        feedback.textContent=message;
+       }
+      }catch(error){feedback.textContent=error.message;}
+      finally{reviewSaving=false;manualButtons.forEach(([b,disabled])=>b.disabled=disabled);incomeGrouping.disabled=false;cashDetails.disabled=false;cashNoteApply.disabled=false;}
+     };
+     controls.append(button);
+    }
+    target.append(controls,feedback);
+   }
   }
+  if(confirmed.length)review.append(keptDetails);
   if(supported.length)review.append(supportedDetails);
   results.append(review);
   for(const period of data.activity_periods){
