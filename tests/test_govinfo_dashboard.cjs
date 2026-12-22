@@ -12,6 +12,7 @@ test('GovInfo renders empty and populated scan results without shadowing payload
  ctx.govRender(data);assert.match(ctx.govStatus.textContent,/allowance resets/);assert.equal(ctx.govRun.disabled,true);assert.equal(ctx.govOverride.disabled,false);
  ctx.govRender({...data,running:true});assert.equal(ctx.govOverride.disabled,true);
  ctx.govRender({...data,source_enabled:false});assert.equal(ctx.govOverride.disabled,true);
- ctx.govRender({...data,total:1,used_today_utc:1,documents:[{title:'NASA bill',url:'https://www.govinfo.gov/app/details/BILLS-119hr7273eh',published_at:'2026-12-01',peak:'DS/I',stage:'Bill',tickers:[]}],history:[{started:'2026-12-22',trigger:'scheduled',result:{status:'completed',added:1}}]});
+ ctx.govRender({...data,total:1,used_today_utc:1,documents:[{title:'NASA bill',url:'https://www.govinfo.gov/app/details/BILLS-119hr7273eh',published_at:'2026-12-01',peak:'DS/I',stage:'Bill',tickers:[]}],history:[{started:'2026-12-22',trigger:'scheduled',result:{status:'completed',added:1,collections:{BILLS:{retrieved:500,limit:500,available:900,relevant:10,duplicates:9,added:1,bounded:true}}}}]});
+ assert.match(ctx.govHistory.children[2].textContent,/500 retrieved \/ 500 limit · 900 available · 10 relevant · 9 duplicates · 1 new/);
  assert.equal(ctx.govRun.disabled,false);assert.equal(ctx.govRecords.children[1].children[0].textContent,'NASA bill');
 });

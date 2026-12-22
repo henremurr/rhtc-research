@@ -18,6 +18,7 @@ class TestGovInfo(unittest.TestCase):
             query=govinfo.search_payload(code,date(2026,12,1))
             self.assertIn("lastModified:range(2026-12-01T00:00:00Z,)",query["query"])
             self.assertEqual(query["sorts"][0]["field"],"lastModified")
+            self.assertEqual(query["pageSize"],"500")
     def test_document_version_and_relevance(self):
         raw={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
         d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
@@ -64,6 +65,26 @@ class TestGovInfo(unittest.TestCase):
             self.assertEqual(result["added"],1)
             self.assertEqual(result["error"],"search FR: RuntimeError")
             self.assertEqual(govinfo.status()["total"],1)
+
+    def test_larger_page_retains_relevant_records_beyond_100(self):
+        stamp=datetime(2026,12,22,13,0,tzinfo=timezone.utc)
+        record={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
+        rows=[None]*499+[record,{**record,"packageId":"BILLS-119hr7274eh"}]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp,"GOVINFO_API_KEY":"fixture"}), patch.object(govinfo,"now",return_value=stamp):
+            govinfo.configure(govinfo.Config(collections=["BILLS"]))
+            with closing(govinfo.db()) as c:
+                c.execute("INSERT INTO govinfo_runs(id,started,day,trigger,finished,result) VALUES(?,?,?,?,?,?)",("old",stamp.isoformat(),"2026-12-21","manual",stamp.isoformat(),'{"status":"completed"}'))
+                c.commit()
+            with patch.object(govinfo,"request",new=AsyncMock(side_effect=[{"results":rows,"count":800},govinfo.RequestLimit()])) as request:
+                result=asyncio.run(govinfo.run())
+            self.assertEqual(request.call_args_list[0].args[4]["pageSize"],"500")
+            self.assertIn("2026-09-23",request.call_args_list[0].args[4]["query"])
+            self.assertEqual(result["collections"]["BILLS"],{"retrieved":501,"limit":500,"available":800,"bounded":True,"relevant":1,"duplicates":0,"added":1})
+            self.assertEqual(govinfo.status()["total"],1)
+            self.assertEqual(result["record_limit"],500)
+            with patch.object(govinfo,"request",new=AsyncMock(return_value={"results":[],"count":0})) as followup:
+                asyncio.run(govinfo.run())
+            self.assertIn("2026-12-15",followup.call_args_list[0].args[4]["query"])
 
     def test_override_is_explicit_bounded_and_counted(self):
         import httpx
