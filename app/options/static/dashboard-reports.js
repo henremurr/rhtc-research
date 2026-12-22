@@ -154,6 +154,32 @@
   const showAccount=params.accounts.length>1;
   const labels=['Date',...(showAccount?['Account']:[]),'Transaction','Ticker','Notes','Amount'];
   const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+  const candidates=data.duplicate_candidates||[];
+  const review=document.createElement('section');
+  review.className='cash-duplicate-review';review.id='cash-duplicate-review';review.hidden=true;
+  const auditTitle=document.createElement('h3');auditTitle.textContent='Possible duplicate cash transactions';
+  const auditNote=document.createElement('p');
+  auditNote.textContent=candidates.length+' matching groups in the selected accounts and dates, before note filtering. Compare the import formats, occurrence numbers, balances and original brokerage statement. Matching rows may be legitimate separate transactions. No records or totals have been changed.';
+  review.append(auditTitle,auditNote);
+  for(const group of candidates){
+   const title=document.createElement('h4');
+   title.textContent=group.date+' · '+group.account+' · '+(group.amount===null?'—':dollars.format(Number(group.amount)))+' · '+group.entries.length+' matching entries'+(group.multiple_formats?' · Multiple import formats':'');
+   const description=document.createElement('p');description.textContent=[group.action,group.symbol,group.description].filter(Boolean).join(' · ');
+   const wrap=document.createElement('div');wrap.style.overflowX='auto';
+   const table=document.createElement('table');
+   const labels=['Import format','Occurrence','Fingerprint','Account type','Cash balance','Settlement date','Note'];
+   const header=table.createTHead().insertRow();
+   labels.forEach(label=>{const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);});
+   const body=table.createTBody();
+   for(const entry of group.entries){
+    const row=body.insertRow();
+    [entry.format,entry.occurrence,entry.fingerprint,entry.account_type,entry.cash_balance,entry.settlement_date,entry.note].forEach((value,index)=>{
+     const cell=row.insertCell();cell.dataset.label=labels[index];cell.textContent=value==null||value===''?'—':String(value);
+    });
+   }
+   wrap.append(table);review.append(title,description,wrap);
+  }
+  results.append(review);
   for(const period of data.activity_periods){
    const periodHeading=document.createElement('h3');
    periodHeading.textContent=period.label+' · Net '+dollars.format(Number(period.subtotal));
@@ -202,7 +228,11 @@
     wrap.append(table);details.append(heading,wrap);
    }
   }
-  showReport(results,params,data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':(params.no_notes||params.note_query?'No transactions match the Notes filter.':'No cash activity for the selected accounts and year.'),Boolean(data.groups.length));
+  const message=data.groups.length?'Grouped by '+incomePeriodHeadings[params.grouping].toLowerCase()+' and activity type.':(params.no_notes||params.note_query?'No transactions match the Notes filter.':'No cash activity for the selected accounts and year.');
+  showReport(results,params,message+(candidates.length?' Possible duplicates are included in stored totals; review against brokerage statements.':''),Boolean(data.groups.length));
+  cashDuplicates.hidden=!candidates.length;
+  cashDuplicates.textContent='Review duplicates ('+candidates.length+' groups)';
+  cashDuplicates.setAttribute('aria-expanded','false');
  }
  function showReport(results, params, message, hasRows){
    printRequest?.abort();
@@ -213,6 +243,7 @@
    incomeGrouping.hidden=!incomeParams;
    const annualOption=incomeGrouping.querySelector('option[value="annual"]');
    annualOption.hidden=annualOption.disabled=!isCash();
+   cashDuplicates.hidden=true;
    cashDetails.hidden=!isCash()||!hasRows;
    cashDetails.disabled=false;
    cashDetails.textContent=params.show_details==='false'?'Show details':'Hide details';
@@ -377,6 +408,7 @@
  const tradeTicker=get('preview-trade-ticker');
  const incomePeriodHeadings={weekly:'Week',monthly:'Month',quarterly:'Quarter',annual:'Year'};
  const cashDetails=get('preview-cash-details');
+ const cashDuplicates=get('preview-cash-duplicates');
  let incomeParams;
  const cashNoteFilter=get('preview-cash-note-filter');
  const cashNoteSearch=get('preview-cash-note-search');
@@ -397,6 +429,14 @@
    if(cashNoNotes.checked)params.no_notes='true';
    else if(cashNoteSearch.value.trim())params.note_query=cashNoteSearch.value.trim();
    void reloadPeriodReport(params,cashNoteApply);
+ });
+ cashDuplicates.addEventListener('click',()=>{
+   const review=get('cash-duplicate-review');
+   if(!review)return;
+   review.hidden=!review.hidden;
+   cashDuplicates.setAttribute('aria-expanded',String(!review.hidden));
+   cashDuplicates.textContent=review.hidden?'Review duplicates ('+review.querySelectorAll('h4').length+' groups)':'Close duplicate review';
+   if(!review.hidden)pages.scrollTop=0;
  });
  cashDetails.addEventListener('click',()=>{
    if(!isCash()||!incomeParams)return;
@@ -856,6 +896,7 @@
    }
    incomeParams=undefined;
    cashDetails.hidden=true;
+   cashDuplicates.hidden=true;
    tradeTicker.hidden=true;
    tradeTicker.onchange=null;
    tradeTicker.disabled=false;
