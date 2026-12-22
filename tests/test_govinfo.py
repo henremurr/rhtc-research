@@ -1,0 +1,37 @@
+from datetime import date
+import unittest
+from app.options import govinfo
+from app import application_metrics
+
+class TestGovInfo(unittest.TestCase):
+    def test_config(self):
+        self.assertEqual(govinfo.Config().daily_limit,30)
+        self.assertEqual(govinfo.Config().time_pt,"05:00")
+        with self.assertRaises(ValueError):
+            govinfo.Config(daily_limit=31)
+        for code in govinfo.COLLECTIONS:
+            query=govinfo.search_payload(code,date(2026,12,1))
+            self.assertIn("lastModified:range(2026-12-01T00:00:00Z,)",query["query"])
+            self.assertEqual(query["sorts"][0]["field"],"lastModified")
+    def test_document_version_and_relevance(self):
+        raw={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
+        d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
+        self.assertEqual(d["peak"],"DS/I")
+        self.assertIn("Passed House",d["stage"])
+        self.assertIn("does not establish a contract award",govinfo.evidence(d))
+        self.assertIsNone(govinfo.normalize({**raw,"packageId":"../../bad"},date(2026,12,22),date(2026,12,15)))
+        self.assertIsNone(govinfo.normalize({**raw,"title":"Local bridge naming"},date(2026,12,22),date(2026,12,15)))
+    def test_fr_dates_and_stage(self):
+        raw={"packageId":"FR-2026-12-01","granuleId":"2026-12345","collectionCode":"FR","title":"Advanced nuclear reactor licensing","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
+        d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
+        govinfo.enrich_text(d,"<p>ACTION: Final rule.</p><p>DATES: This rule is effective January 15, 2027.</p><p>Advanced nuclear reactor licensing.</p>")
+        self.assertEqual(d["stage"],"Final rule")
+        self.assertEqual(d["dates"],[{"date":"2027-01-15","label":"Effective date"}])
+        self.assertIsNone(govinfo.normalize({**raw,"granuleId":""},date(2026,12,22),date(2026,12,15)))
+    def test_metrics(self):
+        self.assertEqual(application_metrics.provider_for("api.govinfo.gov"),"GovInfo")
+        self.assertEqual(application_metrics.estimate_cost("GovInfo","Unspecified",None,None,None,"HTTP"),0)
+        self.assertEqual(application_metrics.provider_for("api.govinfo.gov.evil.test"),"Other external")
+
+if __name__=="__main__":
+    unittest.main()
