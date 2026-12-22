@@ -73,18 +73,23 @@ test('ticker grid renders every matched symbol and count, even when many stories
   assert.equal(elements.get('#news-unmatched-tickers').hidden,true);
 });
 
-test('multiple ticker accounts restrict all list actions to union of assigned symbols',()=>{
+test('multiple ticker accounts restrict all list actions to union of positive share holdings',()=>{
   const ctx=vm.createContext({state:{watchlist:[
-    {symbol:'MU',account:'Fidelity IRA'},{symbol:'MU',account:'Schwab PRCA'},
-    {symbol:'NVDA',account:'Schwab PRCA'},{symbol:'OKLO',account:'Fidelity Brokerage'},
-    {symbol:'CASH',account:'Fidelity IRA'},{symbol:'AMD',account:''}
+    {symbol:'MU',account:'Fidelity IRA',quantity:100},{symbol:'MU',account:'Schwab PRCA',quantity:200},
+    {symbol:'NVDA',account:'Schwab PRCA',quantity:0.5},{symbol:'OKLO',account:'Fidelity Brokerage',quantity:100},
+    {symbol:'CASH',account:'Fidelity IRA',quantity:1000},{symbol:'AMD',account:'',quantity:100},
+    {symbol:'OKLO',account:'Fidelity IRA',quantity:0},
+    {symbol:'AVAV',account:'Fidelity IRA'},{symbol:'ONDS',account:'Schwab PRCA',quantity:null},
+    {symbol:'UMAC',account:'Fidelity IRA',quantity:''},{symbol:'USAR',account:'Fidelity IRA',quantity:0},
+    {symbol:'PL',account:'Fidelity IRA',quantity:-1},{symbol:'BW',account:'Fidelity IRA',quantity:'bad'},
+    {symbol:'TEST',account:'Fidelity IRA',quantity:true}
   ]}});
   vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
   vm.runInContext(`topicMapStories=[
     {url:'one',topic:'AI',tickers:['MU','OKLO']},
     {url:'two',topic:'AI',tickers:['MU','NVDA']},
     {url:'three',topic:'Energy',tickers:['OKLO']},
-    {url:'four',topic:'AI',tickers:['AMD']},
+    {url:'four',topic:'AI',tickers:['AMD','AVAV','ONDS','UMAC','USAR','PL','BW','TEST']},
     {url:'five',topic:'Other topics',tickers:[]}
   ];newsMapGrouping='ticker';selectedNewsTickerAccounts.add('Schwab PRCA');selectedNewsTickerAccounts.add('Fidelity IRA');`,ctx);
   assert.deepEqual(Array.from(vm.runInContext('newsAccountTickerSet()',ctx)).sort(),['MU','NVDA']);
