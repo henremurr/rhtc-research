@@ -2227,6 +2227,29 @@ async def update_watchlist_holding(symbol: str, data: dict[str, Any], account: s
     return {"rows": rows, "count": len(rows)}
 
 
+@app.get("/api/watchlist/residual-assignments")
+async def get_residual_assignments():
+    from app.options.residual_assignments import audit
+    with closing(connect_watchlist_db()) as connection:
+        rows = audit(connection)
+    return {"rows": rows, "count": len(rows)}
+
+
+@app.delete("/api/watchlist/{symbol}/residual-assignment")
+async def remove_residual_assignment(symbol: str, account: str = Query(..., min_length=1)):
+    from app.options.residual_assignments import remove
+    require_watchlist_storage()
+    symbol = symbol.strip().upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol) or not account.strip():
+        raise HTTPException(400, "Choose a valid ticker and account.")
+    with closing(connect_watchlist_db()) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        result = remove(connection, symbol, account)
+        if not result:
+            raise HTTPException(409, "This assignment is no longer eligible for removal. Refresh and review it.")
+    return {**result, "rows": read_watchlist()}
+
+
 @app.delete("/api/watchlist/{symbol}/entry")
 async def delete_watchlist_entry(symbol: str, account: str = Query(...)):
     require_watchlist_storage()
