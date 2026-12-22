@@ -54,6 +54,18 @@ test('ticker grid renders every matched symbol and count, even when many stories
   map.children[0].click();
   assert.equal(map.children[0]['aria-pressed'],'true');
   assert.equal(vm.runInContext("selectedNewsGroups.has('T000')",ctx),true);
+  vm.runInContext("newsTickerOrder='count'",ctx);
+  ctx.renderTickerMap(counts,map);
+  assert.equal(map.children.length,130);
+  assert.equal(map.children[0].children[0].textContent,'T001');
+  assert.equal(map.children[1].children[0].textContent,'T000');
+  assert.equal(map.children[1]['aria-pressed'],'true');
+  assert.equal(map.children[129].children[0].textContent,'T129');
+  assert.equal(elements.get('#news-unmatched-tickers').textContent,'No ticker matched · 5,000');
+  vm.runInContext("newsTickerOrder='ticker'",ctx);
+  ctx.renderTickerMap(counts,map);
+  assert.equal(map.children[0].children[0].textContent,'T000');
+  assert.equal(map.children[0]['aria-pressed'],'true');
   ctx.renderTickerMap(new Map([['No ticker matched',10]]),map);
   assert.equal(map.children.length,0);
   assert.equal(elements.get('#news-unmatched-tickers').hidden,false);
