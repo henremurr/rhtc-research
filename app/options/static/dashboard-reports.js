@@ -171,7 +171,7 @@
    explanation.textContent=reconciliation.pairs
     ?reconciliation.pairs+' confirmed identity pairs ('+reconciliation.cash_pairs+' cash, '+reconciliation.other_pairs+' other transactions) available to reconcile. The original Fidelity record is retained and both original versions are archived.'
     :'No exact cross-format pairs available for automatic reconciliation. Remaining uncertain matches require statement review.';
-   explanation.textContent+=' '+(reconciliation.previously_archived||0)+' duplicate copies previously archived in this account/date scope.'+(reconciliation.blocked?' '+reconciliation.blocked+' conflicting pairs require manual review.':'');
+   explanation.textContent+=' '+(reconciliation.previously_archived||0)+' duplicate copies or obsolete processing entries previously archived in this account/date scope.'+(reconciliation.blocked?' '+reconciliation.blocked+' conflicting pairs require manual review.':'');
    review.append(heading,explanation);
    if(reconciliation.pairs){
     const reconcile=document.createElement('button');reconcile.type='button';reconcile.className='trade-action';
@@ -238,7 +238,7 @@
     const controls=document.createElement('div');controls.className='cash-review-controls';
     const feedback=document.createElement('p');feedback.setAttribute('role','status');
     feedback.textContent=group.decision==='defer'?'Deferred — both records remain in totals.':group.decision==='keep'?'Confirmed — all records remain in totals.':'';
-    const choices=[['keep',group.entries.length===2?'Keep both':'Keep all'],['archive','Reconcile duplicates'],['defer','Defer']];
+    const choices=[['keep',group.entries.length===2?'Keep both':'Keep all'],['archive','Reconcile duplicates'],...(group.archive_processing?[['archive_processing','Archive both processing entries']]:[]),['defer','Defer']];
     for(const [decision,label] of choices){
      const button=document.createElement('button');button.type='button';button.className='trade-action';button.textContent=label;
      const unavailable=decision==='archive'&&!group.manual_reconcile;
@@ -249,6 +249,7 @@
       if(reviewSaving)return;
       const context=group.date+' · '+group.account+' · '+dollars.format(Number(group.amount));
       if(decision==='archive'&&!window.confirm('Confirm from your brokerage statement that only ONE transaction occurred: '+context+'? Keep occurrence 1, archive occurrence 2, and correct report totals. Reimporting this duplicate occurrence will be suppressed.'))return;
+      if(decision==='archive_processing'&&!window.confirm('Confirm both entries are obsolete Processing records: '+context+'? Archive BOTH entries, remove both from active reports, and retain the original records in the audit archive. Confirm the completed payment(s) separately. Continue?'))return;
       reviewSaving=true;manualButtons.forEach(([b])=>b.disabled=true);
       incomeGrouping.disabled=true;cashDetails.disabled=true;cashNoteApply.disabled=true;
       feedback.textContent='Saving decision…';
@@ -262,7 +263,7 @@
        if(preview.open&&incomeParams===params){
         const refreshed=await reloadPeriodReport(params,cashDuplicates);
         if(refreshed)cashDuplicates.click();
-        const message=decision==='archive'?'Duplicate archived; one transaction retained.':decision==='keep'?'Confirmed; all transactions retained.':'Deferred; all transactions retained.';
+        const message=decision==='archive_processing'?'Both processing entries archived.':decision==='archive'?'Duplicate archived; one transaction retained.':decision==='keep'?'Confirmed; all transactions retained.':'Deferred; all transactions retained.';
         printStatus.textContent=message+(refreshed?' Report refreshed.':' Reopen the report to refresh totals.');
         feedback.textContent=message;
        }
