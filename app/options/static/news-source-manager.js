@@ -129,7 +129,12 @@ function govRender(d,config=true){
  for(const h of d.history){const r=h.result||{};node('p',dateLabel(h.started)+' PT · '+h.trigger+' · '+(r.status||'running')+' · '+(r.requests??0)+' requests · '+(r.added??0)+' new'+(r.error?' · '+r.error:'')+(h.trigger==='test'?' · '+(r.search_results??0)+' search results':''),govHistory);
  for(const [code,detail] of Object.entries(r.collections||{}))node('p',code+': '+(detail.error||((detail.retrieved??0)+' retrieved'+(detail.limit!=null?' / '+detail.limit+' limit':'')+(detail.available!=null?' · '+detail.available+' available':'')+(detail.relevant!=null?' · '+detail.relevant+' relevant · '+detail.duplicates+' duplicates · '+detail.added+' new':'')+(detail.bounded?' (bounded page)':''))),govHistory);}
  govRecords.replaceChildren();node('h4','Recent official documents',govRecords);
- for(const doc of d.documents){const p=node('p','',govRecords);const a=node('a',doc.title,p);a.href=doc.url;a.target='_blank';a.rel='noopener noreferrer';p.append(document.createTextNode(' · '+doc.published_at+' · '+doc.peak+' · '+doc.stage+(doc.agency?' · '+doc.agency:'')+(doc.tickers?.length?' · Watchlist: '+doc.tickers.join(', '):'')));}
+ for(const doc of d.documents){
+  const row=node('div','',govRecords);row.className='govinfo-document-row';
+  const p=node('p','',row);const a=node('a',doc.title,p);a.href=doc.url;a.target='_blank';a.rel='noopener noreferrer';a.title='Open official filing details on GovInfo';
+  p.append(document.createTextNode(' · '+doc.published_at+' · '+doc.peak+' · '+doc.stage+(doc.agency?' · '+doc.agency:'')+(doc.tickers?.length?' · Watchlist: '+doc.tickers.join(', '):'')));
+  govDocumentControls(doc.url,row);
+ }
 }
 async function govLoad(config=true){try{govRender(await govRequest('status'),config)}catch(e){govStatus.textContent='GovInfo unavailable: '+e.message;}}
 govPanel.addEventListener('toggle',()=>{if(govPanel.open)govLoad();});
