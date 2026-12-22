@@ -146,3 +146,50 @@ class CashAnnualReport(unittest.TestCase):
             filtered = client.get("/api/cash-activity-report", params=annual + [("note_query", "Review")]).json()
             self.assertEqual(sum(p["count"] for p in filtered["activity_periods"]), 2)
             self.assertEqual(sum(Decimal(p["subtotal"]) for p in filtered["activity_periods"]), Decimal("32.34"))
+
+
+class CashDuplicateReview(unittest.TestCase):
+    def test_overlapping_fidelity_formats_are_flagged_without_collapsing_real_occurrences(self):
+        from app.options.trading_import import HEADERS, import_history
+        import csv
+        from io import StringIO
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cash.sqlite"
+            row = ["05/15/2026", "NORMAL DISTR PARTIAL", "", "Cash distribution", "Cash",
+                   "", "", "", "", "", "-32300", "10000", "05/15/2026"]
+            def export(embedded=False):
+                buffer = StringIO()
+                writer = csv.writer(buffer)
+                writer.writerow(HEADERS + (["Account Number"] if embedded else []))
+                for _ in range(2):
+                    writer.writerow(row + (["A"] if embedded else []))
+                return buffer.getvalue().encode()
+            self.assertEqual(import_history(path, "A", export())["added"], 2)
+            self.assertEqual(import_history(path, "A", export())["added"], 0)
+            self.assertEqual(import_history(path, "A", export(True), "Fidelity IRA")["added"], 2)
+            self.assertEqual(import_history(path, "B", export())["added"], 2)
+            app = FastAPI()
+            register(app, lambda: path)
+            client = TestClient(app)
+            params = {"account": "A", "year": 2026, "grouping": "annual"}
+            response = client.get("/api/cash-activity-report", params=params)
+            self.assertEqual(response.status_code, 200)
+            report = response.json()
+            self.assertEqual(report["activity_periods"][0]["count"], 4)
+            self.assertEqual(Decimal(report["activity_periods"][0]["subtotal"]), Decimal("-129200"))
+            self.assertEqual(len(report["duplicate_candidates"]), 1)
+            candidate = report["duplicate_candidates"][0]
+            self.assertTrue(candidate["multiple_formats"])
+            self.assertEqual(candidate["account"], "A")
+            self.assertEqual(len(candidate["entries"]), 4)
+            self.assertEqual({(e["format"], e["occurrence"]) for e in candidate["entries"]},
+                             {("Fidelity", 1), ("Fidelity", 2), ("Fidelity IRA", 1), ("Fidelity IRA", 2)})
+            pdf = client.get("/api/cash-activity-report/pdf", params={**params, "show_details": "false"})
+            self.assertEqual(pdf.status_code, 200)
+            self.assertIn("Review required: 1 possible duplicate groups", PdfReader(BytesIO(pdf.content)).pages[0].extract_text())
+            standalone = client.get("/api/cash-activity-report", params={**params, "account": "B"}).json()
+            self.assertEqual(len(standalone["duplicate_candidates"]), 1)
+            self.assertFalse(standalone["duplicate_candidates"][0]["multiple_formats"])
+            self.assertEqual(standalone["activity_periods"][0]["count"], 2)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions").fetchone()[0], 6)
