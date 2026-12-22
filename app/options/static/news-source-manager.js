@@ -61,11 +61,14 @@ const govDocTitle=node('h3','GovInfo document',govDocDialog);
 const govDocStatus=node('p','',govDocDialog);govDocStatus.setAttribute('role','status');
 const govDocBody=node('div','',govDocDialog);govDocBody.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;';
 let govDocBusy=false;
+let govAnalyzed=new Set();
+function govMarkAnalyzed(){for(const marker of document.querySelectorAll('.govinfo-analyzed-mark'))marker.hidden=!govAnalyzed.has(marker.dataset.govinfoUrl);}
 function govDocumentControls(url,parent){
  const controls=node('div','',parent);controls.className='govinfo-document-controls';
  controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;';
  const button=node('button','Analyze',controls);button.type='button';button.className='news-search-submit';
  button.onclick=()=>govOpenDocument(url,'analyze');
+ const marker=node('span','✓',controls);marker.className='govinfo-analyzed-mark';marker.style.cssText='color:#54d88a;font-weight:bold;font-size:1.3em;align-self:center';marker.dataset.govinfoUrl=url;marker.title='Analysis completed for this document version';marker.setAttribute('aria-label','Analysis completed');marker.hidden=!govAnalyzed.has(url);
 }
 async function govOpenDocument(url,action){
  if(govDocBusy)return;
@@ -94,7 +97,7 @@ async function govOpenDocument(url,action){
     if(flag){const bullet=node('span','● ',p);bullet.style.color=({positive:'#65d79a',negative:'#ff6871',neutral:'#fff'})[flag[1].toLowerCase()];bullet.setAttribute('aria-label',flag[1]);p.append(document.createTextNode(line.slice(flag[0].length)));}
     else p.textContent=line;
    }
-   govDocPrint.hidden=false;
+   govDocPrint.hidden=false;govAnalyzed.add(url);govMarkAnalyzed();
   }else{
    govDocStatus.textContent=saveState+' · No paid AI used';
    govDocBody.textContent=result.text;
@@ -122,17 +125,19 @@ function govPrintPreview(){
 }
 // News Feed cards are replaced on each filter/render. Add controls only to stored GovInfo record links.
 const govFeed=document.getElementById('news-items');
+let govCheckedFeed=false;
 function addGovInfoFeedControls(){
  if(!govFeed)return;
  for(const card of govFeed.querySelectorAll('.news-item')){
   const url=card.dataset.newsUrl||'';
   if(!/^https:\/\/www\.govinfo\.gov\/app\/details\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/.test(url)||card.querySelector('.govinfo-document-controls'))continue;
-  const target=card.querySelector('.news-item-actions');if(target)govDocumentControls(url,target);
+  const target=card.querySelector('.news-item-actions');if(target){govDocumentControls(url,target);if(!govCheckedFeed){govCheckedFeed=true;govRequest('analyzed').then(d=>{govAnalyzed=new Set(d.analyzed_urls||[]);govMarkAnalyzed();}).catch(()=>{govCheckedFeed=false;});}}
  }
 }
 if(govFeed){new MutationObserver(addGovInfoFeedControls).observe(govFeed,{childList:true});addGovInfoFeedControls();}
 
 function govRender(d,config=true){
+ govAnalyzed=new Set(d.analyzed_urls||[]);govMarkAnalyzed();
  if(config){
  govEnabled.checked=d.config.enabled;govTime.value=d.config.time_pt;govLimit.value=d.config.daily_limit;
  govCollections.replaceChildren();node('legend','Collections',govCollections);
