@@ -1,0 +1,28 @@
+# GovInfo government and regulatory intelligence
+
+Open News Feed → News Source Manager → Government & Regulatory Intelligence — GovInfo.
+Uses the Railway service variable GOVINFO_API_KEY, sent only via an HTTPS header to api.govinfo.gov.
+No key is returned to the browser. No additional paid AI or search service is used for ingestion.
+
+Eight selectable categories: Federal Register, congressional bills, public laws, committee reports,
+hearings, presidential documents, federal budget, Unified Agenda (a targeted Federal Register query).
+The search service sorts by last modified; initial 90-day and rolling seven-day update windows.
+One bounded page per category (up to 100 results); title/available excerpt must match Three Peaks terms.
+Metadata and an official HTML excerpt are retrieved selectively for new records within the cap.
+No guaranteed exhaustive coverage. Date issued remains separate from modification and retrieval dates.
+
+Defaults: automatic daily 05:00 America/Los_Angeles, 30 requests maximum per UTC calendar day
+(shared with manual scans and the connection test), including unsuccessful calls. Scan claims and
+request counts are persisted. Manual scan and API test are independent of the paid news scanner.
+Disable GovInfo in the source manager to stop all retrieval; disable automatic schedule to allow manual only.
+The cost ledger and Application Metrics report GovInfo at an estimated zero provider fee.
+
+Documents use stable package/granule URLs and last-modified revision checks. No duplicate AI processing.
+News filters/heat maps and Ask Three Peaks use existing stored evidence. Watchlist matches use the
+existing local matcher. The dashboard shows primary-source publications and explicitly extracted regulatory
+dates as catalysts. Holdings-specific review prompts and tracker drafts require explicit ticker matches;
+they are not trade orders or recommendations. Tracker changes require the existing user confirmation.
+No automatic equity-investment classification or assumption of an awarded or funded contract.
+Bill versions are distinct, and an enrolled bill does not prove enactment; an official public law does.
+Government dates extracted from metadata or explicit notice text should be checked against original documents.
+Existing user topic overrides and permanent news deletions are retained.
