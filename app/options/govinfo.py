@@ -37,6 +37,7 @@ ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 MONTH_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
 STAGES = {"ih":"Introduced in House", "is":"Introduced in Senate", "rh":"Reported in House", "rs":"Reported in Senate", "eh":"Passed House version", "es":"Passed Senate version", "enr":"Enrolled bill (not proof of enactment)", "rfs":"Referred in Senate", "rfh":"Referred in House"}
 LOCK = asyncio.Lock()
+MANUAL_TASK = None
 MAX_PAGES = 100
 
 
@@ -399,7 +400,7 @@ def status():
         for paper in papers:
             paper["tickers"]=matcher({"title":paper["title"],"snippet":paper["excerpt"]},"")
     return {"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
-            "running":LOCK.locked(),"used_today_utc":used,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
+            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
 
 
 @router.put("/config")
@@ -414,7 +415,13 @@ def configure(config: Config):
 
 @router.post("/run")
 async def run_now():
-    return await run("manual")
+    global MANUAL_TASK
+    if LOCK.locked() or (MANUAL_TASK and not MANUAL_TASK.done()):
+        return {"status":"already running"}
+    if not os.getenv("GOVINFO_API_KEY"):
+        return {"status":"not configured"}
+    MANUAL_TASK = asyncio.create_task(run("manual"))
+    return {"status":"started"}
 
 
 @router.post("/test")
