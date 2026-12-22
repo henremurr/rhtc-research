@@ -65,6 +65,48 @@ class TestGovInfo(unittest.TestCase):
             self.assertEqual(result["error"],"search FR: RuntimeError")
             self.assertEqual(govinfo.status()["total"],1)
 
+    def test_override_is_explicit_bounded_and_counted(self):
+        import httpx
+        stamp=datetime(2026,12,22,13,0,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp,"GOVINFO_API_KEY":"fixture"}), patch.object(govinfo,"now",return_value=stamp):
+            govinfo.configure(govinfo.Config(daily_limit=1))
+            normal,_=govinfo.claim("manual")
+            client=AsyncMock()
+            client.request.return_value=httpx.Response(200,json={"results":[]},request=httpx.Request("GET","https://api.govinfo.gov/collections"))
+            asyncio.run(govinfo.request(client,normal,"GET","/collections"))
+            with self.assertRaises(govinfo.RequestLimit):
+                asyncio.run(govinfo.request(client,normal,"GET","/collections"))
+            with closing(govinfo.db()) as c:
+                c.execute("UPDATE govinfo_runs SET finished=? WHERE id=?",(stamp.isoformat(),normal))
+                c.commit()
+            self.assertIsNone(govinfo.claim("manual"))
+            self.assertIsNone(govinfo.claim("scheduled"))
+            override,_=govinfo.claim("manual_override")
+            self.assertIsNone(govinfo.claim("manual_override"))
+            for _ in range(govinfo.OVERRIDE_LIMIT):
+                asyncio.run(govinfo.request(client,override,"GET","/collections"))
+            with self.assertRaises(govinfo.RequestLimit):
+                asyncio.run(govinfo.request(client,override,"GET","/collections"))
+            self.assertEqual(govinfo.status()["used_today_utc"],1+govinfo.OVERRIDE_LIMIT)
+            self.assertEqual(govinfo.status()["config"]["daily_limit"],1)
+            with closing(govinfo.db()) as c:
+                c.execute("UPDATE govinfo_runs SET finished=? WHERE id=?",(stamp.isoformat(),override))
+                c.execute("UPDATE news_source_settings SET enabled=0 WHERE domain='govinfo.gov'")
+                c.commit()
+            self.assertIsNone(govinfo.claim("manual_override"))
+
+    def test_provider_throttle_stops_override(self):
+        import httpx
+        stamp=datetime(2026,12,22,13,0,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp,"GOVINFO_API_KEY":"fixture"}), patch.object(govinfo,"now",return_value=stamp):
+            govinfo.configure(govinfo.Config())
+            response=httpx.Response(429,request=httpx.Request("POST","https://api.govinfo.gov/search"))
+            with patch.object(httpx.AsyncClient,"request",new=AsyncMock(return_value=response)) as request:
+                result=asyncio.run(govinfo.run("manual_override"))
+            self.assertEqual(result["status"],"provider rate limited (HTTP 429)")
+            self.assertEqual(result["requests"],1)
+            self.assertEqual(request.await_count,1)
+
     def test_metrics(self):
         self.assertEqual(application_metrics.provider_for("api.govinfo.gov"),"GovInfo")
         self.assertEqual(application_metrics.estimate_cost("GovInfo","Unspecified",None,None,None,"HTTP"),0)
