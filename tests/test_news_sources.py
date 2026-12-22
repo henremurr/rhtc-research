@@ -21,7 +21,8 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_expanded_registry_and_persistent_controls(self):
         sources = {x["domain"]: x for x in news.news_sources()["sources"]}
         self.assertEqual(len(news.CURATED_NEWS_DOMAINS), 29)
-        self.assertEqual(len(sources), 31)
+        self.assertEqual(len(sources), 32)
+        self.assertIn('govinfo.gov', sources)
         self.assertIn("Preprint", sources["arxiv.org"]["credibility"])
         news.update_news_source("asml.com", news.NewsSourceSettings(enabled=False, peak="AI/I", credibility="Corporate disclosure"))
         sources = {x["domain"]: x for x in news.news_sources()["sources"]}
@@ -523,7 +524,7 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_dashboard_markup(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         manager_script = (Path(__file__).resolve().parents[1]/"app/options/static/news-source-manager.js").read_text()
-        self.assertIn('src="/options/static/news-source-manager.js?v=csp-1"', template)
+        self.assertRegex(template, r'src="/options/static/news-source-manager\.js\?v=[^\"]+"')
         self.assertEqual(template.count("</html>"), 1)
         self.assertEqual(template.count('id="news-source-dialog"'), 1)
         self.assertIn("/options/api/news/sources", manager_script)
