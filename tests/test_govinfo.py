@@ -34,7 +34,7 @@ class TestGovInfo(unittest.TestCase):
         self.assertIsNone(govinfo.normalize({**raw,"granuleId":""},date(2026,12,22),date(2026,12,15)))
     def test_persisted_dedup_and_official_record_protection(self):
         from app.options import news
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp}), patch.object(news,"news_watchlist_symbols",return_value=[]):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp}), patch.object(news,"news_watchlist_symbols",return_value=set()):
             raw={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
             d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
             with closing(govinfo.db()) as c:
