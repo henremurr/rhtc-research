@@ -344,11 +344,12 @@ def financing(account, today, positions, buying_power):
 
 
 def review_calendar(db, today, scope, earnings, positions, rules):
-    from . import calendar_reaction_marks, strategic_calendar
+    from . import calendar_reaction_marks, strategic_calendar, govinfo
 
     state = load(db, strategic_calendar.KEY, {})
     result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
-        strategic_calendar.records(state), state.get("feeds", {}) if isinstance(state, dict) else {})
+        [*strategic_calendar.records(state), *govinfo.calendar_records(today)], state.get("feeds", {}) if isinstance(state, dict) else {})
+    result["sources"].append(govinfo.calendar_health())
     calendar_reaction_marks.enrich(result, load(db, calendar_reaction_marks.KEY, {}), today)
     reported = {(event["ticker"], event["date"]): event for event in result["events"]
                 if event["date"] <= today.isoformat() and event["ticker"]
@@ -371,7 +372,9 @@ def visible_decisions(db, positions, rules, earnings, today):
     dismissed = {row["key"].removeprefix(DECISION_DISMISSAL_PREFIX) for row in db.execute(
         "SELECT key FROM app_state WHERE key LIKE ?", (DECISION_DISMISSAL_PREFIX + "%",)
     )}
-    return [item for item in decision_queue(positions, rules, earnings, today) if item["id"] not in dismissed]
+    from . import govinfo
+    queue = decision_queue(positions, rules, earnings, today) + govinfo.holding_reviews(positions,today)
+    return sorted([item for item in queue if item["id"] not in dismissed],key=lambda item:(-item["priority"],item["due"] or "9999",item["ticker"]))
 
 
 @router.post("/decisions/{decision_id}/dismiss")
@@ -410,6 +413,8 @@ def dashboard_review(response: Response, account: str = ALL, calendar_only: bool
     changes, prediction_as_of = change_list(rows, scope, previous, state, earnings, rules, account, now)
     evidence = [source for change in changes for source in (change, *change.get("related", []))]
     generated = tracker_suggestions.proposals(positions, rules, evidence, today)
+    from . import govinfo
+    generated.update(govinfo.tracker_proposals(positions,today,account,rules))
     with closing(api.connect_watchlist_db()) as db, db:
         catalysts = review_calendar(db, today, scope, earnings, positions, rules)
         strategic_calendar_prediction.enrich(db, catalysts["events"], now)

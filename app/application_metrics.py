@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 BUCKET = 300
 PERIODS = ("current", "24h", "7d", "30d", "monthly", "quarterly", "annual", "all")
 PROVIDERS = ("OpenAI", "Perplexity", "Tradier", "Finnhub", "Polymarket", "Kalshi",
-             "Google / YouTube", "X", "Other external")
+             "Google / YouTube", "X", "GovInfo", "Other external")
 AI = {"OpenAI", "Perplexity"}
 _scope = contextvars.ContextVar("rhtc_metrics_workflow", default="Unclassified / background")
 _events = queue.Queue(maxsize=20000)
@@ -107,6 +107,7 @@ def provider_for(host):
         "OpenAI": ("api.openai.com",),
         "Perplexity": ("api.perplexity.ai",),
         "Tradier": ("tradier.com",),
+        "GovInfo": ("api.govinfo.gov",),
         "Finnhub": ("finnhub.io",),
         "Polymarket": ("polymarket.com",),
         "Kalshi": ("kalshi.com", "kalshi.co"),
@@ -180,6 +181,8 @@ def rate_table():
 
 
 def estimate_cost(provider, model, inp, out, cached, operation):
+    if provider == "GovInfo":
+        return 0.0
     rates = rate_table().get(provider, {})
     if not isinstance(rates, dict):
         return None
@@ -280,7 +283,7 @@ def install_http_observers():
         from app import costs
         provider = provider_for(request.url.host)
         ticket = None
-        if provider in AI | {"Finnhub", "Tradier"}:
+        if provider in AI | {"Finnhub", "Tradier", "GovInfo"}:
             try:
                 ticket = await asyncio.to_thread(costs.reserve, request, provider, _scope.get())
             except Exception:

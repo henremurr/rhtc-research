@@ -441,6 +441,7 @@
     dismiss.setAttribute('aria-label', 'Dismiss ' + [item.ticker, item.title].filter(Boolean).join(' · '));
     actions.append(link('Ask about this', askUrl(item.title, {ticker: item.ticker, scope: item.call?.account || account.value})),
       dismiss, dismissStatus);
+    if (item.source) actions.prepend(link('Official document', item.source));
     row.append(node('strong', [item.ticker, item.title].filter(Boolean).join(' · ')),
       node('p', [item.due, item.detail].filter(Boolean).join(' · '), 'review-status'), actions);
     if (item.call) row.append(callForm(item));

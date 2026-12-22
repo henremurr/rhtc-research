@@ -104,6 +104,8 @@ async def start_news_scheduler() -> None:
     app.state.calendar_scheduler = asyncio.create_task(calendar_scheduler())
     app.state.metrics_collector = asyncio.create_task(collector())
     app.state.news_scheduler = start_daily_news_scheduler()
+    from app.options.govinfo import scheduler as govinfo_scheduler
+    app.state.govinfo_scheduler = asyncio.create_task(govinfo_scheduler())
     app.state.prediction_scheduler = asyncio.create_task(prediction_scheduler())
     app.state.kalshi_scheduler = asyncio.create_task(kalshi_scheduler())
     if os.getenv("RHTC_KALSHI_SHADOW_SYNC","0") == "1":
@@ -118,7 +120,7 @@ async def start_news_scheduler() -> None:
 
 @app.on_event("shutdown")
 async def stop_prediction_scheduler():
-    tasks = [getattr(app.state, name, None) for name in ("calendar_scheduler", "prediction_scheduler", "prediction_research_scheduler", "prediction_health_scheduler", "prediction_maintenance_scheduler", "prediction_catalog_scheduler", "kalshi_scheduler", "kalshi_metadata_scheduler", "kalshi_quote_scheduler")]
+    tasks = [getattr(app.state, name, None) for name in ("govinfo_scheduler", "calendar_scheduler", "prediction_scheduler", "prediction_research_scheduler", "prediction_health_scheduler", "prediction_maintenance_scheduler", "prediction_catalog_scheduler", "kalshi_scheduler", "kalshi_metadata_scheduler", "kalshi_quote_scheduler")]
     tasks = [task for task in tasks if task]
     for task in tasks:
         task.cancel()

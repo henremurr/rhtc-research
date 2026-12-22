@@ -464,7 +464,7 @@ def connect_db() -> sqlite3.Connection:
         successes INTEGER NOT NULL DEFAULT 0)""")
     connection.execute("CREATE INDEX IF NOT EXISTS news_source_events_time ON news_source_events(domain, observed_at)")
     connection.executemany("INSERT OR IGNORE INTO news_source_settings(domain,peak,credibility) VALUES(?,?,?)",
-        [(domain, *source_defaults(domain)) for domain in CURATED_NEWS_DOMAINS + ["drudgereport.com"]])
+        [(domain, *source_defaults(domain)) for domain in CURATED_NEWS_DOMAINS + ["drudgereport.com", "govinfo.gov"]])
     version = connection.execute("SELECT value FROM news_meta WHERE key='url_normalization_version'").fetchone()
     if not version or version["value"] != "1":
         rows = [dict(row) for row in connection.execute("SELECT * FROM news_items ORDER BY first_seen_at, last_seen_at")]
@@ -965,7 +965,7 @@ def curated_feed_items(root, feed_url, seen_at, *, corporate=False):
     return results
 
 
-SOURCE_NAMES = {"asml.com":"ASML", "usgs.gov":"USGS", "federalregister.gov":"Federal Register",
+SOURCE_NAMES = {"govinfo.gov":"GovInfo — Government & Regulatory Intelligence", "asml.com":"ASML", "usgs.gov":"USGS", "federalregister.gov":"Federal Register",
     "bls.gov":"Bureau of Labor Statistics", "bea.gov":"Bureau of Economic Analysis",
     "ec.europa.eu":"European Commission", "arxiv.org":"arXiv", "nature.com":"Nature",
     "science.org":"Science", "drudgereport.com":"Drudge Report", "api.perplexity.ai":"Perplexity Search"}
@@ -1199,7 +1199,7 @@ def news_sources():
                 for key in ("high","irrelevant","duplicates"):
                     stats[key+"_pct"] = round(100*stats[key]/n, 1) if n else None
                 stats["avg_ms"] = round(stats["elapsed_ms"]/stats["attempts"]) if stats["attempts"] else None
-                stats["api_cost"] = None
+                stats["api_cost"] = 0.0 if domain == "govinfo.gov" else None
                 if domain == "api.perplexity.ai":
                     from app.application_metrics import estimate_cost
                     rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
@@ -2879,7 +2879,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             settings = {d: bool(r["enabled"]) for d, r in source_rows.items()}
             matched, corporate = corporate_targets(connection, settings, query)
             all_corporate = [dict(row) for row in connection.execute("SELECT w.symbol,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)")]
-        enabled_domains = [d for d, enabled in settings.items() if enabled and d != "drudgereport.com"]
+        enabled_domains = [d for d, enabled in settings.items() if enabled and d not in {"drudgereport.com", "govinfo.gov"}]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
             topic = " ".join(query.split())[:200]
@@ -3064,7 +3064,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     if registered.get("peak") in {"AI/I", "EFM/I", "DS/I"} and any(
                         r["domain"] == registered.get("domain") for r in corporate):
                         cleaned["peak"] = registered["peak"]
-                if cleaned and settings.get(owning_domain, True):
+                if cleaned and owning_domain != "govinfo.gov" and settings.get(owning_domain, True):
                     candidates.append(cleaned)
 
         if targeted_search:
@@ -3965,7 +3965,7 @@ def remove_duplicate_news(report: Callable[[str, int, int], None], *, scan_only:
 
     with closing(connect_db()) as connection:
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items ORDER BY first_seen_at,url"
+            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items WHERE COALESCE(source,'') != 'govinfo.gov' ORDER BY first_seen_at,url"
         )]
         words_by_url = {row["url"]: set(content_words(row)) for row in rows}
         document_frequency: dict[str, int] = {}
@@ -5089,3 +5089,7 @@ async def daily_news_scheduler() -> None:
 
 def start_daily_news_scheduler() -> asyncio.Task:
     return asyncio.create_task(daily_news_scheduler(), name="rhtc-daily-news-scan")
+
+
+from . import govinfo
+router.include_router(govinfo.router)
