@@ -119,3 +119,22 @@ test('brief sentiment colors only list markers, strips metadata, and defaults to
   assert.match(source,/body\[data-theme="dark"\] \.brief-neutral::marker\{color:#fff\}/);
   assert.match(source,/list\.map\(item=>newsBriefListItem\(item\.text,renderInline/);
 });
+
+test('brief removes adjacent citation labels from presentation while keeping raw evidence',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('function stripNewsBriefCitations('),source.indexOf('function printNewsSummary(')),ctx);
+  const raw='Contract awarded [S0001][S0002]. Watch progress [S0001, S0002].';
+  assert.equal(ctx.stripNewsBriefCitations(raw),'Contract awarded. Watch progress.');
+  assert.equal(ctx.stripNewsBriefCitations('Fuel supply improved [S0001] but risk remains.'),'Fuel supply improved but risk remains.');
+  assert.match(raw,/\[S0001\]/);
+  assert.match(source,/escapeHtml\(stripNewsBriefCitations\(value\)\)/);
+});
+
+test('summary displays precise estimated cost without misrepresenting unavailable usage',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('function newsSummaryCostLabel('),source.indexOf('function printNewsSummary(')),ctx);
+  assert.equal(ctx.newsSummaryCostLabel(0.01234),'Estimated OpenAI cost: $0.0123');
+  assert.equal(ctx.newsSummaryCostLabel(0.000001),'Estimated OpenAI cost: <$0.0001');
+  assert.equal(ctx.newsSummaryCostLabel(null),'Estimated OpenAI cost: unavailable');
+  assert.equal(ctx.newsSummaryCostLabel(0),'Estimated OpenAI cost: $0.0000');
+});
