@@ -34,14 +34,15 @@ const govFields=node('div','',govPanel);govFields.className='source-filter-grid'
 const govInput=(title,type)=>{const label=node('label',title+' ',govFields);const input=document.createElement('input');input.type=type;label.append(input);return input;};
 const govEnabled=govInput('Automatic daily scan','checkbox');
 const govTime=govInput('Pacific scan time','time');
-const govLimit=govInput('Maximum requests per UTC day (1–30)','number');govLimit.min='1';govLimit.max='30';
+const govLimit=govInput('Normal requests per UTC day (1–30)','number');govLimit.min='1';govLimit.max='30';
 const govCollections=node('fieldset','',govPanel);node('legend','Collections',govCollections);
 const govButtons=node('div','',govPanel);govButtons.className='source-filter-grid';
 const govButton=title=>{const b=node('button',title,govButtons);b.type='button';b.className='news-search-submit';return b;};
-const govSave=govButton('Save GovInfo schedule'),govRun=govButton('Run GovInfo now'),govTest=govButton('Test GovInfo API'),govRefresh=govButton('Refresh GovInfo');
+const govSave=govButton('Save GovInfo schedule'),govRun=govButton('Run GovInfo now'),govOverride=govButton('Run now — override daily limit'),govTest=govButton('Test GovInfo API'),govRefresh=govButton('Refresh GovInfo');
 node('p','Initial lookback: 90 days; subsequent updates: 7 days. No paid AI calls during ingestion. Publication dates are not funding awards or scheduled event dates.',govPanel);
+node('p','Manual override: up to 30 requests per confirmed run, even after the normal daily allowance is exhausted. GovInfo provider limits still apply; all requests are counted.',govPanel);
 const govHistory=node('div','',govPanel),govRecords=node('div','',govPanel);
-let govBusy=false;
+let govBusy=false,govOverrideLimit=30;
 async function govRequest(path,method='GET',body){
  const r=await fetch('/options/api/news/govinfo/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
  const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);return d;
@@ -52,8 +53,10 @@ function govRender(d,config=true){
  govCollections.replaceChildren();node('legend','Collections',govCollections);
  for(const [code,name] of Object.entries(d.collections)){const label=node('label', '',govCollections);label.className='govinfo-collection';const cb=document.createElement('input');cb.type='checkbox';cb.value=code;cb.checked=d.config.collections.includes(code);label.append(cb,document.createTextNode(' '+name+'  '));}
  }
- govStatus.textContent=(d.configured?'API key configured':'API key missing')+' · '+(d.source_enabled?'Source enabled':'Source disabled in source list')+' · '+d.used_today_utc+'/'+d.config.daily_limit+' requests today (UTC) · $0 GovInfo API fee · '+d.total+' stored documents'+(d.running?' · Running':'');
- govRun.disabled=govTest.disabled=govBusy||d.running||!d.configured||!d.source_enabled||d.used_today_utc>=d.config.daily_limit;
+ govStatus.textContent=(d.configured?'API key configured':'API key missing')+' · '+(d.source_enabled?'Source enabled':'Source disabled in source list')+' · '+d.used_today_utc+'/'+d.config.daily_limit+' requests today (UTC; normal allowance) · $0 GovInfo API fee · '+d.total+' stored documents'+(d.running?' · Running':'');
+ govOverrideLimit=d.override_limit||30;
+ govOverride.disabled=govBusy||d.running||!d.configured||!d.source_enabled;
+ govRun.disabled=govTest.disabled=govOverride.disabled||d.used_today_utc>=d.config.daily_limit;
  if(d.used_today_utc>=d.config.daily_limit&&d.reset_at)govStatus.textContent+=' · Daily allowance resets '+dateLabel(d.reset_at)+' PT';
  govHistory.replaceChildren();node('h4','Recent scans and API tests',govHistory);
  for(const h of d.history){const r=h.result||{};node('p',dateLabel(h.started)+' PT · '+h.trigger+' · '+(r.status||'running')+' · '+(r.requests??0)+' requests · '+(r.added??0)+' new'+(r.error?' · '+r.error:'')+(h.trigger==='test'?' · '+(r.search_results??0)+' search results':''),govHistory);
@@ -67,12 +70,12 @@ setInterval(()=>{if(dialog.open&&govPanel.open&&!govBusy)govLoad(false);},15000)
 govRefresh.onclick=()=>govLoad();
 govSave.onclick=async()=>{try{const collections=[...govCollections.querySelectorAll('input:checked')].map(c=>c.value);govRender(await govRequest('config','PUT',{enabled:govEnabled.checked,time_pt:govTime.value,daily_limit:Number(govLimit.value),collections}));}catch(e){govStatus.textContent='Save failed: '+e.message;}};
 async function govAction(path){
- govBusy=true;govRun.disabled=govTest.disabled=true;govStatus.textContent=path==='test'?'Testing official API…':'Scanning official documents…';
- try{const r=await govRequest(path,'POST');await govLoad(false);govStatus.textContent+=' · '+r.status;if(path==='run'&&r.status==='started'){for(let i=0;i<100;i++){await new Promise(resolve=>setTimeout(resolve,5000));const d=await govRequest('status');govRender(d,false);if(!d.running)break;}await load();if(typeof loadNews==='function')await loadNews({quiet:true});}}
+ govBusy=true;govRun.disabled=govTest.disabled=govOverride.disabled=true;govStatus.textContent=path==='test'?'Testing official API…':'Scanning official documents…';
+ try{const r=await govRequest(path,'POST');await govLoad(false);govStatus.textContent+=' · '+r.status;if((path==='run'||path==='run-override')&&r.status==='started'){for(let i=0;i<100;i++){await new Promise(resolve=>setTimeout(resolve,5000));const d=await govRequest('status');govRender(d,false);if(!d.running)break;}await load();if(typeof loadNews==='function')await loadNews({quiet:true});}}
  catch(e){govStatus.textContent='GovInfo request failed: '+e.message;}
  finally{govBusy=false;await govLoad(false);}
 }
-govRun.onclick=()=>govAction('run');govTest.onclick=()=>govAction('test');
+govRun.onclick=()=>govAction('run');govOverride.onclick=()=>{if(confirm('Run GovInfo now with up to '+govOverrideLimit+' requests, overriding the normal daily allowance? All requests remain logged.'))govAction('run-override');};govTest.onclick=()=>govAction('test');
 const filterIds=['search','type','peak','status'];
 const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
 let sourceCards=[];
