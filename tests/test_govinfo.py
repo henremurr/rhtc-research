@@ -230,6 +230,36 @@ class TestGovInfo(unittest.TestCase):
         self.assertIn("profitability",request.await_args_list[-1].kwargs["instructions"])
         self.assertIn("why lawmakers",request.await_args_list[-1].kwargs["instructions"])
 
+    def test_document_analysis_retries_only_token_ceiling_and_counts_cost(self):
+        doc={"title":"Test bill","stage":"Introduced"}
+        incomplete=SimpleNamespace(output_text="Truncated",status="incomplete",
+                                   incomplete_details=SimpleNamespace(reason="max_output_tokens"))
+        complete=SimpleNamespace(output_text="## Takeaway\n- [neutral] Complete",status="completed")
+        request=AsyncMock(side_effect=[incomplete,complete])
+        client=MagicMock()
+        client.__aenter__=AsyncMock(return_value=client)
+        client.__aexit__=AsyncMock(return_value=False)
+        with patch.dict(os.environ,{"OPENAI_API_KEY":"fixture"}), patch("openai.AsyncOpenAI",return_value=client), patch("app.model_fallbacks.response_with_fallback",new=request), patch("app.options.news.news_summary_response_cost",return_value=0.02):
+            result=asyncio.run(govinfo.generate_document_brief(doc,"Full official text",[]))
+            self.assertEqual(result["briefing"],complete.output_text)
+            self.assertAlmostEqual(result["estimated_cost_usd"],0.04)
+            first,second=request.await_args_list
+            self.assertEqual(first.kwargs["input"],second.kwargs["input"])
+            self.assertEqual(second.kwargs["max_output_tokens"],2*first.kwargs["max_output_tokens"])
+            self.assertEqual(first.kwargs["reasoning"],{"effort":"low"})
+            request.reset_mock(side_effect=True)
+            request.side_effect=[incomplete,incomplete]
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(govinfo.generate_document_brief(doc,"Full official text",[]))
+            self.assertIn("one retry",caught.exception.detail)
+            self.assertEqual(request.await_count,2)
+            request.reset_mock(side_effect=True)
+            request.side_effect=[SimpleNamespace(output_text="",status="incomplete",
+                                  incomplete_details={"reason":"content_filter"})]
+            with self.assertRaises(HTTPException):
+                asyncio.run(govinfo.generate_document_brief(doc,"Full official text",[]))
+            self.assertEqual(request.await_count,1)
+
     def test_official_text_parser(self):
         text=govinfo.official_text("<html><head><title>hidden</title></head><body><pre>SEC. 1. Test &amp; data.\\nSEC. 2. End.</pre><script>bad()</script></body></html>")
         self.assertEqual(text,"SEC. 1. Test & data.\\nSEC. 2. End.")
