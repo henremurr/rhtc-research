@@ -149,6 +149,40 @@ class CashAnnualReport(unittest.TestCase):
 
 
 class CashDuplicateReview(unittest.TestCase):
+    def test_balance_supported_repeats_remain_in_totals(self):
+        from app.options.trading_import import HEADERS, import_history, balance_supports_separate_occurrences
+        import csv
+        from io import StringIO
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.sqlite"
+            stream = StringIO()
+            writer = csv.writer(stream)
+            writer.writerow(HEADERS)
+            for balance in ("-35905.39", "-35405.39"):
+                writer.writerow(["01/21/2026", "CASH ADVANCE", "", "ATM", "Cash",
+                                 "", "", "", "", "", "-500", balance, ""])
+            self.assertEqual(import_history(path, "A", stream.getvalue().encode())["added"], 2)
+            app = FastAPI()
+            register(app, lambda: path)
+            client = TestClient(app)
+            params = {"account": "A", "year": 2026, "grouping": "annual"}
+            report = client.get("/api/cash-activity-report", params=params).json()
+            self.assertEqual(report["activity_periods"][0]["count"], 2)
+            self.assertEqual(Decimal(report["activity_periods"][0]["subtotal"]), Decimal("-1000"))
+            candidate = report["duplicate_candidates"][0]
+            self.assertTrue(candidate["balance_supported"])
+            self.assertEqual(report["reconciliation"]["pairs"], 0)
+            self.assertEqual(report["reconciliation"]["previously_archived"], 0)
+            entries = candidate["entries"]
+            for field, value in (("cash_balance", None), ("cash_balance", "bad"),
+                                 ("cash_balance", entries[0]["cash_balance"]),
+                                 ("format", "Fidelity IRA"), ("occurrence", 5)):
+                self.assertFalse(balance_supports_separate_occurrences(
+                    [entries[0], {**entries[1], field: value}], Decimal("-500")))
+            pdf = client.get("/api/cash-activity-report/pdf", params={**params, "show_details": "false"})
+            self.assertEqual(pdf.status_code, 200)
+            self.assertNotIn("Review required:", PdfReader(BytesIO(pdf.content)).pages[0].extract_text())
+
     def test_overlapping_fidelity_formats_are_flagged_without_collapsing_real_occurrences(self):
         from app.options.trading_import import HEADERS, import_history
         import csv
@@ -189,6 +223,7 @@ class CashDuplicateReview(unittest.TestCase):
             self.assertEqual(len(report["duplicate_candidates"]), 1)
             candidate = report["duplicate_candidates"][0]
             self.assertTrue(candidate["multiple_formats"])
+            self.assertFalse(candidate["balance_supported"])
             self.assertEqual(candidate["account"], "A")
             self.assertEqual(len(candidate["entries"]), 4)
             self.assertEqual({(e["format"], e["occurrence"]) for e in candidate["entries"]},
@@ -218,6 +253,8 @@ class CashDuplicateReview(unittest.TestCase):
             self.assertEqual(report["activity_periods"][0]["count"], 2)
             self.assertEqual(Decimal(report["activity_periods"][0]["subtotal"]), Decimal("-64600"))
             self.assertEqual(report["reconciliation"]["pairs"], 0)
+            self.assertEqual(report["reconciliation"]["previously_archived"], 2)
+            self.assertEqual(client.get("/api/cash-activity-report", params={**params, "year": 2025}).json()["reconciliation"]["previously_archived"], 0)
             # Identical legitimate occurrences still appear in review.
             self.assertEqual(len(report["duplicate_candidates"][0]["entries"]), 2)
             with sqlite3.connect(path) as db:
