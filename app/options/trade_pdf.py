@@ -524,7 +524,7 @@ def build_open_tax_lot_report(account, year, lots, title="", account_classificat
 
 
 def build_cash_activity_report(broker, account, groups, title="", account_classification="Unknown / Unknown", *, year=0, show_account=False,
-                               activity_periods=(), grouping=None, show_details=True):
+                               activity_periods=(), grouping=None, show_details=True, duplicate_candidate_count=0):
     output = BytesIO()
     width, height = landscape(letter)
     title = title.strip()[:300] or "Cash Activity Report"
@@ -559,6 +559,11 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
     def money(value):
         return "—" if value is None else f"${Decimal(value):,.2f}"
 
+    if duplicate_candidate_count:
+        story.extend([Paragraph(
+            f"Review required: {duplicate_candidate_count} possible duplicate groups in selected account/date scope "
+            "(before note filtering). Totals include all selected stored rows; reconcile against brokerage statements.",
+            body), Spacer(1, 10)])
     if groups:
         summary_style = ParagraphStyle(
             "CashActivitySummaryHeading", fontName="Helvetica-Bold", fontSize=12,
