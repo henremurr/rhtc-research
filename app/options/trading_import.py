@@ -193,6 +193,27 @@ def import_history(path, account, payload, broker="Fidelity"):
         db.execute("CREATE INDEX IF NOT EXISTS trading_account_date ON trading_transactions(account, trade_date, symbol)")
         insert_sql = f"INSERT INTO trading_transactions(account,fingerprint,occurrence,{COLUMNS},broker)"
         placeholders = ",".join(["?"] * 17)
+        original_count = len(records)
+        if broker in ("Fidelity", "Fidelity IRA") and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cash_manual_archived_identity'"
+        ).fetchone():
+            # A confirmed duplicate must not reappear on overlapping imports.
+            archived = {(a, f, o): only_processing for a, f, o, only_processing in db.execute(
+                "SELECT account, fingerprint, occurrence, processing_only FROM cash_manual_archived_identity"
+            )}
+            def completed(record):
+                if str(record[14]).strip().casefold() == "processing":
+                    return False
+                if record[15]:
+                    return True
+                try:
+                    return custom_csv_decimal(str(record[14]), "dot").is_finite()
+                except (ValueError, InvalidOperation):
+                    return False
+            records = [record for record in records
+                       if (record[0], record[1].removeprefix("ira:"), record[2]) not in archived
+                       or (archived[(record[0], record[1].removeprefix("ira:"), record[2])]
+                           and completed(record))]
         before_insert = db.total_changes
         if broker in ("Fidelity", "Fidelity IRA"):
             # Both import formats hash the same economic fields. Match the
@@ -224,7 +245,7 @@ def import_history(path, account, payload, broker="Fidelity"):
         else:
             db.executemany(f"{insert_sql} VALUES ({placeholders}) ON CONFLICT(account,fingerprint,occurrence) DO NOTHING", records)
             inserted = db.total_changes - before_insert
-        return {"added": inserted, "skipped": len(records) - inserted}
+        return {"added": inserted, "skipped": original_count - inserted}
 
 
 def trade_kind(action, symbol, description):
@@ -357,7 +378,7 @@ def balance_supports_separate_occurrences(entries, amount):
         return False
 
 
-def cash_duplicate_candidates(rows):
+def cash_duplicate_candidates(rows, db=None):
     """Identify possible duplicate cash entries, without modifying counts or history."""
     buckets = {}
     for day, action, symbol, description, raw_amount, account, fingerprint, occurrence, note, broker, account_type, balance, settlement in rows:
@@ -374,19 +395,143 @@ def cash_duplicate_candidates(rows):
             "settlement_date": settlement, "note": note or "",
         })
     result = []
+    decisions = {}
+    if db is not None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cash_review_decisions'").fetchone():
+        decisions = dict(db.execute("SELECT revision, decision FROM cash_review_decisions"))
     for (account, day, action, symbol, description, amount), entries in buckets.items():
         if len(entries) < 2:
             continue
         formats = {entry["format"] for entry in entries}
+        entries.sort(key=lambda e: (e["fingerprint"] or "", e["occurrence"]))
+        revision = hashlib.sha256(json.dumps([account, day, action, symbol, description, str(amount), entries],
+                                            sort_keys=True, default=str).encode()).hexdigest()
+        supported = balance_supports_separate_occurrences(entries, amount)
+        # Manual archival is deliberately limited to an exact two-occurrence
+        # Fidelity group without conflicting source metadata.
+        manual = (not supported and len(entries) == 2 and len(formats) == 1
+                  and formats.issubset({"Fidelity", "Fidelity IRA"})
+                  and entries[0]["fingerprint"] == entries[1]["fingerprint"]
+                  and bool(re.fullmatch(r"(?:ira:)?[0-9a-f]{64}", entries[0]["fingerprint"] or ""))
+                  and entries[0]["occurrence"] == 1 and entries[1]["occurrence"] == 2
+                  and all(not a or not b or a == b for a,b in
+                          ((entries[0][key], entries[1][key]) for key in
+                           ("account_type", "cash_balance", "settlement_date", "note"))))
         result.append({
+            "revision": revision, "account_id": account,
+            "decision": decisions.get(revision), "manual_reconcile": manual,
+            "archive_processing": manual and all(str(e["cash_balance"]).strip().casefold() == "processing"
+                                                 and not e["settlement_date"] for e in entries),
             "account": account_display(account), "date": day, "action": action,
             "symbol": symbol, "description": description,
             "amount": str(amount) if amount is not None else None,
             "multiple_formats": len(formats) > 1,
-            "balance_supported": balance_supports_separate_occurrences(entries, amount),
+            "balance_supported": supported,
             "entries": entries,
         })
     return result
+
+
+class CashReviewRequest(BaseModel):
+    accounts: list[str] = Field(min_length=1, max_length=100)
+    year: int = Field(ge=0, le=9999)
+    revision: str = Field(min_length=64, max_length=64)
+    decision: Literal["keep", "archive", "archive_processing", "defer"]
+
+
+def cash_review_source(db, accounts, year, broker=""):
+    columns = {column[1] for column in db.execute("PRAGMA table_info(trading_transactions)")}
+    if not columns or not accounts:
+        return []
+    broker_column = "broker" if "broker" in columns else "'Fidelity'"
+    filters = ["account IN (" + ",".join("?" for _ in accounts) + ")"]
+    values = list(accounts)
+    if broker:
+        filters.append(f"{broker_column}=?")
+        values.append(broker)
+    if year:
+        filters.append("substr(trade_date,1,4)=?")
+        values.append(f"{year:04d}")
+    note_column = "cash_note" if "cash_note" in columns else "NULL"
+    audit_columns = ", ".join(name if name in columns else "NULL"
+                              for name in ("account_type", "cash_balance", "settlement_date"))
+    return db.execute(
+        "SELECT trade_date, action, symbol, description, amount, account, "
+        f"fingerprint, occurrence, {note_column}, {broker_column}, {audit_columns} FROM trading_transactions "
+        f"WHERE {' AND '.join(filters)} ORDER BY trade_date, rowid", values
+    ).fetchall()
+
+
+def resolve_cash_review(db, accounts, year, revision, decision):
+    groups = cash_duplicate_candidates(cash_review_source(db, accounts, year), db)
+    group = next((g for g in groups if g["revision"] == revision), None)
+    if group is None or group["balance_supported"]:
+        raise HTTPException(409, "Group changed or is balance-supported. Reopen the report.")
+    if group["multiple_formats"]:
+        raise HTTPException(409, "Use the exact cross-format reconciliation or review conflicting source records.")
+    if decision == "archive" and not group["manual_reconcile"]:
+        raise HTTPException(409, "This group is not eligible for safe manual archival.")
+    if decision == "archive_processing" and not group["archive_processing"]:
+        raise HTTPException(409, "Only two matching processing entries without settlement dates can be archived together.")
+    db.execute("""CREATE TABLE IF NOT EXISTS cash_review_decisions (
+        revision TEXT PRIMARY KEY, decision TEXT NOT NULL,
+        group_original TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    if decision in ("archive", "archive_processing"):
+        account = group["account_id"]
+        colnames = [r[1] for r in db.execute("PRAGMA table_info(trading_transactions)")]
+        originals = []
+        for entry in group["entries"]:
+            row = db.execute("SELECT * FROM trading_transactions WHERE account=? AND fingerprint=? AND occurrence=?",
+                             (account, entry["fingerprint"], entry["occurrence"])).fetchone()
+            if row is None:
+                raise HTTPException(409, "Transaction changed. Reopen the report.")
+            originals.append(dict(zip(colnames, row)))
+        keep, duplicate = originals
+        if any(keep.get(field) != duplicate.get(field) for field in COLUMNS.split(",")[:11]):
+            raise HTTPException(409, "Economic fields differ; no records have been changed.")
+        db.execute("""CREATE TABLE IF NOT EXISTS fidelity_duplicate_archive (
+            id INTEGER PRIMARY KEY, archived_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            account TEXT NOT NULL, fingerprint TEXT NOT NULL, occurrence INTEGER NOT NULL,
+            retained_original TEXT NOT NULL, duplicate_original TEXT NOT NULL
+        )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS cash_manual_archived_identity (
+            account TEXT NOT NULL, fingerprint TEXT NOT NULL, occurrence INTEGER NOT NULL,
+            processing_only INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(account, fingerprint, occurrence)
+        )""")
+        if decision == "archive_processing":
+            # These are obsolete provisional rows, not duplicates of one another.
+            # Preserve both originals and suppress only Processing imports; a
+            # later completed payment with the same fingerprint may be imported.
+            for original in originals:
+                db.execute("INSERT INTO fidelity_duplicate_archive(account,fingerprint,occurrence,retained_original,duplicate_original) VALUES (?,?,?,?,?)",
+                           (account, original["fingerprint"], original["occurrence"],
+                            json.dumps({"trade_date": original["trade_date"], "retained": False, "reason": "obsolete processing entry"}),
+                            json.dumps(original, sort_keys=True, default=str)))
+                db.execute("INSERT INTO cash_manual_archived_identity VALUES (?,?,?,1) ON CONFLICT DO NOTHING",
+                           (account, original["fingerprint"].removeprefix("ira:"), original["occurrence"]))
+                removed = db.execute("DELETE FROM trading_transactions WHERE account=? AND fingerprint=? AND occurrence=?",
+                                     (account, original["fingerprint"], original["occurrence"]))
+                if removed.rowcount != 1:
+                    raise HTTPException(409, "Transaction changed; no reconciliation committed.")
+        else:
+            db.execute("INSERT INTO fidelity_duplicate_archive(account,fingerprint,occurrence,retained_original,duplicate_original) VALUES (?,?,?,?,?)",
+                       (account, keep["fingerprint"], keep["occurrence"], json.dumps(keep, sort_keys=True, default=str),
+                        json.dumps(duplicate, sort_keys=True, default=str)))
+            db.execute("INSERT INTO cash_manual_archived_identity VALUES (?,?,?,0) ON CONFLICT(account,fingerprint,occurrence) DO UPDATE SET processing_only=0",
+                       (account, duplicate["fingerprint"].removeprefix("ira:"), duplicate["occurrence"]))
+            for field in ("cash_note", "cash_balance", "settlement_date"):
+                if field in keep and not keep[field] and duplicate.get(field):
+                    db.execute(f"UPDATE trading_transactions SET {field}=? WHERE account=? AND fingerprint=? AND occurrence=?",
+                               (duplicate[field], account, keep["fingerprint"], keep["occurrence"]))
+            removed = db.execute("DELETE FROM trading_transactions WHERE account=? AND fingerprint=? AND occurrence=?",
+                                 (account, duplicate["fingerprint"], duplicate["occurrence"]))
+            if removed.rowcount != 1:
+                raise HTTPException(409, "Transaction changed; no reconciliation committed.")
+    db.execute("""INSERT INTO cash_review_decisions(revision,decision,group_original) VALUES (?,?,?)
+        ON CONFLICT(revision) DO UPDATE SET decision=excluded.decision, group_original=excluded.group_original,
+        decided_at=CURRENT_TIMESTAMP""", (revision, decision, json.dumps(group, sort_keys=True, default=str)))
+    return {"decision": decision, "archived": 2 if decision == "archive_processing" else int(decision == "archive")}
 
 
 class FidelityReconciliationRequest(BaseModel):
@@ -1205,26 +1350,8 @@ def register(app, database_path):
             duplicate_candidates = []
             reconciliation = fidelity_duplicate_plan(db, selected, year)[1] if selected and not broker else None
             if selected:
-                placeholders = ", ".join("?" for _ in selected)
-                filters = [f"account IN ({placeholders})"]
-                values = list(selected)
-                if broker:
-                    filters.append(f"{broker_column}=?")
-                    values.append(broker)
-                if year:
-                    filters.append("substr(trade_date, 1, 4)=?")
-                    values.append(f"{year:04d}")
-                note_column = "cash_note" if "cash_note" in columns else "NULL"
-                audit_columns = ", ".join(name if name in columns else "NULL"
-                                          for name in ("account_type", "cash_balance", "settlement_date"))
-                rows = db.execute(
-                    "SELECT trade_date, action, symbol, description, amount, account, "
-                    f"fingerprint, occurrence, {note_column}, {broker_column}, {audit_columns} FROM trading_transactions "
-                    f"WHERE {' AND '.join(filters)} ORDER BY trade_date, rowid",
-                    values,
-                )
-                source_rows = rows.fetchall()
-                duplicate_candidates = cash_duplicate_candidates(source_rows)
+                source_rows = cash_review_source(db, selected, year, broker)
+                duplicate_candidates = cash_duplicate_candidates(source_rows, db)
                 entries = [row[:9] for row in source_rows]
                 query = note_query.strip().casefold()
                 if no_notes:
@@ -1247,6 +1374,15 @@ def register(app, database_path):
         with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             return reconcile_fidelity_duplicates(db, accounts, data.year, data.revision)
+
+    @app.post("/api/cash-activity-report/review-group")
+    def review_cash_group(data: CashReviewRequest, request: Request):
+        if request.headers.get("X-RHTC-Confirm") != "review-cash-group":
+            raise HTTPException(400, "Confirm the review decision first.")
+        with closing(sqlite3.connect(database_path(), timeout=20)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return resolve_cash_review(db, list(dict.fromkeys(data.accounts)), data.year,
+                                       data.revision, data.decision)
 
     def write_cash_transaction_notes(transactions, note):
         if any(ord(character) < 32 for character in note):
@@ -1305,7 +1441,7 @@ def register(app, database_path):
                                                    account_classification=classification, year=year or 0,
                                                    show_account=len(set(accounts or [])) > 1,
                                                    activity_periods=report["activity_periods"], grouping=grouping, show_details=show_details,
-                                                   duplicate_candidate_count=sum(not group["balance_supported"] for group in report["duplicate_candidates"])), media_type="application/pdf",
+                                                   duplicate_candidate_count=sum(not group["balance_supported"] and group["decision"] != "keep" for group in report["duplicate_candidates"])), media_type="application/pdf",
                         headers={"Content-Disposition": f'{disposition}; filename="RHTC_Cash_Activity_Report.pdf"',
                                  "Cache-Control": "private, no-store"})
 
