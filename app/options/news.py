@@ -4613,10 +4613,22 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
         "Do not use external searches or invent citations. When coverage is limited, avoid implying "
         "that every matching article was reviewed. Prioritize unique, material developments."
     )
+    supplementary = ""
+    if scope["peak"] == "All Peaks" and not scope["topics"] and not scope["tickers"]:
+        # Retain the existing broad briefing integration, never distract from focused selections.
+        from app.options.prediction_markets import research_context
+        prediction = await asyncio.to_thread(research_context)
+        selected = [{key: row.get(key) for key in ("title", "provider", "topics", "end_date",
+                    "probabilities", "changes_pp", "quality", "snapshot_as_of")}
+                    for row in prediction.get("selected", [])[:5]]
+        supplementary = "\nUnverified supplementary market expectations (not news): " + json.dumps(selected, ensure_ascii=False)
+        instructions += (" Only use supplementary prediction-market context when independently "
+                         "corroborated by the selected stories and material to their scope. These are "
+                         "unverified expectations, not facts or standalone trade signals; never cite them as news.")
     prompt = (
         f"Selected scope (JSON): {json.dumps(scope, ensure_ascii=False)}\n"
         f"Matching stories: {len(sources)}; reviewed stories: {len(references)}.\n"
-        f"Stored source evidence: {json.dumps(references, ensure_ascii=False)}"
+        f"Stored source evidence: {json.dumps(references, ensure_ascii=False)}" + supplementary
     )
     set_progress(22, "Reviewing prioritized stories", 0, len(references))
     try:
