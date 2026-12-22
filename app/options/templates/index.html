@@ -34,6 +34,15 @@
 #news-ticker-map-note{font-size:12px;color:var(--muted);margin:0 0 8px}
 #news-topic-map{height:clamp(280px,55vh,560px);display:flex;overflow:hidden}
 #news-topic-map:empty{display:none}
+#news-topic-map.ticker-grid{height:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,100px),1fr));gap:5px;overflow:visible}
+#news-topic-map.ticker-grid:empty{display:none}
+.news-ticker-map-tile{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:76px;padding:8px 4px;border:1px solid #796238;border-radius:4px;background:hsl(42 45% var(--topic-light));color:#fff7df;font:500 14px var(--sans);cursor:pointer}
+.news-ticker-map-tile strong{font-weight:600;overflow-wrap:anywhere;text-align:center}
+.news-ticker-map-tile[aria-pressed="true"]{background:#176044;border-color:#74d6a5}
+.news-ticker-map-tile:focus-visible,#news-unmatched-tickers:focus-visible{outline:2px solid #ffd878;outline-offset:-2px}
+#news-unmatched-tickers{margin:0 0 8px}
+#news-unmatched-tickers[aria-pressed="true"]{background:#176044;border-color:#74d6a5;color:#fff7df}
+#news-unmatched-tickers[hidden]{display:none}
 .news-topic-map-split{display:flex;min-width:0;min-height:0;width:100%;height:100%}
 .news-topic-map-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;padding:3px;border:1px solid #594b2f;border-radius:3px;background:hsl(42 45% var(--topic-light));color:#fff7df;cursor:pointer}
 .news-topic-map-tile span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -264,7 +273,8 @@
                 <button class="news-search-submit" id="group-news-ticker" type="button" aria-pressed="false">Ticker</button>
               </div>
             </div>
-            <p id="news-ticker-map-note" hidden>Watchlist matches from saved news. Stories may appear under multiple tickers; selected stories are counted only once.</p>
+            <p id="news-ticker-map-note" hidden>All matched tickers · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
+            <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
             <output id="news-fact-check-status" role="status"></output>
             <div id="news-topic-map"></div>
           </section>
@@ -467,7 +477,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=news-map-grouping-20261221"></script>
+<script src="/options/static/app.js?v=news-ticker-readable-20261221"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

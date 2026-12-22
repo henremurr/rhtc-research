@@ -30,3 +30,33 @@ test('switching heatmap grouping clears stale selections and overlapping ticker 
   assert.equal(vm.runInContext('selectedNewsGroups.size',ctx),0);
   assert.deepEqual(Array.from(ctx.newsGroupNames(rendered[0])),['AI']);
 });
+
+test('ticker grid renders every matched symbol and count, even when many stories are unmatched',()=>{
+  const elements=new Map();
+  function element(){
+    return {children:[],style:{setProperty(){}},setAttribute(k,v){this[k]=v;},
+      append(...children){this.children.push(...children);},replaceChildren(...children){this.children=children;},
+      addEventListener(k,fn){this[k]=fn;}};
+  }
+  const map=element();
+  const ctx=vm.createContext({
+    $:id=>{if(!elements.has(id))elements.set(id,element());return elements.get(id);},
+    renderNewsTopicMap:()=>{},document:{createElement:element},updateTopicMapSelection:()=>{},
+  });
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  const counts=new Map([['No ticker matched',5000],...Array.from({length:130},(_,i)=>['T'+String(i).padStart(3,'0'),i===1?4:1])]);
+  ctx.renderTickerMap(counts,map);
+  assert.equal(map.children.length,130);
+  assert.equal(map.children[0].children[0].textContent,'T000');
+  assert.equal(map.children[0].children[1].textContent,'1');
+  assert.equal(map.children[129].children[0].textContent,'T129');
+  assert.equal(elements.get('#news-unmatched-tickers').textContent,'No ticker matched · 5,000');
+  map.children[0].click();
+  assert.equal(map.children[0]['aria-pressed'],'true');
+  assert.equal(vm.runInContext("selectedNewsGroups.has('T000')",ctx),true);
+  ctx.renderTickerMap(new Map([['No ticker matched',10]]),map);
+  assert.equal(map.children.length,0);
+  assert.equal(elements.get('#news-unmatched-tickers').hidden,false);
+  ctx.renderTickerMap(new Map([['MU',1]]),map);
+  assert.equal(elements.get('#news-unmatched-tickers').hidden,true);
+});
