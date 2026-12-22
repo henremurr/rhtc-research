@@ -1,5 +1,9 @@
 from datetime import date
 import unittest
+import os
+import tempfile
+from contextlib import closing
+from unittest.mock import patch
 from app.options import govinfo
 from app import application_metrics
 
@@ -28,6 +32,19 @@ class TestGovInfo(unittest.TestCase):
         self.assertEqual(d["stage"],"Final rule")
         self.assertEqual(d["dates"],[{"date":"2027-01-15","label":"Effective date"}])
         self.assertIsNone(govinfo.normalize({**raw,"granuleId":""},date(2026,12,22),date(2026,12,15)))
+    def test_persisted_dedup_and_official_record_protection(self):
+        from app.options import news
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RHTC_DATA_DIR":tmp}), patch.object(news,"news_watchlist_symbols",return_value=[]):
+            raw={"packageId":"BILLS-119hr7273eh","collectionCode":"BILLS","title":"NASA Authorization Act","dateIssued":"2026-12-01","lastModified":"2026-12-19T00:00:00Z"}
+            d=govinfo.normalize(raw,date(2026,12,22),date(2026,12,15))
+            with closing(govinfo.db()) as c:
+                self.assertEqual(govinfo.store_documents(c,[d],"2026-12-22T05:00:00-08:00"),(1,0))
+                self.assertEqual(govinfo.store_documents(c,[d],"2026-12-22T05:00:00-08:00"),(0,1))
+                c.commit()
+            news.remove_duplicate_news(lambda *args: None)
+            with closing(govinfo.db()) as c:
+                self.assertEqual(c.execute("SELECT COUNT(*) FROM news_items WHERE source='govinfo.gov'").fetchone()[0],1)
+
     def test_metrics(self):
         self.assertEqual(application_metrics.provider_for("api.govinfo.gov"),"GovInfo")
         self.assertEqual(application_metrics.estimate_cost("GovInfo","Unspecified",None,None,None,"HTTP"),0)
