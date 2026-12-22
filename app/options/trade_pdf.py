@@ -524,7 +524,7 @@ def build_open_tax_lot_report(account, year, lots, title="", account_classificat
 
 
 def build_cash_activity_report(broker, account, groups, title="", account_classification="Unknown / Unknown", *, year=0, show_account=False,
-                               activity_periods=(), grouping=None):
+                               activity_periods=(), grouping=None, show_details=True):
     output = BytesIO()
     width, height = landscape(letter)
     title = title.strip()[:300] or "Cash Activity Report"
@@ -564,7 +564,7 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
             "CashActivitySummaryHeading", fontName="Helvetica-Bold", fontSize=12,
             leading=15, textColor=ink, spaceAfter=5, keepWithNext=True,
         )
-        summary_rows = [[INCOME_PERIOD_HEADINGS[grouping] if grouping else "Activity type",
+        summary_rows = [[("Year" if grouping == "annual" else INCOME_PERIOD_HEADINGS[grouping]) if grouping else "Activity type",
                          "Transactions", "Cash In", "Cash Out", "Net amount"]]
         valid_subtotals = []
         total_in = total_out = Decimal("0.00")
@@ -655,6 +655,8 @@ def build_cash_activity_report(broker, account, groups, title="", account_classi
                      for period in activity_periods for group in period["groups"]] if grouping else [
                          (group["type"], group) for group in groups
                      ]
+    if not show_details:
+        detail_groups = []
     if detail_groups:
         detail_title = f"{grouping.title()} Cash Transaction Detail" if grouping else "Cash Transaction Detail"
         story.extend([PageBreak(), Paragraph(detail_title, summary_style)])
