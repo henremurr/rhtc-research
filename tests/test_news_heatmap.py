@@ -28,3 +28,6 @@ class NewsTickerHeatmapTests(unittest.TestCase):
         self.assertEqual(self.matches({"title": "Earnings update"}, "nvidia.com"), ["NVDA"])
         self.assertEqual(self.matches({"title": "Earnings update"}, "shared.com"), [])
         self.assertEqual(self.matches({"title": "Oklo update"}, "shared.com"), ["OKLO"])
+
+# Run database cleanup regression with the existing news heatmap CI suite.
+from test_residual_assignments import ResidualAssignmentsTest
