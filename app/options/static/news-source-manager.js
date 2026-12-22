@@ -72,10 +72,10 @@ function govDocumentControls(url,parent){
 }
 async function govOpenDocument(url,action){
  if(govDocBusy)return;
- if(action==='analyze'&&!confirm('Create or reuse a two-minute AI briefing? A new analysis may incur OpenAI cost; existing spending limits apply. No web searches.'))return;
+ if(action==='analyze'&&!confirm('Create or reuse a full-document economic impact briefing? Long documents may need multiple AI requests; existing spending limits apply. No web searches.'))return;
  govDocBusy=true;govDocPrint.hidden=true;
  govDocTitle.textContent='GovInfo document';govDocLink.href=url;govDocBody.replaceChildren();
- govDocStatus.textContent=action==='analyze'?'Preparing briefing…':'Retrieving official document…';
+ govDocStatus.textContent=action==='analyze'?'Reviewing full document and portfolio implications…':'Retrieving official document…';
  if(!govDocDialog.open)govDocDialog.showModal();
  try{
   let result;
@@ -88,8 +88,9 @@ async function govOpenDocument(url,action){
   const saveState=result.saved?'Full text saved to RHTC':'Official text retrieved on demand';
   if(action==='analyze'){
    const cost=result.estimated_cost_usd;
-   govDocStatus.textContent=(result.cached?'Cached briefing · $0 additional AI cost':'Estimated AI cost: '+(cost==null?'unavailable':'$'+Number(cost).toFixed(4)))+' · '+saveState+(result.partial?' · Long document: analysis uses beginning and end excerpts; middle omitted.':' · Full retrieved text reviewed');
-   for(const line of result.briefing.split('\n')){
+   govDocStatus.textContent=(result.cached?'Cached briefing · $0 additional AI cost':'Estimated AI cost: '+(cost==null?'unavailable':'$'+Number(cost).toFixed(4)))+' · '+saveState+' · Complete retrieved text reviewed'+(result.sections_reviewed?' · '+result.sections_reviewed+' section(s) · '+Number(result.reviewed_characters).toLocaleString()+' characters':'');
+   for(const raw of result.briefing.split('\n')){
+    const line=raw.replace(/\*\*/g,'');
     if(/^##\s/.test(line)){node('h4',line.replace(/^##\s+/,''),govDocBody);continue;}
     if(!line.trim())continue;
     const flag=line.match(/^\s*(?:[-*•]\s*)?\[(positive|negative|neutral)\]\s*/i);
