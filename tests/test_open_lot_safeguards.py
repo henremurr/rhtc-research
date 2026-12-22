@@ -1,9 +1,16 @@
 import sqlite3
 import unittest
 from fastapi import HTTPException
-from app.options.trading_import import tax_lot_rows
+from app.options.trading_import import tax_lot_rows, register
 from app.options.open_lot_safeguards import guarded_open_lots, delete_guarded_lots
 from app.options.trade_pdf import weekly_income_rows, weekly_income_totals
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 
 class OpenLotSafeguards(unittest.TestCase):
@@ -89,3 +96,53 @@ class OpenLotSafeguards(unittest.TestCase):
         row=self.row("OPT")
         self.assertFalse(row["deletable"])
         self.reject([row["delete_id"]])
+
+
+class CashAnnualReport(unittest.TestCase):
+    def test_annual_totals_and_pdf_detail_toggle(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cash.sqlite"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE trading_transactions(account TEXT, trade_date TEXT, action TEXT, symbol TEXT, description TEXT, amount TEXT, fingerprint TEXT, occurrence INTEGER, cash_note TEXT)")
+                db.executemany("INSERT INTO trading_transactions VALUES (?,?,?,?,?,?,?,?,?)", [
+                    ("A", "2025-12-31", "Dividend received", "ABC", "DETAIL ONLY ALPHA", "12.34", "one", 0, "Review"),
+                    ("A", "2026-01-01", "Margin interest", "", "DETAIL ONLY BETA", "-2.34", "two", 0, ""),
+                    ("B", "2026-12-31", "Dividend received", "XYZ", "DETAIL ONLY GAMMA", "20.00", "three", 0, "Review"),
+                    ("C", "2026-12-31", "Dividend received", "XYZ", "EXCLUDED ACCOUNT", "99.99", "four", 0, ""),
+                ])
+            app = FastAPI()
+            register(app, lambda: path)
+            client = TestClient(app)
+            params = [("accounts", "A"), ("accounts", "B"), ("year", "0")]
+            for grouping in ("weekly", "monthly", "quarterly", "annual"):
+                response = client.get("/api/cash-activity-report", params=params + [("grouping", grouping)])
+                self.assertEqual(response.status_code, 200)
+                periods = response.json()["activity_periods"]
+                self.assertEqual(sum(p["count"] for p in periods), 3)
+                self.assertEqual(sum(Decimal(p["subtotal"]) for p in periods), Decimal("30.00"))
+                if grouping == "annual":
+                    self.assertEqual([(p["label"], p["subtotal"]) for p in periods], [
+                        ("2025", "12.34"), ("2026", "17.66"),
+                    ])
+            annual = params + [("grouping", "annual")]
+            detailed = client.get("/api/cash-activity-report/pdf", params=annual)
+            compact = client.get("/api/cash-activity-report/pdf", params=annual + [("show_details", "false")])
+            self.assertEqual(detailed.status_code, 200)
+            self.assertEqual(compact.status_code, 200)
+            def pdf_text(response):
+                pages = PdfReader(BytesIO(response.content)).pages
+                return len(pages), "\n".join(page.extract_text() for page in pages)
+            full_pages, full = pdf_text(detailed)
+            compact_pages, summary = pdf_text(compact)
+            self.assertLess(compact_pages, full_pages)
+            self.assertIn("Annual Cash Transaction Detail", full)
+            self.assertIn("DETAIL ONLY ALPHA", full)
+            self.assertNotIn("DETAIL ONLY ALPHA", summary)
+            self.assertNotIn("Annual Cash Transaction Detail", summary)
+            for value in ("Cash Flow Summary", "Activity Type Summary", "$30.00"):
+                self.assertIn(value, summary)
+                self.assertIn(value, full)
+            self.assertNotIn("EXCLUDED ACCOUNT", full)
+            filtered = client.get("/api/cash-activity-report", params=annual + [("note_query", "Review")]).json()
+            self.assertEqual(sum(p["count"] for p in filtered["activity_periods"]), 2)
+            self.assertEqual(sum(Decimal(p["subtotal"]) for p in filtered["activity_periods"]), Decimal("32.34"))
