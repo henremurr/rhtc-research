@@ -1,0 +1,478 @@
+"""Bounded, first-party government research; no AI or trade execution."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+import html
+import json
+import logging
+import os
+import re
+import time
+from uuid import uuid4
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from app.application_metrics import workflow
+
+router = APIRouter(prefix="/govinfo", tags=["government intelligence"])
+log = logging.getLogger(__name__)
+BASE = "https://api.govinfo.gov"
+COLLECTIONS = {
+    "FR": "Federal Register", "BILLS": "Congressional Bills",
+    "PLAW": "Public Laws", "CRPT": "Congressional Reports",
+    "CHRG": "Congressional Hearings", "CPD": "Presidential Documents",
+    "BUDGET": "Federal Budget", "AGENDA": "Unified Agenda (Federal Register)",
+}
+# Require concrete subject language in the title or an excerpt, never infer a ticker from a sector.
+SUBJECTS = {
+    "AI/I": ("semiconductor", "artificial intelligence", "advanced computing", "data center", "data centres", "export control", "microelectronics", "quantum computing", "high performance computing"),
+    "EFM/I": ("advanced nuclear", "nuclear reactor", "nuclear energy", "uranium", "critical mineral", "rare earth", "electric grid", "electricity", "transmission line", "energy infrastructure", "natural gas", "liquefied natural gas", "helium", "fuel cycle", "power generation"),
+    "DS/I": ("national defense", "defense industrial", "defense production act", "defense authorization", "space force", "space launch", "satellite", "aerospace", "unmanned aircraft", "drone", "NASA", "space exploration", "missile defense"),
+}
+TERMS = tuple(term for terms in SUBJECTS.values() for term in terms)
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+MONTH_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
+STAGES = {"ih":"Introduced in House", "is":"Introduced in Senate", "rh":"Reported in House", "rs":"Reported in Senate", "eh":"Passed House version", "es":"Passed Senate version", "enr":"Enrolled bill (not proof of enactment)", "rfs":"Referred in Senate", "rfh":"Referred in House"}
+LOCK = asyncio.Lock()
+MAX_PAGES = 100
+
+
+class Config(BaseModel):
+    enabled: bool = True
+    time_pt: str = Field(default="05:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    daily_limit: int = Field(default=30, ge=1, le=30)
+    collections: list[str] = Field(default_factory=lambda: list(COLLECTIONS), min_length=1, max_length=8)
+
+
+def db():
+    from .news import connect_db
+    c = connect_db()
+    c.execute("""CREATE TABLE IF NOT EXISTS govinfo_documents(
+        url TEXT PRIMARY KEY, package_id TEXT NOT NULL, granule_id TEXT NOT NULL,
+        collection TEXT NOT NULL, modified TEXT NOT NULL, metadata TEXT NOT NULL,
+        checked_at TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS govinfo_requests(
+        stamp TEXT NOT NULL, day TEXT NOT NULL, run_id TEXT NOT NULL,
+        operation TEXT NOT NULL, status INTEGER NOT NULL DEFAULT 0)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS govinfo_runs(
+        id TEXT PRIMARY KEY, started TEXT NOT NULL, day TEXT NOT NULL,
+        trigger TEXT NOT NULL, finished TEXT, result TEXT NOT NULL DEFAULT '{}')""")
+    c.execute("CREATE INDEX IF NOT EXISTS govinfo_requests_day ON govinfo_requests(day)")
+    c.execute("INSERT OR IGNORE INTO news_source_settings(domain,peak,credibility) VALUES('govinfo.gov','All','Government primary source')")
+    c.commit()
+    return c
+
+
+def read_config(c):
+    row = c.execute("SELECT value FROM news_meta WHERE key='govinfo_config'").fetchone()
+    return Config.model_validate_json(row[0]) if row else Config()
+
+
+def now():
+    from .news import now_pacific
+    return now_pacific()
+
+
+def clean(value, limit=3000):
+    if not isinstance(value, str):
+        return ""
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value)).split())[:limit]
+
+
+def source_date(value):
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def subject_peaks(text):
+    folded = text.casefold()
+    return [p for p, terms in SUBJECTS.items() if any(re.search(r"(?<!\w)" + re.escape(t.casefold()) + r"\w*\b", folded) for t in terms)]
+
+
+def document_stage(collection, package, title):
+    if collection == "BILLS":
+        m = re.search(r"\d([a-z]+)$", package.lower())
+        return STAGES.get(m.group(1) if m else "", "Bill version; enactment unverified")
+    if collection == "PLAW":
+        return "Enacted public law (not proof of obligated funding)"
+    if collection == "FR":
+        return "Federal Register publication; rule status requires source verification"
+    return {"CRPT":"Committee report; not enacted law", "CHRG":"Hearing record; not a decision",
+            "CPD":"Presidential document", "BUDGET":"Budget document; not an award"}.get(collection, "Government document")
+
+
+def search_payload(collection, start):
+    code = "FR" if collection == "AGENDA" else collection
+    phrases = " OR ".join('"' + term + '"' for term in TERMS)
+    query = f"collection:({code}) AND ({phrases}) AND lastModified:range({start.isoformat()}T00:00:00Z,)"
+    if collection == "AGENDA":
+        query = f'collection:(FR) AND ("unified agenda" OR "regulatory plan") AND lastModified:range({start.isoformat()}T00:00:00Z,)'
+    return {"query": query, "pageSize": str(MAX_PAGES), "offsetMark": "*",
+            "sorts": [{"field": "lastModified", "sortOrder": "DESC"}]}
+
+
+def normalize(record, today, cutoff):
+    if not isinstance(record, dict):
+        return None
+    package, granule = record.get("packageId"), record.get("granuleId") or ""
+    collection = record.get("collectionCode")
+    if collection not in COLLECTIONS or collection == "AGENDA" or not isinstance(package,str) or not ID.fullmatch(package) or (granule and (not isinstance(granule,str) or not ID.fullmatch(granule))):
+        return None
+    title = clean(record.get("title"), 500)
+    pub = source_date(record.get("dateIssued"))
+    modified = clean(record.get("lastModified"), 40)
+    updated = source_date(modified)
+    if not title or not pub or pub > today or (pub < cutoff and (not updated or updated < cutoff)):
+        return None
+    # Daily FR issues are not individual rules; never represent the issue as one rule.
+    if collection == "FR" and not granule:
+        return None
+    excerpt = clean(record.get("snippet") or record.get("summary") or record.get("description"))
+    peaks = subject_peaks(title + " " + excerpt)
+    if not peaks:
+        return None
+    authors = record.get("governmentAuthor")
+    agency = ", ".join(clean(x, 200) for x in authors[:8] if isinstance(x,str)) if isinstance(authors,list) else clean(authors, 300)
+    url = f"https://www.govinfo.gov/app/details/{package}" + (f"/{granule}" if granule else "")
+    return dict(url=url, package=package, granule=granule, collection=collection, modified=modified,
+                title=title, published_at=pub.isoformat(), agency=agency, excerpt=excerpt,
+                stage=document_stage(collection,package,title), peak=peaks[0] if len(peaks)==1 else "Cross-Peak",
+                dates=[], detail_checked=False)
+
+
+def summary_path(doc):
+    p = "/packages/" + doc["package"]
+    if doc["granule"]:
+        p += "/granules/" + doc["granule"]
+    return p + "/summary"
+
+
+def enrich(doc, data):
+    # Only structured explicit dates, not inferred dates from titles or publication dates.
+    if not isinstance(data,dict):
+        return
+    for field in ("docClass", "granuleClass", "subGranuleClass", "documentType"):
+        value = clean(data.get(field), 100)
+        if doc["collection"] == "FR" and value:
+            if re.search(r"proposed rule", value, re.I):
+                doc["stage"] = "Proposed rule"
+            elif re.search(r"interim final rule", value, re.I):
+                doc["stage"] = "Interim final rule"
+            elif re.search(r"final rule", value, re.I):
+                doc["stage"] = "Final rule"
+    for key,label in (("effectiveDate","Effective date"),("commentsCloseDate","Comment deadline")):
+        value = source_date(data.get(key))
+        if value:
+            doc["dates"].append({"date":value.isoformat(),"label":label})
+    for key in ("abstract", "description", "summary"):
+        v = clean(data.get(key), 1800)
+        if v and len(v) > len(doc["excerpt"]):
+            doc["excerpt"] = v
+    doc["detail_checked"] = True
+
+
+def enrich_text(doc, body):
+    # Official HTML is data, never rendered or executed. Keep only a bounded relevant excerpt.
+    body=re.sub(r"<(?:script|style)\b[^>]*>.*?</(?:script|style)>"," ",body,flags=re.I|re.S)
+    plain=clean(body,1_000_000)
+    for term in TERMS:
+        m=re.search(r"(?<!\w)"+re.escape(term)+r"\w*\b",plain,re.I)
+        if m:
+            doc["excerpt"]=plain[max(0,m.start()-250):m.start()+1250]
+            break
+    if doc["collection"]=="FR":
+        for pattern,stage in ((r"ACTION:\s*Interim final rule","Interim final rule"),(r"ACTION:\s*Final rule","Final rule"),(r"ACTION:\s*Proposed rule","Proposed rule")):
+            if re.search(pattern,plain,re.I):
+                doc["stage"]=stage
+                break
+        # Require explicit date wording in the first part of the official notice.
+        for pattern,label in ((r"(?:rule is effective|effective date is|effective on)\s+","Effective date"),
+                              (r"(?:comments must be received|comments are due)\s+(?:on or before |by )?","Comment deadline")):
+            m=re.search(pattern+"("+MONTH_DATE+")",plain[:15000],re.I)
+            if m:
+                try:
+                    day=datetime.strptime(m.group(1),"%B %d, %Y").date().isoformat()
+                except ValueError:
+                    continue
+                event={"date":day,"label":label}
+                if event not in doc["dates"]:
+                    doc["dates"].append(event)
+
+
+def evidence(doc):
+    prefix = f"GovInfo · {COLLECTIONS[doc['collection']]} · {doc['stage']} · Published {doc['published_at']}."
+    if doc["agency"]:
+        prefix += " Agency: " + doc["agency"] + "."
+    if doc["dates"]:
+        prefix += " " + "; ".join(x["label"]+": "+x["date"] for x in doc["dates"]) + "."
+    return (prefix + (" Official source excerpt: " + doc["excerpt"] if doc["excerpt"] else " Title and metadata only; open original record for full text.") +
+            " Verify scope and funding separately; publication does not establish a contract award.")[:3000]
+
+
+def store_documents(c, records, stamp):
+    from . import news
+    symbols = news.news_watchlist_symbols()
+    urls, added, duplicates = [], 0, 0
+    for d in records:
+        url = d["url"]
+        if c.execute("SELECT 1 FROM permanently_deleted_news WHERE url=?", (url,)).fetchone():
+            continue
+        old = c.execute("SELECT modified FROM govinfo_documents WHERE url=?", (url,)).fetchone()
+        if old and old[0] == d["modified"]:
+            duplicates += 1
+            continue
+        exists = c.execute("SELECT 1 FROM news_items WHERE url=?", (url,)).fetchone()
+        snippet = evidence(d)
+        c.execute("""INSERT INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at,relevance_score)
+            VALUES(?,?,'govinfo.gov',?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET
+            title=excluded.title,snippet=excluded.snippet,published_at=excluded.published_at,
+            last_seen_at=excluded.last_seen_at, relevance_score=COALESCE(news_items.relevance_override,excluded.relevance_score)""",
+            (url,d["title"],d["published_at"],snippet,d["peak"],stamp,stamp,
+             max(4,news.rank_news_relevance(d["title"],d["excerpt"],symbols))))
+        c.execute("""INSERT INTO govinfo_documents VALUES(?,?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET
+            modified=excluded.modified,metadata=excluded.metadata,checked_at=excluded.checked_at""",
+            (url,d["package"],d["granule"],d["collection"],d["modified"],json.dumps(d),stamp))
+        urls.append(url)
+        added += int(not exists)
+    news.assign_ingested_topics(c, urls)
+    news.source_event(c,"govinfo.gov",retrieved=len(records),high=len(records),duplicates=duplicates)
+    return added,duplicates
+
+
+def claim(trigger):
+    stamp = now()
+    with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        config = read_config(c)
+        enabled = c.execute("SELECT enabled FROM news_source_settings WHERE domain='govinfo.gov'").fetchone()[0]
+        if not enabled or (trigger == "scheduled" and (not config.enabled or stamp.strftime("%H:%M") < config.time_pt)):
+            return None
+        if c.execute("SELECT 1 FROM govinfo_runs WHERE finished IS NULL AND started>?", ((stamp-timedelta(minutes=20)).isoformat(),)).fetchone():
+            return None
+        if trigger == "scheduled" and c.execute("SELECT 1 FROM govinfo_runs WHERE day=? AND trigger='scheduled'", (stamp.date().isoformat(),)).fetchone():
+            return None
+        ident = uuid4().hex
+        c.execute("UPDATE govinfo_runs SET finished=?,result=? WHERE finished IS NULL",(stamp.isoformat(),'{"status":"interrupted"}'))
+        c.execute("INSERT INTO govinfo_runs(id,started,day,trigger) VALUES(?,?,?,?)",(ident,stamp.isoformat(),stamp.date().isoformat(),trigger))
+        c.commit()
+        return ident,config
+
+
+class RequestLimit(Exception):
+    pass
+
+
+async def request(client, run_id, method, path, payload=None):
+    from .news import source_event
+    stamp = now()
+    with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        cap = read_config(c).daily_limit
+        day = stamp.astimezone(timezone.utc).date().isoformat()
+        used = c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE day=?",(day,)).fetchone()[0]
+        if used >= cap:
+            raise RequestLimit()
+        rid = c.execute("INSERT INTO govinfo_requests(stamp,day,run_id,operation) VALUES(?,?,?,?)",
+            (stamp.isoformat(),day,run_id,"search" if method=="POST" else "metadata")).lastrowid
+        c.commit()
+    status = 0
+    started = time.monotonic()
+    try:
+        r = await client.request(method, BASE+path, json=payload)
+        status = r.status_code
+        r.raise_for_status()
+        if path.endswith("/htm"):
+            return {"text":r.text[:1_000_000]}
+        result = r.json()
+        if not isinstance(result,dict):
+            raise ValueError("Invalid response")
+        return result
+    finally:
+        with closing(db()) as c:
+            c.execute("UPDATE govinfo_requests SET status=? WHERE rowid=?",(status,rid))
+            source_event(c,"govinfo.gov",attempts=1,failures=int(not 200<=status<300),successes=int(200<=status<300),elapsed_ms=int((time.monotonic()-started)*1000))
+            c.commit()
+
+
+@workflow("GovInfo Government Intelligence")
+async def run(trigger="manual"):
+    from app import costs
+    key = os.getenv("GOVINFO_API_KEY")
+    if not key:
+        return {"status":"not configured"}
+    if LOCK.locked():
+        return {"status":"already running"}
+    async with LOCK:
+        claimed = claim(trigger)
+        if not claimed:
+            return {"status":"not due, disabled or already running"}
+        run_id, config = claimed
+        stamp = now()
+        result = {"status":"completed","added":0,"duplicates":0,"matched":0,"collections":{},"api_cost_usd":0}
+        token = costs.scheduled.set(trigger=="scheduled")
+        try:
+            with closing(db()) as c:
+                initial = not c.execute("SELECT 1 FROM govinfo_runs WHERE finished IS NOT NULL AND json_extract(result,'$.status')='completed' AND trigger!='test'").fetchone()
+            cutoff = stamp.date()-timedelta(days=90 if initial else 7)
+            docs = {}
+            async with httpx.AsyncClient(headers={"X-Api-Key":key},timeout=15,follow_redirects=False,trust_env=False) as client:
+                if trigger=="test":
+                    catalog = await request(client,run_id,"GET","/collections")
+                    found = {item.get("collectionCode") for item in catalog.get("collections",[]) if isinstance(item,dict)}
+                    sample = await request(client,run_id,"POST","/search",{"query":"advanced nuclear","pageSize":"5","offsetMark":"*","sorts":[{"field":"score","sortOrder":"DESC"}]})
+                    result.update(catalog=sorted(x for x in found if isinstance(x,str)), search_results=len(sample.get("results",[])),status="completed" if found and isinstance(sample.get("results"),list) else "partial")
+                else:
+                    for collection in config.collections:
+                        try:
+                            data = await request(client,run_id,"POST","/search",search_payload(collection,cutoff))
+                            rows = data.get("results")
+                            if not isinstance(rows,list):
+                                raise ValueError("Missing results")
+                            result["collections"][collection] = {"retrieved":len(rows),"bounded":len(rows)>=MAX_PAGES}
+                            for raw in rows[:MAX_PAGES]:
+                                d = normalize(raw,stamp.date(),cutoff)
+                                if d:
+                                    docs[d["url"]] = d
+                        except RequestLimit:
+                            result["status"]="daily limit reached"
+                            break
+                        except (httpx.HTTPError,ValueError) as exc:
+                            result["collections"][collection]={"error":f"HTTP {exc.response.status_code}" if isinstance(exc,httpx.HTTPStatusError) else "request failed"}
+                            result["status"]="partial"
+                    # Metadata calls are reserved for new/changed documents; prioritize regulations/laws.
+                    with closing(db()) as c:
+                        fresh = [d for d in docs.values() if not c.execute("SELECT 1 FROM govinfo_documents WHERE url=? AND modified=?",(d["url"],d["modified"])).fetchone()]
+                    fresh.sort(key=lambda d:(d["collection"] in {"FR","PLAW"},d["published_at"]),reverse=True)
+                    for d in fresh:
+                        try:
+                            enrich(d, await request(client,run_id,"GET",summary_path(d)))
+                        except RequestLimit:
+                            break
+                        except (httpx.HTTPError,ValueError):
+                            continue
+                        if not d["excerpt"] or d["collection"]=="FR":
+                            try:
+                                body=await request(client,run_id,"GET",summary_path(d).removesuffix("/summary")+"/htm")
+                                enrich_text(d,body["text"])
+                            except RequestLimit:
+                                break
+                            except (httpx.HTTPError,ValueError):
+                                pass
+                    with closing(db()) as c:
+                        c.execute("BEGIN IMMEDIATE")
+                        result["added"],result["duplicates"] = store_documents(c, list(docs.values()),stamp.isoformat())
+                        result["matched"]=len(docs)
+                        c.commit()
+        except RequestLimit:
+            result["status"]="daily limit reached"
+        except (httpx.HTTPError,ValueError):
+            result["status"]="request failed"
+        except Exception:
+            log.error("GovInfo scan failed")  # never log credentials or remote bodies
+            result["status"]="failed"
+        finally:
+            costs.scheduled.reset(token)
+            with closing(db()) as c:
+                result["requests"]=c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE run_id=?",(run_id,)).fetchone()[0]
+                c.execute("UPDATE govinfo_runs SET finished=?,result=? WHERE id=?",(now().isoformat(),json.dumps(result),run_id))
+                c.commit()
+        return result
+
+
+@router.get("/status")
+def status():
+    stamp=now()
+    with closing(db()) as c:
+        config=read_config(c)
+        enabled=bool(c.execute("SELECT enabled FROM news_source_settings WHERE domain='govinfo.gov'").fetchone()[0])
+        used=c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE day=?", (stamp.astimezone(timezone.utc).date().isoformat(),)).fetchone()[0]
+        history=[{**dict(r),"result":json.loads(r["result"])} for r in c.execute("SELECT * FROM govinfo_runs ORDER BY started DESC LIMIT 10")]
+        papers=[json.loads(r[0]) for r in c.execute("SELECT metadata FROM govinfo_documents JOIN news_items USING(url) ORDER BY published_at DESC LIMIT 30")]
+        total=c.execute("SELECT COUNT(*) FROM govinfo_documents JOIN news_items USING(url)").fetchone()[0]
+        from . import news
+        matcher=news.news_ticker_matcher(news.news_watchlist_symbols(),[dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")])
+        for paper in papers:
+            paper["tickers"]=matcher({"title":paper["title"],"snippet":paper["excerpt"]},"")
+    return {"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
+            "running":LOCK.locked(),"used_today_utc":used,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
+
+
+@router.put("/config")
+def configure(config: Config):
+    if len(set(config.collections))!=len(config.collections) or not set(config.collections)<=COLLECTIONS.keys():
+        raise HTTPException(422,"Choose supported collections.")
+    with closing(db()) as c:
+        c.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('govinfo_config',?)",(config.model_dump_json(),))
+        c.commit()
+    return status()
+
+
+@router.post("/run")
+async def run_now():
+    return await run("manual")
+
+
+@router.post("/test")
+async def test_api():
+    return await run("test")
+
+
+async def scheduler():
+    while True:
+        try:
+            if os.getenv("GOVINFO_API_KEY"):
+                await run("scheduled")
+        except Exception:
+            log.error("GovInfo scheduler error")
+        await asyncio.sleep(60)
+
+
+def calendar_records(today):
+    if not os.getenv("GOVINFO_API_KEY"):
+        return []
+    with closing(db()) as c:
+        rows=c.execute("""SELECT metadata FROM govinfo_documents JOIN news_items USING(url)
+            WHERE published_at>=? ORDER BY published_at DESC LIMIT 100""",((today-timedelta(days=90)).isoformat(),)).fetchall()
+    events=[]
+    for row in rows:
+        d=json.loads(row[0])
+        category=d["peak"] if d["peak"] in SUBJECTS else "Macro"
+        events.append(dict(title="GovInfo publication: "+d["title"],date=d["published_at"],category=category,
+            source=d["url"],status="publication",feed="GovInfo",uid=d["url"]+":publication",verified_at=d["modified"]))
+        for event in d["dates"]:
+            events.append(dict(title=event["label"]+": "+d["title"],date=event["date"],category=category,
+                source=d["url"],status="reported",feed="GovInfo",uid=d["url"]+":"+event["label"],verified_at=d["modified"]))
+    return events
+
+
+def holding_reviews(positions,today):
+    """Only explicit matched holdings, no implied investment advice."""
+    import hashlib
+    from . import news
+    held={r["ticker"] for r in positions if (r.get("shares") or 0)>0}
+    if not held or not os.getenv("GOVINFO_API_KEY"):
+        return []
+    with closing(db()) as c:
+        rooms=[dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")]
+        matcher=news.news_ticker_matcher(held,rooms)
+        rows=c.execute("""SELECT metadata FROM govinfo_documents JOIN news_items USING(url)
+            WHERE published_at>=? AND relevance_score>=4 ORDER BY published_at DESC LIMIT 100""",
+            ((today-timedelta(days=7)).isoformat(),)).fetchall()
+    reviews=[]
+    for row in rows:
+        d=json.loads(row[0])
+        # Match original title/excerpt, not generated metadata or broad agency acronyms.
+        matches=matcher({"title":d["title"],"snippet":d["excerpt"]},"")
+        for symbol in matches:
+            reviews.append(dict(id=hashlib.sha256((symbol+"|"+d["url"]+"|"+d["modified"]).encode()).hexdigest(),
+                ticker=symbol,title="Review GovInfo: "+d["title"],
+                detail=d["stage"]+" · Primary-source publication; verify actual impact and funding.",
+                due=d["published_at"],priority=3,source=d["url"]))
+        if len(reviews)>=8:
+            break
+    return reviews[:8]
