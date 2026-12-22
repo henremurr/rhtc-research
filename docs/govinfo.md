@@ -7,9 +7,9 @@ No key is returned to the browser. No additional paid AI or search service is us
 Eight selectable categories: Federal Register, congressional bills, public laws, committee reports,
 hearings, presidential documents, federal budget, Unified Agenda (a targeted Federal Register query).
 The search service sorts by last modified; initial 90-day and rolling seven-day update windows.
-One bounded page per category (up to 100 results); title/available excerpt must match Three Peaks terms.
+One bounded page per category (up to 500 results, at most 4,000 across all eight); title/available excerpt must match Three Peaks terms.
 Metadata and an official HTML excerpt are retrieved selectively for new records within the cap.
-No guaranteed exhaustive coverage. Date issued remains separate from modification and retrieval dates.
+The first completed scan at the higher limit revisits the 90-day window once. Scan history shows the actual retrieved count, provider-reported total when available, and relevance, duplicate and newly stored counts per collection. No guaranteed exhaustive coverage. Date issued remains separate from modification and retrieval dates.
 
 Defaults: automatic daily 05:00 America/Los_Angeles, 30 requests maximum per UTC calendar day
 (shared with manual scans and the connection test), including unsuccessful calls. Scan claims and
