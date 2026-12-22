@@ -472,7 +472,36 @@ def holding_reviews(positions,today):
             reviews.append(dict(id=hashlib.sha256((symbol+"|"+d["url"]+"|"+d["modified"]).encode()).hexdigest(),
                 ticker=symbol,title="Review GovInfo: "+d["title"],
                 detail=d["stage"]+" · Primary-source publication; verify actual impact and funding.",
-                due=d["published_at"],priority=3,source=d["url"]))
+                due=d["published_at"],priority=3,source=d["url"],peak=d["peak"]))
         if len(reviews)>=8:
             break
     return reviews[:8]
+
+
+def tracker_proposals(positions,today,account,rules):
+    from .dashboard_review import Rule
+    result={}
+    for item in holding_reviews(positions,today):
+        if any(r["source"]==item["source"] and r["ticker"]==item["ticker"] for r in rules):
+            continue
+        title=("Monitor "+item["title"].removeprefix("Review GovInfo: "))[:160]
+        rule=Rule(account=account,ticker=item["ticker"],peak=item["peak"],title=title,
+                  window="Review target; no official deadline inferred",due=today+timedelta(days=7),
+                  confirms="Official source establishes a material effect on this holding.",
+                  weakens="The proposed action changes, lacks funding, or does not apply to this holding.",
+                  source=item["source"]).model_dump(mode="json")
+        result[item["id"]]={"id":item["id"],"rule":rule,"reason":item["detail"]}
+    return result
+
+
+def calendar_health():
+    if not os.getenv("GOVINFO_API_KEY"):
+        return {"category":"Portfolio","name":"GovInfo","url":"https://www.govinfo.gov/","coverage":"not configured"}
+    with closing(db()) as c:
+        row=c.execute("SELECT started,finished,result FROM govinfo_runs WHERE trigger!='test' ORDER BY started DESC LIMIT 1").fetchone()
+        count=c.execute("SELECT COUNT(*) FROM govinfo_documents JOIN news_items USING(url)").fetchone()[0]
+    r=json.loads(row["result"]) if row else {}
+    return {"category":"Portfolio","name":"GovInfo","url":"https://www.govinfo.gov/",
+            "coverage":r.get("status","awaiting first scan"),"last_attempt":row["started"] if row else None,
+            "last_success":row["finished"] if row and r.get("status")=="completed" else None,"count":count,
+            "reason":"Official publication and explicitly stated regulatory dates only."}
