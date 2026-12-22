@@ -72,3 +72,30 @@ test('ticker grid renders every matched symbol and count, even when many stories
   ctx.renderTickerMap(new Map([['MU',1]]),map);
   assert.equal(elements.get('#news-unmatched-tickers').hidden,true);
 });
+
+test('multiple ticker accounts restrict all list actions to union of assigned symbols',()=>{
+  const ctx=vm.createContext({state:{watchlist:[
+    {symbol:'MU',account:'Fidelity IRA'},{symbol:'MU',account:'Schwab PRCA'},
+    {symbol:'NVDA',account:'Schwab PRCA'},{symbol:'OKLO',account:'Fidelity Brokerage'},
+    {symbol:'CASH',account:'Fidelity IRA'},{symbol:'AMD',account:''}
+  ]}});
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  vm.runInContext(`topicMapStories=[
+    {url:'one',topic:'AI',tickers:['MU','OKLO']},
+    {url:'two',topic:'AI',tickers:['MU','NVDA']},
+    {url:'three',topic:'Energy',tickers:['OKLO']},
+    {url:'four',topic:'AI',tickers:['AMD']},
+    {url:'five',topic:'Other topics',tickers:[]}
+  ];newsMapGrouping='ticker';selectedNewsTickerAccounts.add('Schwab PRCA');selectedNewsTickerAccounts.add('Fidelity IRA');`,ctx);
+  assert.deepEqual(Array.from(vm.runInContext('newsAccountTickerSet()',ctx)).sort(),['MU','NVDA']);
+  assert.deepEqual(Array.from(ctx.newsStoriesInAccountScope(),story=>story.url),['one','two']);
+  assert.deepEqual(Array.from(vm.runInContext("newsGroupNames(topicMapStories[0],'ticker',newsAccountTickerSet())",ctx)),['MU']);
+  vm.runInContext("selectedNewsGroups.add('MU');selectedNewsGroups.add('NVDA');",ctx);
+  assert.deepEqual(Array.from(ctx.storiesInSelectedNewsGroups(),story=>story.url),['one','two']);
+  vm.runInContext("selectedNewsTickerAccounts.clear();selectedNewsTickerAccounts.add('Vanguard 401k')",ctx);
+  assert.equal(ctx.newsStoriesInAccountScope().length,0);
+  vm.runInContext("newsMapGrouping='topic'",ctx);
+  assert.equal(ctx.newsStoriesInAccountScope().length,5);
+  vm.runInContext("newsMapGrouping='ticker';selectedNewsTickerAccounts.clear()",ctx);
+  assert.equal(ctx.newsStoriesInAccountScope().length,5);
+});
