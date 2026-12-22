@@ -62,11 +62,12 @@ function govRender(d,config=true){
 }
 async function govLoad(config=true){try{govRender(await govRequest('status'),config)}catch(e){govStatus.textContent='GovInfo unavailable: '+e.message;}}
 govPanel.addEventListener('toggle',()=>{if(govPanel.open)govLoad();});
+setInterval(()=>{if(dialog.open&&govPanel.open&&!govBusy)govLoad(false);},15000);
 govRefresh.onclick=()=>govLoad();
 govSave.onclick=async()=>{try{const collections=[...govCollections.querySelectorAll('input:checked')].map(c=>c.value);govRender(await govRequest('config','PUT',{enabled:govEnabled.checked,time_pt:govTime.value,daily_limit:Number(govLimit.value),collections}));}catch(e){govStatus.textContent='Save failed: '+e.message;}};
 async function govAction(path){
  govBusy=true;govRun.disabled=govTest.disabled=true;govStatus.textContent=path==='test'?'Testing official API…':'Scanning official documents…';
- try{const r=await govRequest(path,'POST');await govLoad(false);govStatus.textContent+=' · '+r.status;if(path==='run'){await load();if(typeof loadNews==='function')await loadNews({quiet:true});}}
+ try{const r=await govRequest(path,'POST');await govLoad(false);govStatus.textContent+=' · '+r.status;if(path==='run'&&r.status==='started'){for(let i=0;i<100;i++){await new Promise(resolve=>setTimeout(resolve,5000));const d=await govRequest('status');govRender(d,false);if(!d.running)break;}await load();if(typeof loadNews==='function')await loadNews({quiet:true});}}
  catch(e){govStatus.textContent='GovInfo request failed: '+e.message;}
  finally{govBusy=false;await govLoad(false);}
 }
