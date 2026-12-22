@@ -215,9 +215,17 @@ def evidence(doc):
             " Verify scope and funding separately; publication does not establish a contract award.")[:3000]
 
 
-def store_documents(c, records, stamp):
+def watchlist_symbols(c):
+    # News and watchlist share this SQLite file. Never open a second writer
+    # while the caller holds BEGIN IMMEDIATE (watchlist initialization writes).
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='symbols'").fetchone():
+        return set()
+    return {str(r[0]).strip().upper() for r in c.execute("SELECT DISTINCT symbol FROM symbols") if r[0]}
+
+
+def store_documents(c, records, stamp, *, enrichment=False):
     from . import news
-    symbols = news.news_watchlist_symbols()
+    symbols = watchlist_symbols(c)
     urls, added, duplicates = [], 0, 0
     for d in records:
         url = d["url"]
@@ -225,7 +233,7 @@ def store_documents(c, records, stamp):
             continue
         old = c.execute("SELECT modified FROM govinfo_documents WHERE url=?", (url,)).fetchone()
         exists = c.execute("SELECT 1 FROM news_items WHERE url=?", (url,)).fetchone()
-        if old and old[0] == d["modified"] and exists:
+        if old and old[0] == d["modified"] and exists and not enrichment:
             duplicates += 1
             continue
         snippet = evidence(d)
@@ -241,7 +249,8 @@ def store_documents(c, records, stamp):
         urls.append(url)
         added += int(not exists)
     news.assign_ingested_topics(c, urls)
-    news.source_event(c,"govinfo.gov",retrieved=len(records),high=len(records),duplicates=duplicates)
+    if not enrichment:
+        news.source_event(c,"govinfo.gov",retrieved=len(records),high=len(records),duplicates=duplicates)
     return added,duplicates
 
 
@@ -251,6 +260,10 @@ def claim(trigger):
         c.execute("BEGIN IMMEDIATE")
         config = read_config(c)
         enabled = c.execute("SELECT enabled FROM news_source_settings WHERE domain='govinfo.gov'").fetchone()[0]
+        utc_day = stamp.astimezone(timezone.utc).date().isoformat()
+        used = c.execute("SELECT COUNT(*) FROM govinfo_requests WHERE day=?", (utc_day,)).fetchone()[0]
+        if used >= config.daily_limit:
+            return None
         if not enabled or (trigger == "scheduled" and (not config.enabled or stamp.strftime("%H:%M") < config.time_pt)):
             return None
         if c.execute("SELECT 1 FROM govinfo_runs WHERE finished IS NULL AND started>?", ((stamp-timedelta(minutes=20)).isoformat(),)).fetchone():
@@ -316,6 +329,7 @@ async def run(trigger="manual"):
         stamp = now()
         result = {"status":"completed","added":0,"duplicates":0,"matched":0,"collections":{},"api_cost_usd":0}
         token = costs.scheduled.set(trigger=="scheduled")
+        phase = "initialize"
         try:
             with closing(db()) as c:
                 initial = not c.execute("SELECT 1 FROM govinfo_runs WHERE finished IS NOT NULL AND json_extract(result,'$.status')='completed' AND trigger!='test'").fetchone()
@@ -329,27 +343,47 @@ async def run(trigger="manual"):
                     result.update(catalog=sorted(x for x in found if isinstance(x,str)), search_results=len(sample.get("results",[])),status="completed" if found and isinstance(sample.get("results"),list) else "partial")
                 else:
                     for collection in config.collections:
+                        phase = "search " + collection
                         try:
                             data = await request(client,run_id,"POST","/search",search_payload(collection,cutoff))
                             rows = data.get("results")
                             if not isinstance(rows,list):
                                 raise ValueError("Missing results")
                             result["collections"][collection] = {"retrieved":len(rows),"bounded":len(rows)>=MAX_PAGES}
+                            batch = {}
                             for raw in rows[:MAX_PAGES]:
                                 d = normalize(raw,stamp.date(),cutoff)
                                 if d:
-                                    docs[d["url"]] = d
+                                    if d["url"] not in docs:
+                                        batch[d["url"]] = d
+                                        docs[d["url"]] = d
+                            phase = "save " + collection
+                            with closing(db()) as c:
+                                c.execute("BEGIN IMMEDIATE")
+                                added, duplicates = store_documents(c, list(batch.values()), stamp.isoformat())
+                                c.commit()
+                            result["added"] += added
+                            result["duplicates"] += duplicates
+                            result["matched"] = len(docs)
                         except RequestLimit:
                             result["status"]="daily limit reached"
                             break
                         except (httpx.HTTPError,ValueError) as exc:
                             result["collections"][collection]={"error":f"HTTP {exc.response.status_code}" if isinstance(exc,httpx.HTTPStatusError) else "request failed"}
                             result["status"]="partial"
-                    # Metadata calls are reserved for new/changed documents; prioritize regulations/laws.
+                    # Search records are durable now, even if optional detail retrieval fails.
+                    phase = "select enrichment"
                     with closing(db()) as c:
-                        fresh = [d for d in docs.values() if not c.execute("SELECT 1 FROM govinfo_documents WHERE url=? AND modified=?",(d["url"],d["modified"])).fetchone()]
+                        fresh = []
+                        for d in docs.values():
+                            row = c.execute("SELECT metadata FROM govinfo_documents JOIN news_items USING(url) WHERE url=? AND modified=?", (d["url"],d["modified"])).fetchone()
+                            if row:
+                                saved = json.loads(row[0])
+                                if not saved.get("detail_checked"):
+                                    fresh.append(saved)
                     fresh.sort(key=lambda d:(d["collection"] in {"FR","PLAW"},d["published_at"]),reverse=True)
                     for d in fresh:
+                        phase = "enrich document"
                         try:
                             enrich(d, await request(client,run_id,"GET",summary_path(d)))
                         except RequestLimit:
@@ -361,21 +395,24 @@ async def run(trigger="manual"):
                                 body=await request(client,run_id,"GET",summary_path(d).removesuffix("/summary")+"/htm")
                                 enrich_text(d,body["text"])
                             except RequestLimit:
-                                break
+                                # Retain the successful metadata even if the detail cap is reached.
+                                pass
                             except (httpx.HTTPError,ValueError):
                                 pass
-                    with closing(db()) as c:
-                        c.execute("BEGIN IMMEDIATE")
-                        result["added"],result["duplicates"] = store_documents(c, list(docs.values()),stamp.isoformat())
-                        result["matched"]=len(docs)
-                        c.commit()
+                        phase = "save enrichment"
+                        with closing(db()) as c:
+                            c.execute("BEGIN IMMEDIATE")
+                            store_documents(c,[d],stamp.isoformat(),enrichment=True)
+                            c.commit()
         except RequestLimit:
             result["status"]="daily limit reached"
         except (httpx.HTTPError,ValueError):
             result["status"]="request failed"
-        except Exception:
-            log.error("GovInfo scan failed")  # never log credentials or remote bodies
+        except Exception as exc:
+            # Record the stage and exception class only, never credentials or bodies.
+            log.error("GovInfo scan failed at %s (%s)",phase,type(exc).__name__)
             result["status"]="failed"
+            result["error"]=f"{phase}: {type(exc).__name__}"
         finally:
             costs.scheduled.reset(token)
             with closing(db()) as c:
@@ -396,10 +433,11 @@ def status():
         papers=[json.loads(r[0]) for r in c.execute("SELECT metadata FROM govinfo_documents JOIN news_items USING(url) ORDER BY published_at DESC LIMIT 30")]
         total=c.execute("SELECT COUNT(*) FROM govinfo_documents JOIN news_items USING(url)").fetchone()[0]
         from . import news
-        matcher=news.news_ticker_matcher(news.news_watchlist_symbols(),[dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")])
+        matcher=news.news_ticker_matcher(watchlist_symbols(c),[dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")])
         for paper in papers:
             paper["tickers"]=matcher({"title":paper["title"],"snippet":paper["excerpt"]},"")
-    return {"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
+    reset = datetime.combine(stamp.astimezone(timezone.utc).date()+timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+    return {"reset_at":reset.isoformat(),"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
             "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
 
 
