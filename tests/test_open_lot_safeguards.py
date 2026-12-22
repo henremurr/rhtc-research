@@ -166,8 +166,17 @@ class CashDuplicateReview(unittest.TestCase):
                 return buffer.getvalue().encode()
             self.assertEqual(import_history(path, "A", export())["added"], 2)
             self.assertEqual(import_history(path, "A", export())["added"], 0)
-            self.assertEqual(import_history(path, "A", export(True), "Fidelity IRA")["added"], 2)
+            self.assertEqual(import_history(path, "A", export(True), "Fidelity IRA")["added"], 0)
             self.assertEqual(import_history(path, "B", export())["added"], 2)
+            # Recreate legacy duplicates from the old importer. Keep two
+            # distinct identical occurrences and a note attached to the copy.
+            with sqlite3.connect(path) as db:
+                db.execute("ALTER TABLE trading_transactions ADD COLUMN cash_note TEXT")
+                db.execute("""INSERT INTO trading_transactions(account,fingerprint,occurrence,trade_date,action,symbol,
+                    description,account_type,price,quantity,commission,fees,interest,amount,cash_balance,settlement_date,broker,cash_note)
+                    SELECT account,'ira:'||fingerprint,occurrence,trade_date,action,symbol,description,account_type,
+                    price,quantity,commission,fees,interest,amount,'',settlement_date,'Fidelity IRA','Review'
+                    FROM trading_transactions WHERE account='A'""")
             app = FastAPI()
             register(app, lambda: path)
             client = TestClient(app)
@@ -193,3 +202,76 @@ class CashDuplicateReview(unittest.TestCase):
             self.assertEqual(standalone["activity_periods"][0]["count"], 2)
             with sqlite3.connect(path) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions").fetchone()[0], 6)
+            plan = report["reconciliation"]
+            self.assertEqual(plan["pairs"], 2)
+            self.assertEqual(plan["cash_pairs"], 2)
+            self.assertEqual(standalone["reconciliation"]["pairs"], 0)
+            endpoint = "/api/cash-activity-report/reconcile-duplicates"
+            body = {"accounts": ["A"], "year": 2026, "revision": plan["revision"]}
+            headers = {"X-RHTC-Confirm": "archive-fidelity-duplicates"}
+            self.assertEqual(client.post(endpoint, json=body).status_code, 400)
+            self.assertEqual(client.post(endpoint, json={**body, "revision": "0"*64}, headers=headers).status_code, 409)
+            confirmed = client.post(endpoint, json=body, headers=headers)
+            self.assertEqual(confirmed.status_code, 200)
+            self.assertEqual(confirmed.json()["archived"], 2)
+            report = client.get("/api/cash-activity-report", params=params).json()
+            self.assertEqual(report["activity_periods"][0]["count"], 2)
+            self.assertEqual(Decimal(report["activity_periods"][0]["subtotal"]), Decimal("-64600"))
+            self.assertEqual(report["reconciliation"]["pairs"], 0)
+            # Identical legitimate occurrences still appear in review.
+            self.assertEqual(len(report["duplicate_candidates"][0]["entries"]), 2)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM fidelity_duplicate_archive").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE account='A' AND cash_note='Review' AND cash_balance='10000'").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE account='B'").fetchone()[0], 2)
+            self.assertEqual(client.post(endpoint, json=body, headers=headers).status_code, 409)
+            self.assertEqual(import_history(path, "A", export(True), "Fidelity IRA")["added"], 0)
+            # Reverse order: the IRA record is retained and enriched with
+            # cash balance from the standard export.
+            with sqlite3.connect(path) as db:
+                db.execute("DELETE FROM trading_transactions WHERE account='A'")
+            self.assertEqual(import_history(path, "A", export(True), "Fidelity IRA")["added"], 2)
+            self.assertEqual(import_history(path, "A", export())["added"], 0)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE account='A' AND broker='Fidelity IRA' AND cash_balance='10000'").fetchone()[0], 2)
+
+
+    def test_reconciliation_includes_trades_but_blocks_conflicting_notes_and_preserves_other_years(self):
+        from app.options.trading_import import HEADERS, import_history
+        import csv
+        from io import StringIO
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.sqlite"
+            stream = StringIO()
+            writer = csv.writer(stream)
+            writer.writerow(HEADERS)
+            writer.writerow(["01/02/2026", "YOU BOUGHT", "ABC", "ABC", "Cash",
+                             "10", "100", "", "", "", "-1000", "", ""])
+            writer.writerow(["01/03/2026", "DIVIDEND RECEIVED", "ABC", "ABC", "Cash",
+                             "", "", "", "", "", "20", "", ""])
+            writer.writerow(["12/31/2025", "DIVIDEND RECEIVED", "ABC", "ABC", "Cash",
+                             "", "", "", "", "", "10", "", ""])
+            import_history(path, "A", stream.getvalue().encode())
+            with sqlite3.connect(path) as db:
+                db.execute("ALTER TABLE trading_transactions ADD COLUMN cash_note TEXT")
+                db.execute("""INSERT INTO trading_transactions(account,fingerprint,occurrence,trade_date,action,symbol,
+                    description,account_type,price,quantity,commission,fees,interest,amount,cash_balance,settlement_date,broker,cash_note)
+                    SELECT account,'ira:'||fingerprint,occurrence,trade_date,action,symbol,description,account_type,
+                    price,quantity,commission,fees,interest,amount,cash_balance,settlement_date,'Fidelity IRA','Copy'
+                    FROM trading_transactions""")
+                db.execute("UPDATE trading_transactions SET cash_note='Original' WHERE broker='Fidelity' AND trade_date='2026-01-03'")
+            app = FastAPI()
+            register(app, lambda: path)
+            client = TestClient(app)
+            params = {"account": "A", "year": 2026, "grouping": "annual"}
+            plan = client.get("/api/cash-activity-report", params=params).json()["reconciliation"]
+            self.assertEqual((plan["pairs"], plan["cash_pairs"], plan["other_pairs"], plan["blocked"]), (1, 0, 1, 1))
+            response = client.post("/api/cash-activity-report/reconcile-duplicates",
+                                   json={"accounts": ["A"], "year": 2026, "revision": plan["revision"]},
+                                   headers={"X-RHTC-Confirm": "archive-fidelity-duplicates"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["archived"], 1)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE trade_date='2026-01-02'").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE trade_date='2026-01-03'").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE trade_date='2025-12-31'").fetchone()[0], 2)
