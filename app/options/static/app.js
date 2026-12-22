@@ -4507,7 +4507,7 @@ let newsTickerOrder='ticker';
 const selectedNewsTickerAccounts=new Set();
 function newsAccountTickerSet(grouping=newsMapGrouping,accounts=selectedNewsTickerAccounts,rows=null){
   if(grouping!=='ticker'||!accounts.size)return null;
-  return new Set((rows||state.watchlist).filter(row=>accounts.has(row.account)&&row.symbol&&row.symbol!=='CASH').map(row=>row.symbol));
+  return new Set((rows||state.watchlist).filter(row=>accounts.has(row.account)&&row.symbol&&row.symbol!=='CASH'&&typeof row.quantity!=='boolean'&&Number.isFinite(Number(row.quantity))&&Number(row.quantity)>0).map(row=>row.symbol));
 }
 function newsAccountLabel(account){return account==='Schwab PRCA'?'Schwab PCRA':account;}
 function syncNewsTickerAccountLabel(){
