@@ -13,7 +13,11 @@ No guaranteed exhaustive coverage. Date issued remains separate from modificatio
 
 Defaults: automatic daily 05:00 America/Los_Angeles, 30 requests maximum per UTC calendar day
 (shared with manual scans and the connection test), including unsuccessful calls. Scan claims and
-request counts are persisted. Manual scan and API test are independent of the paid news scanner.
+request counts are persisted. The separately confirmed Run now — override daily limit action
+bypasses only the application's daily limit for one manual scan (maximum 30 requests per run).
+All requests still count toward today's total, and the saved schedule and normal daily allowance
+are unchanged. The override cannot run while another scan is active or the source is disabled.
+A provider HTTP 429 stops the run immediately; no provider limit is overridden. Manual scan and API test are independent of the paid news scanner.
 Disable GovInfo in the source manager to stop all retrieval; disable automatic schedule to allow manual only.
 The cost ledger and Application Metrics report GovInfo at an estimated zero provider fee.
 
