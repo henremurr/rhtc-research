@@ -38,7 +38,7 @@ MONTH_DATE = r"(?:January|February|March|April|May|June|July|August|September|Oc
 STAGES = {"ih":"Introduced in House", "is":"Introduced in Senate", "rh":"Reported in House", "rs":"Reported in Senate", "eh":"Passed House version", "es":"Passed Senate version", "enr":"Enrolled bill (not proof of enactment)", "rfs":"Referred in Senate", "rfh":"Referred in House"}
 LOCK = asyncio.Lock()
 MANUAL_TASK = None
-MAX_PAGES = 100
+RECORD_LIMIT = 500
 OVERRIDE_LIMIT = 30
 
 
@@ -114,7 +114,7 @@ def search_payload(collection, start):
     query = f"collection:({code}) AND ({phrases}) AND lastModified:range({start.isoformat()}T00:00:00Z,)"
     if collection == "AGENDA":
         query = f'collection:(FR) AND ("unified agenda" OR "regulatory plan") AND lastModified:range({start.isoformat()}T00:00:00Z,)'
-    return {"query": query, "pageSize": str(MAX_PAGES), "offsetMark": "*",
+    return {"query": query, "pageSize": str(RECORD_LIMIT), "offsetMark": "*",
             "sorts": [{"field": "lastModified", "sortOrder": "DESC"}]}
 
 
@@ -341,12 +341,13 @@ async def run(trigger="manual"):
             return {"status":"not due, disabled or already running"}
         run_id, config = claimed
         stamp = now()
-        result = {"status":"completed","added":0,"duplicates":0,"matched":0,"collections":{},"api_cost_usd":0}
+        result = {"status":"completed","added":0,"duplicates":0,"matched":0,"collections":{},"api_cost_usd":0,"record_limit":RECORD_LIMIT}
         token = costs.scheduled.set(trigger=="scheduled")
         phase = "initialize"
         try:
             with closing(db()) as c:
-                initial = not c.execute("SELECT 1 FROM govinfo_runs WHERE finished IS NOT NULL AND json_extract(result,'$.status')='completed' AND trigger!='test'").fetchone()
+                # Revisit the initial window once after increasing the old 100-record limit.
+                initial = not c.execute("SELECT 1 FROM govinfo_runs WHERE finished IS NOT NULL AND json_extract(result,'$.status')='completed' AND trigger!='test' AND json_extract(result,'$.record_limit')>=?", (RECORD_LIMIT,)).fetchone()
             cutoff = stamp.date()-timedelta(days=90 if initial else 7)
             docs = {}
             async with httpx.AsyncClient(headers={"X-Api-Key":key},timeout=15,follow_redirects=False,trust_env=False) as client:
@@ -363,21 +364,32 @@ async def run(trigger="manual"):
                             rows = data.get("results")
                             if not isinstance(rows,list):
                                 raise ValueError("Missing results")
-                            result["collections"][collection] = {"retrieved":len(rows),"bounded":len(rows)>=MAX_PAGES}
-                            batch = {}
-                            for raw in rows[:MAX_PAGES]:
+                            available = data.get("count")
+                            if type(available) is not int or available < len(rows):
+                                available = None
+                            detail = {"retrieved":len(rows),"limit":RECORD_LIMIT,
+                                      "available":available,"bounded":len(rows)>RECORD_LIMIT or
+                                      (available>len(rows) if available is not None else len(rows)>=RECORD_LIMIT)}
+                            result["collections"][collection] = detail
+                            batch, relevant = {}, set()
+                            overlap = 0
+                            for raw in rows[:RECORD_LIMIT]:
                                 d = normalize(raw,stamp.date(),cutoff)
                                 if d:
+                                    relevant.add(d["url"])
                                     if d["url"] not in docs:
                                         batch[d["url"]] = d
                                         docs[d["url"]] = d
+                                    else:
+                                        overlap += 1
                             phase = "save " + collection
                             with closing(db()) as c:
                                 c.execute("BEGIN IMMEDIATE")
                                 added, duplicates = store_documents(c, list(batch.values()), stamp.isoformat())
                                 c.commit()
                             result["added"] += added
-                            result["duplicates"] += duplicates
+                            result["duplicates"] += duplicates + overlap
+                            detail.update(relevant=len(relevant),duplicates=duplicates+overlap,added=added)
                             result["matched"] = len(docs)
                         except RequestLimit:
                             result["status"]="override request limit reached" if trigger=="manual_override" else "daily limit reached"
@@ -455,7 +467,7 @@ def status():
             paper["tickers"]=matcher({"title":paper["title"],"snippet":paper["excerpt"]},"")
     reset = datetime.combine(stamp.astimezone(timezone.utc).date()+timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     return {"reset_at":reset.isoformat(),"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
-            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"override_limit":OVERRIDE_LIMIT,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
+            "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"override_limit":OVERRIDE_LIMIT,"record_limit":RECORD_LIMIT,"api_cost_usd":0,"history":history,"documents":papers,"total":total}
 
 
 @router.put("/config")
