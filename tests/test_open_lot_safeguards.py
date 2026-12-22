@@ -149,6 +149,51 @@ class CashAnnualReport(unittest.TestCase):
 
 
 class CashDuplicateReview(unittest.TestCase):
+    def test_archive_both_obsolete_processing_entries_allows_completed_import(self):
+        from app.options.trading_import import HEADERS, import_history
+        import csv
+        from io import StringIO
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cash.sqlite"
+            def export(balances):
+                stream = StringIO()
+                writer = csv.writer(stream)
+                writer.writerow(HEADERS)
+                for balance in balances:
+                    writer.writerow(["12/15/2026", "Electronic Funds Transfer Paid", "", "", "Cash",
+                                     "", "", "", "", "", "-100", balance, ""])
+                return stream.getvalue().encode()
+            provisional = export(["Processing", "Processing"])
+            import_history(path, "A", provisional)
+            import_history(path, "B", provisional)
+            app = FastAPI()
+            register(app, lambda: path)
+            client = TestClient(app)
+            params = {"account":"A","year":2026,"grouping":"annual"}
+            def report():
+                return client.get("/api/cash-activity-report", params=params).json()
+            group = report()["duplicate_candidates"][0]
+            self.assertTrue(group["archive_processing"])
+            endpoint = "/api/cash-activity-report/review-group"
+            headers = {"X-RHTC-Confirm":"review-cash-group"}
+            body = {"accounts":["A"],"year":2026,"revision":group["revision"],"decision":"archive_processing"}
+            result = client.post(endpoint, json=body, headers=headers)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["archived"], 2)
+            self.assertEqual(report()["activity_periods"], [])
+            self.assertEqual(report()["reconciliation"]["previously_archived"], 2)
+            self.assertEqual(import_history(path, "A", provisional)["added"], 0)
+            self.assertEqual(import_history(path, "A", export(["", ""]))["added"], 0)
+            self.assertEqual(import_history(path, "A", export(["1100", "1000"]))["added"], 2)
+            self.assertEqual(report()["activity_periods"][0]["count"], 2)
+            completed = report()["duplicate_candidates"][0]
+            self.assertFalse(completed["archive_processing"])
+            self.assertEqual(client.post(endpoint, json={**body,"revision":completed["revision"]},headers=headers).status_code,409)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM trading_transactions WHERE account='B'").fetchone()[0],2)
+                self.assertEqual(db.execute("SELECT count(*) FROM fidelity_duplicate_archive").fetchone()[0],2)
+            self.assertEqual(import_history(path, "A", provisional)["added"], 0)
+
     def test_manual_cash_review_decisions_and_archival(self):
         from app.options.trading_import import HEADERS, import_history
         import csv
