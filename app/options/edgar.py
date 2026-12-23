@@ -39,7 +39,7 @@ def now():
 class Settings(BaseModel):
     enabled: bool = True
     scan_time: str = Field(default="05:30",pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
-    daily_limit: int = Field(default=400,ge=1,le=600)
+    daily_limit: int = Field(default=600,ge=1,le=600)
     lookback: int = Field(default=30,ge=1,le=90)
 
 def db():
@@ -259,6 +259,9 @@ def status(ticker:str="",form:str="",offset:int=0):
         allowed={e["ticker"] for e in p}
         q="SELECT metadata,EXISTS(SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession) AS analyzed FROM edgar_filings f WHERE 1=1"
         args=[]
+        if not allowed: q+=" AND 0"
+        else:
+            q+=" AND ticker IN ("+",".join("?" for _ in allowed)+")"; args.extend(sorted(allowed))
         if ticker: q+=" AND ticker=?"; args.append(ticker)
         if form: q+=" AND form=?"; args.append(form)
         rows=[{**json.loads(r[0]),"analyzed":bool(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC LIMIT 101 OFFSET ?",(*args,max(0,offset))) if json.loads(r[0])["ticker"] in allowed]
@@ -336,7 +339,7 @@ def has_tables(c):
 def calendar_records(today,c):
     if not has_tables(c): return []
     rows=c.execute("SELECT metadata FROM edgar_filings WHERE filed>=? ORDER BY filed DESC LIMIT 100",((today-timedelta(days=30)).isoformat(),))
-    return [dict(title=f'SEC filing: {d["ticker"]} {d["form"]}',date=d["filed"],category=d["peak"],source=d["url"],
+    return [dict(title=f'SEC filing: {d["ticker"]} {d["form"]}',date=d["filed"],category=d["peak"] if d["peak"] in {"AI/I","EFM/I","DS/I"} else "Portfolio",ticker=d["ticker"],source=d["url"],
                  status="publication",feed="SEC EDGAR",uid=d["accession"]+":"+d["ticker"],verified_at=d["filed"])
             for r in rows for d in [json.loads(r[0])] if d["form"].removesuffix("/A") in REPORTS]
 
@@ -344,6 +347,13 @@ def holding_reviews(positions,today,c):
     if not has_tables(c): return []
     held={r["ticker"] for r in positions if (r.get("shares") or 0)>0}
     result=[]
+    for r in c.execute("SELECT ticker,data FROM edgar_financials"):
+        if r[0] not in held: continue
+        data=json.loads(r[1])
+        if not data.get("periods") or data["periods"][0]["filed"]<(today-timedelta(days=30)).isoformat(): continue
+        for flag in data["alerts"]:
+            result.append(dict(id=hashlib.sha256((r[0]+flag["label"]+flag["end"]).encode()).hexdigest(),ticker=r[0],title=f'SEC financial review: {r[0]}',detail=f'{flag["label"]} {flag["change"]}{flag["unit"]} versus preceding quarter; verify comparability.',due=data["periods"][0]["filed"],priority=3,source=data["source"],peak="Portfolio"))
+    if len(result)>=8: return result[:8]
     for r in c.execute("SELECT metadata FROM edgar_filings WHERE filed>=? ORDER BY filed DESC",((today-timedelta(days=7)).isoformat(),)):
         d=json.loads(r[0])
         if d["ticker"] not in held or d["form"].removesuffix("/A") not in REPORTS|{"4","S-1","S-3","424B5"}: continue
@@ -366,3 +376,11 @@ def ticker_context(symbol):
             return {"filings":filings,"financials":json.loads(row[0]) if row else None,"checked":row[1] if row else None}
     except Exception:
         return {}
+
+def calendar_health(c):
+    row=c.execute("SELECT started,result FROM edgar_runs WHERE trigger!='test' ORDER BY started DESC LIMIT 1").fetchone() if has_tables(c) else None
+    result=json.loads(row[1]) if row else {}
+    return {"category":"Portfolio","name":"SEC EDGAR","url":"https://www.sec.gov/edgar/search/",
+            "coverage":result.get("status","awaiting first scan"),"last_attempt":row[0] if row else None,
+            "count":c.execute("SELECT COUNT(*) FROM edgar_filings").fetchone()[0] if has_tables(c) else 0,
+            "reason":"Issuer filing dates only; not scheduled earnings or inferred catalysts."}
