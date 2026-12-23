@@ -1,0 +1,346 @@
+"""SEC EDGAR issuer monitoring. Scheduled retrieval is free and never calls AI."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import json
+import logging
+import math
+import re
+import time
+from zoneinfo import ZoneInfo
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from app.application_metrics import workflow
+from . import govinfo
+
+router = APIRouter(prefix="/edgar", tags=["SEC intelligence"])
+log = logging.getLogger(__name__)
+LOCK = asyncio.Lock()
+DOC_LOCK = asyncio.Lock()
+PACE = asyncio.Lock()
+LAST = 0.0
+HEADERS = {"User-Agent": "RHTC Research Dashboard admin@rhtc2025.com",
+           "Accept-Encoding": "gzip, deflate"}
+INDEX = "https://www.sec.gov/files/company_tickers.json"
+FORMS = {"10-K","10-Q","8-K","20-F","40-F","6-K","4","3","5","S-1","S-3","424B2","424B5","DEF 14A","SC 13D","SC 13G","13D","13G"}
+REPORTS = {"10-K","10-Q","20-F","40-F","8-K","6-K"}
+ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
+PATH = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?$")
+MAX_TEXT = 8_000_000
+
+def now():
+    return datetime.now(timezone.utc)
+
+class Settings(BaseModel):
+    enabled: bool = True
+    scan_time: str = Field(default="05:30",pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    daily_limit: int = Field(default=400,ge=1,le=600)
+    lookback: int = Field(default=30,ge=1,le=90)
+
+def db():
+    from .news import connect_db
+    c = connect_db()
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS edgar_config (id INTEGER PRIMARY KEY CHECK(id=1), config TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edgar_filings (accession TEXT NOT NULL, ticker TEXT NOT NULL, filed TEXT NOT NULL,
+        form TEXT NOT NULL, metadata TEXT NOT NULL, PRIMARY KEY(accession,ticker));
+    CREATE TABLE IF NOT EXISTS edgar_financials (ticker TEXT PRIMARY KEY, checked TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edgar_runs (id TEXT PRIMARY KEY, started TEXT NOT NULL, trigger TEXT NOT NULL, result TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edgar_requests (stamp TEXT NOT NULL, day TEXT NOT NULL, operation TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edgar_briefs (accession TEXT PRIMARY KEY, result TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edgar_text (accession TEXT PRIMARY KEY, content TEXT NOT NULL);
+    """)
+    return c
+
+def config(c):
+    row=c.execute("SELECT config FROM edgar_config WHERE id=1").fetchone()
+    return Settings.model_validate_json(row[0]) if row else Settings()
+
+async def sec_get(client,url):
+    """Shared process-wide pacing, including existing SEC facts client."""
+    global LAST
+    async with PACE:
+        await asyncio.sleep(max(0, 0.5-(time.monotonic()-LAST)))
+        LAST=time.monotonic()
+    response=await client.get(url)
+    response.raise_for_status()
+    return response
+
+class Budget:
+    def __init__(self,override=False):
+        with closing(db()) as c:
+            self.limit=config(c).daily_limit
+            self.day=now().date().isoformat()
+            self.used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(self.day,)).fetchone()[0]
+        self.remaining=self.limit if override else max(0,self.limit-self.used)
+        self.count=0
+    async def get(self,client,url,operation):
+        if self.remaining<=0:
+            raise HTTPException(429,"EDGAR daily request allowance exhausted. Use a confirmed override if necessary.")
+        with closing(db()) as c:
+            c.execute("INSERT INTO edgar_requests VALUES(?,?,?)",(now().isoformat(),now().date().isoformat(),operation))
+            c.commit()
+        self.remaining-=1
+        self.count+=1
+        return await sec_get(client,url)
+
+def client():
+    return httpx.AsyncClient(headers=HEADERS,timeout=30,trust_env=False,follow_redirects=False)
+
+METRICS={
+    "revenue":("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"),
+    "gross_profit":("GrossProfit",), "operating_income":("OperatingIncomeLoss",),
+    "net_income":("NetIncomeLoss","ProfitLoss"),"eps":("EarningsPerShareDiluted",),
+    "cash_flow":("NetCashProvidedByUsedInOperatingActivities",),
+    "capex":("PaymentsToAcquirePropertyPlantAndEquipment",),
+    "cash":("CashAndCashEquivalentsAtCarryingValue",),
+    "debt":("LongTermDebtAndCapitalLeaseObligations","LongTermDebt"),
+    "shares":("CommonStockSharesOutstanding","WeightedAverageNumberOfDilutedSharesOutstanding"),
+    "rd":("ResearchAndDevelopmentExpense",),"interest":("InterestExpense","InterestAndDebtExpense")
+}
+INSTANT={"cash","debt","shares"}
+
+def quarterly_facts(payload):
+    """Use actual 70–110-day durations, not year-to-date cash flows. No fabricated Q4."""
+    gaap=payload.get("facts",{}).get("us-gaap",{})
+    periods={}
+    for key,tags in METRICS.items():
+        for tag in tags:
+            unit="USD/shares" if key=="eps" else "shares" if key=="shares" else "USD"
+            for x in gaap.get(tag,{}).get("units",{}).get(unit,[]):
+                try:
+                    end=date.fromisoformat(x["end"])
+                    val=float(x["val"])
+                    if not math.isfinite(val) or x.get("form","").removesuffix("/A") not in {"10-K","10-Q","20-F","40-F"}: continue
+                    if key in INSTANT:
+                        if x.get("start"): continue
+                    elif not 70 <= (end-date.fromisoformat(x["start"])).days <= 110: continue
+                    rank=(len(tags)-tags.index(tag),x.get("filed",""),x.get("accn",""))
+                    p=periods.setdefault(end.isoformat(),{})
+                    if key not in p or rank>p[key][0]: p[key]=(rank,val,tag,x.get("filed",""))
+                except (KeyError,ValueError,TypeError): continue
+    out=[]
+    for end,p in sorted(periods.items(),reverse=True):
+        if not any(k in p for k in ("revenue","net_income","operating_income","gross_profit")): continue
+        vals={k:v[1] for k,v in p.items()}
+        if vals.get("revenue",0)>0:
+            for k in ("gross","operating"):
+                if k+"_profit" in vals: vals[k+"_margin"]=100*vals[k+"_profit"]/vals["revenue"]
+                if k+"_income" in vals: vals[k+"_margin"]=100*vals[k+"_income"]/vals["revenue"]
+        if "cash_flow" in vals and "capex" in vals: vals["fcf"]=vals["cash_flow"]-vals["capex"]
+        out.append({"end":end,"values":vals,"tags":{k:v[2] for k,v in p.items()},
+                    "filed":max(v[3] for v in p.values())})
+    return out[:12]
+
+def alerts(periods):
+    if len(periods)<2: return []
+    a,b=periods[0],periods[1]
+    if not 70 <= (date.fromisoformat(a["end"])-date.fromisoformat(b["end"])).days <= 110: return []
+    result=[]
+    for key,label,threshold,margin in [("gross_margin","Gross margin fell",5,True),("operating_margin","Operating margin fell",5,True),
+                                       ("debt","Reported long-term debt increased",20,False),("shares","Reported shares outstanding increased",5,False)]:
+        x,y=a["values"].get(key),b["values"].get(key)
+        if x is None or y is None: continue
+        if not margin and (a["tags"].get(key)!=b["tags"].get(key) or y<=0): continue
+        change=y-x if margin else 100*(x-y)/y
+        if change>=threshold: result.append({"label":label,"change":round(change,1),"unit":"pp" if margin else "%","end":a["end"]})
+    return result
+
+def filing_rows(sub,ticker,cik,cutoff,entry):
+    recent=sub.get("filings",{}).get("recent",{})
+    for i,accession in enumerate(recent.get("accessionNumber",[])):
+        def get(k): return (recent.get(k) or [])[i] if i<len(recent.get(k) or []) else ""
+        form,day,name=get("form"),get("filingDate"),get("primaryDocument")
+        if not ACCESSION.fullmatch(accession) or not isinstance(day,str) or day<cutoff or form.removesuffix("/A") not in FORMS: continue
+        if not PATH.fullmatch(name) or ".." in name: continue
+        base=f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-','')}/"
+        yield {"accession":accession,"ticker":ticker,"company":sub.get("name",ticker),"form":form,
+               "filed":day,"period":get("reportDate"),"items":get("items"),"url":base+name,
+               "base":base,"name":name,"peak":(entry["peaks"] or ["Other"])[0],"held":entry["held"]}
+
+def store_filings(c,rows):
+    count=0
+    for d in rows:
+        count+=c.execute("INSERT OR IGNORE INTO edgar_filings VALUES(?,?,?,?,?)",
+            (d["accession"],d["ticker"],d["filed"],d["form"],json.dumps(d))).rowcount
+        if d["form"].removesuffix("/A") not in REPORTS: continue
+        if c.execute("SELECT 1 FROM permanently_deleted_news WHERE url=?",(d["url"],)).fetchone(): continue
+        stamp=now().isoformat()
+        title=f'{d["ticker"]} — SEC Form {d["form"]}'
+        snippet=f'{d["company"]} filed {d["form"]}; filing date {d["filed"]}; report period {d["period"] or "not supplied"}. Official filing; content not yet analyzed.'
+        c.execute("""INSERT OR IGNORE INTO news_items(url,title,source,published_at,snippet,peak,first_seen_at,last_seen_at,relevance_score)
+                    VALUES(?,?,'sec.gov',?,?,?,?,?,?)""",(d["url"],title,d["filed"],snippet,d["peak"],stamp,stamp,5))
+    return count
+
+@workflow("SEC EDGAR Scan")
+async def run(trigger):
+    if LOCK.locked(): raise HTTPException(409,"EDGAR is already running.")
+    async with LOCK:
+        import uuid
+        run_id=uuid.uuid4().hex
+        with closing(db()) as c:
+            cfg=config(c)
+            portfolio=govinfo.portfolio_context(c)
+            previous=c.execute("SELECT started FROM edgar_runs WHERE trigger='scheduled' ORDER BY started DESC LIMIT 1").fetchone()
+            if trigger=="scheduled":
+                local=now().astimezone(ZoneInfo("America/Los_Angeles"))
+                if not cfg.enabled or local.strftime("%H:%M")<cfg.scan_time or (previous and datetime.fromisoformat(previous[0]).astimezone(local.tzinfo).date()==local.date()): return
+            c.execute("INSERT INTO edgar_runs VALUES(?,?,?,?)",(run_id,now().isoformat(),trigger,'{"status":"running"}'))
+            c.commit()
+        budget=Budget(trigger=="override")
+        result={"status":"completed","new":0,"scanned":0,"financials":0,"watchlist":len(portfolio),"unmapped":[],"errors":[],"requests":0}
+        try:
+            async with client() as http:
+                raw=(await budget.get(http,INDEX,"ticker index")).json()
+                mapping={x["ticker"].upper():int(x["cik_str"]) for x in raw.values()}
+                if trigger=="test":
+                    result["index_tickers"]=len(mapping)
+                    cik=mapping.get("AAPL")
+                    await budget.get(http,f"https://data.sec.gov/submissions/CIK{cik:010d}.json","test submissions")
+                    await budget.get(http,f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json","test facts")
+                else:
+                    cutoff=(now().date()-timedelta(days=cfg.lookback)).isoformat()
+                    for entry in portfolio:
+                        ticker=entry["ticker"]
+                        cik=mapping.get(ticker) or mapping.get(ticker.replace(".","-"))
+                        if not cik:
+                            result["unmapped"].append(ticker); continue
+                        if budget.remaining<1:
+                            result["status"]="partial"; break
+                        try:
+                            sub=(await budget.get(http,f"https://data.sec.gov/submissions/CIK{cik:010d}.json","submissions")).json()
+                            rows=list(filing_rows(sub,ticker,cik,cutoff,entry))
+                            with closing(db()) as c:
+                                result["new"]+=store_filings(c,rows)
+                                c.commit()
+                            result["scanned"]+=1
+                            if budget.remaining:
+                                facts=(await budget.get(http,f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json","company facts")).json()
+                                periods=quarterly_facts(facts)
+                                data={"ticker":ticker,"periods":periods,"alerts":alerts(periods),"source":f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"}
+                                with closing(db()) as c:
+                                    c.execute("INSERT OR REPLACE INTO edgar_financials VALUES(?,?,?)",(ticker,now().isoformat(),json.dumps(data)))
+                                    c.commit()
+                                result["financials"]+=1
+                        except httpx.HTTPStatusError as exc:
+                            result["errors"].append(f"{ticker}: HTTP {exc.response.status_code}")
+                            if exc.response.status_code in (403,429): break
+                        except Exception as exc:
+                            result["errors"].append(f"{ticker}: {type(exc).__name__}")
+                    if result["errors"] or result["unmapped"] or result["scanned"]<len(portfolio): result["status"]="partial"
+        except Exception as exc:
+            result["status"]="failed"
+            result["errors"].append(f"SEC request: {type(exc).__name__}"+(f" HTTP {exc.response.status_code}" if isinstance(exc,httpx.HTTPStatusError) else ""))
+        finally:
+            result["requests"]=budget.count
+            with closing(db()) as c:
+                c.execute("UPDATE edgar_runs SET result=? WHERE id=?",(json.dumps(result),run_id))
+                c.commit()
+        return result
+
+async def scheduler():
+    while True:
+        try: await run("scheduled")
+        except Exception: log.exception("SEC EDGAR scheduler error")
+        await asyncio.sleep(60)
+
+@router.get("")
+def status(ticker:str="",form:str="",offset:int=0):
+    with closing(db()) as c:
+        cfg=config(c)
+        p=govinfo.portfolio_context(c)
+        allowed={e["ticker"] for e in p}
+        q="SELECT metadata,EXISTS(SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession) AS analyzed FROM edgar_filings f WHERE 1=1"
+        args=[]
+        if ticker: q+=" AND ticker=?"; args.append(ticker)
+        if form: q+=" AND form=?"; args.append(form)
+        rows=[{**json.loads(r[0]),"analyzed":bool(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC LIMIT 101 OFFSET ?",(*args,max(0,offset))) if json.loads(r[0])["ticker"] in allowed]
+        finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
+        history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
+        used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,
+                "filings":rows[:100],"more":len(rows)>100,"financials":finances,"history":history}
+
+@router.post("/settings")
+def save_settings(data:Settings):
+    with closing(db()) as c:
+        c.execute("INSERT OR REPLACE INTO edgar_config VALUES(1,?)",(data.model_dump_json(),))
+        c.commit()
+    return data
+
+@router.post("/run")
+async def start(trigger:str="manual"):
+    if trigger not in {"manual","override","test"}: raise HTTPException(422,"Invalid run mode.")
+    if LOCK.locked(): raise HTTPException(409,"A scan is running.")
+    if trigger=="test": return await run(trigger)
+    asyncio.create_task(run(trigger))
+    return {"started":True}
+
+@router.post("/analyze")
+@workflow("SEC EDGAR Document Analysis")
+async def analyze(accession:str,override:bool=False):
+    if LOCK.locked() or DOC_LOCK.locked(): raise HTTPException(409,"EDGAR is busy. Try again shortly.")
+    async with DOC_LOCK:
+        with closing(db()) as c:
+            row=c.execute("SELECT metadata FROM edgar_filings WHERE accession=?",(accession,)).fetchone()
+            if not row: raise HTTPException(404,"Filing not found.")
+            d=json.loads(row[0])
+            cached=c.execute("SELECT result FROM edgar_briefs WHERE accession=?",(accession,)).fetchone()
+            if cached: return {**json.loads(cached[0]),"cached":True}
+            saved=c.execute("SELECT content FROM edgar_text WHERE accession=?",(accession,)).fetchone()
+            portfolio=govinfo.portfolio_context(c)
+        if saved: content=saved[0]
+        else:
+            budget=Budget(override)
+            async with client() as http:
+                try:
+                    response=await budget.get(http,d["url"],"filing text")
+                except httpx.HTTPStatusError as exc: raise HTTPException(502,f"SEC filing retrieval HTTP {exc.response.status_code}.") from None
+                if len(response.content)>MAX_TEXT: raise HTTPException(422,"Filing exceeds the full-text safety limit; no partial analysis was performed.")
+                content=govinfo.official_text(response.text)
+                if not content.strip(): raise HTTPException(422,"Official filing text unavailable.")
+                if d["form"].removesuffix("/A") in {"8-K","6-K"}:
+                    full=await budget.get(http,d["base"]+accession+".txt","submission exhibits")
+                    if len(full.content)>MAX_TEXT: raise HTTPException(422,"Submission exceeds the full-text safety limit; no partial analysis was performed.")
+                    for match in re.finditer(r"<DOCUMENT>(.*?)</DOCUMENT>",full.text,re.S|re.I):
+                        section=match.group(1)
+                        if re.search(r"<TYPE>EX-99(?:\.\d+)?\s",section,re.I):
+                            body=re.search(r"<TEXT>(.*?)</TEXT>",section,re.S|re.I)
+                            if body: content+="\n\nExhibit 99:\n"+govinfo.official_text(body.group(1))
+                if len(content)>240_000: raise HTTPException(422,"Full filing exceeds the analysis budget; no sections were silently omitted.")
+            with closing(db()) as c:
+                c.execute("INSERT OR REPLACE INTO edgar_text VALUES(?,?)",(accession,content)); c.commit()
+        result=await govinfo.generate_sec_brief({"title":f'{d["ticker"]} {d["form"]} — {d["company"]}',"stage":f'SEC issuer filing, {d["filed"]}'},content,portfolio)
+        result.update(title=f'{d["ticker"]} {d["form"]} — {d["company"]}',url=d["url"],
+                      scope="Complete retrieved primary filing; for 8-K/6-K, available Exhibit 99 text also included. Other attachments are not reviewed.")
+        with closing(db()) as c:
+            c.execute("INSERT OR REPLACE INTO edgar_briefs VALUES(?,?)",(accession,json.dumps(result))); c.commit()
+        return result
+
+def has_tables(c):
+    return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edgar_filings'").fetchone()
+
+def calendar_records(today,c):
+    if not has_tables(c): return []
+    rows=c.execute("SELECT metadata FROM edgar_filings WHERE filed>=? ORDER BY filed DESC LIMIT 100",((today-timedelta(days=30)).isoformat(),))
+    return [dict(title=f'SEC filing: {d["ticker"]} {d["form"]}',date=d["filed"],category=d["peak"],source=d["url"],
+                 status="publication",feed="SEC EDGAR",uid=d["accession"]+":"+d["ticker"],verified_at=d["filed"])
+            for r in rows for d in [json.loads(r[0])] if d["form"].removesuffix("/A") in REPORTS]
+
+def holding_reviews(positions,today,c):
+    if not has_tables(c): return []
+    held={r["ticker"] for r in positions if (r.get("shares") or 0)>0}
+    result=[]
+    for r in c.execute("SELECT metadata FROM edgar_filings WHERE filed>=? ORDER BY filed DESC",((today-timedelta(days=7)).isoformat(),)):
+        d=json.loads(r[0])
+        if d["ticker"] not in held or d["form"].removesuffix("/A") not in REPORTS|{"4","S-1","S-3","424B5"}: continue
+        result.append(dict(id=hashlib.sha256((d["ticker"]+d["accession"]).encode()).hexdigest(),ticker=d["ticker"],
+            title=f'Review SEC {d["form"]}: {d["ticker"]}',detail="New official filing; review material disclosures. Form 4 alone does not establish a purchase or sale.",
+            due=d["filed"],priority=3,source=d["url"],peak=d["peak"]))
+        if len(result)>=8: break
+    return result
