@@ -86,3 +86,31 @@ def test_govinfo_saved_brief_is_read_only(monkeypatch,tmp_path):
     result=asyncio.run(govinfo.document_action(govinfo.DocumentAction(url="official",action="briefing")))
     assert result["cached"] and result["incremental_cost_usd"]==0
     assert result["briefing"]=="saved"
+
+
+def test_filing_list_reports_background_analysis(monkeypatch,tmp_path):
+    import sqlite3, json
+    from contextlib import closing
+    from app.options import edgar, news
+    path=tmp_path/"edgar.sqlite"
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(path))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[{"ticker":"ABC"},{"ticker":"XYZ"}])
+    accession="0000000001-26-000001"
+    other="0000000002-26-000002"
+    with closing(edgar.db()) as c:
+        for a,ticker in [(accession,"ABC"),(other,"XYZ")]:
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(a,ticker,"2026-12-01","10-Q",json.dumps({"accession":a,"ticker":ticker})))
+        c.commit()
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{"accession":accession,"state":"running"})
+    rows={r["accession"]:r for r in edgar.status()["filings"]}
+    assert rows[accession]["analysis_running"]
+    assert not rows[other]["analysis_running"]
+    assert not rows[accession]["analyzed"]
+    edgar.ANALYSIS_STATE["state"]="failed"
+    assert not any(r["analysis_running"] for r in edgar.status()["filings"])
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(accession,"{}"))
+        c.commit()
+    edgar.ANALYSIS_STATE["state"]="completed"
+    rows={r["accession"]:r for r in edgar.status()["filings"]}
+    assert rows[accession]["analyzed"] and not rows[accession]["analysis_running"]
