@@ -62,12 +62,12 @@ const govDocStatus=node('p','',govDocDialog);govDocStatus.setAttribute('role','s
 const govDocBody=node('div','',govDocDialog);govDocBody.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;';
 let govDocBusy=false;
 let govAnalyzed=new Set();
-function govMarkAnalyzed(){for(const marker of document.querySelectorAll('.govinfo-analyzed-mark'))marker.hidden=!govAnalyzed.has(marker.dataset.govinfoUrl);}
+function govMarkAnalyzed(){for(const marker of document.querySelectorAll('.govinfo-analyzed-mark'))marker.hidden=!govAnalyzed.has(marker.dataset.govinfoUrl);for(const button of document.querySelectorAll('.govinfo-analysis-button'))button.textContent=govAnalyzed.has(button.dataset.govinfoUrl)?'View analysis':'Analyze';}
 function govDocumentControls(url,parent){
  const controls=node('div','',parent);controls.className='govinfo-document-controls';
  controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;';
- const button=node('button','Analyze',controls);button.type='button';button.className='news-search-submit';
- button.onclick=()=>govOpenDocument(url,'analyze');
+ const button=node('button',govAnalyzed.has(url)?'View analysis':'Analyze',controls);button.type='button';button.className='news-search-submit govinfo-analysis-button';button.dataset.govinfoUrl=url;
+ button.onclick=()=>govOpenDocument(url,govAnalyzed.has(url)?'briefing':'analyze');
  const marker=node('span','✓',controls);marker.className='govinfo-analyzed-mark';marker.style.cssText='color:#54d88a;font-weight:bold;font-size:1.3em;align-self:center';marker.dataset.govinfoUrl=url;marker.title='Analysis completed for this document version';marker.setAttribute('aria-label','Analysis completed');marker.hidden=!govAnalyzed.has(url);
 }
 async function govOpenDocument(url,action){
@@ -75,7 +75,7 @@ async function govOpenDocument(url,action){
  if(action==='analyze'&&!confirm('Create or reuse a full-document economic impact briefing? Long documents may need multiple AI requests; existing spending limits apply. No web searches.'))return;
  govDocBusy=true;govDocPrint.hidden=true;
  govDocTitle.textContent='GovInfo document';govDocLink.href=url;govDocBody.replaceChildren();
- govDocStatus.textContent=action==='analyze'?'Reviewing full document and portfolio implications…':'Retrieving official document…';
+ govDocStatus.textContent=action==='briefing'?'Opening saved analysis…':action==='analyze'?'Reviewing full document and portfolio implications…':'Retrieving official document…';
  if(!govDocDialog.open)govDocDialog.showModal();
  try{
   let result;
@@ -86,7 +86,7 @@ async function govOpenDocument(url,action){
   }
   govDocTitle.textContent=result.title;
   const saveState=result.saved?'Full text saved to RHTC':'Official text retrieved on demand';
-  if(action==='analyze'){
+  if(action==='analyze'||action==='briefing'){
    const cost=result.estimated_cost_usd;
    govDocStatus.textContent=(result.cached?'Cached briefing · $0 additional AI cost':'Estimated AI cost: '+(cost==null?'unavailable':'$'+Number(cost).toFixed(4)))+' · '+saveState+' · Complete retrieved text reviewed'+(result.sections_reviewed?' · '+result.sections_reviewed+' section(s) · '+Number(result.reviewed_characters).toLocaleString()+' characters':'');
    for(const raw of result.briefing.split('\n')){
