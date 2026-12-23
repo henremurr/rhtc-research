@@ -24,3 +24,65 @@ def test_filing_validation():
 def test_sec_metrics_free():
     assert provider_for("data.sec.gov")=="SEC EDGAR"
     assert estimate_cost("SEC EDGAR","Unspecified",None,None,None,"HTTP")==0
+
+def test_analysis_job_and_cached_view(monkeypatch, tmp_path):
+    import asyncio, sqlite3, json
+    from app.options import edgar
+    path=tmp_path/"edgar.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE edgar_briefs (accession TEXT PRIMARY KEY, result TEXT)")
+    monkeypatch.setattr(edgar,"db",lambda:sqlite3.connect(path))
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    accession="0000000001-26-000001"
+    calls=[]
+    async def mock_analysis(a, override, extended):
+        calls.append((a,override,extended))
+        with sqlite3.connect(path) as conn:
+            conn.execute("INSERT INTO edgar_briefs VALUES (?,?)",(a,json.dumps({"briefing":"saved"})))
+        return {"briefing":"saved"}
+    monkeypatch.setattr(edgar,"analyze",mock_analysis)
+    async def exercise():
+        assert (await edgar.analysis_status(accession))["state"]=="idle"
+        assert (await edgar.analysis_start(accession))["state"]=="running"
+        assert (await edgar.analysis_start(accession))["state"]=="running"
+        await edgar.ANALYSIS_TASK
+        async with edgar.LOCK:
+            assert (await edgar.analysis_status(accession))["result"]["cached"]
+            assert (await edgar.analysis_start(accession))["state"]=="completed"
+        assert calls==[(accession,False,False)]
+    asyncio.run(exercise())
+
+
+def test_analysis_job_returns_visible_error(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+    from app.options import edgar
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    async def fail(*args):
+        raise HTTPException(422,"Full filing exceeds limit.")
+    monkeypatch.setattr(edgar,"analyze",fail)
+    asyncio.run(edgar._analysis_job("0000000001-26-000001",False,False))
+    assert edgar.ANALYSIS_STATE["state"]=="failed"
+    assert edgar.ANALYSIS_STATE["error"]=="Full filing exceeds limit."
+
+
+def test_govinfo_saved_brief_is_read_only(monkeypatch,tmp_path):
+    import asyncio, sqlite3, json
+    from app.options import govinfo
+    path=tmp_path/"gov.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE govinfo_briefings (url TEXT, modified TEXT, result TEXT)")
+        conn.execute("CREATE TABLE govinfo_saved_text (url TEXT, modified TEXT)")
+        conn.execute("INSERT INTO govinfo_briefings VALUES (?,?,?)",("official","v1",json.dumps({"briefing":"saved","analysis_version":govinfo.ANALYSIS_VERSION,"partial":False})))
+    monkeypatch.setattr(govinfo,"db",lambda:sqlite3.connect(path))
+    monkeypatch.setattr(govinfo,"document_record",lambda c,url:{"url":url,"modified":"v1","title":"Example"})
+    async def forbidden(*args):
+        raise AssertionError("Viewing saved analysis must not invoke AI or fetch text")
+    monkeypatch.setattr(govinfo,"fetch_document_text",forbidden)
+    monkeypatch.setattr(govinfo,"generate_document_brief",forbidden)
+    result=asyncio.run(govinfo.document_action(govinfo.DocumentAction(url="official",action="briefing")))
+    assert result["cached"] and result["incremental_cost_usd"]==0
+    assert result["briefing"]=="saved"
