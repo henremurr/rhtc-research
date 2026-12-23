@@ -36,6 +36,7 @@ MAX_ANALYSIS = 240_000
 EXTENDED_ANALYSIS = 1_000_000
 ANALYSIS_TASK = None
 ANALYSIS_STATE = {}
+BATCH_STATE = {}
 
 def now():
     return datetime.now(timezone.utc)
@@ -281,6 +282,41 @@ def saved_takeaway_sentiment(raw):
         return None
 
 
+def filing_filter(portfolio,ticker,form,scope):
+    if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
+    allowed={e["ticker"] for e in portfolio}
+    held={e["ticker"] for e in portfolio if e.get("held")}
+    filing_tickers=held if scope=="holding" else allowed-held if scope=="watchlist" else allowed
+    where=" FROM edgar_filings f WHERE 1=1"
+    args=[]
+    if not filing_tickers: where+=" AND 0"
+    else:
+        where+=" AND ticker IN ("+",".join("?" for _ in filing_tickers)+")"; args.extend(sorted(filing_tickers))
+    if ticker: where+=" AND ticker=?"; args.append(ticker)
+    if form: where+=" AND form=?"; args.append(form)
+    return where,args
+
+
+def batch_candidates(ticker,form,scope):
+    """Snapshot unique unsaved accessions, across every page of the current filters."""
+    with closing(db()) as c:
+        where,args=filing_filter(govinfo.portfolio_context(c),ticker,form,scope)
+        rows=c.execute("SELECT f.accession,MAX(f.filed) AS newest"+where+
+                       " AND NOT EXISTS (SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession)"
+                       " GROUP BY f.accession ORDER BY newest DESC,f.accession DESC",args)
+        return [r[0] for r in rows]
+
+
+def batch_token(accessions):
+    return hashlib.sha256("\n".join(accessions).encode()).hexdigest()
+
+
+@router.get("/analysis-batch-preview")
+async def batch_preview(ticker:str="",form:str="",scope:str="all"):
+    candidates=batch_candidates(ticker,form,scope)
+    return {"count":len(candidates),"token":batch_token(candidates)}
+
+
 @router.get("")
 def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
@@ -288,15 +324,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         cfg=config(c)
         p=govinfo.portfolio_context(c)
         allowed={e["ticker"] for e in p}
-        held={e["ticker"] for e in p if e.get("held")}
-        filing_tickers=held if scope=="holding" else allowed-held if scope=="watchlist" else allowed
-        where=" FROM edgar_filings f WHERE 1=1"
-        args=[]
-        if not filing_tickers: where+=" AND 0"
-        else:
-            where+=" AND ticker IN ("+",".join("?" for _ in filing_tickers)+")"; args.extend(sorted(filing_tickers))
-        if ticker: where+=" AND ticker=?"; args.append(ticker)
-        if form: where+=" AND form=?"; args.append(form)
+        where,args=filing_filter(p,ticker,form,scope)
         total=c.execute("SELECT COUNT(*)"+where,args).fetchone()[0]
         offset=min(max(0,offset),((total-1)//100)*100) if total else 0
         q="SELECT metadata,(SELECT result FROM edgar_briefs b WHERE b.accession=f.accession) AS saved_brief"+where
@@ -308,7 +336,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
         return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,
-                "filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
+                "batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
 @router.post("/settings")
 def save_settings(data:Settings):
@@ -332,7 +360,7 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
     with closing(db()) as c:
         cached=c.execute("SELECT result FROM edgar_briefs WHERE accession=?",(accession,)).fetchone()
         if cached: return {**json.loads(cached[0]),"cached":True}
-    if LOCK.locked() or DOC_LOCK.locked(): raise HTTPException(409,"EDGAR is busy. Try again shortly.")
+    if (ANALYSIS_TASK and not ANALYSIS_TASK.done() and asyncio.current_task() is not ANALYSIS_TASK) or LOCK.locked() or DOC_LOCK.locked(): raise HTTPException(409,"EDGAR is busy. Try again shortly.")
     async with DOC_LOCK:
         with closing(db()) as c:
             row=c.execute("SELECT metadata FROM edgar_filings WHERE accession=?",(accession,)).fetchone()
@@ -419,6 +447,72 @@ async def analysis_start(accession:str,override:bool=False,extended:bool=False):
     ANALYSIS_STATE.update(accession=accession,state="running",phase="Retrieving official filing")
     ANALYSIS_TASK=asyncio.create_task(_analysis_job(accession,override,extended))
     return dict(ANALYSIS_STATE)
+
+
+async def _batch_analysis_job(accessions):
+    try:
+        for accession in accessions:
+            if BATCH_STATE.get("stop_requested"):
+                BATCH_STATE["state"]="stopped"
+                break
+            ANALYSIS_STATE.clear()
+            ANALYSIS_STATE.update(accession=accession,state="running",phase="Retrieving official filing")
+            BATCH_STATE["current"]=accession
+            await _analysis_job(accession,False,False)
+            if ANALYSIS_STATE["state"]=="completed":
+                result=ANALYSIS_STATE["result"]
+                if result.get("cached"):
+                    BATCH_STATE["skipped"]+=1
+                else:
+                    BATCH_STATE["completed"]+=1
+                    cost=result.get("estimated_cost_usd")
+                    if isinstance(cost,(int,float)) and math.isfinite(cost) and cost>=0:
+                        BATCH_STATE["estimated_cost_usd"]+=cost
+                    else:
+                        BATCH_STATE["unknown_cost"]+=1
+            else:
+                BATCH_STATE["failed"]+=1
+                BATCH_STATE["last_error"]=ANALYSIS_STATE.get("error","Analysis failed.")
+                # Oversize or unavailable documents can be addressed individually.
+                # Provider, budget, transport, and unexpected failures stop the batch.
+                if ANALYSIS_STATE.get("status") not in (404,422):
+                    BATCH_STATE["state"]="stopped"
+                    break
+        else:
+            BATCH_STATE["state"]="completed"
+    except asyncio.CancelledError:
+        BATCH_STATE.update(state="stopped",last_error="Batch interrupted; saved briefings retained.")
+        raise
+    except Exception:
+        log.exception("EDGAR batch analysis interrupted")
+        BATCH_STATE.update(state="stopped",last_error="Batch interrupted; saved briefings retained.")
+    finally:
+        BATCH_STATE["current"]=None
+
+
+@router.post("/analysis-batch-start")
+async def batch_start(token:str,ticker:str="",form:str="",scope:str="all"):
+    global ANALYSIS_TASK
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
+        raise HTTPException(409,"EDGAR is busy. Try again shortly.")
+    accessions=batch_candidates(ticker,form,scope)
+    if batch_token(accessions)!=token:
+        raise HTTPException(409,"Matching unanalyzed filings changed. Preview Analyze all again.")
+    if not accessions:
+        raise HTTPException(422,"No matching unanalyzed filings.")
+    BATCH_STATE.clear()
+    BATCH_STATE.update(state="running",total=len(accessions),completed=0,failed=0,skipped=0,
+                       estimated_cost_usd=0.0,unknown_cost=0,current=None,stop_requested=False,
+                       ticker=ticker,form=form,scope=scope,last_error=None)
+    ANALYSIS_TASK=asyncio.create_task(_batch_analysis_job(accessions))
+    return dict(BATCH_STATE)
+
+
+@router.post("/analysis-batch-stop")
+async def batch_stop():
+    if BATCH_STATE.get("state")=="running":
+        BATCH_STATE["stop_requested"]=True
+    return dict(BATCH_STATE)
 
 
 def has_tables(c):
