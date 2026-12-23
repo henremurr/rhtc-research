@@ -257,6 +257,30 @@ async def scheduler():
         except Exception: log.exception("SEC EDGAR scheduler error")
         await asyncio.sleep(60)
 
+def takeaway_sentiment(brief):
+    """Use the first explicitly colored bullet in the saved Takeaway, never infer a rating."""
+    if not isinstance(brief, dict) or not isinstance(brief.get("briefing"), str):
+        return None
+    in_takeaway=False
+    for line in brief["briefing"].splitlines():
+        if line.startswith("## "):
+            in_takeaway=line[3:].strip().lower()=="takeaway"
+        elif in_takeaway:
+            match=re.match(r"^\s*[-*]?\s*\[(positive|negative|neutral)\]\s*",line,re.I)
+            if match:
+                return match.group(1).lower()
+    return None
+
+
+def saved_takeaway_sentiment(raw):
+    if raw is None:
+        return None
+    try:
+        return takeaway_sentiment(json.loads(raw))
+    except (ValueError, TypeError):
+        return None
+
+
 @router.get("")
 def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
@@ -275,8 +299,8 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         if form: where+=" AND form=?"; args.append(form)
         total=c.execute("SELECT COUNT(*)"+where,args).fetchone()[0]
         offset=min(max(0,offset),((total-1)//100)*100) if total else 0
-        q="SELECT metadata,EXISTS(SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession) AS analyzed"+where
-        rows=[{**json.loads(r[0]),"analyzed":bool(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC,ticker ASC LIMIT 100 OFFSET ?",(*args,offset))]
+        q="SELECT metadata,(SELECT result FROM edgar_briefs b WHERE b.accession=f.accession) AS saved_brief"+where
+        rows=[{**json.loads(r[0]),"analyzed":r[1] is not None,"takeaway_sentiment":saved_takeaway_sentiment(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC,ticker ASC LIMIT 100 OFFSET ?",(*args,offset))]
         active=ANALYSIS_STATE.copy()
         for row in rows:
             row["analysis_running"]=(active.get("state")=="running" and active.get("accession")==row["accession"])
@@ -363,14 +387,16 @@ async def analysis_status(accession:str):
     if ANALYSIS_STATE.get("accession")==accession and ANALYSIS_STATE.get("state")=="running": return dict(ANALYSIS_STATE)
     with closing(db()) as c:
         cached=c.execute("SELECT result FROM edgar_briefs WHERE accession=?",(accession,)).fetchone()
-        if cached: return {"state":"completed","result":{**json.loads(cached[0]),"cached":True}}
+        if cached:
+            result=json.loads(cached[0])
+            return {"state":"completed","takeaway_sentiment":takeaway_sentiment(result),"result":{**result,"cached":True}}
     if ANALYSIS_STATE.get("accession")==accession: return dict(ANALYSIS_STATE)
     return {"state":"idle"}
 
 async def _analysis_job(accession,override,extended):
     try:
         result=await analyze(accession,override,extended)
-        ANALYSIS_STATE.update(state="completed",result=result)
+        ANALYSIS_STATE.update(state="completed",result=result,takeaway_sentiment=takeaway_sentiment(result))
     except HTTPException as exc:
         log.warning("EDGAR analysis rejected: accession=%s status=%s",accession,exc.status_code)
         ANALYSIS_STATE.update(state="failed",status=exc.status_code,error=str(exc.detail))

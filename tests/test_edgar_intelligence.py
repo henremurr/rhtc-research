@@ -109,11 +109,13 @@ def test_filing_list_reports_background_analysis(monkeypatch,tmp_path):
     edgar.ANALYSIS_STATE["state"]="failed"
     assert not any(r["analysis_running"] for r in edgar.status()["filings"])
     with closing(edgar.db()) as c:
-        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(accession,"{}"))
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(accession,json.dumps({"briefing":"## Takeaway\n[negative] risk"})))
         c.commit()
     edgar.ANALYSIS_STATE["state"]="completed"
     rows={r["accession"]:r for r in edgar.status()["filings"]}
     assert rows[accession]["analyzed"] and not rows[accession]["analysis_running"]
+    assert rows[accession]["takeaway_sentiment"]=="negative"
+    assert rows[other]["takeaway_sentiment"] is None
 
 
 def test_filing_scope_filters_before_pagination(monkeypatch,tmp_path):
@@ -153,3 +155,15 @@ def test_filing_scope_filters_before_pagination(monkeypatch,tmp_path):
     with pytest.raises(HTTPException) as exc:
         edgar.status(scope="invalid")
     assert exc.value.status_code==422
+
+
+def test_takeaway_sentiment_uses_only_saved_takeaway():
+    from app.options.edgar import takeaway_sentiment, saved_takeaway_sentiment
+    for sentiment in ("positive","negative","neutral"):
+        brief={"briefing":f"## Key points\n[positive] Other bullet\n## Takeaway\n- [{sentiment.upper()}] takeaway"}
+        assert takeaway_sentiment(brief)==sentiment
+    assert takeaway_sentiment({"briefing":"## Key points\n[negative] risk"}) is None
+    assert takeaway_sentiment({"briefing":"## Takeaway\nUnlabeled\n## Actions\n[positive] follow up"}) is None
+    assert saved_takeaway_sentiment("not-json") is None
+    assert saved_takeaway_sentiment(None) is None
+    assert saved_takeaway_sentiment("{}") is None
