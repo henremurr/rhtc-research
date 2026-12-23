@@ -100,8 +100,10 @@ function renderAnalysisControl(f,b,r){
  else if(old&&(!f.analyzed||f.analysis_running))old.remove();
 }
 function setFilingState(accession,state,sentiment){
+ const wasAnalyzed=data?.filings?.some(f=>f.accession===accession&&f.analyzed);
  for(const f of data?.filings||[]){if(f.accession!==accession)continue;f.analysis_running=state==="running";f.analyzed=state==="completed";f.takeaway_sentiment=f.analyzed?sentiment:null}
  for(const {f,b,r} of filingControls.get(accession)||[]){f.analysis_running=state==="running";f.analyzed=state==="completed";f.takeaway_sentiment=f.analyzed?sentiment:null;renderAnalysisControl(f,b,r)}
+ if(state==="completed"&&!wasAnalyzed)load(false);
 }
 function analysisDialog(f,onState){
  const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:85dvh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
@@ -215,7 +217,7 @@ button(modal,"Close / return",async()=>modal.close());button(modal,"Print previe
 node("h2",modal,d.title);node("p",modal,briefingMetadata(d));node("p",modal,d.scope);
 briefingContent(modal,d.briefing);
 if(d.url){const a=node("a",modal,d.kind==="executive"?"Open official XBRL facts":"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener"}modal.addEventListener("close",()=>modal.remove());modal.showModal()}
-function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
+function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio){const coverage=d.filing_coverage?.[p.ticker];const complete=p.held&&coverage?.total>0&&coverage.analyzed===coverage.total;opt(ticker,p.ticker,p.ticker+(p.held?" · holding":"")+(complete?" ✅":""));}ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filingControls.clear();filings.replaceChildren();
@@ -231,5 +233,5 @@ if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)}).className
 }
 function filingQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset+"&scope="+encodeURIComponent(scope.value)}
 async function load(setConfig){if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}busy=true;const query=filingQuery();try{const d=await request(query);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}if(query===filingQuery())render(d)}catch(e){status.textContent=e.message}finally{busy=false;if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}}}
-panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
+panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.analysis_running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();
