@@ -114,3 +114,42 @@ def test_filing_list_reports_background_analysis(monkeypatch,tmp_path):
     edgar.ANALYSIS_STATE["state"]="completed"
     rows={r["accession"]:r for r in edgar.status()["filings"]}
     assert rows[accession]["analyzed"] and not rows[accession]["analysis_running"]
+
+
+def test_filing_scope_filters_before_pagination(monkeypatch,tmp_path):
+    import sqlite3, json
+    from contextlib import closing
+    import pytest
+    from fastapi import HTTPException
+    from app.options import edgar, news
+    path=tmp_path/"edgar-scope.sqlite"
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(path))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[
+        {"ticker":"HELD","held":True},{"ticker":"WATCH","held":False}])
+    with closing(edgar.db()) as c:
+        for i in range(102):
+            a=f"0000000001-26-{i:06}"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(a,"WATCH","2026-12-02","10-Q",json.dumps({"accession":a,"ticker":"WATCH","held":True})))
+        for i,form in enumerate(["8-K","10-Q"]):
+            a=f"0000000002-26-{i:06}"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(a,"HELD","2026-12-01",form,json.dumps({"accession":a,"ticker":"HELD","held":False})))
+        c.commit()
+    held=edgar.status(scope="holding")
+    assert len(held["filings"])==2 and not held["more"]
+    assert (held["offset"],held["total"])==(0,2)
+    assert all(f["ticker"]=="HELD" for f in held["filings"])
+    watch=edgar.status(scope="watchlist")
+    assert len(watch["filings"])==100 and watch["more"]
+    assert all(f["ticker"]=="WATCH" for f in watch["filings"])
+    last=edgar.status(scope="watchlist",offset=100)
+    assert len(last["filings"])==2 and (last["offset"],last["total"],last["more"])==(100,102,False)
+    all_last=edgar.status(scope="all",offset=100)
+    assert len(all_last["filings"])==4 and all_last["total"]==104
+    assert edgar.status(scope="all",offset=500)["offset"]==100
+    assert len(edgar.status(scope="holding",form="8-K")["filings"])==1
+    empty=edgar.status(scope="holding",ticker="WATCH",offset=100)
+    assert not empty["filings"] and (empty["total"],empty["offset"],empty["more"])==(0,0,False)
+    assert len(held["portfolio"])==2  # financial comparison/ticker options unchanged
+    with pytest.raises(HTTPException) as exc:
+        edgar.status(scope="invalid")
+    assert exc.value.status_code==422

@@ -258,19 +258,25 @@ async def scheduler():
         await asyncio.sleep(60)
 
 @router.get("")
-def status(ticker:str="",form:str="",offset:int=0):
+def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
+    if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     with closing(db()) as c:
         cfg=config(c)
         p=govinfo.portfolio_context(c)
         allowed={e["ticker"] for e in p}
-        q="SELECT metadata,EXISTS(SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession) AS analyzed FROM edgar_filings f WHERE 1=1"
+        held={e["ticker"] for e in p if e.get("held")}
+        filing_tickers=held if scope=="holding" else allowed-held if scope=="watchlist" else allowed
+        where=" FROM edgar_filings f WHERE 1=1"
         args=[]
-        if not allowed: q+=" AND 0"
+        if not filing_tickers: where+=" AND 0"
         else:
-            q+=" AND ticker IN ("+",".join("?" for _ in allowed)+")"; args.extend(sorted(allowed))
-        if ticker: q+=" AND ticker=?"; args.append(ticker)
-        if form: q+=" AND form=?"; args.append(form)
-        rows=[{**json.loads(r[0]),"analyzed":bool(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC LIMIT 101 OFFSET ?",(*args,max(0,offset))) if json.loads(r[0])["ticker"] in allowed]
+            where+=" AND ticker IN ("+",".join("?" for _ in filing_tickers)+")"; args.extend(sorted(filing_tickers))
+        if ticker: where+=" AND ticker=?"; args.append(ticker)
+        if form: where+=" AND form=?"; args.append(form)
+        total=c.execute("SELECT COUNT(*)"+where,args).fetchone()[0]
+        offset=min(max(0,offset),((total-1)//100)*100) if total else 0
+        q="SELECT metadata,EXISTS(SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession) AS analyzed"+where
+        rows=[{**json.loads(r[0]),"analyzed":bool(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC,ticker ASC LIMIT 100 OFFSET ?",(*args,offset))]
         active=ANALYSIS_STATE.copy()
         for row in rows:
             row["analysis_running"]=(active.get("state")=="running" and active.get("accession")==row["accession"])
@@ -278,7 +284,7 @@ def status(ticker:str="",form:str="",offset:int=0):
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
         return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,
-                "filings":rows[:100],"more":len(rows)>100,"financials":finances,"history":history}
+                "filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
 @router.post("/settings")
 def save_settings(data:Settings):
