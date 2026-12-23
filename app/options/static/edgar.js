@@ -21,8 +21,15 @@ const history=node("div",panel), filters=node("div",panel);filters.style.cssText
 node("span",filters,"Ticker");const ticker=node("select",filters);node("span",filters,"Form");const form=node("select",filters);
 const opt=(select,value,label)=>{const o=node("option",select,label);o.value=value;return o};
 ["","10-K","10-Q","8-K","4","3","5","20-F","40-F","6-K","S-1","S-3","424B5","DEF 14A","SC 13D","SC 13G"].forEach(v=>opt(form,v,v||"All forms"));
-const financials=node("div",panel),filings=node("div",panel),page=node("div",panel);let offset=0, data=null, busy=false;
-ticker.onchange=form.onchange=()=>{offset=0;load(false)};
+const financials=node("div",panel);
+const filingHeader=node("div",panel);filingHeader.style.cssText="display:flex;flex-wrap:wrap;align-items:center;gap:12px";
+node("h3",filingHeader,"Recent official filings");
+const scopeLabel=node("label",filingHeader,"Filing scope ");scopeLabel.style.cssText="display:flex;align-items:center;gap:8px";
+const scope=node("select",scopeLabel);scope.setAttribute("aria-label","Filing scope");
+for(const [value,label] of [["holding","Holding"],["watchlist","Watchlist"],["all","All"]])opt(scope,value,label);
+scope.value="holding";
+const filings=node("div",panel),page=node("div",panel);let offset=0, data=null, busy=false, pending=false, pendingConfig=false;
+ticker.onchange=form.onchange=scope.onchange=()=>{offset=0;load(false)};
 const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margin:"Operating margin",net_income:"Net income",eps:"Diluted EPS",cash_flow:"Operating cash flow",capex:"Capex",fcf:"Free cash flow",cash:"Cash",debt:"Reported long-term debt",shares:"Shares outstanding",rd:"R&D",interest:"Interest expense"};
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 function renderFinance(d){financials.replaceChildren();node("h3",financials,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);
@@ -89,13 +96,14 @@ const a=node("a",modal,"Open official SEC filing");a.href=d.url;a.target="_blank
 function render(d){data=d;history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
-renderFinance(d);filingControls.clear();filings.replaceChildren();node("h3",filings,"Recent official filings");
+renderFinance(d);filingControls.clear();filings.replaceChildren();
 const heldTickers=new Set(d.portfolio.filter(p=>p.held).map(p=>p.ticker));
 for(const f of d.filings){const held=heldTickers.has(f.ticker);const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color=held?"var(--call-alternative-ink, #a7ddff)":"#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,"Analyze",async()=>analysisDialog(f,state=>setFilingState(f.accession,state)));b.className="news-search-submit";b.style.marginLeft="8px";
 if(!filingControls.has(f.accession))filingControls.set(f.accession,[]);filingControls.get(f.accession).push({f,b,r});renderAnalysisControl(f,b,r);}
-if(!d.filings.length)node("p",filings,"No matching filings stored. Run EDGAR to populate.");
+if(!d.filings.length)node("p",filings,"No matching filings for the selected filters.");
 page.replaceChildren();if(offset>0)button(page,"Previous 100",()=>{offset=Math.max(0,offset-100);return load(false)});if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)});
 }
-async function load(setConfig){if(busy)return;busy=true;try{const d=await request("?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}render(d)}catch(e){status.textContent=e.message}finally{busy=false}}
+function filingQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset+"&scope="+encodeURIComponent(scope.value)}
+async function load(setConfig){if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}busy=true;const query=filingQuery();try{const d=await request(query);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}if(query===filingQuery())render(d)}catch(e){status.textContent=e.message}finally{busy=false;if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}}}
 panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(data?.running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();
