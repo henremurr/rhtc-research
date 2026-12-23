@@ -32,6 +32,10 @@ REPORTS = {"10-K","10-Q","20-F","40-F","8-K","6-K"}
 ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 PATH = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?$")
 MAX_TEXT = 8_000_000
+MAX_ANALYSIS = 240_000
+EXTENDED_ANALYSIS = 1_000_000
+ANALYSIS_TASK = None
+ANALYSIS_STATE = {}
 
 def now():
     return datetime.now(timezone.utc)
@@ -179,7 +183,9 @@ def store_filings(c,rows):
 
 @workflow("SEC EDGAR Scan")
 async def run(trigger):
-    if LOCK.locked() or DOC_LOCK.locked(): raise HTTPException(409,"EDGAR is already running or a filing is being analyzed.")
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
+        if trigger=="scheduled": return
+        raise HTTPException(409,"EDGAR is already running or a filing is being analyzed.")
     async with LOCK:
         import uuid
         run_id=uuid.uuid4().hex
@@ -281,14 +287,18 @@ def save_settings(data:Settings):
 @router.post("/run")
 async def start(trigger:str="manual"):
     if trigger not in {"manual","override","test"}: raise HTTPException(422,"Invalid run mode.")
-    if LOCK.locked(): raise HTTPException(409,"A scan is running.")
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()): raise HTTPException(409,"EDGAR is busy.")
     if trigger=="test": return await run(trigger)
     asyncio.create_task(run(trigger))
     return {"started":True}
 
 @router.post("/analyze")
 @workflow("SEC EDGAR Document Analysis")
-async def analyze(accession:str,override:bool=False):
+async def analyze(accession:str,override:bool=False,extended:bool=False):
+    # Saved briefings are always readable, including while a scan runs.
+    with closing(db()) as c:
+        cached=c.execute("SELECT result FROM edgar_briefs WHERE accession=?",(accession,)).fetchone()
+        if cached: return {**json.loads(cached[0]),"cached":True}
     if LOCK.locked() or DOC_LOCK.locked(): raise HTTPException(409,"EDGAR is busy. Try again shortly.")
     async with DOC_LOCK:
         with closing(db()) as c:
@@ -323,15 +333,58 @@ async def analyze(accession:str,override:bool=False):
                         if re.search(r"<TYPE>EX-99(?:\.\d+)?\s",section,re.I):
                             body=re.search(r"<TEXT>(.*?)</TEXT>",section,re.S|re.I)
                             if body: content+="\n\nExhibit 99:\n"+govinfo.official_text(body.group(1))
-                if len(content)>240_000: raise HTTPException(422,"Full filing exceeds the analysis budget; no sections were silently omitted.")
-            with closing(db()) as c:
-                c.execute("INSERT OR REPLACE INTO edgar_text VALUES(?,?)",(accession,content)); c.commit()
+                
+            if len(content)<=EXTENDED_ANALYSIS:
+                with closing(db()) as c:
+                    c.execute("INSERT OR REPLACE INTO edgar_text VALUES(?,?)",(accession,content)); c.commit()
+        if len(content)>(EXTENDED_ANALYSIS if extended else MAX_ANALYSIS):
+            raise HTTPException(422, f"Full filing has {len(content):,} characters and exceeds the {EXTENDED_ANALYSIS if extended else MAX_ANALYSIS:,}-character analysis limit. No AI analysis was performed or text omitted.")
+        if ANALYSIS_STATE.get("accession")==accession:
+            ANALYSIS_STATE["phase"]="Analyzing complete retrieved filing"
         result=await govinfo.generate_sec_brief({"title":f'{d["ticker"]} {d["form"]} — {d["company"]}',"stage":f'SEC issuer filing, {d["filed"]}'},content,portfolio)
         result.update(title=f'{d["ticker"]} {d["form"]} — {d["company"]}',url=d["url"],
                       scope="Complete retrieved primary filing; for 8-K/6-K, available Exhibit 99 text also included. Other attachments are not reviewed.")
         with closing(db()) as c:
             c.execute("INSERT OR REPLACE INTO edgar_briefs VALUES(?,?)",(accession,json.dumps(result))); c.commit()
         return result
+
+@router.get("/analysis-status")
+async def analysis_status(accession:str):
+    if not ACCESSION.fullmatch(accession): raise HTTPException(422,"Invalid accession.")
+    if ANALYSIS_STATE.get("accession")==accession and ANALYSIS_STATE.get("state")=="running": return dict(ANALYSIS_STATE)
+    with closing(db()) as c:
+        cached=c.execute("SELECT result FROM edgar_briefs WHERE accession=?",(accession,)).fetchone()
+        if cached: return {"state":"completed","result":{**json.loads(cached[0]),"cached":True}}
+    if ANALYSIS_STATE.get("accession")==accession: return dict(ANALYSIS_STATE)
+    return {"state":"idle"}
+
+async def _analysis_job(accession,override,extended):
+    try:
+        result=await analyze(accession,override,extended)
+        ANALYSIS_STATE.update(state="completed",result=result)
+    except HTTPException as exc:
+        log.warning("EDGAR analysis rejected: accession=%s status=%s",accession,exc.status_code)
+        ANALYSIS_STATE.update(state="failed",status=exc.status_code,error=str(exc.detail))
+    except asyncio.CancelledError:
+        ANALYSIS_STATE.update(state="failed",error="Analysis interrupted. No automatic retry was made.")
+        raise
+    except Exception as exc:
+        log.warning("EDGAR analysis failed: accession=%s type=%s",accession,type(exc).__name__)
+        ANALYSIS_STATE.update(state="failed",error="Filing analysis failed ("+type(exc).__name__+"). No automatic retry was made.")
+
+@router.post("/analysis-start")
+async def analysis_start(accession:str,override:bool=False,extended:bool=False):
+    global ANALYSIS_TASK
+    previous=await analysis_status(accession)
+    if previous["state"] in {"completed","running"}: return previous
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
+        raise HTTPException(409,"EDGAR is busy. Try again shortly.")
+    # No automatic retries or paid requests when only viewing status.
+    ANALYSIS_STATE.clear()
+    ANALYSIS_STATE.update(accession=accession,state="running",phase="Retrieving official filing")
+    ANALYSIS_TASK=asyncio.create_task(_analysis_job(accession,override,extended))
+    return dict(ANALYSIS_STATE)
+
 
 def has_tables(c):
     return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edgar_filings'").fetchone()

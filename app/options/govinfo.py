@@ -915,8 +915,17 @@ async def _generate_brief(doc, content, portfolio, workflow_name):
 
 @router.post("/document")
 async def document_action(data: DocumentAction):
-    if data.action not in ("view","save","analyze"):
-        raise HTTPException(422,"Choose view, save or analyze.")
+    if data.action not in ("view","save","analyze","briefing"):
+        raise HTTPException(422,"Choose view, save, analyze or briefing.")
+    if data.action=="briefing":
+        # Read-only: never retrieve official text or invoke paid AI.
+        with closing(db()) as c:
+            doc=document_record(c,data.url)
+            old=c.execute("SELECT result FROM govinfo_briefings WHERE url=? AND modified=?",(doc["url"],doc["modified"])).fetchone()
+            if not old or not current_brief(json.loads(old[0])):
+                raise HTTPException(404,"No current saved analysis. Refresh the document list; use Analyze to create a new briefing.")
+            saved=bool(c.execute("SELECT 1 FROM govinfo_saved_text WHERE url=? AND modified=?",(doc["url"],doc["modified"])).fetchone())
+            return {**json.loads(old[0]),"title":doc["title"],"saved":saved,"cached":True,"incremental_cost_usd":0}
     if DOCUMENT_LOCK.locked():
         raise HTTPException(409,"Another document request is active. Try again shortly.")
     async with DOCUMENT_LOCK:

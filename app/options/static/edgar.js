@@ -10,7 +10,7 @@ const enabled=input("Daily scan","checkbox"),time=input("Pacific time","time"),l
 limit.min=1;limit.max=600;lookback.min=1;lookback.max=90;
 const status=node("p",panel);status.setAttribute("role","status");
 const button=(parent,label,fn)=>{const b=node("button",parent,label);b.type="button";b.className="btn";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{b.disabled=false}};return b};
-async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
+async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});let d;try{d=await r.json()}catch(_){throw Error("EDGAR response unavailable (HTTP "+r.status+"). Refresh or reopen the filing; do not submit repeatedly.")}if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
 button(controls,"Save schedule",async()=>{await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value)});await load(true)});
 button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});status.textContent="Scan started. No paid AI used.";setTimeout(()=>load(false),1500)});
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
@@ -33,6 +33,41 @@ const box=node("div",financials);box.style.overflowX="auto";const table=node("ta
 for(const [k,label] of Object.entries(metricNames)){row=node("tr",table);node("th",row,label);for(const p of f.periods.slice(0,6))node("td",row,fmt(p.values[k],k))}
 const a=node("a",financials,"Official XBRL facts");a.href=f.source;a.target="_blank";a.rel="noopener";
 }
+
+function analysisDialog(f,onComplete){
+ const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:85dvh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
+ const close=button(modal,"Close / return",async()=>modal.close());
+ node("h2",modal,f.ticker+" "+f.form+" — "+f.company);
+ const msg=node("p",modal,"Checking saved analysis…");msg.setAttribute("role","status");msg.setAttribute("aria-live","polite");
+ const actions=node("div",modal);actions.style.cssText="display:flex;gap:8px;flex-wrap:wrap";
+ const link=node("a",modal,"Open official SEC filing");link.href=f.url;link.target="_blank";link.rel="noopener";link.style.color="#d4b76b";
+ const q="?accession="+encodeURIComponent(f.accession);
+ let closed=false, pollFailures=0, started=Date.now();
+ modal.addEventListener("close",()=>{closed=true;modal.remove()});modal.showModal();
+ const control=(label,fn)=>{const b=button(actions,label,fn);b.className="news-search-submit";return b};
+ const confirmStart=(extended=false,override=false)=>{
+   actions.replaceChildren();
+   msg.textContent=extended?"Analyze the complete extended filing (up to 1 million characters)? More AI requests may be needed; spending limits still apply.":override?"Override the SEC request allowance for this analysis? Provider and AI spending limits still apply.":"Retrieve the official filing and create a paid, full-text AI briefing?";
+   control("Confirm analyze",async()=>{actions.replaceChildren();msg.textContent="Starting filing analysis…";started=Date.now();
+      try{await update(await request("/analysis-start"+q+"&extended="+extended+"&override="+override,{}),extended,override)}catch(e){msg.textContent=e.message;control("Check status",()=>check(extended,override))}
+   });control("Cancel",async()=>modal.close());
+ };
+ async function update(d,extended=false,override=false){
+   if(closed)return;
+   actions.replaceChildren();
+   if(d.state==="completed"){onComplete();modal.close();briefing(d.result);return}
+   if(d.state==="running"){msg.textContent=(d.phase||"Analyzing filing")+"… "+Math.floor((Date.now()-started)/1000)+"s. You may close this window and reopen Analyze to check progress.";setTimeout(()=>check(extended,override),2000);return}
+   if(d.state==="failed"){msg.textContent=d.error||"Analysis failed. No automatic retry was made.";
+      if(!extended&&/exceeds the 240,000-character analysis limit/.test(d.error||""))control("Analyze extended filing",async()=>confirmStart(true,override));
+      else if(!override&&/daily request allowance exhausted/i.test(d.error||""))control("Override request allowance",async()=>confirmStart(extended,true));
+      else control("Try again",async()=>confirmStart(extended,override));return}
+   msg.textContent="No saved analysis. Start only if you want to create a paid briefing.";
+   if(f.analyzed){msg.textContent="Saved analysis unavailable. Refresh the filing list.";return}
+   confirmStart();
+ }
+ async function check(extended=false,override=false){if(closed)return;try{const d=await request("/analysis-status"+q);pollFailures=0;await update(d,extended,override)}catch(e){if(closed)return;msg.textContent=e.message;actions.replaceChildren();if(++pollFailures<3)setTimeout(()=>check(extended,override),3000);else control("Check status",()=>check(extended,override))}}
+ check();
+}
 function briefing(d){const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:90vh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
 button(modal,"Close / return",async()=>modal.close());button(modal,"Print preview",async()=>{const w=window.open("","_blank");if(!w)throw Error("Allow popups to open print preview.");w.document.title=d.title;const b=w.document.body;b.style.cssText="font:16px system-ui;max-width:850px;margin:40px auto;white-space:pre-wrap";node("h1",b,d.title);node("p",b,d.scope);node("p",b,d.briefing);const a=node("a",b,"Official SEC filing");a.href=d.url;const btn=node("button",b,"Print / Save as PDF");btn.onclick=()=>w.print()});
 node("h2",modal,d.title);node("p",modal,"Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+" section(s) reviewed");node("p",modal,d.scope);
@@ -42,7 +77,7 @@ function render(d){data=d;history.replaceChildren();let selected=ticker.value;ti
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filings.replaceChildren();node("h3",filings,"Recent official filings");
-for(const f of d.filings){const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color="#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(f.held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,f.analyzed?"View analysis":"Analyze",async()=>{if(!f.analyzed&&!confirm("Retrieve the filing and create a paid AI briefing?"))return;b.textContent="Analyzing…";try{const brief=await request("/analyze?accession="+encodeURIComponent(f.accession),{});briefing(brief);f.analyzed=true;if(!r.querySelector(".edgar-check")){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}}finally{b.textContent=f.analyzed?"View analysis":"Analyze"}});
+for(const f of d.filings){const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color="#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(f.held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,f.analyzed?"View analysis":"Analyze",async()=>{analysisDialog(f,()=>{f.analyzed=true;b.textContent="View analysis";if(!r.querySelector(".edgar-check")){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}})});b.className="news-search-submit";b.style.marginLeft="8px";
 if(f.analyzed){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}}
 if(!d.filings.length)node("p",filings,"No matching filings stored. Run EDGAR to populate.");
 page.replaceChildren();if(offset>0)button(page,"Previous 100",()=>{offset=Math.max(0,offset-100);return load(false)});if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)});
