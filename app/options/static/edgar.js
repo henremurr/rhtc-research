@@ -42,16 +42,21 @@ const a=node("a",financials,"Official XBRL facts");a.href=f.source;a.target="_bl
 }
 
 const filingControls=new Map();
+const sentimentColors={positive:"#64d99b",negative:"#ff747d",neutral:"#fff"};
 function renderAnalysisControl(f,b,r){
  b.textContent=f.analysis_running?"Working…":f.analyzed?"View analysis":"Analyze";
  b.title=f.analysis_running?"Analysis is running in the background; click to check progress":"";
+ const marker=r.querySelector(".edgar-takeaway");
+ const sentiment=f.analyzed&&!f.analysis_running&&Object.hasOwn(sentimentColors,f.takeaway_sentiment)?f.takeaway_sentiment:null;
+ marker.hidden=!sentiment;
+ if(sentiment){marker.style.color=sentimentColors[sentiment];marker.title="Takeaway: "+sentiment;marker.setAttribute("aria-label",marker.title)}else{marker.removeAttribute("aria-label");marker.title="";}
  const old=r.querySelector(".edgar-check");
  if(f.analyzed&&!f.analysis_running&&!old){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}
  else if(old&&(!f.analyzed||f.analysis_running))old.remove();
 }
-function setFilingState(accession,state){
- for(const f of data?.filings||[]){if(f.accession!==accession)continue;f.analysis_running=state==="running";f.analyzed=state==="completed"}
- for(const {f,b,r} of filingControls.get(accession)||[]){f.analysis_running=state==="running";f.analyzed=state==="completed";renderAnalysisControl(f,b,r)}
+function setFilingState(accession,state,sentiment){
+ for(const f of data?.filings||[]){if(f.accession!==accession)continue;f.analysis_running=state==="running";f.analyzed=state==="completed";f.takeaway_sentiment=f.analyzed?sentiment:null}
+ for(const {f,b,r} of filingControls.get(accession)||[]){f.analysis_running=state==="running";f.analyzed=state==="completed";f.takeaway_sentiment=f.analyzed?sentiment:null;renderAnalysisControl(f,b,r)}
 }
 function analysisDialog(f,onState){
  const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:85dvh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
@@ -72,7 +77,7 @@ function analysisDialog(f,onState){
    });control("Cancel",async()=>modal.close());
  };
  async function update(d,extended=false,override=false){
-   onState(d.state);
+   onState(d.state,d.takeaway_sentiment);
    if(closed)return;
    actions.replaceChildren();
    if(d.state==="completed"){modal.close();briefing(d.result);return}
@@ -91,14 +96,14 @@ function analysisDialog(f,onState){
 function briefing(d){const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:90vh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
 button(modal,"Close / return",async()=>modal.close());button(modal,"Print preview",async()=>{const w=window.open("","_blank");if(!w)throw Error("Allow popups to open print preview.");w.document.title=d.title;const b=w.document.body;b.style.cssText="font:16px system-ui;max-width:850px;margin:40px auto;white-space:pre-wrap";node("h1",b,d.title);node("p",b,d.scope);node("p",b,d.briefing);const a=node("a",b,"Official SEC filing");a.href=d.url;const btn=node("button",b,"Print / Save as PDF");btn.onclick=()=>w.print()});
 node("h2",modal,d.title);node("p",modal,"Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+" section(s) reviewed");node("p",modal,d.scope);
-for(const line of d.briefing.split("\n")){if(!line.trim())continue;if(line.startsWith("## ")){node("h3",modal,line.slice(3));continue}const p=node("p",modal);const match=line.match(/^\s*[-*]?\s*\[(positive|negative|neutral)\]\s*/i);if(match){const bullet=node("span",p,"● ");bullet.style.color={positive:"#64d99b",negative:"#ff747d",neutral:"#fff"}[match[1].toLowerCase()];p.append(document.createTextNode(line.slice(match[0].length)))}else p.textContent=line}
+for(const line of d.briefing.split("\n")){if(!line.trim())continue;if(line.startsWith("## ")){node("h3",modal,line.slice(3));continue}const p=node("p",modal);const match=line.match(/^\s*[-*]?\s*\[(positive|negative|neutral)\]\s*/i);if(match){const bullet=node("span",p,"● ");bullet.style.color=sentimentColors[match[1].toLowerCase()];p.append(document.createTextNode(line.slice(match[0].length)))}else p.textContent=line}
 const a=node("a",modal,"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener";modal.addEventListener("close",()=>modal.remove());modal.showModal()}
 function render(d){data=d;history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filingControls.clear();filings.replaceChildren();
 const heldTickers=new Set(d.portfolio.filter(p=>p.held).map(p=>p.ticker));
-for(const f of d.filings){const held=heldTickers.has(f.ticker);const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color=held?"var(--call-alternative-ink, #a7ddff)":"#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,"Analyze",async()=>analysisDialog(f,state=>setFilingState(f.accession,state)));b.className="news-search-submit";b.style.marginLeft="8px";
+for(const f of d.filings){const held=heldTickers.has(f.ticker);const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const marker=node("span",r,"● ");marker.className="edgar-takeaway";marker.setAttribute("role","img");marker.hidden=true;const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color=held?"var(--call-alternative-ink, #a7ddff)":"#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,"Analyze",async()=>analysisDialog(f,(state,sentiment)=>setFilingState(f.accession,state,sentiment)));b.className="news-search-submit";b.style.marginLeft="8px";
 if(!filingControls.has(f.accession))filingControls.set(f.accession,[]);filingControls.get(f.accession).push({f,b,r});renderAnalysisControl(f,b,r);}
 if(!d.filings.length)node("p",filings,"No matching filings for the selected filters.");
 offset=d.offset??offset;
