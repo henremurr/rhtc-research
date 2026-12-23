@@ -271,6 +271,9 @@ def status(ticker:str="",form:str="",offset:int=0):
         if ticker: q+=" AND ticker=?"; args.append(ticker)
         if form: q+=" AND form=?"; args.append(form)
         rows=[{**json.loads(r[0]),"analyzed":bool(r[1])} for r in c.execute(q+" ORDER BY filed DESC,accession DESC LIMIT 101 OFFSET ?",(*args,max(0,offset))) if json.loads(r[0])["ticker"] in allowed]
+        active=ANALYSIS_STATE.copy()
+        for row in rows:
+            row["analysis_running"]=(active.get("state")=="running" and active.get("accession")==row["accession"])
         finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]

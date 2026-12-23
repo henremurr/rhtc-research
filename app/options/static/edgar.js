@@ -34,7 +34,19 @@ for(const [k,label] of Object.entries(metricNames)){row=node("tr",table);node("t
 const a=node("a",financials,"Official XBRL facts");a.href=f.source;a.target="_blank";a.rel="noopener";
 }
 
-function analysisDialog(f,onComplete){
+const filingControls=new Map();
+function renderAnalysisControl(f,b,r){
+ b.textContent=f.analysis_running?"Working…":f.analyzed?"View analysis":"Analyze";
+ b.title=f.analysis_running?"Analysis is running in the background; click to check progress":"";
+ const old=r.querySelector(".edgar-check");
+ if(f.analyzed&&!f.analysis_running&&!old){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}
+ else if(old&&(!f.analyzed||f.analysis_running))old.remove();
+}
+function setFilingState(accession,state){
+ for(const f of data?.filings||[]){if(f.accession!==accession)continue;f.analysis_running=state==="running";f.analyzed=state==="completed"}
+ for(const {f,b,r} of filingControls.get(accession)||[]){f.analysis_running=state==="running";f.analyzed=state==="completed";renderAnalysisControl(f,b,r)}
+}
+function analysisDialog(f,onState){
  const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:85dvh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
  const close=button(modal,"Close / return",async()=>modal.close());
  node("h2",modal,f.ticker+" "+f.form+" — "+f.company);
@@ -48,14 +60,15 @@ function analysisDialog(f,onComplete){
  const confirmStart=(extended=false,override=false)=>{
    actions.replaceChildren();
    msg.textContent=extended?"Analyze the complete extended filing (up to 1 million characters)? More AI requests may be needed; spending limits still apply.":override?"Override the SEC request allowance for this analysis? Provider and AI spending limits still apply.":"Retrieve the official filing and create a paid, full-text AI briefing?";
-   control("Confirm analyze",async()=>{actions.replaceChildren();msg.textContent="Starting filing analysis…";started=Date.now();
+   control("Confirm analyze",async()=>{actions.replaceChildren();msg.textContent="Starting filing analysis…";started=Date.now();onState("running");
       try{await update(await request("/analysis-start"+q+"&extended="+extended+"&override="+override,{}),extended,override)}catch(e){msg.textContent=e.message;control("Check status",()=>check(extended,override))}
    });control("Cancel",async()=>modal.close());
  };
  async function update(d,extended=false,override=false){
+   onState(d.state);
    if(closed)return;
    actions.replaceChildren();
-   if(d.state==="completed"){onComplete();modal.close();briefing(d.result);return}
+   if(d.state==="completed"){modal.close();briefing(d.result);return}
    if(d.state==="running"){msg.textContent=(d.phase||"Analyzing filing")+"… "+Math.floor((Date.now()-started)/1000)+"s. You may close this window and reopen Analyze to check progress.";setTimeout(()=>check(extended,override),2000);return}
    if(d.state==="failed"){msg.textContent=d.error||"Analysis failed. No automatic retry was made.";
       if(!extended&&/exceeds the 240,000-character analysis limit/.test(d.error||""))control("Analyze extended filing",async()=>confirmStart(true,override));
@@ -76,12 +89,13 @@ const a=node("a",modal,"Open official SEC filing");a.href=d.url;a.target="_blank
 function render(d){data=d;history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
-renderFinance(d);filings.replaceChildren();node("h3",filings,"Recent official filings");
-for(const f of d.filings){const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color="#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(f.held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,f.analyzed?"View analysis":"Analyze",async()=>{analysisDialog(f,()=>{f.analyzed=true;b.textContent="View analysis";if(!r.querySelector(".edgar-check")){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}})});b.className="news-search-submit";b.style.marginLeft="8px";
-if(f.analyzed){const check=node("span",r," ✓");check.className="edgar-check";check.style.color="#64d99b"}}
+renderFinance(d);filingControls.clear();filings.replaceChildren();node("h3",filings,"Recent official filings");
+const heldTickers=new Set(d.portfolio.filter(p=>p.held).map(p=>p.ticker));
+for(const f of d.filings){const held=heldTickers.has(f.ticker);const r=node("div",filings);r.style.cssText="border-bottom:1px solid #66717b;padding:12px 0";const a=node("a",r,f.ticker+" · "+f.form+" · "+f.company);a.href=f.url;a.target="_blank";a.rel="noopener";a.style.color=held?"var(--call-alternative-ink, #a7ddff)":"#d4b76b";node("span",r," · "+f.filed+(f.period?" · period "+f.period:"")+(held?" · Holding":"")+(f.items?" · items "+f.items:""));const b=button(r,"Analyze",async()=>analysisDialog(f,state=>setFilingState(f.accession,state)));b.className="news-search-submit";b.style.marginLeft="8px";
+if(!filingControls.has(f.accession))filingControls.set(f.accession,[]);filingControls.get(f.accession).push({f,b,r});renderAnalysisControl(f,b,r);}
 if(!d.filings.length)node("p",filings,"No matching filings stored. Run EDGAR to populate.");
 page.replaceChildren();if(offset>0)button(page,"Previous 100",()=>{offset=Math.max(0,offset-100);return load(false)});if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)});
 }
 async function load(setConfig){if(busy)return;busy=true;try{const d=await request("?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}render(d)}catch(e){status.textContent=e.message}finally{busy=false}}
-panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&data?.running)load(false)},5000);
+panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(data?.running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();
