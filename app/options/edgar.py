@@ -37,6 +37,8 @@ EXTENDED_ANALYSIS = 1_000_000
 ANALYSIS_TASK = None
 ANALYSIS_STATE = {}
 BATCH_STATE = {}
+EXECUTIVE_STATE = {}
+EXECUTIVE_VERSION = 1
 
 def now():
     return datetime.now(timezone.utc)
@@ -59,6 +61,7 @@ def db():
     CREATE TABLE IF NOT EXISTS edgar_requests (stamp TEXT NOT NULL, day TEXT NOT NULL, operation TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS edgar_briefs (accession TEXT PRIMARY KEY, result TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS edgar_text (accession TEXT PRIMARY KEY, content TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edgar_executive (fingerprint TEXT PRIMARY KEY, ticker TEXT NOT NULL, result TEXT NOT NULL);
     """)
     return c
 
@@ -513,6 +516,107 @@ async def batch_stop():
     if BATCH_STATE.get("state")=="running":
         BATCH_STATE["stop_requested"]=True
     return dict(BATCH_STATE)
+
+
+EXECUTIVE_METRICS = ("revenue","gross_margin","operating_margin","net_income","eps","cash_flow","capex",
+                     "fcf","cash","debt","shares","rd","interest")
+
+
+def executive_snapshot(ticker):
+    """All six displayed quarters and every stored filing for the issuer, not just the page."""
+    with closing(db()) as c:
+        portfolio=govinfo.portfolio_context(c)
+        issuer=next((p for p in portfolio if p["ticker"]==ticker),None)
+        if not ticker or issuer is None:
+            raise HTTPException(422,"Select a portfolio ticker.")
+        row=c.execute("SELECT data FROM edgar_financials WHERE ticker=?",(ticker,)).fetchone()
+        facts=json.loads(row[0]) if row else {}
+        periods=[{"end":p["end"],"values":{k:p.get("values",{}).get(k) for k in EXECUTIVE_METRICS}}
+                 for p in facts.get("periods",[])[:6]]
+        filings=[]
+        for accession,metadata,raw in c.execute(
+            "SELECT f.accession,f.metadata,b.result FROM edgar_filings f LEFT JOIN edgar_briefs b ON f.accession=b.accession"
+            " WHERE f.ticker=? ORDER BY f.filed DESC,f.accession DESC",(ticker,)):
+            d=json.loads(metadata)
+            saved=json.loads(raw) if raw else {}
+            brief=saved.get("briefing") if isinstance(saved,dict) else None
+            reviewed=isinstance(brief,str) and bool(brief.strip()) and not saved.get("partial")
+            filings.append({"accession":accession,**{k:d.get(k) for k in ("form","filed","period","company","items","url")},
+                            "reviewed":reviewed,"briefing":brief if reviewed else None})
+        if not periods and not filings:
+            raise HTTPException(422,"No quarterly metrics or filings are available for this ticker.")
+        payload={"version":EXECUTIVE_VERSION,"ticker":ticker,"issuer":issuer,"periods":periods,
+                 "units":"USD except margins (percent), EPS (USD/share), and shares (count). Null means unavailable.",
+                 "alerts":facts.get("alerts",[]),"filings":filings}
+        content=json.dumps(payload,sort_keys=True,ensure_ascii=False,indent=2)
+        fingerprint=hashlib.sha256(content.encode()).hexdigest()
+        reviewed=sum(f["reviewed"] for f in filings)
+        coverage={"quarters":len(periods),"filings":len(filings),"reviewed":reviewed,
+                  "missing":len(filings)-reviewed,"ticker":ticker,"fingerprint":fingerprint}
+        return coverage,content,facts.get("source")
+
+
+@router.get("/executive-status")
+async def executive_status(ticker:str):
+    coverage,_,_=executive_snapshot(ticker)
+    fingerprint=coverage["fingerprint"]
+    if EXECUTIVE_STATE.get("fingerprint")==fingerprint and EXECUTIVE_STATE.get("state")=="running":
+        return {**coverage,**EXECUTIVE_STATE}
+    with closing(db()) as c:
+        cached=c.execute("SELECT result FROM edgar_executive WHERE fingerprint=?",(fingerprint,)).fetchone()
+        if cached:
+            return {**coverage,"state":"completed","result":{**json.loads(cached[0]),"cached":True}}
+    if EXECUTIVE_STATE.get("fingerprint")==fingerprint:
+        return {**coverage,**EXECUTIVE_STATE}
+    return {**coverage,"state":"idle"}
+
+
+async def _executive_job(coverage,content,source):
+    ticker=coverage["ticker"]
+    try:
+        result=await govinfo.generate_sec_executive_brief(
+            {"title":ticker+" — Executive financial assessment","stage":"Stored quarterly XBRL facts and SEC filing briefing evidence"},
+            content,[])
+        missing=coverage["missing"]
+        result.update(title=ticker+" — Executive financial assessment",kind="executive",url=source,
+                      scope=f'{coverage["quarters"]} displayed quarters · {coverage["reviewed"]} of {coverage["filings"]} filings analyzed · '
+                            +(f'{missing} filing(s) metadata only; incomplete coverage.' if missing else ("All available listed filing briefings included." if coverage["filings"] else "No stored filings available."))
+                            +" · No live market data or new filing retrieval.",
+                      coverage=coverage,partial=bool(missing))
+        with closing(db()) as c:
+            c.execute("INSERT OR REPLACE INTO edgar_executive VALUES (?,?,?)",
+                      (coverage["fingerprint"],ticker,json.dumps(result)))
+            c.commit()
+        EXECUTIVE_STATE.update(state="completed",result=result)
+    except HTTPException as exc:
+        EXECUTIVE_STATE.update(state="failed",error=str(exc.detail))
+    except asyncio.CancelledError:
+        EXECUTIVE_STATE.update(state="failed",error="Executive summary interrupted. No automatic retry.")
+        raise
+    except Exception as exc:
+        log.warning("EDGAR executive summary failed: %s",type(exc).__name__)
+        EXECUTIVE_STATE.update(state="failed",error="Executive summary failed. No automatic retry.")
+
+
+@router.post("/executive-start")
+async def executive_start(ticker:str,fingerprint:str,allow_partial:bool=False):
+    global ANALYSIS_TASK
+    coverage,content,source=executive_snapshot(ticker)
+    if coverage["fingerprint"]!=fingerprint:
+        raise HTTPException(409,"Evidence changed. Review updated coverage before generating.")
+    previous=await executive_status(ticker)
+    if previous["state"] in {"completed","running"}:
+        return previous
+    if coverage["missing"] and not allow_partial:
+        raise HTTPException(422,"Analyze the remaining filings first or explicitly confirm an incomplete summary.")
+    if len(content)>EXTENDED_ANALYSIS:
+        raise HTTPException(422,"The evidence exceeds the complete-analysis safety limit; no text was omitted or AI requested.")
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
+        raise HTTPException(409,"EDGAR is busy. Wait for the current scan or analysis to finish.")
+    EXECUTIVE_STATE.clear()
+    EXECUTIVE_STATE.update(state="running",fingerprint=fingerprint,ticker=ticker)
+    ANALYSIS_TASK=asyncio.create_task(_executive_job(coverage,content,source))
+    return {**coverage,**EXECUTIVE_STATE}
 
 
 def has_tables(c):
