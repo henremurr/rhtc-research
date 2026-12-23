@@ -167,3 +167,101 @@ def test_takeaway_sentiment_uses_only_saved_takeaway():
     assert saved_takeaway_sentiment("not-json") is None
     assert saved_takeaway_sentiment(None) is None
     assert saved_takeaway_sentiment("{}") is None
+
+
+def test_batch_candidates_match_scope_dedupe_and_skip_saved(monkeypatch,tmp_path):
+    import sqlite3, json, asyncio
+    from contextlib import closing
+    from app.options import edgar, news
+    path=tmp_path/"batch.sqlite"
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(path))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[
+        {"ticker":"HELD","held":True},{"ticker":"HELD2","held":True},{"ticker":"WATCH","held":False}])
+    with closing(edgar.db()) as c:
+        for i in range(105):
+            a=f"0000000001-26-{i:06}"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(a,"HELD","2026-12-02","4",json.dumps({"accession":a,"ticker":"HELD"})))
+        for ticker in ("HELD2","WATCH"):
+            a="0000000001-26-000104"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(a,ticker,"2026-12-02","4",json.dumps({"accession":a,"ticker":ticker})))
+        c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",("0000000001-26-000105","WATCH","2026-12-03","10-Q","{}"))
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",("0000000001-26-000000","{}"))
+        c.commit()
+    selected=edgar.batch_candidates("","4","holding")
+    assert len(selected)==104 and len(set(selected))==104
+    assert selected[0]=="0000000001-26-000104"
+    assert "0000000001-26-000000" not in selected
+    assert edgar.batch_candidates("WATCH","4","holding")==[]
+    assert len(edgar.batch_candidates("","4","watchlist"))==1
+    assert len(edgar.batch_candidates("","","all"))==105
+    preview=asyncio.run(edgar.batch_preview("","4","holding"))
+    assert preview=={"count":104,"token":edgar.batch_token(selected)}
+
+
+def test_batch_job_confirmation_and_budget_stop(monkeypatch):
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from app.options import edgar
+    accessions=["0000000001-26-000001","0000000001-26-000002","0000000001-26-000003","0000000001-26-000004"]
+    monkeypatch.setattr(edgar,"batch_candidates",lambda *args:accessions)
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    monkeypatch.setattr(edgar,"BATCH_STATE",{})
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    calls=[]
+    async def analysis(a,override,extended):
+        assert not override and not extended
+        calls.append(a)
+        if a==accessions[1]: raise HTTPException(422,"Full filing exceeds limit")
+        if a==accessions[2]: raise HTTPException(403,"Research deferred")
+        return {"briefing":"## Takeaway\n[positive] test","estimated_cost_usd":0.02}
+    monkeypatch.setattr(edgar,"analyze",analysis)
+    async def exercise():
+        with pytest.raises(HTTPException) as exc:
+            await edgar.batch_start("invalid")
+        assert exc.value.status_code==409 and not calls
+        started=await edgar.batch_start(edgar.batch_token(accessions),scope="holding")
+        assert started["total"]==4 and started["state"]=="running"
+        with pytest.raises(HTTPException) as exc:
+            await edgar.batch_start(edgar.batch_token(accessions))
+        assert exc.value.status_code==409
+        await edgar.ANALYSIS_TASK
+        assert calls==accessions[:3]
+        assert edgar.BATCH_STATE["state"]=="stopped"
+        assert edgar.BATCH_STATE["completed"]==1 and edgar.BATCH_STATE["failed"]==2
+        assert edgar.BATCH_STATE["estimated_cost_usd"]==0.02
+        assert edgar.BATCH_STATE["last_error"]=="Research deferred"
+    asyncio.run(exercise())
+
+
+def test_batch_stop_finishes_current_only(monkeypatch):
+    import asyncio
+    from app.options import edgar
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    monkeypatch.setattr(edgar,"BATCH_STATE",{})
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    accessions=["0000000001-26-000001","0000000001-26-000002"]
+    monkeypatch.setattr(edgar,"batch_candidates",lambda *args:accessions)
+    calls=[]
+    async def exercise():
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        async def analysis(a,*args):
+            calls.append(a)
+            entered.set()
+            await release.wait()
+            return {"estimated_cost_usd":0.01}
+        monkeypatch.setattr(edgar,"analyze",analysis)
+        await edgar.batch_start(edgar.batch_token(accessions))
+        await entered.wait()
+        assert (await edgar.batch_stop())["stop_requested"]
+        release.set()
+        await edgar.ANALYSIS_TASK
+        assert calls==accessions[:1]
+        assert edgar.BATCH_STATE["state"]=="stopped"
+        assert edgar.BATCH_STATE["completed"]==1
+    asyncio.run(exercise())

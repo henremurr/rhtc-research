@@ -28,8 +28,53 @@ const scopeLabel=node("label",filingHeader,"Filing scope ");scopeLabel.style.css
 const scope=node("select",scopeLabel);scope.setAttribute("aria-label","Filing scope");
 for(const [value,label] of [["holding","Holding"],["watchlist","Watchlist"],["all","All"]])opt(scope,value,label);
 scope.value="holding";
+const batchButton=node("button",filingHeader,"Analyze all");batchButton.type="button";batchButton.className="news-search-submit";
+const batchPrompt=node("div",panel);batchPrompt.hidden=true;
+const batchMessage=node("p",panel);batchMessage.setAttribute("role","status");batchMessage.setAttribute("aria-live","polite");batchMessage.hidden=true;
+const stopBatch=node("button",panel,"Stop after current filing");stopBatch.type="button";stopBatch.className="news-search-submit";stopBatch.hidden=true;
+let batchState={}, batchPending=false;
+function batchQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&scope="+encodeURIComponent(scope.value)}
+function clearBatchPrompt(){batchPrompt.replaceChildren();batchPrompt.hidden=true}
+function showBatchMessage(message){batchMessage.hidden=!message;batchMessage.textContent=message}
+function renderBatch(b){
+ batchState=b||{};const active=batchState.state==="running";
+ batchButton.disabled=active||batchPending;batchButton.textContent=active?"Working…":"Analyze all";
+ stopBatch.hidden=!active;stopBatch.disabled=!!batchState.stop_requested;
+ if(!batchState.total)return;
+ const processed=batchState.completed+batchState.failed+batchState.skipped;
+ const label=active?(batchState.stop_requested?"Stopping after current filing":"Working"):(batchState.state==="completed"?"Batch finished":"Batch stopped");
+ showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
+ if(active)clearBatchPrompt();
+}
+batchButton.onclick=async()=>{
+ if(batchPending||batchState.state==="running")return;
+ batchPending=true;batchButton.disabled=true;clearBatchPrompt();
+ const q=batchQuery();
+ try{
+  const preview=await request("/analysis-batch-preview"+q);
+  if(q!==batchQuery())return;
+  batchPrompt.hidden=false;
+  if(!preview.count){node("p",batchPrompt,"No matching unanalyzed filings.");return}
+  const scopeName=scope.options[scope.selectedIndex].textContent;
+  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC and AI budget limits apply; extended filings require individual approval.");
+  const confirmBatch=button(batchPrompt,"Confirm analyze "+preview.count.toLocaleString(),async()=>{
+    if(q!==batchQuery()){clearBatchPrompt();return}
+    batchPending=true;batchButton.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
+    try{renderBatch(await request("/analysis-batch-start"+q+"&token="+encodeURIComponent(preview.token),{}));await load(false)}
+    catch(e){await load(false);showBatchMessage(e.message)}
+    finally{batchPending=false;batchButton.disabled=batchState.state==="running"}
+  });confirmBatch.className="news-search-submit";
+  button(batchPrompt,"Cancel",async()=>clearBatchPrompt()).className="news-search-submit";
+ }catch(e){showBatchMessage(e.message)}
+ finally{batchPending=false;batchButton.disabled=batchState.state==="running"}
+};
+stopBatch.onclick=async()=>{
+ stopBatch.disabled=true;
+ try{renderBatch(await request("/analysis-batch-stop",{}))}
+ catch(e){showBatchMessage(e.message);stopBatch.disabled=false}
+};
 const filings=node("div",panel),page=node("div",panel);page.style.cssText="display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0";let offset=0, data=null, busy=false, pending=false, pendingConfig=false;
-ticker.onchange=form.onchange=scope.onchange=()=>{offset=0;load(false)};
+ticker.onchange=form.onchange=scope.onchange=()=>{clearBatchPrompt();offset=0;load(false)};
 const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margin:"Operating margin",net_income:"Net income",eps:"Diluted EPS",cash_flow:"Operating cash flow",capex:"Capex",fcf:"Free cash flow",cash:"Cash",debt:"Reported long-term debt",shares:"Shares outstanding",rd:"R&D",interest:"Interest expense"};
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 function renderFinance(d){financials.replaceChildren();node("h3",financials,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);
@@ -98,7 +143,7 @@ button(modal,"Close / return",async()=>modal.close());button(modal,"Print previe
 node("h2",modal,d.title);node("p",modal,"Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+" section(s) reviewed");node("p",modal,d.scope);
 for(const line of d.briefing.split("\n")){if(!line.trim())continue;if(line.startsWith("## ")){node("h3",modal,line.slice(3));continue}const p=node("p",modal);const match=line.match(/^\s*[-*]?\s*\[(positive|negative|neutral)\]\s*/i);if(match){const bullet=node("span",p,"● ");bullet.style.color=sentimentColors[match[1].toLowerCase()];p.append(document.createTextNode(line.slice(match[0].length)))}else p.textContent=line}
 const a=node("a",modal,"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener";modal.addEventListener("close",()=>modal.remove());modal.showModal()}
-function render(d){data=d;history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
+function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filingControls.clear();filings.replaceChildren();
@@ -114,5 +159,5 @@ if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)}).className
 }
 function filingQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset+"&scope="+encodeURIComponent(scope.value)}
 async function load(setConfig){if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}busy=true;const query=filingQuery();try{const d=await request(query);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}if(query===filingQuery())render(d)}catch(e){status.textContent=e.message}finally{busy=false;if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}}}
-panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(data?.running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
+panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();
