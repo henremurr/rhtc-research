@@ -183,10 +183,37 @@ function executiveDialog(symbol){
  async function check(){if(closed)return;try{const d=await request("/executive-status"+q);failures=0;await show(d)}catch(e){if(closed)return;msg.textContent=e.message;actions.replaceChildren();if(++failures<3)setTimeout(check,3000);else control("Check coverage",check)}}
  check();
 }
+function briefingContent(parent,body,printing=false){
+const doc=parent.ownerDocument;
+const add=(tag,text)=>{const el=doc.createElement(tag);if(text!==undefined)el.textContent=text;parent.append(el);return el};
+const colors=printing?{positive:"#146b40",negative:"#b32635",neutral:"#414b56"}:sentimentColors;
+for(const line of body.split("\n")){
+if(!line.trim())continue;
+const heading=line.match(/^\s*#{1,6}\s+(.+)$/);if(heading){add("h3",heading[1]);continue}
+const match=line.match(/^\s*[-*]?\s*\[(positive|negative|neutral)\]\s*/i);
+const plainBullet=line.match(/^\s*[-*]\s+/);
+const p=add("p");
+if(match||plainBullet){const bullet=doc.createElement("span");bullet.textContent="● ";bullet.style.color=colors[match?match[1].toLowerCase():"neutral"];if(match)bullet.setAttribute("aria-label",match[1]+" ");p.append(bullet,doc.createTextNode(line.slice((match||plainBullet)[0].length)));p.className="briefing-bullet"}else p.textContent=line;
+}}
+function briefingMetadata(d){return "Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+(d.kind==="executive"?" evidence section(s) reviewed":" section(s) reviewed")}
+function printBriefing(d){
+const w=window.open("","_blank");if(!w)throw Error("Allow popups to open print preview.");
+const doc=w.document;doc.title=d.title;doc.documentElement.lang="en";
+const add=(tag,parent,text)=>{const el=doc.createElement(tag);if(text!==undefined)el.textContent=text;parent.append(el);return el};
+add("meta",doc.head).name="viewport";doc.head.lastChild.content="width=device-width, initial-scale=1";
+add("style",doc.head,"@page{size:letter;margin:.68in}*{box-sizing:border-box}body{font:11pt/1.5 Arial,Helvetica,sans-serif;color:#17202b;background:#fff;max-width:8.5in;margin:24px auto;padding:0 .5in;overflow-wrap:anywhere}header{display:flex;align-items:center;gap:16px;border-bottom:2px solid #b2934a;padding-bottom:12px;margin-bottom:22px}header img{width:72px;height:72px;object-fit:contain}header strong{font-size:15pt;letter-spacing:.1em}header p{font-size:9pt;letter-spacing:.12em;margin:2px 0;color:#566273}h1{font-size:22pt;line-height:1.2;margin:0 0 12px}h3{font-size:13pt;color:#937125;border-bottom:1px solid #d8c79f;padding-bottom:5px;margin:20px 0 8px;break-after:avoid;page-break-after:avoid}p{margin:0 0 9px}.briefing-bullet{padding-left:14px;text-indent:-14px}.metadata{color:#566273;font-size:9pt;margin-bottom:8px}a{color:#785b1b}footer{border-top:1px solid #b2934a;margin-top:24px;padding-top:8px;font-size:9pt;color:#566273;letter-spacing:.06em}.toolbar{display:flex;justify-content:flex-end;margin-bottom:16px}.toolbar button{font:inherit;background:#e5c877;color:#17202b;border:1px solid #b2934a;border-radius:5px;padding:8px 14px;cursor:pointer}@media(max-width:600px){body{padding:0 18px;margin:16px auto}}@media print{body{max-width:none;margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}.toolbar{display:none}header,h1{break-after:avoid;page-break-after:avoid}p{orphans:2;widows:2}a{text-decoration:underline}}");
+const b=doc.body;const toolbar=add("div",b);toolbar.className="toolbar";const btn=add("button",toolbar,"Print / Save as PDF");btn.type="button";btn.onclick=()=>w.print();
+const header=add("header",b);const logo=add("img",header);logo.src=new URL("/options/static/rhtc-news-summary-logo.png",window.location.origin).href;logo.alt="Rocking Horse Trading Company";logo.width=72;logo.height=72;
+const brand=add("div",header);add("strong",brand,"RHTC");add("p",brand,"THREE PEAKS · RESEARCH BRIEF");
+add("h1",b,d.title);add("p",b,d.scope).className="metadata";add("p",b,briefingMetadata(d)).className="metadata";
+briefingContent(add("main",b),d.briefing,true);
+if(d.url){const a=add("a",add("p",b),d.kind==="executive"?"Official XBRL facts":"Official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener"}
+add("footer",b,"RHTC · AI/I · EFM/I · DS/I");w.opener=null;
+}
 function briefing(d){const modal=node("dialog",document.body);modal.style.cssText="width:min(900px,92vw);max-height:90vh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:24px";
-button(modal,"Close / return",async()=>modal.close());button(modal,"Print preview",async()=>{const w=window.open("","_blank");if(!w)throw Error("Allow popups to open print preview.");w.document.title=d.title;const b=w.document.body;b.style.cssText="font:16px system-ui;max-width:850px;margin:40px auto;white-space:pre-wrap";node("h1",b,d.title);node("p",b,d.scope);node("p",b,d.briefing);if(d.url){const a=node("a",b,d.kind==="executive"?"Official XBRL facts":"Official SEC filing");a.href=d.url;}const btn=node("button",b,"Print / Save as PDF");btn.onclick=()=>w.print()});
-node("h2",modal,d.title);node("p",modal,"Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+(d.kind==="executive"?" evidence section(s) reviewed":" section(s) reviewed"));node("p",modal,d.scope);
-for(const line of d.briefing.split("\n")){if(!line.trim())continue;if(line.startsWith("## ")){node("h3",modal,line.slice(3));continue}const p=node("p",modal);const match=line.match(/^\s*[-*]?\s*\[(positive|negative|neutral)\]\s*/i);if(match){const bullet=node("span",p,"● ");bullet.style.color=sentimentColors[match[1].toLowerCase()];p.append(document.createTextNode(line.slice(match[0].length)))}else p.textContent=line}
+button(modal,"Close / return",async()=>modal.close());button(modal,"Print preview",async()=>printBriefing(d));
+node("h2",modal,d.title);node("p",modal,briefingMetadata(d));node("p",modal,d.scope);
+briefingContent(modal,d.briefing);
 if(d.url){const a=node("a",modal,d.kind==="executive"?"Open official XBRL facts":"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener"}modal.addEventListener("close",()=>modal.remove());modal.showModal()}
 function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio)opt(ticker,p.ticker,p.ticker+(p.held?" · holding":""));ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
