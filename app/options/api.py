@@ -740,6 +740,7 @@ _SEC_CIK_MAP_LOCK = asyncio.Lock()
 
 async def fetch_sec_company_facts(symbol: str) -> dict[str, Any]:
     """Fetch filed balance-sheet, income-statement, and cash-flow facts from SEC XBRL."""
+    from .edgar import sec_get
     global _SEC_CIK_MAP_CACHE
     symbol = symbol.strip().upper()
     now = time.monotonic()
@@ -755,7 +756,7 @@ async def fetch_sec_company_facts(symbol: str) -> dict[str, Any]:
                 if cached_map and now - cached_map[0] < 24 * 60 * 60:
                     ticker_map = cached_map[1]
                 else:
-                    response = await client.get("https://www.sec.gov/files/company_tickers.json")
+                    response = await sec_get(client,"https://www.sec.gov/files/company_tickers.json")
                     response.raise_for_status()
                     payload = response.json()
                     ticker_map = {
@@ -772,7 +773,7 @@ async def fetch_sec_company_facts(symbol: str) -> dict[str, Any]:
             if cached_facts and now - cached_facts[0] < 6 * 60 * 60:
                 return cached_facts[1].copy()
             source_url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cache_key}.json"
-            response = await client.get(source_url)
+            response = await sec_get(client,source_url)
             response.raise_for_status()
             company = response.json()
 
@@ -3007,6 +3008,8 @@ async def buffett_screen(data: BuffettScreenInput):
     names = {1:"Industry leader",2:"Cash-adjusted P/E at or below 5",3:"Dividend yield at least 6%",4:"Gross margin at least 60%",5:"Return on equity at least 20%",6:"Net profit margin at least 15%",7:"Asset-light; limited ongoing reinvestment required",8:"Durable products and independent pricing power through inflation",9:"Low debt and at least three-year cash survival under a severe revenue-drop scenario",10:"Widely recognized national brand",11:"Trustworthy management without a material record of misleading or exploiting shareholders",12:"Simple, focused core business",13:"Enduring demand with concentrated supply; frequent repeat purchase is favorable"}
     from app.options.forward_intelligence import ticker_context, POLICY
     prediction = await asyncio.to_thread(ticker_context,symbol,"buffett")
+    from .edgar import ticker_context as sec_context
+    edgar_evidence = await asyncio.to_thread(sec_context,symbol)
     instructions = (
         "Use evidence in this exact order: (1) review every saved stock analysis in newest-to-oldest order and compare how its thesis and rating changed; (2) review every fetched document from their cited source links; "
         "(3) use provided SEC Company Facts XBRL data for filed cash and short-term-investment facts; "
@@ -3087,6 +3090,7 @@ async def buffett_screen(data: BuffettScreenInput):
             prompt=json.dumps({
                 "ticker": symbol,
                 "prediction_market_context": prediction,
+                "cached_edgar_evidence": edgar_evidence,
                 "criteria": names,
                 "saved_stock_analyses": saved_analyses,
                 "saved_stock_analysis_count": len(saved_analyses),
@@ -3524,6 +3528,8 @@ async def assess_ceo_risk(data: BuffettScreenInput):
         raise HTTPException(503, "CEO Risk research requires OPENAI_API_KEY on the server.")
     from app.options.forward_intelligence import ticker_context, POLICY
     prediction = await asyncio.to_thread(ticker_context,symbol,"ceo")
+    from .edgar import ticker_context as sec_context
+    edgar_evidence = await asyncio.to_thread(sec_context,symbol)
     dimensions = [
         "CEO control over strategy, product, capital allocation, and key decisions",
         "succession readiness and strength of the executive bench",
@@ -3563,7 +3569,7 @@ async def assess_ceo_risk(data: BuffettScreenInput):
         response = await request_analysis_with_web_search(
             client, instructions=instructions + "\n" + POLICY + " Investigate company-specific leadership, succession, governance and regulatory leads. No speculation about personal health or misconduct as fact; score the six existing dimensions on independently verified evidence only. Summarize any material lead and verification status in monitor_signals.",
             prompt=json.dumps({"ticker": symbol, "peak": row["peak"], "risk_dimensions": dimensions,
-                              "prediction_market_context": prediction, "recent_saved_stock_analysis": [dict(item) for item in saved]}, ensure_ascii=False),
+                              "prediction_market_context": prediction, "cached_edgar_evidence": edgar_evidence, "recent_saved_stock_analysis": [dict(item) for item in saved]}, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": "ceo_risk_assessment", "strict": True, "schema": schema}},
             workflow="CEO Risk", fallback_variable="RHTC_CEO_RISK_FALLBACK_MODEL",
             max_output_tokens=5000, max_tool_calls=8,
@@ -5916,6 +5922,8 @@ async def analyze_stock(data: StockAnalysisInput):
 
     from app.options.forward_intelligence import ticker_context, POLICY, extract_fis_candidate, assess_fis_candidate, persist_fis
     prediction = await asyncio.to_thread(ticker_context,symbol,"stock")
+    from .edgar import ticker_context as sec_context
+    edgar_evidence = await asyncio.to_thread(sec_context,symbol)
     quote_fields = (
         "symbol", "description", "source", "quote_time", "price", "change", "change_pct", "bid", "ask",
         "open", "high", "low", "volume", "week_52_high", "week_52_low", "average_volume",
@@ -5965,6 +5973,7 @@ async def analyze_stock(data: StockAnalysisInput):
         f"Analyze {symbol} for the RHTC Three Peaks research framework.\n"
         f"Quote and company metrics supplied by the dashboard: {quote_json}\n"
         f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
+        f"Cached official SEC filings and quarterly facts (verify dates and comparability): {json.dumps(edgar_evidence,ensure_ascii=False)}\n"
         "Search the latest available company filings, earnings, guidance, and material news. If a metric is missing "
         "or appears stale or implausible, say so and do not invent a replacement."
     )
