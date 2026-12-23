@@ -350,6 +350,7 @@ def review_calendar(db, today, scope, earnings, positions, rules):
     result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
         [*strategic_calendar.records(state), *govinfo.calendar_records(today, db), *edgar.calendar_records(today, db)], state.get("feeds", {}) if isinstance(state, dict) else {})
     result["sources"].append(govinfo.calendar_health(db))
+    result["sources"].append(edgar.calendar_health(db))
     calendar_reaction_marks.enrich(result, load(db, calendar_reaction_marks.KEY, {}), today)
     reported = {(event["ticker"], event["date"]): event for event in result["events"]
                 if event["date"] <= today.isoformat() and event["ticker"]
