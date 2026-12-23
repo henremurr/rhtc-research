@@ -265,3 +265,72 @@ def test_batch_stop_finishes_current_only(monkeypatch):
         assert edgar.BATCH_STATE["state"]=="stopped"
         assert edgar.BATCH_STATE["completed"]==1
     asyncio.run(exercise())
+
+
+def test_executive_snapshot_all_metrics_and_filings(monkeypatch,tmp_path):
+    import sqlite3, json
+    from contextlib import closing
+    from app.options import edgar, news
+    dbfile=tmp_path/"executive.sqlite"
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(dbfile))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[{"ticker":"ABC","held":True}])
+    with closing(edgar.db()) as c:
+        facts={"ticker":"ABC","periods":[{"end":str(i),"values":{"revenue":100+i,"cash":0}} for i in range(7)],
+               "source":"https://data.sec.gov/example","alerts":[]}
+        c.execute("INSERT INTO edgar_financials VALUES (?,?,?)",("ABC","today",json.dumps(facts)))
+        for i in range(101):
+            a=f"0000000001-26-{i:06}"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(a,"ABC","2026-12-01","4",json.dumps({"form":"4","filed":"2026-12-01"})))
+            if i<100:
+                c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(a,json.dumps({"briefing":"evidence "+str(i)})))
+        c.commit()
+    coverage,content,_=edgar.executive_snapshot("ABC")
+    assert coverage["quarters"]==6 and coverage["filings"]==101 and coverage["missing"]==1
+    evidence=json.loads(content)
+    assert set(evidence["periods"][0]["values"])==set(edgar.EXECUTIVE_METRICS)
+    assert evidence["periods"][0]["values"]["cash"]==0
+    assert evidence["periods"][0]["values"]["debt"] is None
+    assert len(evidence["filings"])==101
+    assert sum(x["reviewed"] for x in evidence["filings"])==100
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",("0000000001-26-000100",json.dumps({"briefing":"new"})))
+        c.commit()
+    updated,_,_=edgar.executive_snapshot("ABC")
+    assert updated["missing"]==0 and updated["fingerprint"]!=coverage["fingerprint"]
+
+
+def test_executive_confirm_partial_cache_and_no_repeat_cost(monkeypatch,tmp_path):
+    import asyncio, sqlite3, json
+    import pytest
+    from fastapi import HTTPException
+    from app.options import edgar, news
+    path=tmp_path/"executive.sqlite"
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(path))
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"EXECUTIVE_STATE",{})
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    coverage={"ticker":"ABC","quarters":6,"filings":4,"reviewed":3,"missing":1,"fingerprint":"snapshot"}
+    monkeypatch.setattr(edgar,"executive_snapshot",lambda ticker:(coverage,"all evidence",None))
+    calls=[]
+    async def summarize(doc,content,portfolio):
+        calls.append(content)
+        return {"briefing":"## Outlook\n[neutral] mixed","estimated_cost_usd":0.02}
+    monkeypatch.setattr(edgar.govinfo,"generate_sec_executive_brief",summarize)
+    async def exercise():
+        assert (await edgar.executive_status("ABC"))["state"]=="idle"
+        with pytest.raises(HTTPException) as e:
+            await edgar.executive_start("ABC","stale",True)
+        assert e.value.status_code==409
+        with pytest.raises(HTTPException) as e:
+            await edgar.executive_start("ABC","snapshot")
+        assert e.value.status_code==422 and calls==[]
+        started=await edgar.executive_start("ABC","snapshot",True)
+        assert started["state"]=="running"
+        await edgar.ANALYSIS_TASK
+        saved=await edgar.executive_status("ABC")
+        assert saved["state"]=="completed" and saved["result"]["cached"] and saved["result"]["partial"]
+        assert "1 filing(s) metadata only" in saved["result"]["scope"]
+        assert (await edgar.executive_start("ABC","snapshot",True))["state"]=="completed"
+        assert calls==["all evidence"]
+    asyncio.run(exercise())
