@@ -366,3 +366,57 @@ def test_holding_filing_coverage_ignores_filters_and_requires_complete_briefs(mo
         c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",("0000000001-26-000102","HELD","2026-12-23","8-K",json.dumps({"ticker":"HELD","accession":"0000000001-26-000102"})))
         c.commit()
     assert edgar.status()["filing_coverage"]["HELD"]=={"total":103,"analyzed":102}
+
+
+def test_batch_confirmed_override_shared_cap(monkeypatch,tmp_path):
+    import asyncio, sqlite3
+    from contextlib import closing
+    import pytest
+    from fastapi import HTTPException
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"edgar-override.sqlite"))
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    monkeypatch.setattr(edgar,"BATCH_STATE",{})
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    accessions=["0000000001-26-000001","0000000001-26-000002","0000000001-26-000003","0000000001-26-000004"]
+    monkeypatch.setattr(edgar,"batch_candidates",lambda *args:accessions)
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_config VALUES (?,?)",(1,edgar.Settings(daily_limit=2).model_dump_json()))
+        for _ in range(2):
+            c.execute("INSERT INTO edgar_requests VALUES (?,?,?)",("previous",edgar.now().date().isoformat(),"scan"))
+        c.commit()
+    calls=[]
+    async def fake_sec_get(client,url):
+        calls.append(url)
+        return None
+    monkeypatch.setattr(edgar,"sec_get",fake_sec_get)
+    async def analyze(accession,override,extended):
+        assert not override and not extended
+        budget=edgar.BATCH_OVERRIDE_BUDGET.get() or edgar.Budget()
+        await budget.get(None,accession,"filing text")
+        return {"briefing":"complete","estimated_cost_usd":0.01}
+    monkeypatch.setattr(edgar,"analyze",analyze)
+    async def exercise():
+        token=edgar.batch_token(accessions)
+        preview=await edgar.batch_preview(scope="holding",override=True)
+        assert preview["override_limit"]==2 and preview["count"]==4
+        with pytest.raises(HTTPException) as exc:
+            await edgar.batch_start(token,scope="holding",override=True)
+        assert exc.value.status_code==409
+        assert not calls
+        await edgar.batch_start(token,scope="holding")
+        await edgar.ANALYSIS_TASK
+        assert edgar.BATCH_STATE["state"]=="stopped" and not calls
+        started=await edgar.batch_start(token,scope="holding",override=True,override_limit=2)
+        assert started["override"] and started["override_limit"]==2
+        await edgar.ANALYSIS_TASK
+        assert calls==accessions[:2]
+        assert edgar.BATCH_STATE["state"]=="stopped"
+        assert edgar.BATCH_STATE["completed"]==2
+        assert edgar.BATCH_STATE["override_requests"]==2
+        assert edgar.BATCH_OVERRIDE_BUDGET.get() is None
+        with closing(edgar.db()) as c:
+            assert c.execute("SELECT COUNT(*) FROM edgar_requests").fetchone()[0]==4
+    asyncio.run(exercise())

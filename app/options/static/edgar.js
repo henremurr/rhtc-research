@@ -29,6 +29,7 @@ const scope=node("select",scopeLabel);scope.setAttribute("aria-label","Filing sc
 for(const [value,label] of [["holding","Holding"],["watchlist","Watchlist"],["all","All"]])opt(scope,value,label);
 scope.value="holding";
 const batchButton=node("button",filingHeader,"Analyze all");batchButton.type="button";batchButton.className="news-search-submit";
+const overrideBatch=node("button",filingHeader,"Analyze all — override");overrideBatch.type="button";overrideBatch.className="news-search-submit";overrideBatch.title="Confirm one batch with a new SEC request allowance";
 const batchPrompt=node("div",panel);batchPrompt.hidden=true;
 const batchMessage=node("p",panel);batchMessage.setAttribute("role","status");batchMessage.setAttribute("aria-live","polite");batchMessage.hidden=true;
 const stopBatch=node("button",panel,"Stop after current filing");stopBatch.type="button";stopBatch.className="news-search-submit";stopBatch.hidden=true;
@@ -38,36 +39,38 @@ function clearBatchPrompt(){batchPrompt.replaceChildren();batchPrompt.hidden=tru
 function showBatchMessage(message){batchMessage.hidden=!message;batchMessage.textContent=message}
 function renderBatch(b){
  batchState=b||{};const active=batchState.state==="running";
- batchButton.disabled=active||batchPending;batchButton.textContent=active?"Working…":"Analyze all";
+ batchButton.disabled=overrideBatch.disabled=active||batchPending;batchButton.textContent=active?"Working…":"Analyze all";
  stopBatch.hidden=!active;stopBatch.disabled=!!batchState.stop_requested;
  if(!batchState.total)return;
  const processed=batchState.completed+batchState.failed+batchState.skipped;
  const label=active?(batchState.stop_requested?"Stopping after current filing":"Working"):(batchState.state==="completed"?"Batch finished":"Batch stopped");
- showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
+ showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings"+(batchState.override?" · Override SEC requests: "+batchState.override_requests+"/"+batchState.override_limit:"")+" · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
  if(active)clearBatchPrompt();
 }
-batchButton.onclick=async()=>{
+async function previewBatch(override=false){
  if(batchPending||batchState.state==="running")return;
- batchPending=true;batchButton.disabled=true;clearBatchPrompt();
+ batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();
  const q=batchQuery();
  try{
-  const preview=await request("/analysis-batch-preview"+q);
+  const preview=await request("/analysis-batch-preview"+q+"&override="+override);
   if(q!==batchQuery())return;
   batchPrompt.hidden=false;
   if(!preview.count){node("p",batchPrompt,"No matching unanalyzed filings.");return}
   const scopeName=scope.options[scope.selectedIndex].textContent;
-  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC and AI budget limits apply; extended filings require individual approval.");
-  const confirmBatch=button(batchPrompt,"Confirm analyze "+preview.count.toLocaleString(),async()=>{
+  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply; extended filings require individual approval."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch only. Already saved analyses will not be rerun.":""));
+  const confirmBatch=button(batchPrompt,(override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
     if(q!==batchQuery()){clearBatchPrompt();return}
-    batchPending=true;batchButton.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
-    try{renderBatch(await request("/analysis-batch-start"+q+"&token="+encodeURIComponent(preview.token),{}));await load(false)}
+    batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
+    try{renderBatch(await request("/analysis-batch-start"+q+"&token="+encodeURIComponent(preview.token)+"&override="+override+(override?"&override_limit="+preview.override_limit:""),{}));await load(false)}
     catch(e){await load(false);showBatchMessage(e.message)}
-    finally{batchPending=false;batchButton.disabled=batchState.state==="running"}
+    finally{batchPending=false;batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
   });confirmBatch.className="news-search-submit";
   button(batchPrompt,"Cancel",async()=>clearBatchPrompt()).className="news-search-submit";
  }catch(e){showBatchMessage(e.message)}
- finally{batchPending=false;batchButton.disabled=batchState.state==="running"}
-};
+ finally{batchPending=false;batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
+}
+batchButton.onclick=()=>previewBatch(false);
+overrideBatch.onclick=()=>previewBatch(true);
 stopBatch.onclick=async()=>{
  stopBatch.disabled=true;
  try{renderBatch(await request("/analysis-batch-stop",{}))}
@@ -78,7 +81,7 @@ ticker.onchange=form.onchange=scope.onchange=()=>{clearBatchPrompt();offset=0;lo
 const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margin:"Operating margin",net_income:"Net income",eps:"Diluted EPS",cash_flow:"Operating cash flow",capex:"Capex",fcf:"Free cash flow",cash:"Cash",debt:"Reported long-term debt",shares:"Shares outstanding",rd:"R&D",interest:"Interest expense"};
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.value){const symbol=ticker.value;button(head,"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit"}
-if(!ticker.value){const count=d.financials.filter(x=>x.alerts.length);node("p",financials,"Select a ticker to compare quarters. Review flags: "+(count.map(x=>x.ticker+" ("+x.alerts.map(a=>a.label+" "+a.change+a.unit).join(", ")+")").join(" · ")||"None from available facts."));return}
+if(!ticker.value){node("p",financials,"Select a ticker to compare quarters.");return}
 if(!f||!f.periods.length){node("p",financials,"No comparable quarterly US-GAAP facts stored yet.");return}node("p",financials,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins.");
 for(const a of f.alerts){const p=node("p",financials,"● "+a.label+" "+a.change+a.unit+" · "+a.end);p.style.color="#ff8181"}
 const box=node("div",financials);box.style.overflowX="auto";const table=node("table",box);table.style.width="100%";let row=node("tr",table);node("th",row,"Metric");for(const p of f.periods.slice(0,6))node("th",row,p.end);

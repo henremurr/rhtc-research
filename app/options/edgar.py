@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import closing
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -37,6 +38,7 @@ EXTENDED_ANALYSIS = 1_000_000
 ANALYSIS_TASK = None
 ANALYSIS_STATE = {}
 BATCH_STATE = {}
+BATCH_OVERRIDE_BUDGET = ContextVar("edgar_batch_override_budget", default=None)
 EXECUTIVE_STATE = {}
 EXECUTIVE_VERSION = 1
 
@@ -315,9 +317,13 @@ def batch_token(accessions):
 
 
 @router.get("/analysis-batch-preview")
-async def batch_preview(ticker:str="",form:str="",scope:str="all"):
+async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False):
     candidates=batch_candidates(ticker,form,scope)
-    return {"count":len(candidates),"token":batch_token(candidates)}
+    result={"count":len(candidates),"token":batch_token(candidates)}
+    if override:
+        with closing(db()) as c:
+            result["override_limit"]=config(c).daily_limit
+    return result
 
 
 def filing_coverage(c, portfolio):
@@ -395,7 +401,7 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
             portfolio=govinfo.portfolio_context(c)
         if saved: content=saved[0]
         else:
-            budget=Budget(override)
+            budget=BATCH_OVERRIDE_BUDGET.get() or Budget(override)
             async with client() as http:
                 try:
                     retrieval=d["url"]
@@ -472,7 +478,8 @@ async def analysis_start(accession:str,override:bool=False,extended:bool=False):
     return dict(ANALYSIS_STATE)
 
 
-async def _batch_analysis_job(accessions):
+async def _batch_analysis_job(accessions,override_budget=None):
+    context_token=BATCH_OVERRIDE_BUDGET.set(override_budget)
     try:
         for accession in accessions:
             if BATCH_STATE.get("stop_requested"):
@@ -482,6 +489,8 @@ async def _batch_analysis_job(accessions):
             ANALYSIS_STATE.update(accession=accession,state="running",phase="Retrieving official filing")
             BATCH_STATE["current"]=accession
             await _analysis_job(accession,False,False)
+            if override_budget is not None:
+                BATCH_STATE["override_requests"]=override_budget.count
             if ANALYSIS_STATE["state"]=="completed":
                 result=ANALYSIS_STATE["result"]
                 if result.get("cached"):
@@ -510,11 +519,14 @@ async def _batch_analysis_job(accessions):
         log.exception("EDGAR batch analysis interrupted")
         BATCH_STATE.update(state="stopped",last_error="Batch interrupted; saved briefings retained.")
     finally:
+        if override_budget is not None:
+            BATCH_STATE["override_requests"]=override_budget.count
+        BATCH_OVERRIDE_BUDGET.reset(context_token)
         BATCH_STATE["current"]=None
 
 
 @router.post("/analysis-batch-start")
-async def batch_start(token:str,ticker:str="",form:str="",scope:str="all"):
+async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None):
     global ANALYSIS_TASK
     if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
         raise HTTPException(409,"EDGAR is busy. Try again shortly.")
@@ -523,11 +535,15 @@ async def batch_start(token:str,ticker:str="",form:str="",scope:str="all"):
         raise HTTPException(409,"Matching unanalyzed filings changed. Preview Analyze all again.")
     if not accessions:
         raise HTTPException(422,"No matching unanalyzed filings.")
+    override_budget=Budget(True) if override else None
+    if override and override_limit!=override_budget.limit:
+        raise HTTPException(409,"Override allowance changed. Preview and confirm the override again.")
     BATCH_STATE.clear()
     BATCH_STATE.update(state="running",total=len(accessions),completed=0,failed=0,skipped=0,
                        estimated_cost_usd=0.0,unknown_cost=0,current=None,stop_requested=False,
-                       ticker=ticker,form=form,scope=scope,last_error=None)
-    ANALYSIS_TASK=asyncio.create_task(_batch_analysis_job(accessions))
+                       ticker=ticker,form=form,scope=scope,last_error=None,override=override,
+                       override_limit=override_budget.limit if override_budget else 0,override_requests=0)
+    ANALYSIS_TASK=asyncio.create_task(_batch_analysis_job(accessions,override_budget))
     return dict(BATCH_STATE)
 
 
