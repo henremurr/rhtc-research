@@ -179,7 +179,7 @@ def store_filings(c,rows):
 
 @workflow("SEC EDGAR Scan")
 async def run(trigger):
-    if LOCK.locked(): raise HTTPException(409,"EDGAR is already running.")
+    if LOCK.locked() or DOC_LOCK.locked(): raise HTTPException(409,"EDGAR is already running or a filing is being analyzed.")
     async with LOCK:
         import uuid
         run_id=uuid.uuid4().hex
@@ -188,6 +188,8 @@ async def run(trigger):
             portfolio=govinfo.portfolio_context(c)
             previous=c.execute("SELECT started FROM edgar_runs WHERE trigger='scheduled' ORDER BY started DESC LIMIT 1").fetchone()
             if trigger=="scheduled":
+                source=c.execute("SELECT enabled FROM news_source_settings WHERE domain='sec.gov'").fetchone()
+                if source and not source[0]: return
                 local=now().astimezone(ZoneInfo("America/Los_Angeles"))
                 if not cfg.enabled or local.strftime("%H:%M")<cfg.scan_time or (previous and datetime.fromisoformat(previous[0]).astimezone(local.tzinfo).date()==local.date()): return
             c.execute("INSERT INTO edgar_runs VALUES(?,?,?,?)",(run_id,now().isoformat(),trigger,'{"status":"running"}'))
@@ -299,13 +301,19 @@ async def analyze(accession:str,override:bool=False):
             budget=Budget(override)
             async with client() as http:
                 try:
-                    response=await budget.get(http,d["url"],"filing text")
+                    retrieval=d["url"]
+                    if d["name"].startswith("xsl") and "/" in d["name"]:
+                        retrieval=d["base"]+d["name"].split("/")[-1]
+                    response=await budget.get(http,retrieval,"filing text")
                 except httpx.HTTPStatusError as exc: raise HTTPException(502,f"SEC filing retrieval HTTP {exc.response.status_code}.") from None
                 if len(response.content)>MAX_TEXT: raise HTTPException(422,"Filing exceeds the full-text safety limit; no partial analysis was performed.")
-                content=govinfo.official_text(response.text)
+                content=response.text if d["name"].lower().endswith(".xml") else govinfo.official_text(response.text)
                 if not content.strip(): raise HTTPException(422,"Official filing text unavailable.")
                 if d["form"].removesuffix("/A") in {"8-K","6-K"}:
-                    full=await budget.get(http,d["base"]+accession+".txt","submission exhibits")
+                    try:
+                        full=await budget.get(http,d["base"]+accession+".txt","submission exhibits")
+                    except httpx.HTTPStatusError as exc:
+                        raise HTTPException(502,f"SEC exhibit retrieval HTTP {exc.response.status_code}. No incomplete analysis saved.") from None
                     if len(full.content)>MAX_TEXT: raise HTTPException(422,"Submission exceeds the full-text safety limit; no partial analysis was performed.")
                     for match in re.finditer(r"<DOCUMENT>(.*?)</DOCUMENT>",full.text,re.S|re.I):
                         section=match.group(1)
@@ -344,3 +352,17 @@ def holding_reviews(positions,today,c):
             due=d["filed"],priority=3,source=d["url"],peak=d["peak"]))
         if len(result)>=8: break
     return result
+
+def ticker_context(symbol):
+    """Cached EDGAR evidence only; normal analysis does not cause extra SEC calls."""
+    try:
+        with govinfo.read_connection() as c:
+            if not has_tables(c): return {}
+            row=c.execute("SELECT data,checked FROM edgar_financials WHERE ticker=?",(symbol,)).fetchone()
+            filings=[]
+            for r in c.execute("SELECT metadata FROM edgar_filings WHERE ticker=? ORDER BY filed DESC LIMIT 12",(symbol,)):
+                d=json.loads(r[0])
+                filings.append({k:d[k] for k in ("form","filed","period","items","url")})
+            return {"filings":filings,"financials":json.loads(row[0]) if row else None,"checked":row[1] if row else None}
+    except Exception:
+        return {}
