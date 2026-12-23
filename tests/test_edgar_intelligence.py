@@ -136,14 +136,19 @@ def test_filing_scope_filters_before_pagination(monkeypatch,tmp_path):
         c.commit()
     held=edgar.status(scope="holding")
     assert len(held["filings"])==2 and not held["more"]
+    assert (held["offset"],held["total"])==(0,2)
     assert all(f["ticker"]=="HELD" for f in held["filings"])
     watch=edgar.status(scope="watchlist")
     assert len(watch["filings"])==100 and watch["more"]
     assert all(f["ticker"]=="WATCH" for f in watch["filings"])
-    assert len(edgar.status(scope="watchlist",offset=100)["filings"])==2
-    assert len(edgar.status(scope="all",offset=100)["filings"])==4
+    last=edgar.status(scope="watchlist",offset=100)
+    assert len(last["filings"])==2 and (last["offset"],last["total"],last["more"])==(100,102,False)
+    all_last=edgar.status(scope="all",offset=100)
+    assert len(all_last["filings"])==4 and all_last["total"]==104
+    assert edgar.status(scope="all",offset=500)["offset"]==100
     assert len(edgar.status(scope="holding",form="8-K")["filings"])==1
-    assert not edgar.status(scope="holding",ticker="WATCH")["filings"]
+    empty=edgar.status(scope="holding",ticker="WATCH",offset=100)
+    assert not empty["filings"] and (empty["total"],empty["offset"],empty["more"])==(0,0,False)
     assert len(held["portfolio"])==2  # financial comparison/ticker options unchanged
     with pytest.raises(HTTPException) as exc:
         edgar.status(scope="invalid")
