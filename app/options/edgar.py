@@ -320,6 +320,26 @@ async def batch_preview(ticker:str="",form:str="",scope:str="all"):
     return {"count":len(candidates),"token":batch_token(candidates)}
 
 
+def filing_coverage(c, portfolio):
+    """Coverage over all stored accessions per holding, independent of list filters."""
+    held={entry["ticker"] for entry in portfolio if entry.get("held")}
+    counts={ticker:{"total":0,"analyzed":0} for ticker in held}
+    if not held:
+        return counts
+    for ticker,raw in c.execute(
+        "SELECT f.ticker,b.result FROM edgar_filings f LEFT JOIN edgar_briefs b ON b.accession=f.accession"
+        " WHERE f.ticker IN ("+",".join("?" for _ in held)+")",sorted(held)):
+        counts[ticker]["total"]+=1
+        try:
+            saved=json.loads(raw) if raw else {}
+            brief=saved.get("briefing") if isinstance(saved,dict) else None
+            if isinstance(brief,str) and brief.strip() and not saved.get("partial"):
+                counts[ticker]["analyzed"]+=1
+        except (ValueError, TypeError):
+            pass
+    return counts
+
+
 @router.get("")
 def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
@@ -338,8 +358,8 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
-        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,
-                "batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,"filing_coverage":filing_coverage(c,p),
+                "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
 @router.post("/settings")
 def save_settings(data:Settings):

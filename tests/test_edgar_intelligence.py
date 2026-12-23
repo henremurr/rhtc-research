@@ -334,3 +334,35 @@ def test_executive_confirm_partial_cache_and_no_repeat_cost(monkeypatch,tmp_path
         assert (await edgar.executive_start("ABC","snapshot",True))["state"]=="completed"
         assert calls==["all evidence"]
     asyncio.run(exercise())
+
+
+def test_holding_filing_coverage_ignores_filters_and_requires_complete_briefs(monkeypatch,tmp_path):
+    import sqlite3, json
+    from contextlib import closing
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"coverage.sqlite"))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[
+        {"ticker":"HELD","held":True},{"ticker":"EMPTY","held":True},{"ticker":"WATCH","held":False}])
+    with closing(edgar.db()) as c:
+        for i in range(102):
+            accession=f"0000000001-26-{i:06}"
+            form="10-Q" if i==0 else "4"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(accession,"HELD","2026-12-01",form,json.dumps({"ticker":"HELD","accession":accession})))
+            if i<101:
+                c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(accession,json.dumps({"briefing":"complete"})))
+        c.commit()
+    snapshot=edgar.status(ticker="HELD",form="10-Q",scope="holding")
+    assert snapshot["total"]==1
+    assert snapshot["filing_coverage"]=={"HELD":{"total":102,"analyzed":101},"EMPTY":{"total":0,"analyzed":0}}
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",("0000000001-26-000101",json.dumps({"briefing":"partial","partial":True})))
+        c.commit()
+    assert edgar.status()["filing_coverage"]["HELD"]["analyzed"]==101
+    with closing(edgar.db()) as c:
+        c.execute("UPDATE edgar_briefs SET result=? WHERE accession=?",(json.dumps({"briefing":"complete"}),"0000000001-26-000101"))
+        c.commit()
+    assert edgar.status(scope="watchlist")["filing_coverage"]["HELD"]=={"total":102,"analyzed":102}
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",("0000000001-26-000102","HELD","2026-12-23","8-K",json.dumps({"ticker":"HELD","accession":"0000000001-26-000102"})))
+        c.commit()
+    assert edgar.status()["filing_coverage"]["HELD"]=={"total":103,"analyzed":102}
