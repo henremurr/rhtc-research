@@ -182,6 +182,46 @@ class NewsPublicationRegressionTest(unittest.TestCase):
             survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
         self.assertEqual(survivors, {"medium-relevance", "published", "unranked"})
 
+    def test_combined_irrelevant_cleanup_counts_union_and_protects_published(self):
+        from fastapi import HTTPException
+
+        rows = [
+            ("low-credibility", "Low", 5, False),
+            ("low-relevance", "High", 1, False),
+            ("medium-relevance", None, 3, False),
+            ("both", "Low", 0, False),
+            ("published", "Low", 0, True),
+            ("unranked", None, None, False),
+            ("high", "High", 5, False),
+        ]
+        for slug, rating, score, published in rows:
+            url = f"https://example.com/{slug}"
+            self.insert_story(url, x_published=int(published))
+            with news.connect_db() as connection:
+                connection.execute(
+                    "UPDATE news_items SET fact_check=?, relevance_score=? WHERE url=?",
+                    (json.dumps({"rating": rating}) if rating else "", score, url),
+                )
+
+        def preview():
+            return news.cleanup_news_stories(news.NewsCleanupInput(selection="irrelevant"))
+
+        def apply(data):
+            return news.cleanup_news_stories(news.NewsCleanupInput(
+                selection="irrelevant", preview_token=data["preview_token"]))
+
+        before = preview()
+        self.assertEqual((before["eligible"], before["published"]), (4, 1))
+        with news.connect_db() as connection:
+            connection.execute("UPDATE news_items SET relevance_score=5 WHERE url LIKE '%medium-relevance'")
+        with self.assertRaises(HTTPException) as stale:
+            apply(before)
+        self.assertEqual(stale.exception.status_code, 409)
+        self.assertEqual(apply(preview()), {"deleted": 3})
+        with news.connect_db() as connection:
+            survivors = {row["url"].rsplit("/", 1)[-1] for row in connection.execute("SELECT url FROM news_items")}
+        self.assertEqual(survivors, {"medium-relevance", "published", "unranked", "high"})
+
     def test_recent_manual_topic_survives_topic_scan_and_duplicate_merge(self):
         older_retrieval = "https://example.com/edited"
         newer_retrieval = "https://example.com/newer"
