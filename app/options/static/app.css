@@ -1911,7 +1911,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 
   .news-view .table-controls > .review-limit-control {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     gap: 5px;
   }
