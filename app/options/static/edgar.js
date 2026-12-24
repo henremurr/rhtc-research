@@ -81,12 +81,74 @@ const filings=node("div",panel),page=node("div",panel);page.style.cssText="displ
 ticker.onchange=form.onchange=scope.onchange=()=>{clearBatchPrompt();offset=0;load(false)};
 const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margin:"Operating margin",net_income:"Net income",eps:"Diluted EPS",cash_flow:"Operating cash flow",capex:"Capex",fcf:"Free cash flow",cash:"Cash",debt:"Reported long-term debt",shares:"Shares outstanding",rd:"R&D",interest:"Interest expense"};
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
+let financeView="List", financeMetric="revenue";
+
+function drawQuarterBars(plot, periods) {
+  plot.replaceChildren();
+  const values=periods.map(p=>p.values[financeMetric]).filter(Number.isFinite);
+  if(!values.length){
+    node("p",plot,"No reported values for these quarters.");
+    return;
+  }
+  const low=Math.min(0,...values), high=Math.max(0,...values);
+  const scale=100/(high-low || 1);
+  const zero=-low*scale;
+  for(const p of [...periods].reverse()){
+    const value=p.values[financeMetric];
+    const row=node("div",plot);
+    row.style.cssText="display:grid;grid-template-columns:1fr auto;gap:6px;padding:9px 0;font:14px/1.4 system-ui;font-variant-numeric:tabular-nums";
+    node("span",row,p.end);
+    node("strong",row,Number.isFinite(value)?fmt(value,financeMetric):"Not reported");
+    const track=node("div",row);
+    track.setAttribute("aria-hidden","true");
+    track.style.cssText="grid-column:1/-1;position:relative;background:#35404b;height:12px;border-radius:3px";
+    const axis=node("div",track);
+    axis.style.cssText=`position:absolute;left:${zero}%;top:-2px;height:16px;border-left:1px solid #ced6df`;
+    if(Number.isFinite(value)){
+      const bar=node("div",track);
+      bar.style.cssText=`position:absolute;height:100%;border-radius:3px;left:${(Math.min(value,0)-low)*scale}%;width:${Math.abs(value)*scale}%;background:${value<0?"#ff8989":"#d9b960"}`;
+    }
+  }
+}
+
+function financeControls(periods,box,chart,group){
+  group.setAttribute("role","group");
+  group.setAttribute("aria-label","Quarterly financial view");
+  group.style.cssText="display:flex;gap:4px;margin:12px 0";
+  const modes=["List","Chart"].map(mode=>{
+    const b=node("button",group,mode);
+    b.type="button";
+    b.onclick=()=>{financeView=mode;update()};
+    return b;
+  });
+  const select=node("select",chart);
+  select.setAttribute("aria-label","Financial metric");
+  select.style.cssText="width:100%;min-height:44px;font-size:16px;background:#171e27;color:#eee;border:1px solid #596674;border-radius:6px;padding:6px";
+  for(const [key,label] of Object.entries(metricNames))node("option",select,label).value=key;
+  select.value=financeMetric;
+  const plot=node("div",chart);
+  select.onchange=()=>{financeMetric=select.value;drawQuarterBars(plot,periods)};
+  function update(){
+    box.hidden=financeView==="Chart";
+    chart.hidden=!box.hidden;
+    for(const b of modes){
+      const active=b.textContent===financeView;
+      b.setAttribute("aria-pressed",String(active));
+      b.style.cssText="cursor:pointer;min-height:44px;min-width:86px;border:1px solid #b79a50;border-radius:6px;font:600 15px system-ui;"+(active?"background:#d9b960;color:#15191f":"background:#191f26;color:#e2c477");
+    }
+    if(!chart.hidden)drawQuarterBars(plot,periods);
+  }
+  update();
+}
+
 function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.value){const symbol=ticker.value;button(head,d.executive_running===symbol?"Working…":"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit";if(d.executive_saved?.includes(symbol))button(head,"View saved summary",async()=>briefing(await request("/executive-saved?ticker="+encodeURIComponent(symbol)))).className="news-search-submit"}
 if(!ticker.value){node("p",financials,"Select a ticker to compare quarters.");return}
 if(!f||!f.periods.length){node("p",financials,"No comparable quarterly US-GAAP facts stored yet.");return}node("p",financials,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins.");
 for(const a of f.alerts){const p=node("p",financials,"● "+a.label+" "+a.change+a.unit+" · "+a.end);p.style.color="#ff8181"}
+const group=node("div",financials);
 const box=node("div",financials);box.style.overflowX="auto";const table=node("table",box);table.style.width="100%";let row=node("tr",table);node("th",row,"Metric");for(const p of f.periods.slice(0,6))node("th",row,p.end);
 for(const [k,label] of Object.entries(metricNames)){row=node("tr",table);node("th",row,label);for(const p of f.periods.slice(0,6))node("td",row,fmt(p.values[k],k))}
+financeControls(f.periods.slice(0,6),box,node("div",financials),group);
 const a=node("a",financials,"Official XBRL facts");a.href=f.source;a.target="_blank";a.rel="noopener";
 }
 
