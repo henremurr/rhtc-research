@@ -158,6 +158,8 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertEqual(template.count('id="scan-news"'), 1)
         self.assertIn('dashboard-navigation"><button class="source-pill masthead-button" id="scan-news"', template)
         self.assertIn('> SCAN</button><button class="source-pill news-status" id="news-scan-activity-reopen"', template)
+        self.assertIn('class="dashboard-utility-controls"><div class="guide-menu-wrap">', template)
+        self.assertIn('>☀</button></div><button class="source-pill masthead-button" id="manage-symbols"', template)
         self.assertNotIn('class="news-feed-heading"', template)
         self.assertIn('</span></button><button class="source-pill masthead-button" id="dashboard-logout"', template)
         self.assertIn('>Remove Irrelevant Stories</button><button class="news-search-submit" id="reclassify-other"', template)
