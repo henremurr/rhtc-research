@@ -393,7 +393,8 @@ def test_batch_confirmed_override_shared_cap(monkeypatch,tmp_path):
         return None
     monkeypatch.setattr(edgar,"sec_get",fake_sec_get)
     async def analyze(accession,override,extended):
-        assert not override and not extended
+        assert not override
+        assert extended == (edgar.BATCH_OVERRIDE_BUDGET.get() is not None)
         budget=edgar.BATCH_OVERRIDE_BUDGET.get() or edgar.Budget()
         await budget.get(None,accession,"filing text")
         return {"briefing":"complete","estimated_cost_usd":0.01}
@@ -402,6 +403,7 @@ def test_batch_confirmed_override_shared_cap(monkeypatch,tmp_path):
         token=edgar.batch_token(accessions)
         preview=await edgar.batch_preview(scope="holding",override=True)
         assert preview["override_limit"]==2 and preview["count"]==4
+        assert preview["character_limit"]==edgar.EXTENDED_ANALYSIS
         with pytest.raises(HTTPException) as exc:
             await edgar.batch_start(token,scope="holding",override=True)
         assert exc.value.status_code==409
@@ -411,6 +413,7 @@ def test_batch_confirmed_override_shared_cap(monkeypatch,tmp_path):
         assert edgar.BATCH_STATE["state"]=="stopped" and not calls
         started=await edgar.batch_start(token,scope="holding",override=True,override_limit=2)
         assert started["override"] and started["override_limit"]==2
+        assert started["character_limit"]==edgar.EXTENDED_ANALYSIS
         await edgar.ANALYSIS_TASK
         assert calls==accessions[:2]
         assert edgar.BATCH_STATE["state"]=="stopped"
@@ -419,4 +422,46 @@ def test_batch_confirmed_override_shared_cap(monkeypatch,tmp_path):
         assert edgar.BATCH_OVERRIDE_BUDGET.get() is None
         with closing(edgar.db()) as c:
             assert c.execute("SELECT COUNT(*) FROM edgar_requests").fetchone()[0]==4
+    asyncio.run(exercise())
+
+
+def test_override_batch_analyzes_complete_extended_cached_filings(monkeypatch,tmp_path):
+    import asyncio, sqlite3, json
+    from contextlib import closing
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"edgar-extended.sqlite"))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[{"ticker":"ABC","held":True}])
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    monkeypatch.setattr(edgar,"BATCH_STATE",{})
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    a,b="0000000001-26-000001","0000000001-26-000002"
+    content="begin"+("x"*249129)+"end!!"
+    oversized="x"*(edgar.EXTENDED_ANALYSIS+1)
+    with closing(edgar.db()) as c:
+        for accession,body in [(a,content),(b,oversized)]:
+            metadata={"ticker":"ABC","accession":accession,"form":"10-Q","filed":"2026-12-01",
+                      "company":"Example", "url":"https://www.sec.gov/example"}
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(accession,"ABC","2026-12-01","10-Q",json.dumps(metadata)))
+            c.execute("INSERT INTO edgar_text VALUES (?,?)",(accession,body))
+        c.commit()
+    calls=[]
+    async def mock_brief(doc,body,portfolio):
+        calls.append(body)
+        return {"briefing":"complete","partial":False,"estimated_cost_usd":0.01}
+    monkeypatch.setattr(edgar.govinfo,"generate_sec_brief",mock_brief)
+    async def exercise():
+        preview=await edgar.batch_preview(scope="holding")
+        await edgar.batch_start(preview["token"],scope="holding")
+        await edgar.ANALYSIS_TASK
+        assert edgar.BATCH_STATE["failed"]==2 and not calls
+        preview=await edgar.batch_preview(scope="holding",override=True)
+        await edgar.batch_start(preview["token"],scope="holding",override=True,override_limit=preview["override_limit"])
+        await edgar.ANALYSIS_TASK
+        assert calls==[content] and len(content)==249139
+        assert edgar.BATCH_STATE["completed"]==1 and edgar.BATCH_STATE["failed"]==1
+        assert edgar.BATCH_STATE["override_requests"]==0
+        assert (await edgar.analysis_status(a))["state"]=="completed"
+        assert edgar.batch_candidates("","","holding")==[b]
     asyncio.run(exercise())

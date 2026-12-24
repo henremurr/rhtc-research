@@ -29,7 +29,7 @@ const scope=node("select",scopeLabel);scope.setAttribute("aria-label","Filing sc
 for(const [value,label] of [["holding","Holding"],["watchlist","Watchlist"],["all","All"]])opt(scope,value,label);
 scope.value="holding";
 const batchButton=node("button",filingHeader,"Analyze all");batchButton.type="button";batchButton.className="news-search-submit";
-const overrideBatch=node("button",filingHeader,"Analyze all — override");overrideBatch.type="button";overrideBatch.className="news-search-submit";overrideBatch.title="Confirm one batch with a new SEC request allowance";
+const overrideBatch=node("button",filingHeader,"Analyze all — override");overrideBatch.type="button";overrideBatch.className="news-search-submit";overrideBatch.title="Confirm one batch with additional SEC requests and extended-length filing analysis";
 const batchPrompt=node("div",panel);batchPrompt.hidden=true;
 const batchMessage=node("p",panel);batchMessage.setAttribute("role","status");batchMessage.setAttribute("aria-live","polite");batchMessage.hidden=true;
 const stopBatch=node("button",panel,"Stop after current filing");stopBatch.type="button";stopBatch.className="news-search-submit";stopBatch.hidden=true;
@@ -44,7 +44,7 @@ function renderBatch(b){
  if(!batchState.total)return;
  const processed=batchState.completed+batchState.failed+batchState.skipped;
  const label=active?(batchState.stop_requested?"Stopping after current filing":"Working"):(batchState.state==="completed"?"Batch finished":"Batch stopped");
- showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings"+(batchState.override?" · Override SEC requests: "+batchState.override_requests+"/"+batchState.override_limit:"")+" · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
+ showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings"+(batchState.override?" · Override SEC requests: "+batchState.override_requests+"/"+batchState.override_limit+(batchState.character_limit?" · Filing limit: "+batchState.character_limit.toLocaleString()+" characters":""):"")+" · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
  if(active)clearBatchPrompt();
 }
 async function previewBatch(override=false){
@@ -57,7 +57,7 @@ async function previewBatch(override=false){
   batchPrompt.hidden=false;
   if(!preview.count){node("p",batchPrompt,"No matching unanalyzed filings.");return}
   const scopeName=scope.options[scope.selectedIndex].textContent;
-  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply; extended filings require individual approval."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch only. Already saved analyses will not be rerun.":""));
+  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch and allows full-document analysis up to "+preview.character_limit.toLocaleString()+" characters per filing. Longer filings require more paid AI requests; filings above this ceiling are not truncated. Already saved analyses will not be rerun.":" Extended filings require Analyze all — override or individual approval."));
   const confirmBatch=button(batchPrompt,(override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
     if(q!==batchQuery()){clearBatchPrompt();return}
     batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
