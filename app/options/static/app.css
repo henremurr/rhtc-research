@@ -1958,11 +1958,6 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   }
 }
 
-.dashboard-navigation #scan-news .refresh-icon {
-  display: inline-block;
-  font-size: inherit;
-}
-
 .news-view .page-head {
   display: grid;
   gap: 6px;
@@ -2585,6 +2580,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
 /* News maintenance controls: positive market-quote green with the alternatives button treatment. */
+#build-topic-filters,
 #rank-news-relevance,
 #remove-irrelevant-stories,
 #dedupe-news,
@@ -2593,6 +2589,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   background: #204333;
   border-color: #58d68d;
 }
+#build-topic-filters:not(:disabled):hover,
 #rank-news-relevance:not(:disabled):hover,
 #remove-irrelevant-stories:not(:disabled):hover,
 #dedupe-news:not(:disabled):hover,
