@@ -7,11 +7,25 @@
 strong{display:block;font-size:24px;color:var(--gold)}input,textarea{box-sizing:border-box;width:100%;padding:10px;font-size:16px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 input[type=checkbox]{width:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}.overflow{overflow:auto}
 meter{width:100%;accent-color:var(--green)}.bar{display:grid;grid-template-columns:6em 1fr 5em;align-items:center;gap:8px}
-</style><script defer src="/options/static/costs.js"></script></head>
+</style><script defer src="/options/static/costs.js?v=model-diagnostics-1"></script></head>
 <body><header><div class="brand">RHTC · THREE PEAKS RESEARCH</div><h1>API Cost Management</h1></header>
 <nav class="toolbar"><a href="/options/">Dashboard</a><a href="/options/application-metrics">Application Metrics</a><button id="refresh">Refresh</button></nav>
 <main><p id="notice" role="alert">Loading ledger…</p><div id="totals" class="cards"></div>
 <p>UTC calendar periods from ledger activation. Estimates include open reservations and use provider costs when reported. Unpriced AI uses a provisional allowance. Market data subscriptions are excluded. Forecast extrapolates recorded month-to-date spend.</p>
+<details id="model-diagnostics"><summary>OpenAI Model Diagnostics</summary>
+<p>Check which models the application's production API key can list. Listing is free and does not guarantee generation access.</p>
+<button id="diag-check" type="button">Check model access (free)</button>
+<p id="diag-status" role="status" aria-live="polite">Not checked.</p>
+<h3>Configured analysis candidates</h3>
+<div class="overflow"><table><thead><tr><th>Model</th><th>Order</th><th>Catalog status</th><th>Retirement date (if reported)</th></tr></thead><tbody id="diag-candidates"></tbody></table></div>
+<p><label>Test model <select id="diag-model" disabled></select></label></p>
+<p><label><input id="diag-confirm" type="checkbox" disabled> I authorize one paid generation test (short fixed prompt, maximum 128 output tokens, normal spending policy applies).</label></p>
+<button id="diag-test" type="button" disabled>Test generation (paid)</button>
+<p id="diag-result" role="status" aria-live="polite"></p>
+<details><summary>All models returned by OpenAI</summary><div class="overflow"><table><thead><tr><th>Model</th><th>Retirement date (if reported)</th></tr></thead><tbody id="diag-models"></tbody></table></div></details>
+<h3>Recent upstream errors</h3><p>Up to 100 errors from this server process since startup; no prompts or API keys are retained.</p>
+<div class="overflow"><table><thead><tr><th>UTC</th><th>Workflow</th><th>Model</th><th>HTTP status</th><th>Code</th><th>Request ID</th></tr></thead><tbody id="diag-errors"></tbody></table></div>
+</details>
 <h2>Provider usage &amp; spend</h2>
 <div class="fields"><label>Provider <select id="period-provider"><option>OpenAI</option><option>Perplexity</option><option>All providers</option></select></label><label>Through closed UTC day <input type="date" id="period-end"></label></div>
 <p class="note">24h is the last complete UTC day. Imported Activity counts include input and output tokens; cached inputs are a subset. Actual billed costs and RHTC ledger estimates are independent, not additive. Coverage counts show missing days.</p>
