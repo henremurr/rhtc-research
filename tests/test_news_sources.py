@@ -155,7 +155,11 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_compact_news_dashboard_header(self):
         template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
         self.assertEqual(template.count('id="dashboard-logout"'), 1)
-        self.assertIn('dashboard-navigation"><button class="source-pill masthead-button" id="dashboard-logout"', template)
+        self.assertIn('dashboard-navigation"><button class="source-pill news-status" id="news-scan-activity-reopen"', template)
+        self.assertIn('</span></button><button class="source-pill masthead-button" id="dashboard-logout"', template)
+        self.assertIn('>Remove Irrelevant Stories</button><button class="news-search-submit" id="reclassify-other"', template)
+        self.assertNotIn('id="cleanup-low-credibility"', template)
+        self.assertNotIn('id="cleanup-low-medium-relevance"', template)
         self.assertIn('id="open-news-sources" title="Open News Source Manager">Three Peaks Research</button>', template)
         self.assertNotIn('<h1>News Feed</h1>', template)
         self.assertNotIn('class="eyebrow news-research-title"', template)
