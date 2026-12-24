@@ -926,6 +926,8 @@ async def _generate_brief(doc, content, portfolio, workflow_name, executive=Fals
         # Never log prompt, response body, credentials or raw exception text.
         safe_code=code if isinstance(code,str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",code) else None
         log.warning("GovInfo analysis failed: type=%s status=%s code=%s",type(exc).__name__,status,safe_code)
+        if code=="invalid_prompt":
+            raise HTTPException(422,"OpenAI rejected this evidence (invalid_prompt). The provider rejection cannot be overridden; no completed AI briefing was saved.") from None
         if code=="budget_deferred":
             raise HTTPException(403,"Research deferred. Check API Cost Management for limits or an active request.") from None
         raise HTTPException(status if status in (401,403,429) and status!=401 else 502,
