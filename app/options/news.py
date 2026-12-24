@@ -655,7 +655,7 @@ def news_topic_category_patterns():
             for label, patterns in NEWS_TOPIC_CATEGORIES]
 
 
-def build_news_topics(rows: list[dict[str, Any]]) -> dict[str, str]:
+def build_news_topics(rows: list[dict[str, Any]], category_patterns=None) -> dict[str, str]:
     """Assign a useful subject topic, then use recurring phrases as a fallback."""
     prepared: list[tuple[str, list[str], list[str], set[str]]] = []
     document_frequency: dict[str, int] = {}
@@ -692,7 +692,8 @@ def build_news_topics(rows: list[dict[str, Any]]) -> dict[str, str]:
     }
 
     assignments: dict[str, str] = {}
-    category_patterns = news_topic_category_patterns()
+    if category_patterns is None:
+        category_patterns = news_topic_category_patterns()
     for url, title_tokens, body_tokens, phrases in prepared:
         category_matches = rank_news_topic_categories(title_tokens, body_tokens, category_patterns)
         if category_matches:
@@ -3387,58 +3388,92 @@ async def get_news(
     }
 
 
+class NewsReprocessInput(BaseModel):
+    # Missing/null means all stored stories. An empty selection is never treated as all.
+    urls: list[Annotated[str, Field(min_length=8, max_length=2000)]] | None = Field(
+        default=None, min_length=1, max_length=9999
+    )
+
+
+def news_reprocess_selection(data: NewsReprocessInput | None) -> set[str] | None:
+    return set(data.urls) if data is not None and data.urls is not None else None
+
+
 @router.post("/topics/scan")
-async def scan_news_topics() -> dict[str, Any]:
-    """Scan stored headlines and excerpts, assign recurring topics, and save them for filtering."""
+async def scan_news_topics(data: NewsReprocessInput | None = None) -> dict[str, Any]:
+    """Rebuild automatic topics; selected rebuilds read the full corpus but write only selected stories."""
+    selected = news_reprocess_selection(data)
     with closing(connect_db()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,snippet,story_content,relevance_override FROM news_items ORDER BY last_seen_at DESC"
+            "SELECT url,title,snippet,story_content,topic,topic_override,topic_ai_hash FROM news_items ORDER BY last_seen_at DESC"
         )]
-        if not rows:
-            return {"status": "complete", "scanned": 0, "topic_count": 0, "topics": []}
-        assignments = build_news_topics(rows)
+        scoped = [row for row in rows if selected is None or row["url"] in selected]
+        targets = [row for row in scoped if not row["topic_override"]]
+        assignments = build_news_topics(rows, topic_patterns(connection)) if targets else {}
+        updates = [
+            (assignments[row["url"]], topic_fingerprint(row),
+             row["topic_ai_hash"] if assignments[row["url"]] == row["topic"] else "", row["url"])
+            for row in targets
+        ]
         connection.executemany(
-            "UPDATE news_items SET topic=? WHERE url=? AND COALESCE(topic_override,'')='' AND (topic_ai_hash='' OR topic_ai_hash!=topic_classified_hash)",
-            [(topic, url) for url, topic in assignments.items()],
+            "UPDATE news_items SET topic=?,topic_classified_hash=?,topic_ai_hash=? WHERE url=? AND COALESCE(topic_override,'')=''",
+            updates,
         )
-        topic_rows = connection.execute(
+        topic_counts = connection.execute(
             "SELECT topic,COUNT(*) AS count FROM news_items WHERE topic!='' GROUP BY topic ORDER BY topic COLLATE NOCASE"
         ).fetchall()
-        counts = {row["topic"]: int(row["count"]) for row in topic_rows}
-        connection.execute(
-            "INSERT OR REPLACE INTO news_meta(key,value) VALUES('topic_scan_at',?)",
-            (now_pacific().isoformat(),),
-        )
+        if selected is None:
+            connection.execute(
+                "INSERT OR REPLACE INTO news_meta(key,value) VALUES('topic_scan_at',?)",
+                (now_pacific().isoformat(),),
+            )
         connection.commit()
-    topics = [{"topic": topic, "count": count} for topic, count in sorted(counts.items(), key=lambda item: item[0].casefold())]
+    topics = [{"topic": row["topic"], "count": int(row["count"])} for row in topic_counts]
     return {
         "status": "complete",
-        "scanned": len(rows),
+        "scanned": len(scoped),
+        "rebuilt": len(targets),
+        "changed": sum(assignments[row["url"]] != row["topic"] for row in targets),
+        "manual_preserved": len(scoped) - len(targets),
+        "missing": max(0, len(selected) - len(scoped)) if selected is not None else 0,
         "topic_count": len(topics),
         "topics": topics,
     }
 
 
 @router.post("/relevance/scan")
-async def scan_news_relevance() -> dict[str, Any]:
-    """Rank all saved stories for direct relevance to RHTC's Three Peaks and watchlist."""
+async def scan_news_relevance(data: NewsReprocessInput | None = None) -> dict[str, Any]:
+    """Recompute automatic rankings for all or selected saved stories, preserving manual scores."""
+    selected = news_reprocess_selection(data)
     symbols = news_watchlist_symbols()
     with closing(connect_db()) as connection:
-        result = assign_news_relevance(connection, symbols=symbols)
+        connection.execute("BEGIN IMMEDIATE")
+        where = " WHERE url IN (SELECT value FROM json_each(?))" if selected is not None else ""
+        params = (json.dumps(sorted(selected)),) if selected is not None else ()
+        rows = [dict(row) for row in connection.execute(
+            "SELECT url,title,snippet,story_content,relevance_override FROM news_items" + where, params
+        )]
+        targets = [row for row in rows if row["relevance_override"] is None]
+        result = assign_news_relevance(connection, rows=targets, symbols=symbols)
         unranked = connection.execute(
-            "SELECT COUNT(*) AS n FROM news_items WHERE relevance_score IS NULL"
+            "SELECT COUNT(*) AS n FROM news_items" + where +
+            (" AND" if where else " WHERE") + " relevance_score IS NULL", params
         ).fetchone()["n"]
         if unranked:
             raise HTTPException(500, f"Relevance ranking left {unranked} stories without a saved score.")
         scanned_at = now_pacific().isoformat()
-        connection.execute(
-            "INSERT OR REPLACE INTO news_meta(key,value) VALUES('relevance_scan_at',?)",
-            (scanned_at,),
-        )
+        if selected is None:
+            connection.execute(
+                "INSERT OR REPLACE INTO news_meta(key,value) VALUES('relevance_scan_at',?)",
+                (scanned_at,),
+            )
         connection.commit()
     return {
         "status": "complete",
         **result,
+        "manual_preserved": len(rows) - len(targets),
+        "missing": max(0, len(selected) - len(rows)) if selected is not None else 0,
         "unranked": unranked,
         "scanned_at": scanned_at,
     }

@@ -160,6 +160,8 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn('> SCAN</button><button class="source-pill news-status" id="news-scan-activity-reopen"', template)
         self.assertIn('class="dashboard-utility-controls"><div class="guide-menu-wrap">', template)
         self.assertIn('>☀</button></div><button class="source-pill masthead-button" id="manage-symbols"', template)
+        self.assertIn('>Re-build topics</button><button class="news-search-submit news-relevance-btn"', template)
+        self.assertIn('>Re-rank relevance</button><button class="news-search-submit news-dedupe-btn"', template)
         self.assertNotIn('class="news-feed-heading"', template)
         self.assertIn('</span></button><button class="source-pill masthead-button" id="dashboard-logout"', template)
         self.assertIn('>Remove Irrelevant Stories</button><button class="news-search-submit" id="reclassify-other"', template)
@@ -169,6 +171,59 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertNotIn('<h1>News Feed</h1>', template)
         self.assertNotIn('class="eyebrow news-research-title"', template)
         self.assertIn('aria-label="News Feed"', template)
+
+    def test_reprocess_topics_and_relevance_all_or_selected(self):
+        import asyncio
+        from pydantic import ValidationError
+
+        selected = "https://example.org/selected"
+        other = "https://example.org/other"
+        manual = "https://example.org/manual"
+        stamp = news.now_pacific().isoformat()
+        with closing(news.connect_db()) as conn, conn:
+            for url, title, override, score, rank_override in (
+                (selected, "DRAM manufacturing expands for $NVDA", "", 0, None),
+                (other, "OPEC raises oil production forecast", "", 0, None),
+                (manual, "OPEC expands production for $NVDA", "Manual topic", 1, 1),
+            ):
+                conn.execute(
+                    """INSERT INTO news_items(url,title,source,first_seen_at,last_seen_at,
+                       topic,topic_override,relevance_score,relevance_override,topic_classified_hash,topic_ai_hash)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (url,title,"example.org",stamp,stamp,override or "Stale topic",
+                     override,score,rank_override,"old","old"),
+                )
+
+        def rows():
+            with closing(news.connect_db()) as conn:
+                return {r["url"]: dict(r) for r in conn.execute("SELECT * FROM news_items")}
+
+        with self.assertRaises(ValidationError):
+            news.NewsReprocessInput(urls=[])
+        scope = news.NewsReprocessInput(urls=[selected, selected, manual, "https://example.org/missing"])
+        with patch.object(news, "news_watchlist_symbols", return_value={"NVDA"}):
+            ranked = asyncio.run(news.scan_news_relevance(scope))
+            rebuilt = asyncio.run(news.scan_news_topics(scope))
+            self.assertEqual((ranked["ranked"], ranked["manual_preserved"], ranked["missing"]), (1, 1, 1))
+            self.assertEqual((rebuilt["rebuilt"], rebuilt["changed"], rebuilt["manual_preserved"], rebuilt["missing"]), (1, 1, 1, 1))
+            current = rows()
+            self.assertEqual(current[selected]["relevance_score"], 5)
+            self.assertEqual(current[selected]["topic"], "Semiconductors & Memory")
+            self.assertEqual(current[selected]["topic_ai_hash"], "")
+            self.assertEqual(current[other]["relevance_score"], 0)
+            self.assertEqual(current[other]["topic"], "Stale topic")
+            self.assertEqual(current[manual]["topic"], "Manual topic")
+            self.assertEqual(current[manual]["relevance_score"], 1)
+            ranked = asyncio.run(news.scan_news_relevance())
+            rebuilt = asyncio.run(news.scan_news_topics())
+            self.assertEqual((ranked["ranked"], rebuilt["rebuilt"]), (2, 2))
+            self.assertEqual(rebuilt["changed"], 1)
+            current = rows()
+            self.assertEqual(current[other]["topic"], "Oil & Gas")
+            self.assertEqual(current[other]["relevance_score"],
+                             news.rank_news_relevance(current[other]["title"], "", {"NVDA"}))
+            self.assertEqual(current[manual]["topic"], "Manual topic")
+            self.assertEqual(current[manual]["relevance_score"], 1)
 
     def test_corporate_health_persistence_and_priority(self):
         with closing(news.connect_db()) as conn:

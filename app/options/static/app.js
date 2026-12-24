@@ -4932,8 +4932,45 @@ async function loadNews({quiet=false,reuse=false}={}){
     if(sequence===newsLoadSequence)newsRequest=null;
   }
 }
-async function rankNewsRelevance(){const button=$('#rank-news-relevance');button.disabled=true;const label=button.textContent;button.textContent='Ranking stories…';try{const response=await fetch('/options/api/news/relevance/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not rank news relevance.');if(Number(data.unranked||0)>0)throw Error(`${data.unranked} stories still have no saved relevance score.`);resetNewsRelevance();await loadNews({quiet:true});const counts=data.counts||{};toast(`Saved relevance scores for ${data.ranked||0} stories · ${counts.high||0} high · ${counts.medium||0} medium · ${counts.low||0} low.`)}catch(error){toast(error.message||'Could not rank news relevance.')}finally{button.disabled=false;button.textContent=label}}
-async function buildNewsTopicFilters(){const button=$('#build-topic-filters');button.disabled=true;const label=button.textContent;button.textContent='Scanning stories…';try{const response=await fetch('/options/api/news/topics/scan',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not build topic filters.');resetNewsTopics();await loadNews({quiet:true});toast(`Scanned ${data.scanned||0} stories and built ${data.topic_count||0} topic filters.`)}catch(error){toast(error.message||'Could not build topic filters.')}finally{button.disabled=false;button.textContent=label}}
+let newsReprocessRunning=false;
+async function reprocessSavedNews(kind){
+  if(newsReprocessRunning)return;
+  const selected=selectedNewsGroups.size>0;
+  const urls=selected?[...new Set(storiesInSelectedNewsGroups().map(story=>story.url).filter(Boolean))]:null;
+  if(selected&&!urls.length){toast('No saved stories match the selected groups.');return;}
+  if(urls&&urls.length>9999){toast('Select fewer than 10,000 stories at a time.');return;}
+  const topics=kind==='topics';
+  const action=topics?'Re-build topics':'Re-rank relevance';
+  const scope=selected?urls.length+' selected '+(urls.length===1?'story':'stories'):'all saved stories across all dates and filters';
+  if(!confirm(action+' for '+scope+'? Existing automatic assignments will be recalculated; manual overrides are preserved. No paid AI is used.'))return;
+  const button=$(topics?'#build-topic-filters':'#rank-news-relevance');
+  const controls=[$('#build-topic-filters'),$('#rank-news-relevance')];
+  newsReprocessRunning=true;
+  controls.forEach(control=>control.disabled=true);
+  button.textContent=topics?'Re-building topics…':'Re-ranking relevance…';
+  try{
+    const response=await fetch('/options/api/news/'+kind+'/scan',{
+      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({urls})
+    });
+    if(!response.ok)throw Error(await readApiError(response,'Could not '+action.toLowerCase()+'.'));
+    const data=await response.json();
+    const preserved=Number(data.manual_preserved||0);
+    const missing=Number(data.missing||0);
+    if(topics)resetNewsTopics();else resetNewsRelevance();
+    await loadNews({quiet:true});
+    const counts=data.counts||{};
+    const result=topics?`${data.rebuilt||0} topics re-built · ${data.changed||0} changed`:
+      `${data.ranked||0} stories re-ranked · ${counts.high||0} high · ${counts.medium||0} medium · ${counts.low||0} low`;
+    toast(result+` · ${preserved} manual preserved`+(missing?` · ${missing} no longer saved`:''));
+  }catch(error){toast(error.message||'Could not '+action.toLowerCase()+'.');}
+  finally{
+    newsReprocessRunning=false;
+    controls.forEach(control=>control.disabled=false);
+    button.textContent=action;
+  }
+}
+async function rankNewsRelevance(){return reprocessSavedNews('relevance');}
+async function buildNewsTopicFilters(){return reprocessSavedNews('topics');}
 let newsActivityTimer=null,newsActivityBusy=false,newsActivityRun=null;
 function showNewsScanActivity(reset=false){
  const dialog=$('#news-scan-activity');
