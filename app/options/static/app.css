@@ -1211,7 +1211,7 @@ body.news-mode .workspace-toolbar #manage-symbols {
   width: 48px;
   height: 48px;
 }
-.dashboard-navigation #dashboard-logout {
+.dashboard-navigation :is(#dashboard-logout, #scan-news) {
   height: 48px;
   min-height: 48px;
   flex: 0 0 auto;
@@ -1948,12 +1948,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   }
 }
 
-.news-view #scan-news {
-  flex: none;
-  white-space: nowrap;
-}
-
-.news-view #scan-news .refresh-icon {
+.dashboard-navigation #scan-news .refresh-icon {
   display: inline-block;
   font-size: inherit;
 }
@@ -1968,14 +1963,6 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   flex-wrap: wrap;
   justify-content: flex-start;
   gap: 6px;
-}
-
-.news-feed-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
 }
 
 .dashboard-navigation .news-status {
@@ -2019,7 +2006,9 @@ button.news-status:focus-visible {
 :root[data-theme="dark"] #news-scan-state[data-state="completed"] { color: #61d69c; }
 :root[data-theme="dark"] #news-scan-state:is([data-state="interrupted"],[data-state="failed"],[data-state="cancelled"]) { color: #ff8080; }
 
-body:not(.news-mode) .dashboard-navigation .news-status { display: none; }
+body:not(.news-mode) .dashboard-navigation :is(.news-status, #scan-news) { display: none; }
+.dashboard-navigation #scan-news:not(:disabled):hover { border-color: var(--gold); }
+.dashboard-navigation #scan-news:disabled { opacity: .6; cursor: default; }
 
 @media (max-width: 760px) {
   .dashboard-navigation .news-status {
