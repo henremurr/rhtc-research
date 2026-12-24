@@ -465,3 +465,29 @@ def test_override_batch_analyzes_complete_extended_cached_filings(monkeypatch,tm
         assert (await edgar.analysis_status(a))["state"]=="completed"
         assert edgar.batch_candidates("","","holding")==[b]
     asyncio.run(exercise())
+
+
+def test_edgar_holding_costs_are_aggregated_and_ui_only(monkeypatch,tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"holding-cost.sqlite"))
+    with closing(edgar.db()) as c:
+        c.execute("CREATE TABLE symbols(symbol TEXT, peak TEXT, quantity REAL, share_price REAL, account TEXT)")
+        c.execute("CREATE TABLE watchlist_newsrooms(symbol TEXT, company TEXT)")
+        c.executemany("INSERT INTO symbols VALUES (?,?,?,?,?)",[
+            ("ABC","AI/I",100,12.50,"Brokerage"),
+            ("ABC","AI/I",25.5,20,"IRA"),
+            ("ABC","AI/I",0,999,"Watchlist"),
+            ("DEF","DS/I",2,10,"Brokerage"),
+            ("DEF","DS/I",3,None,"IRA"),
+            ("ZERO","AI/I",10,0,"IRA"),
+            ("WATCH","AI/I",None,20,"Watchlist"),
+        ])
+        c.commit()
+        portfolio=edgar.govinfo.portfolio_context(c)
+        assert all("holding_costs" not in p and "share_price" not in p and "quantity" not in p for p in portfolio)
+    result=edgar.status(scope="holding")
+    assert result["holding_costs"]=={"ABC":1760.0,"DEF":None,"ZERO":0.0}
+    assert result["portfolio"]==portfolio
+    assert result["filing_coverage"]["ABC"]=={"total":0,"analyzed":0}
