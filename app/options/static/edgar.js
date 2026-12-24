@@ -16,7 +16,7 @@ button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});stat
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
 button(controls,"Test SEC API",async()=>{const d=await request("/run?trigger=test",{});await load(false);status.textContent="SEC API test: "+d.status+" · "+d.requests+" requests · "+(d.errors||[]).join("; ")});
 button(controls,"Refresh",()=>load(true));
-node("p",panel,"Issuer filings and XBRL are free. Scheduled retrieval uses no paid AI. Form 4 filings are alerts, not confirmed purchases/sales. Quarterly values use direct quarterly facts; missing values are not zero.");
+node("p",panel,"Issuer filings and XBRL are free. Scheduled retrieval uses no paid AI. Form 4 filings are alerts, not confirmed purchases/sales. Quarterly values use direct quarterly facts; missing values are not zero. ✅ Holdings have no outstanding stored filings (including zero retrieved); this does not certify SEC coverage.");
 const history=node("div",panel), filters=node("div",panel);filters.style.cssText="display:flex;flex-wrap:wrap;gap:12px;align-items:center";
 node("span",filters,"Ticker");const ticker=node("select",filters);node("span",filters,"Form");const form=node("select",filters);
 const opt=(select,value,label)=>{const o=node("option",select,label);o.value=value;return o};
@@ -220,7 +220,7 @@ button(modal,"Close / return",async()=>modal.close());button(modal,"Print previe
 node("h2",modal,d.title);node("p",modal,briefingMetadata(d));node("p",modal,d.scope);
 briefingContent(modal,d.briefing);
 if(d.url){const a=node("a",modal,d.kind==="executive"?"Open official XBRL facts":"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener"}modal.addEventListener("close",()=>modal.remove());modal.showModal()}
-function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio){const coverage=d.filing_coverage?.[p.ticker];const complete=p.held&&coverage?.total>0&&coverage.analyzed===coverage.total;opt(ticker,p.ticker,p.ticker+(p.held?" · holding":"")+(complete?" ✅":""));}ticker.value=selected;
+function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio){const coverage=d.filing_coverage?.[p.ticker];const complete=p.held&&Number.isInteger(coverage?.total)&&coverage.total>=0&&coverage.analyzed===coverage.total;opt(ticker,p.ticker,p.ticker+(p.held?" · holding":"")+(complete?" ✅":""));}ticker.value=selected;
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filingControls.clear();filings.replaceChildren();
