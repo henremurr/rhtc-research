@@ -1211,6 +1211,15 @@ body.news-mode .workspace-toolbar #manage-symbols {
   width: 48px;
   height: 48px;
 }
+.dashboard-navigation #dashboard-logout {
+  height: 48px;
+  min-height: 48px;
+  flex: 0 0 auto;
+  justify-content: center;
+}
+body.news-mode .workspace-toolbar-heading > .header-trade-controls {
+  display: none;
+}
 .dashboard-navigation .toolbar-logo {
   width: 36px;
   height: 36px;
@@ -1967,13 +1976,6 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   flex-wrap: wrap;
   gap: 4px 10px;
   min-width: 0;
-}
-
-.news-research-title {
-  margin: 0;
-  padding-inline-end: 10px;
-  border-inline-end: 1px solid var(--line);
-  white-space: nowrap;
 }
 
 .news-feed-heading .news-status {
