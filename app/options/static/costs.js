@@ -137,3 +137,56 @@ async function importCSV(confirm){
 }
 el('csv-import').onsubmit=e=>{e.preventDefault();importCSV(false);};csvSave.onclick=()=>importCSV(true);
 el('bill').addEventListener('submit',()=>setTimeout(loadPeriods,1500));
+
+
+// Model diagnostics are strictly on demand, never part of refresh or scheduling.
+const diagPath='/options/api/costs/model-diagnostics';
+let diagBusy=false;
+function diagEnable(){
+ const ready=!diagBusy&&el('diag-model').options.length>0;
+ el('diag-check').disabled=diagBusy;
+ el('diag-model').disabled=!ready;
+ el('diag-confirm').disabled=!ready;
+ el('diag-test').disabled=!ready||!el('diag-confirm').checked;
+}
+function diagRows(id,records){
+ const body=el(id);body.replaceChildren();
+ for(const row of records){const tr=add(body,'tr');for(const value of row)add(tr,'td',value??'—');}
+}
+function diagFailure(d){
+ return [d.http_status??(typeof d.status==='number'?d.status:null),d.code,d.request_id].filter(Boolean).join(' · ')||'No provider details returned';
+}
+function diagRender(d){
+ const catalog=new Map(d.models.map(m=>[m.id,m]));
+ const select=el('diag-model');select.replaceChildren();
+ d.candidates.forEach((m,i)=>{
+  if(d.status==='ok'&&catalog.has(m)){const opt=add(select,'option',m);opt.value=m;}
+ });
+ diagRows('diag-candidates',d.candidates.map((m,i)=>[m,i===0?'Primary':'Fallback '+i,d.status==='ok'?(catalog.has(m)?'Listed':'Not listed'):'Unknown',catalog.get(m)?.shutdown_date??'Not reported']));
+ diagRows('diag-models',d.models.map(m=>[m.id,m.shutdown_date??'Not reported']));
+ diagRows('diag-errors',d.recent_errors.map(e=>[e.time,e.workflow,e.model,e.status,e.code,e.request_id]));
+ el('diag-status').textContent=(d.status==='ok'?d.models.length+' models returned':d.status==='not_configured'?'Production API key is not configured':'Model catalog failed: '+diagFailure(d.failure||{}))+' · '+new Date(d.checked_at).toLocaleString();
+}
+el('diag-confirm').addEventListener('change',diagEnable);
+el('diag-check').addEventListener('click',async()=>{
+ if(diagBusy)return;
+ diagBusy=true;el('diag-confirm').checked=false;diagEnable();
+ el('diag-status').textContent='Checking production model catalog…';el('diag-result').textContent='';
+ try{
+  const r=await fetch(diagPath,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);
+  diagRender(await r.json());
+ }catch(e){el('diag-model').replaceChildren();el('diag-status').textContent='Catalog check failed: '+e.message;}
+ finally{diagBusy=false;diagEnable();}
+});
+el('diag-test').addEventListener('click',async()=>{
+ if(diagBusy||!el('diag-confirm').checked||!el('diag-model').value)return;
+ const model=el('diag-model').value;diagBusy=true;el('diag-confirm').checked=false;diagEnable();
+ el('diag-result').textContent='Working — testing '+model+'…';
+ try{
+  const r=await fetch(diagPath+'/test',{method:'POST',headers:{'Content-Type':'application/json','X-RHTC-Action':'update-costs'},body:JSON.stringify({model,confirm:true})});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const d=await r.json();
+  el('diag-result').textContent=(d.status==='success'?'✓ Generation succeeded':d.status==='incomplete'?'Request accepted, but no completed text returned':d.status==='failed'?'Generation failed: '+diagFailure(d):'Test not run: '+d.status)+' · '+model+(d.request_id&&d.status!=='failed'?' · '+d.request_id:'')+(d.input_tokens!=null?' · '+d.input_tokens+' input / '+d.output_tokens+' output tokens':'');
+ }catch(e){el('diag-result').textContent='Test request failed: '+e.message+' · No automatic retry.';}
+ finally{diagBusy=false;diagEnable();}
+});
