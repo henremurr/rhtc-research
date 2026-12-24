@@ -5046,7 +5046,7 @@ async function waitForNewsScan(runId){
 
 async function scanNews(query='',origin='feed',failedOnly=false){
  const button=$('#scan-news'),submit=$('#news-search-submit');
- button.disabled=true;if(submit)submit.disabled=true;button.querySelector('.refresh-icon').classList.add('spin');
+ button.disabled=true;if(submit)submit.disabled=true;button.setAttribute('aria-busy','true');
  showNewsScanActivity(true);
  try{
   const params=new URLSearchParams({background:'true'});
@@ -5065,7 +5065,7 @@ async function scanNews(query='',origin='feed',failedOnly=false){
   $('#news-scan-results').textContent=error.message;
   toast(error.message);
  }finally{
-  button.disabled=false;if(submit)submit.disabled=false;button.querySelector('.refresh-icon').classList.remove('spin');
+  button.disabled=false;if(submit)submit.disabled=false;button.removeAttribute('aria-busy');
  }
 }
 window.rhtcScanNews=scanNews;
