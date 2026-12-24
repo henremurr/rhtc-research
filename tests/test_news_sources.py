@@ -144,6 +144,10 @@ class NewsSourceManagerTests(unittest.TestCase):
         script = (root/"static/app.js").read_text()
         for name in ("news-scan-activity","news-scan-log","news-scan-results","news-scan-activity-reopen"):
             self.assertEqual(template.count('id="'+name+'"'), 1)
+        self.assertIn('<button class="source-pill news-status" id="news-scan-activity-reopen"', template)
+        self.assertIn('id="news-scan-state"', template)
+        self.assertNotIn('type="button">Scan activity</button>', template)
+        self.assertIn("updateNewsActivityIndicator", script)
         self.assertIn("pollNewsScanActivity", script)
         self.assertIn("log.scrollTop=log.scrollHeight", script)
         self.assertIn("window.rhtcScanNews", manager_script)
