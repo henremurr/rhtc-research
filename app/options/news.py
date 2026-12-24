@@ -3781,7 +3781,7 @@ async def delete_news_story(data: NewsDeleteInput) -> dict[str, Any]:
 
 
 class NewsCleanupInput(BaseModel):
-    selection: Literal["low_credibility", "low_medium_relevance", "selected"]
+    selection: Literal["low_credibility", "low_medium_relevance", "irrelevant", "selected"]
     urls: list[str] | None = None
     preview_token: str | None = Field(default=None, min_length=64, max_length=64)
 
@@ -3793,6 +3793,9 @@ def cleanup_news_stories(data: NewsCleanupInput) -> dict[str, Any]:
         params = ()
     elif data.selection == "low_medium_relevance":
         criterion = "relevance_score BETWEEN 0 AND 3"
+        params = ()
+    elif data.selection == "irrelevant":
+        criterion = "(CASE WHEN json_valid(fact_check) THEN json_extract(fact_check, '$.rating') END = 'Low' OR relevance_score BETWEEN 0 AND 3)"
         params = ()
     else:
         if not data.urls:

@@ -5110,7 +5110,7 @@ async function cleanupNewsStories(selection,label,urls){
   if(newsCleanupRunning)return;
   newsCleanupRunning=true;
   $("#reclassify-other").disabled=true;
-  const buttons=[$('#cleanup-low-credibility'),$('#cleanup-low-medium-relevance'),$('#delete-selected-news')];
+  const buttons=[$('#remove-irrelevant-stories'),$('#delete-selected-news')];
   for(const button of buttons)button.disabled=true;
   const request=async payload=>{
     const response=await fetch('/options/api/news/cleanup',{
@@ -5126,7 +5126,8 @@ async function cleanupNewsStories(selection,label,urls){
     const protectedMessage=published?` ${published} matching published ${published===1?'story is':'stories are'} protected.`:'';
     const scope=urls?' in the current filters':' across all dates and topics';
     const rediscovery=urls?' Deleted story URLs will be blocked from future imports.':'';
-    if(!window.confirm(`Permanently remove ${eligible} ${label} ${eligible===1?'story':'stories'} from the saved News Feed${scope}?${protectedMessage}${rediscovery}`))return;
+    const criteria=selection==='irrelevant'?' Criteria: Low credibility OR Low / Medium relevance.':'';
+    if(!window.confirm(`Permanently remove ${eligible} ${label} ${eligible===1?'story':'stories'} from the saved News Feed${scope}?${criteria}${protectedMessage}${rediscovery}`))return;
     const result=await request({selection,urls,preview_token});
     await loadNews({quiet:true});
     toast(`Removed ${result.deleted} ${label} ${result.deleted===1?'story':'stories'}.`);
@@ -5143,8 +5144,7 @@ $('#delete-selected-news').addEventListener('click',()=>{
   const urls=storiesInSelectedNewsGroups().map(story=>story.url);
   if(urls.length)void cleanupNewsStories('selected','selected',urls);
 });
-$('#cleanup-low-credibility').addEventListener('click',()=>cleanupNewsStories('low_credibility','Low credibility'));
-$('#cleanup-low-medium-relevance').addEventListener('click',()=>cleanupNewsStories('low_medium_relevance','Low or Medium relevance'));
+$('#remove-irrelevant-stories').addEventListener('click',()=>cleanupNewsStories('irrelevant','irrelevant'));
 
 async function deduplicateNews(){
   const button=$('#dedupe-news');
