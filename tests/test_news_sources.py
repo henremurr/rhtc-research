@@ -152,6 +152,15 @@ class NewsSourceManagerTests(unittest.TestCase):
         self.assertIn("log.scrollTop=log.scrollHeight", script)
         self.assertIn("window.rhtcScanNews", manager_script)
 
+    def test_compact_news_dashboard_header(self):
+        template = (Path(__file__).resolve().parents[1]/"app/options/templates/index.html").read_text()
+        self.assertEqual(template.count('id="dashboard-logout"'), 1)
+        self.assertIn('dashboard-navigation"><button class="source-pill masthead-button" id="dashboard-logout"', template)
+        self.assertIn('id="open-news-sources" title="Open News Source Manager">Three Peaks Research</button>', template)
+        self.assertNotIn('<h1>News Feed</h1>', template)
+        self.assertNotIn('class="eyebrow news-research-title"', template)
+        self.assertIn('aria-label="News Feed"', template)
+
     def test_corporate_health_persistence_and_priority(self):
         with closing(news.connect_db()) as conn:
             for symbol in ("AAA","ZZZ"):
