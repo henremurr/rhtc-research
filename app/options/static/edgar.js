@@ -83,31 +83,72 @@ const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margi
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 let financeView="List", financeMetric="revenue";
 
-function drawQuarterBars(plot, periods) {
+function drawQuarterLine(plot, periods) {
   plot.replaceChildren();
-  const values=periods.map(p=>p.values[financeMetric]).filter(Number.isFinite);
+  const key=financeMetric;
+  const points=[...periods].sort((a,b)=>a.end.localeCompare(b.end));
+  const values=points.map(p=>p.values[key]).filter(Number.isFinite);
   if(!values.length){
     node("p",plot,"No reported values for these quarters.");
     return;
   }
-  const low=Math.min(0,...values), high=Math.max(0,...values);
-  const scale=100/(high-low || 1);
-  const zero=-low*scale;
-  for(const p of [...periods].reverse()){
-    const value=p.values[financeMetric];
-    const row=node("div",plot);
-    row.style.cssText="display:grid;grid-template-columns:1fr auto;gap:6px;padding:9px 0;font:14px/1.4 system-ui;font-variant-numeric:tabular-nums";
-    node("span",row,p.end);
-    node("strong",row,Number.isFinite(value)?fmt(value,financeMetric):"Not reported");
-    const track=node("div",row);
-    track.setAttribute("aria-hidden","true");
-    track.style.cssText="grid-column:1/-1;position:relative;background:#35404b;height:12px;border-radius:3px";
-    const axis=node("div",track);
-    axis.style.cssText=`position:absolute;left:${zero}%;top:-2px;height:16px;border-left:1px solid #ced6df`;
-    if(Number.isFinite(value)){
-      const bar=node("div",track);
-      bar.style.cssText=`position:absolute;height:100%;border-radius:3px;left:${(Math.min(value,0)-low)*scale}%;width:${Math.abs(value)*scale}%;background:${value<0?"#ff8989":"#d9b960"}`;
-    }
+  const money=key!=="shares" && !key.endsWith("margin");
+  const label=v=>Number.isFinite(v)
+    ? (v<0?"−":"")+(money?"$":"")+fmt(Math.abs(v),key)
+    : "Not reported";
+  const readout=node("div",plot);
+  readout.setAttribute("aria-live","polite");
+  readout.style.cssText="margin:14px 0 4px;color:#edcf82;font:600 16px system-ui;text-align:center";
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 360 252");
+  svg.style.cssText="display:block;width:100%;max-width:620px;margin:auto;font:12px system-ui;fill:#d0d8e1";
+  plot.append(svg);
+  function add(tag,attrs,text){
+    const el=document.createElementNS(svg.namespaceURI,tag);
+    for(const [name,value] of Object.entries(attrs))el.setAttribute(name,value);
+    if(text!==undefined)el.textContent=text;
+    svg.append(el);
+    return el;
+  }
+  const min=Math.min(...values), max=Math.max(...values);
+  const raw=Math.max((max-min || Math.abs(max) || 1)/4,key.endsWith("margin") ? .1 : .01);
+  const power=10**Math.floor(Math.log10(raw));
+  const step=power*[1,2,5,10].find(n=>n*power>=raw);
+  const bottom=Math.floor(min/step)-(min===max?1:0);
+  const top=Math.ceil(max/step)+(min===max?1:0);
+  const y=v=>16+166*(top-v/step)/(top-bottom);
+  for(let i=bottom;i<=top;i++){
+    const h=y(i*step);
+    add("line",{x1:68,x2:344,y1:h,y2:h,stroke:i?"#414c58":"#97a4b1"});
+    add("text",{x:62,y:h+4,"text-anchor":"end"},label(i*step));
+  }
+  add("path",{d:"M68 16V182H344",stroke:"#85929f",fill:"none"});
+  const start=Date.parse(points[0].end), span=Date.parse(points.at(-1).end)-start;
+  let path="",command="M";
+  const coords=points.map(p=>{
+    const x=span?78+260*(Date.parse(p.end)-start)/span:208;
+    const v=p.values[key];
+    if(Number.isFinite(v)){
+      path+=command+x+" "+y(v);
+      command="L";
+    }else command="M";
+    add("text",{transform:"translate("+x+" 198) rotate(-47)","text-anchor":"end"},p.end);
+    return {x,v,end:p.end};
+  });
+  add("path",{d:path,stroke:"#dfbf66","stroke-width":3,"stroke-linejoin":"round",fill:"none"});
+  const cursor=add("line",{y1:12,y2:186,stroke:"#dfbf66","stroke-dasharray":"3 4"});
+  for(const {x,v,end} of coords){
+    if(Number.isFinite(v))add("circle",{cx:x,cy:y(v),r:4.5,fill:"#efce78",stroke:"#191f26","stroke-width":1.5});
+    const title=end+" · "+label(v);
+    const hit=add("rect",{x:x-21,y:0,width:42,height:215,fill:"transparent",role:"button",tabindex:0,"aria-label":title,cursor:"pointer"});
+    const show=()=>{
+      readout.textContent=title;
+      cursor.setAttribute("x1",x);
+      cursor.setAttribute("x2",x);
+    };
+    hit.onclick=hit.onfocus=hit.onpointerenter=show;
+    hit.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();show()}};
+    show();
   }
 }
 
@@ -127,7 +168,7 @@ function financeControls(periods,box,chart,group){
   for(const [key,label] of Object.entries(metricNames))node("option",select,label).value=key;
   select.value=financeMetric;
   const plot=node("div",chart);
-  select.onchange=()=>{financeMetric=select.value;drawQuarterBars(plot,periods)};
+  select.onchange=()=>{financeMetric=select.value;drawQuarterLine(plot,periods)};
   function update(){
     box.hidden=financeView==="Chart";
     chart.hidden=!box.hidden;
@@ -136,7 +177,7 @@ function financeControls(periods,box,chart,group){
       b.setAttribute("aria-pressed",String(active));
       b.style.cssText="cursor:pointer;min-height:44px;min-width:86px;border:1px solid #b79a50;border-radius:6px;font:600 15px system-ui;"+(active?"background:#d9b960;color:#15191f":"background:#191f26;color:#e2c477");
     }
-    if(!chart.hidden)drawQuarterBars(plot,periods);
+    if(!chart.hidden)drawQuarterLine(plot,periods);
   }
   update();
 }
