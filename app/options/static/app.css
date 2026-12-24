@@ -1978,9 +1978,12 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   min-width: 0;
 }
 
-.news-feed-heading .news-status {
+.dashboard-navigation .news-status {
   display: block;
-  max-width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  max-width: min(100%, clamp(180px, 25vw, 310px));
+  flex: 0 1 auto;
   margin: 0;
   font: 500 10px var(--sans);
   letter-spacing: 0;
@@ -1988,7 +1991,7 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   overflow-wrap: anywhere;
 }
 
-.news-feed-heading .news-status #news-count {
+.dashboard-navigation .news-status #news-count {
   color: inherit;
   font: inherit;
 }
@@ -2016,9 +2019,12 @@ button.news-status:focus-visible {
 :root[data-theme="dark"] #news-scan-state[data-state="completed"] { color: #61d69c; }
 :root[data-theme="dark"] #news-scan-state:is([data-state="interrupted"],[data-state="failed"],[data-state="cancelled"]) { color: #ff8080; }
 
+body:not(.news-mode) .dashboard-navigation .news-status { display: none; }
+
 @media (max-width: 760px) {
-  .news-feed-heading .news-status {
+  .dashboard-navigation .news-status {
     flex-basis: 100%;
+    max-width: 100%;
     margin-inline-start: 0;
   }
 }
@@ -2571,8 +2577,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
 /* News maintenance controls: positive market-quote green with the alternatives button treatment. */
 #rank-news-relevance,
-#cleanup-low-credibility,
-#cleanup-low-medium-relevance,
+#remove-irrelevant-stories,
 #dedupe-news,
 #reclassify-other {
   color: #58d68d;
@@ -2580,8 +2585,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   border-color: #58d68d;
 }
 #rank-news-relevance:not(:disabled):hover,
-#cleanup-low-credibility:not(:disabled):hover,
-#cleanup-low-medium-relevance:not(:disabled):hover,
+#remove-irrelevant-stories:not(:disabled):hover,
 #dedupe-news:not(:disabled):hover,
 #reclassify-other:not(:disabled):hover { background: #2b5340; }
 .covered-call-matrix .covered-call-compare-button,
