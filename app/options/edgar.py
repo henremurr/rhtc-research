@@ -323,6 +323,7 @@ async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=
     if override:
         with closing(db()) as c:
             result["override_limit"]=config(c).daily_limit
+        result["character_limit"]=EXTENDED_ANALYSIS
     return result
 
 
@@ -488,7 +489,7 @@ async def _batch_analysis_job(accessions,override_budget=None):
             ANALYSIS_STATE.clear()
             ANALYSIS_STATE.update(accession=accession,state="running",phase="Retrieving official filing")
             BATCH_STATE["current"]=accession
-            await _analysis_job(accession,False,False)
+            await _analysis_job(accession,False,override_budget is not None)
             if override_budget is not None:
                 BATCH_STATE["override_requests"]=override_budget.count
             if ANALYSIS_STATE["state"]=="completed":
@@ -542,7 +543,8 @@ async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",overri
     BATCH_STATE.update(state="running",total=len(accessions),completed=0,failed=0,skipped=0,
                        estimated_cost_usd=0.0,unknown_cost=0,current=None,stop_requested=False,
                        ticker=ticker,form=form,scope=scope,last_error=None,override=override,
-                       override_limit=override_budget.limit if override_budget else 0,override_requests=0)
+                       override_limit=override_budget.limit if override_budget else 0,override_requests=0,
+                       character_limit=EXTENDED_ANALYSIS if override else MAX_ANALYSIS)
     ANALYSIS_TASK=asyncio.create_task(_batch_analysis_job(accessions,override_budget))
     return dict(BATCH_STATE)
 
