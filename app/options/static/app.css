@@ -1977,10 +1977,18 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
 }
 
 .news-feed-heading .news-status {
+  display: block;
   max-width: 100%;
-  margin-inline-start: auto;
+  margin: 0;
+  font: 500 10px var(--sans);
+  letter-spacing: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.news-feed-heading .news-status #news-count {
+  color: inherit;
+  font: inherit;
 }
 
 @media (max-width: 760px) {
