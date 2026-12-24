@@ -182,7 +182,7 @@ def rate_table():
 
 
 def estimate_cost(provider, model, inp, out, cached, operation):
-    if provider in {"GovInfo","SEC EDGAR"}:
+    if provider in {"GovInfo","SEC EDGAR"} or (provider == "OpenAI" and operation == "Models"):
         return 0.0
     rates = rate_table().get(provider, {})
     if not isinstance(rates, dict):
@@ -239,7 +239,8 @@ def _observe(request, response, status, start):
         usage = None
         if provider in AI:
             path = request.url.path
-            operation = ("Responses" if path.endswith("/responses") else
+            operation = ("Models" if provider == "OpenAI" and request.method == "GET" and path == "/v1/models" else
+                         "Responses" if path.endswith("/responses") else
                          "Chat" if path.endswith("/completions") or path.endswith("/sonar") else
                          "Search" if path.endswith("/search") else
                          "Speech" if path.endswith("/speech") else "Other")
@@ -265,6 +266,23 @@ def _observe(request, response, status, start):
                             usage = usage_fields(data)
                 except Exception:
                     pass
+        if provider == "OpenAI" and (status >= 400 or status == 0):
+            from app.model_diagnostics import record_http_error
+            code = None
+            request_id = None
+            if response is not None:
+                request_id = response.headers.get("x-request-id")
+                try:
+                    if len(response.content) <= MAX_JSON:
+                        error = response.json().get("error", {})
+                        if isinstance(error, dict):
+                            code = error.get("code")
+                except Exception:
+                    pass
+            record_http_error(_scope.get(), model, status, code, request_id)
+        if operation == "Models":
+            # Metadata-only requests do not consume tokens or paid AI budget.
+            usage = (0, 0, 0, 0, None)
         record(provider, _scope.get(), model, operation, status, (time.perf_counter()-start)*1000, usage)
     except Exception:
         log.debug("Metrics observation failed", exc_info=True)
@@ -284,7 +302,8 @@ def install_http_observers():
         from app import costs
         provider = provider_for(request.url.host)
         ticket = None
-        if provider in AI | {"Finnhub", "Tradier", "GovInfo", "SEC EDGAR"}:
+        free_catalog = provider == "OpenAI" and request.method == "GET" and request.url.path == "/v1/models"
+        if not free_catalog and provider in AI | {"Finnhub", "Tradier", "GovInfo", "SEC EDGAR"}:
             try:
                 ticket = await asyncio.to_thread(costs.reserve, request, provider, _scope.get())
             except Exception:

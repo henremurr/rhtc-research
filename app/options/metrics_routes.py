@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.application_metrics import PERIODS, aggregate
+from app.application_metrics import PERIODS, aggregate, workflow
 
 router = APIRouter()
 
@@ -218,3 +218,24 @@ def cost_periods(end: date | None = Query(None)):
     except (ValueError, OverflowError) as exc:
         raise HTTPException(422,str(exc)) from None
     return JSONResponse(result,headers={"Cache-Control":"private, no-store"})
+
+
+@router.get("/api/costs/model-diagnostics")
+@workflow("OpenAI Model Diagnostics")
+async def openai_model_diagnostics():
+    from app.model_diagnostics import catalog
+    return JSONResponse(await catalog(), headers={"Cache-Control": "private, no-store"})
+
+
+class ModelProbeInput(BaseModel):
+    model: str = Field(min_length=1, max_length=100)
+    confirm: Literal[True]
+
+
+@router.post("/api/costs/model-diagnostics/test")
+@workflow("OpenAI Model Diagnostics")
+async def openai_model_probe(data: ModelProbeInput, x_rhtc_action: str = Header("")):
+    from app.model_diagnostics import candidates, probe
+    if x_rhtc_action != "update-costs" or data.model not in candidates():
+        raise HTTPException(400, "Select a configured model and confirm one paid test.")
+    return JSONResponse(await probe(data.model), headers={"Cache-Control": "private, no-store"})
