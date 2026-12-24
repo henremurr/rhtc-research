@@ -35,3 +35,17 @@ test('Analyze retrieves briefing once and enables printing only after success',a
  assert.equal(ctx.govDocPrint.hidden,false);assert.equal(ctx.govAnalyzed.size,1);assert.equal(calls.length,1);assert.equal(calls[0][2].action,'analyze');assert.match(ctx.govDocStatus.textContent,/0.0100/);
  ctx.govRequest=async()=>{throw Error('failure')};await ctx.govOpenDocument('https://www.govinfo.gov/app/details/BILLS-119hr7273eh','analyze');assert.equal(ctx.govDocPrint.hidden,true);
 });
+
+test('EDGAR ticker dropdown marks saved executive reports independently of filing coverage',()=>{
+ const edgar=readFileSync('app/options/static/edgar.js','utf8');
+ const ctx=vm.createContext({holdingCost:new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})});
+ vm.runInContext(edgar.slice(edgar.indexOf('function tickerLabel('),edgar.indexOf('function render(d){')),ctx);
+ const d={holding_costs:{RKLB:120049,BW:2500,DELL:2000},filing_coverage:{RKLB:{total:11,analyzed:11},BW:{total:0,analyzed:0},DELL:{total:3,analyzed:2}},executive_saved:['RKLB','DELL','AAPL']};
+ assert.equal(ctx.tickerLabel({ticker:'RKLB',held:true},d),'RKLB · $120,049.00 ✅ ⭐');
+ assert.equal(ctx.tickerLabel({ticker:'BW',held:true},d),'BW · $2,500.00 ✅');
+ assert.equal(ctx.tickerLabel({ticker:'DELL',held:true},d),'DELL · $2,000.00 ⭐');
+ assert.equal(ctx.tickerLabel({ticker:'AAPL',held:false},d),'AAPL ⭐');
+ assert.equal(ctx.tickerLabel({ticker:'ACLS',held:false},d),'ACLS');
+ assert.equal(ctx.tickerLabel({ticker:'RKLB',held:true},{...d,executive_saved:undefined}),'RKLB · $120,049.00 ✅');
+ assert.match(edgar,/opt\(ticker,p\.ticker,tickerLabel\(p,d\)\)/);
+});
