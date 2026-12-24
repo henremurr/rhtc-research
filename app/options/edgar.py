@@ -641,10 +641,83 @@ def executive_saved(ticker:str):
         raise HTTPException(404,"No saved executive summary for this ticker.")
     try:
         coverage,_,_=executive_snapshot(ticker)
-        stale=coverage["fingerprint"]!=row[0]
+        stale=coverage["fingerprint"]!=row[0].removeprefix("local-v1:")
     except HTTPException:
         stale=True
     return {**json.loads(row[1]),"cached":True,"stale":stale}
+
+
+def local_executive_report(coverage, evidence, source):
+    """Deterministic financial review; no provider requests or new filing interpretation."""
+    periods=evidence["periods"]
+    labels={"revenue":"Revenue","gross_margin":"Gross margin","operating_margin":"Operating margin",
+            "net_income":"Net income","eps":"Diluted EPS","cash_flow":"Operating cash flow","capex":"Capex",
+            "fcf":"Free cash flow","cash":"Cash","debt":"Reported long-term debt","shares":"Shares outstanding",
+            "rd":"R&D","interest":"Interest expense"}
+    def value(p,k):
+        x=p.get("values",{}).get(k)
+        return x if isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x) else None
+    def fmt(x,k):
+        if x is None: return "unavailable"
+        if k in ("gross_margin","operating_margin"): return f"{x:,.1f}%"
+        if k=="shares": return f"{x:,.0f}"
+        if k=="eps": return f"${x:,.2f}"
+        return f"${x:,.0f}"
+    def metric(k):
+        if not periods: return f"- [neutral] {labels[k]}: unavailable."
+        latest=value(periods[0],k)
+        history="; ".join(f'{p["end"]}: {fmt(value(p,k),k)}' for p in periods)
+        sentiment="neutral"
+        if len(periods)>1 and latest is not None and value(periods[1],k) is not None:
+            previous=value(periods[1],k)
+            if k in ("revenue","gross_margin","operating_margin","net_income","eps","cash_flow","fcf"):
+                sentiment="positive" if latest>previous else "negative" if latest<previous else "neutral"
+            elif k in ("debt","shares","interest"):
+                sentiment="negative" if latest>previous else "neutral"
+        return f"- [{sentiment}] {labels[k]} — {history}."
+    lines=["## Outlook",*(metric(k) for k in EXECUTIVE_METRICS[:3]),
+           "- [neutral] Historical trend only; no new management guidance or forward projection is inferred.",
+           "## Risk",*(metric(k) for k in EXECUTIVE_METRICS[3:]),
+           "## Overall health assessment"]
+    latest=periods[0] if periods else {}
+    core=("operating_margin","net_income","fcf","cash","debt")
+    missing=[labels[k] for k in core if value(latest,k) is None]
+    weak=[labels[k] for k in ("operating_margin","net_income","fcf") if value(latest,k) is not None and value(latest,k)<0]
+    if weak:
+        lines.append("- [negative] Latest reported negative measures: "+", ".join(weak)+". These indicate profitability or cash-generation pressure.")
+    if missing:
+        lines.append("- [neutral] Overall health: Indeterminate; latest "+", ".join(missing)+" unavailable. Missing is not zero.")
+    elif weak:
+        lines.append("- [negative] Overall health: financial pressure indicated; liquidity and leverage require further review.")
+    else:
+        lines.append("- [neutral] Overall health: no negative operating margin, net income or free cash flow in the latest available quarter; liquidity and leverage still require context.")
+    lines.extend(["## Filing evidence",f'- [neutral] {coverage["reviewed"]} of {coverage["filings"]} stored filings have completed briefings. Listed below are their existing takeaway classifications, not a new synthesis.'])
+    for filing in evidence["filings"]:
+        sentiment=takeaway_sentiment({"briefing":filing.get("briefing")}) if filing.get("reviewed") else None
+        detail=("saved takeaway: "+sentiment if sentiment else "reviewed; no explicit takeaway classification") if filing.get("reviewed") else "metadata only; not analyzed"
+        lines.append(f'- [{sentiment or "neutral"}] {filing.get("filed") or "Date unavailable"} · {filing.get("form") or "Form unavailable"} · {filing["accession"]} · {detail}.')
+    lines.extend(["## Takeaway","- [neutral] Review the latest financial trends and open individual filing briefings for material events, guidance and risks. This local report does not infer economic transmission from filing contents."])
+    return {"title":coverage["ticker"]+" — Executive financial assessment (local)",
+            "kind":"executive","local":True,"url":source,"briefing":"\n".join(lines),
+            "scope":f'{coverage["quarters"]} displayed quarters · {coverage["reviewed"]} of {coverage["filings"]} stored filings analyzed · Local rules-based report; not AI synthesis. No new SEC or AI calls.',
+            "coverage":coverage,"partial":True,"estimated_cost_usd":0,"saved_at":now().isoformat()}
+
+
+@router.post("/executive-local")
+def executive_local(ticker:str,fingerprint:str):
+    coverage,content,source=executive_snapshot(ticker)
+    if fingerprint!=coverage["fingerprint"]:
+        raise HTTPException(409,"Evidence changed. Refresh coverage before generating.")
+    key="local-v1:"+fingerprint
+    with closing(db()) as c:
+        cached=c.execute("SELECT result FROM edgar_executive WHERE fingerprint=?",(key,)).fetchone()
+        if cached:
+            return {**json.loads(cached[0]),"cached":True}
+        result=local_executive_report(coverage,json.loads(content),source)
+        c.execute("INSERT OR IGNORE INTO edgar_executive VALUES(?,?,?)",(key,ticker,json.dumps(result)))
+        c.commit()
+        row=c.execute("SELECT result FROM edgar_executive WHERE fingerprint=?",(key,)).fetchone()
+        return json.loads(row[0])
 
 
 @router.get("/executive-status")
