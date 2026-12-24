@@ -1990,6 +1990,29 @@ body > #ticker-print-report.ticker-report-detached .ticker-report-toolbar button
   color: inherit;
   font: inherit;
 }
+button.news-status {
+  cursor: pointer;
+  text-align: start;
+}
+button.news-status:hover {
+  border-color: var(--gold);
+}
+button.news-status:focus-visible {
+  outline: 2px solid var(--gold-dark);
+  outline-offset: 2px;
+}
+#news-scan-state {
+  display: block;
+  margin-top: 3px;
+}
+#news-scan-state:not([data-state="unknown"])::before {
+  content: "● ";
+}
+#news-scan-state[data-state="completed"] { color: #176044; }
+#news-scan-state:is([data-state="interrupted"],[data-state="failed"],[data-state="cancelled"]) { color: #a12531; }
+#news-scan-state:is([data-state="idle"],[data-state="unknown"]) { color: var(--muted); }
+:root[data-theme="dark"] #news-scan-state[data-state="completed"] { color: #61d69c; }
+:root[data-theme="dark"] #news-scan-state:is([data-state="interrupted"],[data-state="failed"],[data-state="cancelled"]) { color: #ff8080; }
 
 @media (max-width: 760px) {
   .news-feed-heading .news-status {
