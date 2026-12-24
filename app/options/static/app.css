@@ -1226,6 +1226,14 @@ body.news-mode .workspace-toolbar-heading > .header-trade-controls {
 }
 .dashboard-navigation .theme-toggle {
   font-size: 22px;
+  flex: 0 0 auto;
+}
+.dashboard-utility-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
 }
 
 
@@ -2196,6 +2204,16 @@ body:not(.news-mode) .dashboard-navigation :is(.news-status, #scan-news) { displ
   .topbar > .top-actions {flex:1 0 auto;gap:clamp(9px,1.5vw,20px);justify-content:flex-end}
   .workspace-toolbar-heading > .header-trade-controls { grid-column: 2; justify-self: center; }
   .workspace-toolbar-heading > .dashboard-navigation { grid-column: 3; }
+  body.news-mode .workspace-toolbar-heading {
+    grid-template-columns: minmax(0, var(--mountain-width, 40vw)) minmax(0, 1fr);
+  }
+  body.news-mode .workspace-toolbar-heading > .dashboard-navigation {
+    grid-column: 2;
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+    flex-wrap: nowrap;
+  }
 }
 @media(max-width:900px) {
   .topbar {height:auto;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
