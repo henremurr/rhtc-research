@@ -584,6 +584,9 @@ html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
 :root[data-theme="dark"] .news-search-submit{background:#1c2530;border-color:#3a4654;color:#d3dbe4}
 /* Match neutral news controls, keeping the lighter panel and semantic action colors. */
 :root[data-theme="dark"] .news-card :is(.review-limit-control select,.news-search-form .searchbox){background:#1c2530;border-color:#3a4654;color:#d3dbe4}
+/* Use the same DM Sans semibold typography as .news-search-submit. */
+:root[data-theme="dark"] .news-card :is(.review-limit-control select,.news-search-form .searchbox input){font:600 10px var(--sans);color:#d3dbe4}
+:root[data-theme="dark"] .news-card .news-search-form .searchbox input::placeholder{font:inherit}
 :root[data-theme="dark"] .news-card :is(.review-limit-control select:focus,.news-search-form .searchbox:focus-within){border-color:#8c7541}
 :root[data-theme="dark"] .news-card .news-search-submit:disabled:not(.news-summarize-btn){opacity:1;background:#1c2530;border-color:#303b48;color:#85909d}
 :root[data-theme="dark"] .news-search-submit:hover{background:#292b2d;border-color:#aa8b4a;color:#efd690}
