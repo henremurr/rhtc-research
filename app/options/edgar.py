@@ -400,6 +400,8 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
         return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,"holding_costs":holding_costs(c,p),"filing_coverage":filing_coverage(c,p),
+                "executive_saved":sorted({r[0] for r in c.execute("SELECT DISTINCT ticker FROM edgar_executive")} & allowed),
+                "executive_running":EXECUTIVE_STATE.get("ticker") if EXECUTIVE_STATE.get("state")=="running" else None,
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
 @router.post("/settings")
@@ -628,6 +630,23 @@ def executive_snapshot(ticker):
         return coverage,content,facts.get("source")
 
 
+@router.get("/executive-saved")
+def executive_saved(ticker:str):
+    """Read the last completed assessment even if its evidence has since changed."""
+    with closing(db()) as c:
+        if ticker not in {p["ticker"] for p in govinfo.portfolio_context(c)}:
+            raise HTTPException(422,"Select a portfolio ticker.")
+        row=c.execute("SELECT fingerprint,result FROM edgar_executive WHERE ticker=? ORDER BY rowid DESC LIMIT 1",(ticker,)).fetchone()
+    if not row:
+        raise HTTPException(404,"No saved executive summary for this ticker.")
+    try:
+        coverage,_,_=executive_snapshot(ticker)
+        stale=coverage["fingerprint"]!=row[0]
+    except HTTPException:
+        stale=True
+    return {**json.loads(row[1]),"cached":True,"stale":stale}
+
+
 @router.get("/executive-status")
 async def executive_status(ticker:str):
     coverage,_,_=executive_snapshot(ticker)
@@ -654,7 +673,7 @@ async def _executive_job(coverage,content,source):
                       scope=f'{coverage["quarters"]} displayed quarters · {coverage["reviewed"]} of {coverage["filings"]} filings analyzed · '
                             +(f'{missing} filing(s) metadata only; incomplete coverage.' if missing else ("All available listed filing briefings included." if coverage["filings"] else "No stored filings available."))
                             +" · No live market data or new filing retrieval.",
-                      coverage=coverage,partial=bool(missing))
+                      coverage=coverage,partial=bool(missing),saved_at=now().isoformat())
         with closing(db()) as c:
             c.execute("INSERT OR REPLACE INTO edgar_executive VALUES (?,?,?)",
                       (coverage["fingerprint"],ticker,json.dumps(result)))
