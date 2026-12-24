@@ -542,3 +542,30 @@ def test_saved_executive_remains_viewable_after_evidence_changes(monkeypatch,tmp
         assert not edgar.executive_saved("ABC")["stale"]
         assert len(calls)==2
     asyncio.run(exercise())
+
+
+def test_local_executive_is_saved_and_does_not_block_paid_summary(monkeypatch,tmp_path):
+    import asyncio, sqlite3, json
+    from contextlib import closing
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"local.sqlite"))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[{"ticker":"ABC","held":True}])
+    monkeypatch.setattr(edgar,"EXECUTIVE_STATE",{})
+    with closing(edgar.db()) as c:
+        data={"ticker":"ABC","periods":[{"end":"2026-09-30","values":{"revenue":100,"gross_margin":30,"operating_margin":-10}}]}
+        c.execute("INSERT INTO edgar_financials VALUES (?,?,?)",("ABC","2026-12-23",json.dumps(data)))
+        c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",("0000000001-26-000001","ABC","2026-12-01","4",json.dumps({"ticker":"ABC","accession":"0000000001-26-000001","filed":"2026-12-01","form":"4"})))
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",("0000000001-26-000001",json.dumps({"briefing":"## Takeaway\n- [negative] Example"})))
+        c.commit()
+    async def forbidden(*args,**kwargs):
+        raise AssertionError("Local assessment must never call AI")
+    monkeypatch.setattr(edgar.govinfo,"generate_sec_executive_brief",forbidden)
+    fp=edgar.executive_snapshot("ABC")[0]["fingerprint"]
+    result=edgar.executive_local("ABC",fp)
+    assert result["local"] and result["estimated_cost_usd"]==0
+    assert "Indeterminate" in result["briefing"] and "saved takeaway: negative" in result["briefing"]
+    assert "Revenue — 2026-09-30: $100" in result["briefing"]
+    assert edgar.executive_local("ABC",fp)["cached"]
+    assert edgar.executive_saved("ABC")["local"] and not edgar.executive_saved("ABC")["stale"]
+    assert edgar.status()["executive_saved"]==["ABC"]
+    assert asyncio.run(edgar.executive_status("ABC"))["state"]=="idle"

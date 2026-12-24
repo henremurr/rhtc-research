@@ -260,6 +260,20 @@ class TestGovInfo(unittest.TestCase):
                 asyncio.run(govinfo.generate_document_brief(doc,"Full official text",[]))
             self.assertEqual(request.await_count,1)
 
+    def test_invalid_prompt_has_specific_error_without_retry(self):
+        class Rejected(Exception):
+            status_code=400
+            code="invalid_prompt"
+        client=MagicMock()
+        client.__aenter__=AsyncMock(return_value=client)
+        client.__aexit__=AsyncMock(return_value=False)
+        request=AsyncMock(side_effect=Rejected())
+        with patch.dict(os.environ,{"OPENAI_API_KEY":"fixture"}), patch("openai.AsyncOpenAI",return_value=client), patch("app.model_fallbacks.response_with_fallback",new=request):
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(govinfo.generate_sec_executive_brief({"title":"Test","stage":"Stored evidence"},"Evidence",[]))
+        self.assertIn("invalid_prompt",caught.exception.detail)
+        self.assertEqual(request.await_count,1)
+
     def test_official_text_parser(self):
         text=govinfo.official_text("<html><head><title>hidden</title></head><body><pre>SEC. 1. Test &amp; data.\\nSEC. 2. End.</pre><script>bad()</script></body></html>")
         self.assertEqual(text,"SEC. 1. Test & data.\\nSEC. 2. End.")

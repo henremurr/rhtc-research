@@ -156,7 +156,7 @@ function executiveDialog(symbol){
  async function show(d){
   if(closed)return;
   actions.replaceChildren();
-  if(d.state==="completed"){modal.close();briefing(d.result);return}
+  if(d.state==="completed"){modal.close();briefing(d.result);load(false);return}
   const coverage=d.quarters+" displayed quarters · "+d.reviewed+" of "+d.filings+" stored filings analyzed (all forms)";
   if(d.state==="running"){
    msg.textContent="Working… "+coverage+". You can close this window and reopen Executive summary to check progress.";
@@ -168,6 +168,7 @@ function executiveDialog(symbol){
    try{const started=await request("/executive-start"+q+"&fingerprint="+encodeURIComponent(d.fingerprint)+"&allow_partial="+partial,{});load(false);await show(started)}
    catch(e){msg.textContent=e.message;control("Check coverage",check)}
   };
+  control("Generate local assessment (free)",async()=>{actions.replaceChildren();msg.textContent="Preparing local financial assessment…";try{const saved=await request("/executive-local"+q+"&fingerprint="+encodeURIComponent(d.fingerprint),{});modal.close();briefing(saved);load(false)}catch(e){msg.textContent=e.message;control("Check coverage",check)}});
   if(d.missing){
    control("Analyze "+d.missing+" missing filings (paid)",async()=>{
     const batchQ=q+"&form=&scope=all";
@@ -201,7 +202,7 @@ const plainBullet=line.match(/^\s*[-*]\s+/);
 const p=add("p");
 if(match||plainBullet){const bullet=doc.createElement("span");bullet.textContent="● ";bullet.style.color=colors[match?match[1].toLowerCase():"neutral"];if(match)bullet.setAttribute("aria-label",match[1]+" ");p.append(bullet,doc.createTextNode(line.slice((match||plainBullet)[0].length)));p.className="briefing-bullet"}else p.textContent=line;
 }}
-function briefingMetadata(d){return "Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+(d.kind==="executive"?" evidence section(s) reviewed":" section(s) reviewed")+(d.saved_at?" · Saved "+new Date(d.saved_at).toLocaleString():"")+(d.stale?" · Prior evidence snapshot — current evidence has changed or is unavailable.":"")}
+function briefingMetadata(d){return "Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+(d.local?" · Rules-based assessment; no AI synthesis":" · "+d.sections_reviewed+(d.kind==="executive"?" evidence section(s) reviewed":" section(s) reviewed"))+(d.saved_at?" · Saved "+new Date(d.saved_at).toLocaleString():"")+(d.stale?" · Prior evidence snapshot — current evidence has changed or is unavailable.":"")}
 function printBriefing(d){
 const w=window.open("","_blank");if(!w)throw Error("Allow popups to open print preview.");
 const doc=w.document;doc.title=d.title;doc.documentElement.lang="en";
