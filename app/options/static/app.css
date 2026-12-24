@@ -2536,6 +2536,17 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 #open-news-sources:hover,
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
+/* News maintenance controls: positive market-quote green with the alternatives button treatment. */
+#rank-news-relevance,
+#cleanup-low-credibility,
+#cleanup-low-medium-relevance {
+  color: #58d68d;
+  background: #204333;
+  border-color: #58d68d;
+}
+#rank-news-relevance:not(:disabled):hover,
+#cleanup-low-credibility:not(:disabled):hover,
+#cleanup-low-medium-relevance:not(:disabled):hover { background: #2b5340; }
 .covered-call-matrix .covered-call-compare-button,
 .earnings-report-modal .earnings-stock-quote-btn.is-held {
   background: #204363;
