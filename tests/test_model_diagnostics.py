@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -67,8 +68,8 @@ def test_catalog_bypasses_budget_but_probe_does_not(monkeypatch):
     monkeypatch.setattr(costs, "reserve", reserve)
     monkeypatch.setattr(costs, "finish", lambda *args: None)
     # Restore patched methods even when running in the full suite.
-    monkeypatch.setattr(httpx.AsyncClient, "send", httpx.AsyncClient.send)
-    monkeypatch.setattr(httpx.Client, "send", httpx.Client.send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", inspect.unwrap(httpx.AsyncClient.send))
+    monkeypatch.setattr(httpx.Client, "send", inspect.unwrap(httpx.Client.send))
     metrics.install_http_observers()
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(
