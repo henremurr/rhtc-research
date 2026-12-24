@@ -2526,12 +2526,14 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   --call-alternative-background: #204363;
   --call-alternative-border: #70b9ed;
 }
+#open-news-sources,
 .covered-call-matrix button[data-comparison-alternative="true"],
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"] {
   color: var(--call-alternative-ink);
   background: var(--call-alternative-background);
   border-color: var(--call-alternative-border);
 }
+#open-news-sources:hover,
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
 .covered-call-matrix .covered-call-compare-button,
