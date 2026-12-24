@@ -287,6 +287,16 @@ def saved_takeaway_sentiment(raw):
         return None
 
 
+def saved_executive_takeaways(c, allowed):
+    """Latest saved report per portfolio ticker, matching the View saved summary action."""
+    rows = c.execute("""
+        SELECT ticker, result FROM edgar_executive
+        WHERE rowid IN (SELECT MAX(rowid) FROM edgar_executive GROUP BY ticker)
+    """)
+    return {ticker: saved_takeaway_sentiment(result)
+            for ticker, result in rows if ticker in allowed}
+
+
 def filing_filter(portfolio,ticker,form,scope):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     allowed={e["ticker"] for e in portfolio}
@@ -399,8 +409,9 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
+        executive_takeaways=saved_executive_takeaways(c,allowed)
         return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,"holding_costs":holding_costs(c,p),"filing_coverage":filing_coverage(c,p),
-                "executive_saved":sorted({r[0] for r in c.execute("SELECT DISTINCT ticker FROM edgar_executive")} & allowed),
+                "executive_saved":sorted(executive_takeaways), "executive_takeaways":executive_takeaways,
                 "executive_running":EXECUTIVE_STATE.get("ticker") if EXECUTIVE_STATE.get("state")=="running" else None,
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
