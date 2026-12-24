@@ -347,6 +347,40 @@ def filing_coverage(c, portfolio):
     return counts
 
 
+def holding_costs(c, portfolio):
+    """UI-only position cost, summed across positive account holdings; never passed to AI."""
+    held={entry["ticker"] for entry in portfolio if entry.get("held")}
+    costs={ticker:None for ticker in held}
+    if not held or not {"symbol","quantity","share_price"}.issubset(
+        {row[1] for row in c.execute("PRAGMA table_info(symbols)")}
+    ):
+        return costs
+    amounts={}
+    incomplete=set()
+    for symbol,quantity,price in c.execute("SELECT symbol,quantity,share_price FROM symbols WHERE quantity > 0"):
+        ticker=str(symbol or "").strip().upper()
+        if ticker not in held:
+            continue
+        try:
+            qty,basis=float(quantity),float(price)
+            amount=qty*basis
+            if not (qty>0 and basis>=0 and math.isfinite(amount)):
+                raise ValueError("Invalid cost")
+        except (TypeError,ValueError,OverflowError):
+            incomplete.add(ticker)
+            continue
+        amounts.setdefault(ticker,[]).append(amount)
+    for ticker,values in amounts.items():
+        if ticker not in incomplete:
+            try:
+                total=math.fsum(values)
+                if math.isfinite(total):
+                    costs[ticker]=round(total,2)
+            except OverflowError:
+                pass
+    return costs
+
+
 @router.get("")
 def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
@@ -365,7 +399,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
-        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,"filing_coverage":filing_coverage(c,p),
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,"holding_costs":holding_costs(c,p),"filing_coverage":filing_coverage(c,p),
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
 @router.post("/settings")
