@@ -491,3 +491,54 @@ def test_edgar_holding_costs_are_aggregated_and_ui_only(monkeypatch,tmp_path):
     assert result["holding_costs"]=={"ABC":1760.0,"DEF":None,"ZERO":0.0}
     assert result["portfolio"]==portfolio
     assert result["filing_coverage"]["ABC"]=={"total":0,"analyzed":0}
+
+
+def test_saved_executive_remains_viewable_after_evidence_changes(monkeypatch,tmp_path):
+    import asyncio, sqlite3, json
+    import pytest
+    from contextlib import closing
+    from fastapi import HTTPException
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"saved-executive.sqlite"))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[{"ticker":"ABC","held":True}])
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    monkeypatch.setattr(edgar,"EXECUTIVE_STATE",{})
+    monkeypatch.setattr(edgar,"LOCK",asyncio.Lock())
+    monkeypatch.setattr(edgar,"DOC_LOCK",asyncio.Lock())
+    def facts(revenue):
+        with closing(edgar.db()) as c:
+            data={"ticker":"ABC","periods":[{"end":"2026-09-30","values":{"revenue":revenue}}]}
+            c.execute("INSERT OR REPLACE INTO edgar_financials VALUES (?,?,?)",("ABC","2026-12-23",json.dumps(data)))
+            c.commit()
+    calls=[]
+    async def summarize(doc,content,portfolio):
+        calls.append(content)
+        return {"briefing":f"Assessment {len(calls)}","estimated_cost_usd":0.02}
+    monkeypatch.setattr(edgar.govinfo,"generate_sec_executive_brief",summarize)
+    async def exercise():
+        facts(10)
+        assert edgar.status()["executive_saved"]==[]
+        with pytest.raises(HTTPException) as e:
+            edgar.executive_saved("ABC")
+        assert e.value.status_code==404
+        first=await edgar.executive_status("ABC")
+        await edgar.executive_start("ABC",first["fingerprint"])
+        assert edgar.status()["executive_running"]=="ABC"
+        await edgar.ANALYSIS_TASK
+        assert edgar.status()["executive_running"] is None
+        assert edgar.status()["executive_saved"]==["ABC"]
+        saved=edgar.executive_saved("ABC")
+        assert saved["cached"] and not saved["stale"] and saved["saved_at"]
+        assert saved["briefing"]=="Assessment 1"
+        facts(20)
+        assert (await edgar.executive_status("ABC"))["state"]=="idle"
+        old=edgar.executive_saved("ABC")
+        assert old["stale"] and old["cached"] and old["briefing"]=="Assessment 1"
+        assert len(calls)==1
+        second=await edgar.executive_status("ABC")
+        await edgar.executive_start("ABC",second["fingerprint"])
+        await edgar.ANALYSIS_TASK
+        assert edgar.executive_saved("ABC")["briefing"]=="Assessment 2"
+        assert not edgar.executive_saved("ABC")["stale"]
+        assert len(calls)==2
+    asyncio.run(exercise())

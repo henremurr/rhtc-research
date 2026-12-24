@@ -81,7 +81,7 @@ const filings=node("div",panel),page=node("div",panel);page.style.cssText="displ
 ticker.onchange=form.onchange=scope.onchange=()=>{clearBatchPrompt();offset=0;load(false)};
 const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margin:"Operating margin",net_income:"Net income",eps:"Diluted EPS",cash_flow:"Operating cash flow",capex:"Capex",fcf:"Free cash flow",cash:"Cash",debt:"Reported long-term debt",shares:"Shares outstanding",rd:"R&D",interest:"Interest expense"};
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
-function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.value){const symbol=ticker.value;button(head,"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit"}
+function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.value){const symbol=ticker.value;button(head,d.executive_running===symbol?"Working…":"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit";if(d.executive_saved?.includes(symbol))button(head,"View saved summary",async()=>briefing(await request("/executive-saved?ticker="+encodeURIComponent(symbol)))).className="news-search-submit"}
 if(!ticker.value){node("p",financials,"Select a ticker to compare quarters.");return}
 if(!f||!f.periods.length){node("p",financials,"No comparable quarterly US-GAAP facts stored yet.");return}node("p",financials,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins.");
 for(const a of f.alerts){const p=node("p",financials,"● "+a.label+" "+a.change+a.unit+" · "+a.end);p.style.color="#ff8181"}
@@ -131,7 +131,7 @@ function analysisDialog(f,onState){
    onState(d.state,d.takeaway_sentiment);
    if(closed)return;
    actions.replaceChildren();
-   if(d.state==="completed"){modal.close();briefing(d.result);return}
+   if(d.state==="completed"){modal.close();briefing(d.result);load(false);return}
    if(d.state==="running"){msg.textContent=(d.phase||"Analyzing filing")+"… "+Math.floor((Date.now()-started)/1000)+"s. You may close this window and reopen Analyze to check progress.";setTimeout(()=>check(extended,override),2000);return}
    if(d.state==="failed"){msg.textContent=d.error||"Analysis failed. No automatic retry was made.";
       if(!extended&&/exceeds the 240,000-character analysis limit/.test(d.error||""))control("Analyze extended filing",async()=>confirmStart(true,override));
@@ -165,7 +165,7 @@ function executiveDialog(symbol){
   msg.textContent=coverage+(d.missing?" · "+d.missing+" filing(s) metadata only. Analyze them first for complete filing coverage.":" · Ready for synthesis.")+(d.error?" · "+d.error:"")+" Creating a new summary uses paid AI.";
   const generate=async(partial)=>{
    actions.replaceChildren();msg.textContent="Starting executive summary…";
-   try{await show(await request("/executive-start"+q+"&fingerprint="+encodeURIComponent(d.fingerprint)+"&allow_partial="+partial,{}))}
+   try{const started=await request("/executive-start"+q+"&fingerprint="+encodeURIComponent(d.fingerprint)+"&allow_partial="+partial,{});load(false);await show(started)}
    catch(e){msg.textContent=e.message;control("Check coverage",check)}
   };
   if(d.missing){
@@ -201,7 +201,7 @@ const plainBullet=line.match(/^\s*[-*]\s+/);
 const p=add("p");
 if(match||plainBullet){const bullet=doc.createElement("span");bullet.textContent="● ";bullet.style.color=colors[match?match[1].toLowerCase():"neutral"];if(match)bullet.setAttribute("aria-label",match[1]+" ");p.append(bullet,doc.createTextNode(line.slice((match||plainBullet)[0].length)));p.className="briefing-bullet"}else p.textContent=line;
 }}
-function briefingMetadata(d){return "Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+(d.kind==="executive"?" evidence section(s) reviewed":" section(s) reviewed")}
+function briefingMetadata(d){return "Estimated AI cost: "+(d.estimated_cost_usd==null?"unavailable":"$"+d.estimated_cost_usd.toFixed(4))+(d.cached?" · saved briefing (no new AI cost)":"")+" · "+d.sections_reviewed+(d.kind==="executive"?" evidence section(s) reviewed":" section(s) reviewed")+(d.saved_at?" · Saved "+new Date(d.saved_at).toLocaleString():"")+(d.stale?" · Prior evidence snapshot — current evidence has changed or is unavailable.":"")}
 function printBriefing(d){
 const w=window.open("","_blank");if(!w)throw Error("Allow popups to open print preview.");
 const doc=w.document;doc.title=d.title;doc.documentElement.lang="en";
@@ -237,5 +237,5 @@ if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)}).className
 }
 function filingQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset+"&scope="+encodeURIComponent(scope.value)}
 async function load(setConfig){if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}busy=true;const query=filingQuery();try{const d=await request(query);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}if(query===filingQuery())render(d)}catch(e){status.textContent=e.message}finally{busy=false;if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}}}
-panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.analysis_running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
+panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.analysis_running||data?.executive_running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();
