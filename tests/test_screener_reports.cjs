@@ -139,3 +139,43 @@ test('PDF preview retries the same snapshot after sign-in on Apple mobile', asyn
   assert.equal(context.previewDownload.hidden, false);
   assert.equal(inlinePdf, 'blob:retry-pdf');
 });
+
+test('custom watchlist accounts include assigned tickers without share details but brokerage filters still require holdings', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/options/static/app.js'), 'utf8');
+  const controls = {'#symbol-filter': {value: ''}, '#symbol-peak-filter': {value: 'account:CyberSecurity'}, '#symbol-order-by': {value: 'symbol'}};
+  const panw = {symbol: 'PANW', account: 'CyberSecurity', quantity: null, share_price: null};
+  const context = vm.createContext({
+    $: selector => controls[selector],
+    state: {
+      customAccounts: ['CyberSecurity', 'Cloud'],
+      watchlist: [
+        {symbol: 'PANW', account: null, quantity: null},
+        panw,
+        {symbol: 'CRWD', account: 'CyberSecurity', quantity: 10, share_price: 20},
+        {symbol: 'PANW', account: 'Cloud', quantity: null},
+        {symbol: 'PANW', account: 'Fidelity Brokerage', quantity: null},
+        {symbol: 'NVDA', account: 'Fidelity Brokerage', quantity: 100, share_price: 10},
+      ],
+    },
+    compareManagerRows: (a, b) => a.symbol.localeCompare(b.symbol),
+  });
+  for (const name of ['hasPositiveQuantity', 'hasHoldingDetails', 'getFilteredSymbolRows']) {
+    const start = source.indexOf('function ' + name + '(');
+    assert.notEqual(start, -1);
+    vm.runInContext(source.slice(start, source.indexOf('\n', start)), context);
+  }
+  const rows = () => Array.from(context.getFilteredSymbolRows());
+  assert.deepEqual(rows().map(row => row.symbol), ['CRWD', 'PANW']);
+  assert.equal(rows().find(row => row.symbol === 'PANW'), panw);
+  controls['#symbol-filter'].value = 'panw';
+  assert.deepEqual(rows(), [panw]);
+  controls['#symbol-filter'].value = '';
+  controls['#symbol-peak-filter'].value = 'account:Cloud';
+  assert.deepEqual(rows().map(row => row.account), ['Cloud']);
+  controls['#symbol-peak-filter'].value = 'account:Fidelity Brokerage';
+  assert.deepEqual(rows().map(row => row.symbol), ['NVDA']);
+  controls['#symbol-peak-filter'].value = 'Holdings';
+  assert.deepEqual(rows().map(row => row.symbol), ['CRWD', 'NVDA']);
+  controls['#symbol-peak-filter'].value = 'All';
+  assert.equal(rows().length, 6);
+});
