@@ -392,15 +392,30 @@ def read_watchlist() -> list[dict[str, Any]]:
 
 
 def extract_analysis_total_score(analysis: str) -> int | None:
-    scorecard = next((line for line in analysis.splitlines() if re.match(r"^\s*\**Scorecard\b", line, re.IGNORECASE)), None)
-    if not scorecard:
-        return None
+    """Accept common Markdown scorecard layouts, without inventing missing scores."""
     pattern = re.compile(r"\b(Income|Upside cushion|Event risk|Liquidity)\s*:\s*([1-5])\s*/\s*5\b", re.IGNORECASE)
-    scores = {label.lower(): int(value) for label, value in pattern.findall(scorecard)}
-    if set(scores) != {"income", "upside cushion", "event risk", "liquidity"}:
-        return None
-    return math.floor(sum(scores.values()) / len(scores) + 0.5)
-
+    lines = analysis.splitlines()
+    for index, line in enumerate(lines):
+        # Models sometimes bold individual labels, use a heading or put the
+        # four fields on separate bullet lines instead of on a single line.
+        clean = re.sub(r"[*_\x60]", "", line).strip()
+        if not re.match(r"^(?:#{1,6}\s+|[-+]\s+)?Scorecard\b", clean, re.IGNORECASE):
+            continue
+        fields = pattern.findall(clean)
+        for following in lines[index + 1:index + 9]:
+            if len(fields) >= 4:
+                break
+            following = re.sub(r"[*_\x60]", "", following).strip()
+            if not following:
+                continue
+            if re.match(r"^(?:[-+]\s+|\d+[.)]\s+)?(?:Income|Upside cushion|Event risk|Liquidity)\s*:", following, re.IGNORECASE):
+                fields.extend(pattern.findall(following))
+            else:
+                break
+        scores = {label.lower(): int(value) for label, value in fields}
+        if len(fields) == 4 and set(scores) == {"income", "upside cushion", "event risk", "liquidity"}:
+            return math.floor(sum(scores.values()) / len(scores) + 0.5)
+    return None
 
 def record_call_score(symbol: str, analysis: str) -> tuple[int | None, float | None, int]:
     total_score = extract_analysis_total_score(analysis)
@@ -6208,10 +6223,16 @@ async def analyze_call_set(data: CallSetAnalysisInput):
     ), return_exceptions=True)
     scores = []
     for call, result in zip(data.calls, results):
+        contract = call.get("contract") or call["strike"]
         if isinstance(result, HTTPException):
-            raise HTTPException(result.status_code, f"{call.get('contract') or call['strike']}: {result.detail}")
-        if isinstance(result, BaseException) or result.get("total_score") is None:
-            raise HTTPException(502, f"No scorecard returned for {call.get('contract') or call['strike']}.")
+            logging.getLogger(__name__).warning("Call-set analysis failed for %s %s: HTTP %s (%s)", symbol, contract, result.status_code, result.detail)
+            raise HTTPException(result.status_code, f"{contract}: {result.detail}")
+        if isinstance(result, BaseException):
+            logging.getLogger(__name__).warning("Call-set analysis failed for %s %s: %s", symbol, contract, type(result).__name__)
+            raise HTTPException(502, f"Analysis processing failed for {contract}.")
+        if result.get("total_score") is None:
+            logging.getLogger(__name__).warning("Call-set scorecard incomplete or unrecognized for %s %s (mode=%s)", symbol, contract, result.get("mode"))
+            raise HTTPException(502, f"No complete scorecard returned for {contract}. Existing score retained.")
         scores.append(result["total_score"])
     average = sum(scores) / len(scores)
     with closing(connect_watchlist_db()) as connection, connection:

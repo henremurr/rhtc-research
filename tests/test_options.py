@@ -16,6 +16,7 @@ import httpx
 from main import app
 from app.options.api import (
     Tradier, WATCHLIST, format_option_contract, openai_error_message, parse_finnhub_company_overview,
+    extract_analysis_total_score,
     parse_finnhub_insider_sentiment, parse_finnhub_metrics, record_stock_rating, split_speech_chunks,
     split_stock_analysis_sections, strip_mp3_metadata,
 )
@@ -611,6 +612,19 @@ class OptionsRoutesTest(unittest.TestCase):
         self.assertEqual([call["model"] for call in attempts], ["gpt-5-fixture", "gpt-5.4-mini"])
         self.assertEqual(attempts[0]["reasoning"], {"effort": "low"})
         self.assertEqual(responses.kwargs["reasoning"], {"effort": "low"})
+
+    def test_scorecard_accepts_markdown_variation_but_not_missing_scores(self):
+        cases = (
+            ("Scorecard — Income: 4/5 · Upside cushion: 3/5 · Event risk: 4/5 · Liquidity: 3/5", 4),
+            ("**Scorecard:** **Income:** 4/5 · **Upside cushion:** 3/5 · **Event risk:** 4/5 · **Liquidity:** 3/5", 4),
+            ("### Scorecard\n- **Income:** 4/5\n- **Upside cushion:** 3/5\n- **Event risk:** 4/5\n- **Liquidity:** 3/5", 4),
+            ("Scorecard: Income: 4/5 · Upside cushion: 3/5 · Event risk: 4/5", None),
+            ("Scorecard: Income: 4/5 · Income: 3/5 · Upside cushion: 3/5 · Event risk: 4/5 · Liquidity: 3/5", None),
+            ("Scorecard: Income: 4/5 · Upside cushion: 3/5\n## Other section\nEvent risk: 4/5 · Liquidity: 3/5", None),
+        )
+        for analysis, expected in cases:
+            with self.subTest(analysis=analysis):
+                self.assertEqual(extract_analysis_total_score(analysis), expected)
 
     def test_symbol_analysis_running_average_is_per_symbol_across_strikes(self):
         class FakeResponses:
