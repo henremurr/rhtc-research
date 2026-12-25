@@ -192,6 +192,7 @@ function drawQuarterLine(plot, periods, key=financeMetric) {
   }
 }
 
+const collapsedMetrics=new Set();
 let comparison=[], comparisonSeed="", comparisonScroll=[0,0];
 
 function renderComparison(d){
@@ -216,7 +217,9 @@ function renderComparison(d){
   function refresh(){
     controls.replaceChildren();
     for(let i=0;i<Math.min(4,comparison.length+1);i++){
-      const select=node("select",controls);
+      const picker=node("div",controls);
+      picker.style.cssText="display:flex;align-items:center;gap:4px";
+      const select=node("select",picker);
       select.setAttribute("aria-label","Comparison ticker "+(i+1));
       select.style.cssText="min-height:44px;padding:6px;font-size:16px;border-radius:6px;background:#171e27;color:#eee;border:1px solid #596674";
       opt(select,"",comparison[i]?"Remove ticker":"+ Add ticker");
@@ -224,13 +227,22 @@ function renderComparison(d){
         if(symbol===comparison[i]||!comparison.includes(symbol))opt(select,symbol,symbol);
       }
       select.value=comparison[i]||"";
-      select.onchange=()=>{
-        if(select.value)comparison[i]=select.value;
+      if(comparison[i]){
+        const remove=node("button",picker,"×");
+        remove.type="button";
+        remove.title="Remove "+comparison[i]+" from comparison";
+        remove.setAttribute("aria-label",remove.title);
+        remove.style.cssText="width:44px;height:44px;padding:0;background:#191f26;color:#e2c477;border:1px solid #596674;border-radius:6px;font:24px system-ui;cursor:pointer";
+        remove.onclick=()=>setTicker("");
+      }
+      select.onchange=()=>setTicker(select.value);
+      function setTicker(symbol){
+        if(symbol)comparison[i]=symbol;
         else comparison.splice(i,1);
         comparisonScroll=[0,0];
         refresh();
-        controls.children[Math.min(i,controls.children.length-1)].focus({preventScroll:true});
-      };
+        controls.children[Math.min(i,controls.children.length-1)].querySelector("select").focus({preventScroll:true});
+      }
     }
     grid.replaceChildren();
     if(!comparison.length)return;
@@ -240,14 +252,35 @@ function renderComparison(d){
       header.style.cssText="position:sticky;top:0;z-index:1;background:#171e27;color:#edcf82;text-align:center;padding:10px";
     }
     for(const [key,label] of Object.entries(metricNames)){
-      const heading=node("strong",grid,label);
-      heading.style.cssText="grid-column:1/-1;background:#293440;color:#eee;padding:8px 12px";
+      const heading=node("button",grid);
+      heading.type="button";
+      heading.style.cssText="grid-column:1/-1;background:#293440;color:#eee;padding:8px 12px;min-height:44px;border:0;text-align:left;cursor:pointer;font:inherit;font-weight:bold";
+      const caption=node("span",heading);
+      caption.style.cssText="position:sticky;left:12px";
+      const arrow=node("span",caption);
+      arrow.setAttribute("aria-hidden","true");
+      arrow.style.color="#edcf82";
+      node("span",caption,label);
+      const cells=[];
+      function updateRow(){
+        const collapsed=collapsedMetrics.has(key);
+        arrow.textContent=collapsed?"▶  ":"▼  ";
+        heading.setAttribute("aria-expanded",String(!collapsed));
+        for(const cell of cells)cell.hidden=collapsed;
+      }
+      heading.onclick=()=>{
+        if(collapsedMetrics.has(key))collapsedMetrics.delete(key);
+        else collapsedMetrics.add(key);
+        updateRow();
+      };
       for(const symbol of comparison){
         const cell=node("div",grid);
         cell.style.cssText="background:#222;color:#ddd;text-align:center;padding:4px;min-width:0";
         cell.setAttribute("aria-label",symbol+" · "+label);
+        cells.push(cell);
         drawQuarterLine(cell,facts.get(symbol)||[],key);
       }
+      updateRow();
     }
     grid.scrollLeft=comparisonScroll[0];
     grid.scrollTop=comparisonScroll[1];
