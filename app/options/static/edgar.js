@@ -124,9 +124,8 @@ const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margi
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 let financeView="List", financeMetric="revenue";
 
-function drawQuarterLine(plot, periods) {
+function drawQuarterLine(plot, periods, key=financeMetric) {
   plot.replaceChildren();
-  const key=financeMetric;
   const points=[...periods].sort((a,b)=>a.end.localeCompare(b.end));
   const values=points.map(p=>p.values[key]).filter(Number.isFinite);
   if(!values.length){
@@ -193,16 +192,70 @@ function drawQuarterLine(plot, periods) {
   }
 }
 
-function financeControls(periods,box,chart,group){
-  group.setAttribute("role","group");
-  group.setAttribute("aria-label","Quarterly financial view");
-  group.style.cssText="display:flex;gap:4px;margin:12px 0";
-  const modes=["List","Chart"].map(mode=>{
-    const b=node("button",group,mode);
-    b.type="button";
-    b.onclick=()=>{financeView=mode;update()};
-    return b;
-  });
+let comparison=[], comparisonSeed="", comparisonScroll=[0,0];
+
+function renderComparison(d){
+  const symbols=d.portfolio.map(p=>p.ticker);
+  const seed=JSON.stringify([[...account.selected],[...ticker.selected]]);
+  if(seed!==comparisonSeed){
+    comparisonSeed=seed;
+    comparison=ticker.selected.size<=4?[...ticker.selected]:[];
+    comparisonScroll=[0,0];
+  }
+  comparison=comparison.filter(symbol=>symbols.includes(symbol));
+  const facts=new Map(d.financials.map(f=>[f.ticker,f.periods.slice(0,6)]));
+  node("p",financials,"Choose 1–4 tickers from the selected accounts. Each chart uses its own scale and up to six reported quarters.");
+  const controls=node("div",financials);
+  controls.style.cssText="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px";
+  const grid=node("div",financials);
+  grid.setAttribute("aria-label","Quarterly charts by ticker");
+  grid.setAttribute("role","region");
+  grid.tabIndex=0;
+  grid.style.cssText="display:grid;max-height:70vh;overflow:auto;gap:1px;background:#414c58;border-radius:8px";
+  grid.onscroll=()=>{comparisonScroll=[grid.scrollLeft,grid.scrollTop]};
+  function refresh(){
+    controls.replaceChildren();
+    for(let i=0;i<Math.min(4,comparison.length+1);i++){
+      const select=node("select",controls);
+      select.setAttribute("aria-label","Comparison ticker "+(i+1));
+      select.style.cssText="min-height:44px;padding:6px;font-size:16px;border-radius:6px;background:#171e27;color:#eee;border:1px solid #596674";
+      opt(select,"",comparison[i]?"Remove ticker":"+ Add ticker");
+      for(const symbol of symbols){
+        if(symbol===comparison[i]||!comparison.includes(symbol))opt(select,symbol,symbol);
+      }
+      select.value=comparison[i]||"";
+      select.onchange=()=>{
+        if(select.value)comparison[i]=select.value;
+        else comparison.splice(i,1);
+        comparisonScroll=[0,0];
+        refresh();
+        controls.children[Math.min(i,controls.children.length-1)].focus({preventScroll:true});
+      };
+    }
+    grid.replaceChildren();
+    if(!comparison.length)return;
+    grid.style.gridTemplateColumns="repeat("+comparison.length+",minmax(240px,1fr))";
+    for(const symbol of comparison){
+      const header=node("strong",grid,symbol);
+      header.style.cssText="position:sticky;top:0;z-index:1;background:#171e27;color:#edcf82;text-align:center;padding:10px";
+    }
+    for(const [key,label] of Object.entries(metricNames)){
+      const heading=node("strong",grid,label);
+      heading.style.cssText="grid-column:1/-1;background:#293440;color:#eee;padding:8px 12px";
+      for(const symbol of comparison){
+        const cell=node("div",grid);
+        cell.style.cssText="background:#222;color:#ddd;text-align:center;padding:4px;min-width:0";
+        cell.setAttribute("aria-label",symbol+" · "+label);
+        drawQuarterLine(cell,facts.get(symbol)||[],key);
+      }
+    }
+    grid.scrollLeft=comparisonScroll[0];
+    grid.scrollTop=comparisonScroll[1];
+  }
+  refresh();
+}
+
+function financeControls(periods,chart){
   const select=node("select",chart);
   select.setAttribute("aria-label","Financial metric");
   select.style.cssText="width:100%;min-height:44px;font-size:16px;background:#171e27;color:#eee;border:1px solid #596674;border-radius:6px;padding:6px";
@@ -210,27 +263,31 @@ function financeControls(periods,box,chart,group){
   select.value=financeMetric;
   const plot=node("div",chart);
   select.onchange=()=>{financeMetric=select.value;drawQuarterLine(plot,periods)};
-  function update(){
-    box.hidden=financeView==="Chart";
-    chart.hidden=!box.hidden;
-    for(const b of modes){
-      const active=b.textContent===financeView;
-      b.setAttribute("aria-pressed",String(active));
-      b.style.cssText="cursor:pointer;min-height:44px;min-width:86px;border:1px solid #b79a50;border-radius:6px;font:600 15px system-ui;"+(active?"background:#d9b960;color:#15191f":"background:#191f26;color:#e2c477");
-    }
-    if(!chart.hidden)drawQuarterLine(plot,periods);
-  }
-  update();
+  drawQuarterLine(plot,periods);
 }
 
 function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.selected.size===1){const symbol=ticker.value;button(head,d.executive_running===symbol?"Working…":"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit";if(d.executive_saved?.includes(symbol))button(head,"View saved summary",async()=>briefing(await request("/executive-saved?ticker="+encodeURIComponent(symbol)))).className="news-search-submit"}
-if(ticker.selected.size!==1){node("p",financials,"Select one ticker to compare quarters.");return}
+const group=node("div",financials);
+group.setAttribute("role","group");
+group.setAttribute("aria-label","Quarterly financial view");
+group.style.cssText="display:flex;flex-wrap:wrap;gap:4px;margin:12px 0";
+for(const mode of ["List","Chart","Compare"]){
+  const b=node("button",group,mode);
+  b.type="button";
+  const active=mode===financeView;
+  b.setAttribute("aria-pressed",String(active));
+  b.style.cssText="cursor:pointer;min-height:44px;min-width:86px;border:1px solid #b79a50;border-radius:6px;font:600 15px system-ui;"+(active?"background:#d9b960;color:#15191f":"background:#191f26;color:#e2c477");
+  b.onclick=()=>{financeView=mode;renderFinance(d)};
+}
+if(financeView==="Compare"){renderComparison(d);return}
+if(ticker.selected.size!==1){node("p",financials,"Select one ticker or use Compare for up to four tickers.");return}
 if(!f||!f.periods.length){node("p",financials,"No comparable quarterly US-GAAP facts stored yet.");return}node("p",financials,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins.");
 for(const a of f.alerts){const p=node("p",financials,"● "+a.label+" "+a.change+a.unit+" · "+a.end);p.style.color="#ff8181"}
-const group=node("div",financials);
+if(financeView==="Chart")financeControls(f.periods.slice(0,6),node("div",financials));
+else {
 const box=node("div",financials);box.style.overflowX="auto";const table=node("table",box);table.style.width="100%";let row=node("tr",table);node("th",row,"Metric");for(const p of f.periods.slice(0,6))node("th",row,p.end);
 for(const [k,label] of Object.entries(metricNames)){row=node("tr",table);node("th",row,label);for(const p of f.periods.slice(0,6))node("td",row,fmt(p.values[k],k))}
-financeControls(f.periods.slice(0,6),box,node("div",financials),group);
+}
 const a=node("a",financials,"Official XBRL facts");a.href=f.source;a.target="_blank";a.rel="noopener";
 }
 
