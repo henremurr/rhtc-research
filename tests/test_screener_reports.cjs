@@ -30,6 +30,7 @@ test('reports reconcile premium and assignment across accounts, with distinct co
     ResizeObserver: class { observe() {} },
     contractLabel: row => row.expiry,
     visibleScreenerCalls: calls,
+    isLevelModel: () => false,
   });
   vm.runInContext(
     source.slice(source.indexOf('function hasPositiveQuantity('), source.indexOf('function belongsToAccountGroup(')) +
@@ -224,4 +225,33 @@ test('watchlist price sorting uses market quotes, keeps unavailable quotes last,
   order.value = 'price-asc';
   context.reorderWatchlistPriceRows();
   assert.deepEqual(symbols(), ['GEN','GEN','NET','PANW','NOQUOTE']);
+});
+
+test('Level sizes custom research calls using the displayed maximum while protecting recorded and brokerage calls', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/options/static/app.js'), 'utf8');
+  const messages = [];
+  let renders = 0;
+  const state = {mode: 'overview', customAccounts: ['CyberSecurity'], watchlist: []};
+  const ctx = vm.createContext({state, toast: message => messages.push(message), renderRows: () => renders++,
+    fmt: value => value.toFixed(2), coveredCallAvailability: () => ({available: 1}), quantityForPrice: () => 1});
+  vm.runInContext(source.slice(source.indexOf('const screenerQuantityOverrides ='), source.indexOf('const visibleScreenerCalls =')), ctx);
+  const pin = (symbol, price, account = 'CyberSecurity') => ({symbol, price, savedPin: {account}, expiry: '2027-01-15', strike: 525});
+  const panw = pin('PANW', 500.95), akam = pin('AKAM', 118.59), gen = pin('GEN', 32.82);
+  const brokerage = pin('REAL', 50, 'Fidelity IRA');
+  const recorded = {...pin('REC', 50), recordedCall: {account: 'CyberSecurity', quantity: 2}};
+  const invalid = pin('MISSING', null), unavailable = {...pin('ERR', 50), error: 'No quote'};
+  state.watchlist.push(...[panw, akam, gen, brokerage].map(row => ({symbol: row.symbol, account: row.savedPin.account, quantity: 100})));
+  ctx.rows = [panw, akam, gen, brokerage, recorded, invalid, unavailable, {symbol: 'CASH', price: 9999}];
+  vm.runInContext('displayedScreenerRows = rows; levelDisplayedCalls()', ctx);
+  assert.equal(ctx.screenerQuantity(panw), 1);
+  assert.equal(ctx.screenerQuantity(akam), 4);
+  assert.equal(ctx.screenerQuantity(gen), 15);
+  assert.equal(ctx.screenerQuantity(brokerage), 1);
+  assert.equal(ctx.isLevelModel(akam), true);
+  assert.equal(ctx.isLevelModel(brokerage), false);
+  assert.equal(recorded.recordedCall.quantity, 2);
+  assert.equal(ctx.isLevelModel(invalid), false);
+  assert.equal(ctx.isLevelModel(unavailable), false);
+  assert.equal(renders, 1);
+  assert.match(messages[0], /1 limited by covered shares/);
 });
