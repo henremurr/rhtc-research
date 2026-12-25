@@ -151,3 +151,31 @@ test('ticker account menu expands the news panel rather than being clipped on sm
   assert.match(template,/#news-ticker-accounts>\.news-relevance-options\{position:static;/);
   assert.match(template,/#news-ticker-account-items\{[^}]*overflow-y:auto;[^}]*touch-action:pan-y/);
 });
+
+test('custom research accounts include watchlist-only symbols in news and mixed account selections',()=>{
+  const ctx=vm.createContext({state:{customAccounts:['CyberSecurity'],watchlist:[
+    {symbol:'PANW',account:'CyberSecurity'},{symbol:'CRWD',account:'CyberSecurity',quantity:null},
+    {symbol:'FTNT',account:'CyberSecurity',quantity:0},{symbol:'CASH',account:'CyberSecurity',quantity:100},
+    {symbol:'PANW',account:'',quantity:0},{symbol:'MU',account:'Fidelity IRA',quantity:100},
+    {symbol:'NVDA',account:'Fidelity IRA'},{symbol:'NET',account:'',quantity:0}
+  ]}});
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  vm.runInContext(`topicMapStories=[
+    {url:'panw',topic:'Cybersecurity',tickers:['PANW','NVDA']},
+    {url:'crwd',topic:'Cybersecurity',tickers:['CRWD','FTNT']},
+    {url:'mu',topic:'AI',tickers:['MU']},
+    {url:'nvda',topic:'AI',tickers:['NVDA']},
+    {url:'net',topic:'Cybersecurity',tickers:['NET']},
+    {url:'general',topic:'Cybersecurity',tickers:[]}
+  ];newsMapGrouping='ticker';selectedNewsTickerAccounts.add('CyberSecurity');`,ctx);
+  assert.deepEqual(Array.from(vm.runInContext('newsAccountTickerSet()',ctx)).sort(),['CRWD','FTNT','PANW']);
+  assert.deepEqual(Array.from(ctx.newsStoriesInAccountScope(),s=>s.url),['panw','crwd']);
+  assert.deepEqual(Array.from(vm.runInContext("newsGroupNames(topicMapStories[0],'ticker',newsAccountTickerSet())",ctx)),['PANW']);
+  vm.runInContext("selectedNewsGroups.add('CRWD');selectedNewsGroups.add('FTNT');",ctx);
+  assert.deepEqual(Array.from(ctx.storiesInSelectedNewsGroups(),s=>s.url),['crwd']);
+  vm.runInContext("selectedNewsGroups.clear();selectedNewsTickerAccounts.add('Fidelity IRA');",ctx);
+  assert.deepEqual(Array.from(vm.runInContext('newsAccountTickerSet()',ctx)).sort(),['CRWD','FTNT','MU','PANW']);
+  assert.deepEqual(Array.from(ctx.newsStoriesInAccountScope(),s=>s.url),['panw','crwd','mu']);
+  vm.runInContext("selectedNewsTickerAccounts.delete('CyberSecurity');",ctx);
+  assert.deepEqual(Array.from(ctx.newsStoriesInAccountScope(),s=>s.url),['mu']);
+});
