@@ -14,7 +14,8 @@ import time
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from typing import Annotated
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from app.application_metrics import workflow
 from . import govinfo
@@ -297,25 +298,48 @@ def saved_executive_takeaways(c, allowed):
             for ticker, result in rows if ticker in allowed}
 
 
+AccountFilter = Annotated[list[str] | None, Query()]
+
+
+def account_portfolio(c, account):
+    portfolio = govinfo.portfolio_context(c)
+    if "account" not in {r[1] for r in c.execute("PRAGMA table_info(symbols)")}:
+        return ([] if account else portfolio), []
+    accounts = set()
+    selected = set(account or [])
+    held = {}
+    for name, symbol, quantity in c.execute("SELECT account,symbol,quantity FROM symbols"):
+        name = name or ""
+        accounts.add(name)
+        if name in selected:
+            ticker = str(symbol or "").strip().upper()
+            held[ticker] = held.get(ticker, False) or float(quantity or 0) > 0
+    if selected:
+        portfolio = [dict(p, held=held[p["ticker"]]) for p in portfolio if p["ticker"] in held]
+        portfolio.sort(key=lambda p: (not p["held"], p["ticker"]))
+    return portfolio, sorted(accounts)
+
+
 def filing_filter(portfolio,ticker,form,scope):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     allowed={e["ticker"] for e in portfolio}
     held={e["ticker"] for e in portfolio if e.get("held")}
     filing_tickers=held if scope=="holding" else allowed-held if scope=="watchlist" else allowed
+    if ticker:
+        filing_tickers.intersection_update(ticker.split(","))
     where=" FROM edgar_filings f WHERE 1=1"
     args=[]
     if not filing_tickers: where+=" AND 0"
     else:
         where+=" AND ticker IN ("+",".join("?" for _ in filing_tickers)+")"; args.extend(sorted(filing_tickers))
-    if ticker: where+=" AND ticker=?"; args.append(ticker)
     if form: where+=" AND form=?"; args.append(form)
     return where,args
 
 
-def batch_candidates(ticker,form,scope):
+def batch_candidates(ticker,form,scope,account=None):
     """Snapshot unique unsaved accessions, across every page of the current filters."""
     with closing(db()) as c:
-        where,args=filing_filter(govinfo.portfolio_context(c),ticker,form,scope)
+        where,args=filing_filter(account_portfolio(c,account)[0],ticker,form,scope)
         rows=c.execute("SELECT f.accession,MAX(f.filed) AS newest"+where+
                        " AND NOT EXISTS (SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession)"
                        " GROUP BY f.accession ORDER BY newest DESC,f.accession DESC",args)
@@ -327,8 +351,8 @@ def batch_token(accessions):
 
 
 @router.get("/analysis-batch-preview")
-async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False):
-    candidates=batch_candidates(ticker,form,scope)
+async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False,account:AccountFilter=None):
+    candidates=batch_candidates(ticker,form,scope,account)
     result={"count":len(candidates),"token":batch_token(candidates)}
     if override:
         with closing(db()) as c:
@@ -357,7 +381,7 @@ def filing_coverage(c, portfolio):
     return counts
 
 
-def holding_costs(c, portfolio):
+def holding_costs(c, portfolio, account=None):
     """UI-only position cost, summed across positive account holdings; never passed to AI."""
     held={entry["ticker"] for entry in portfolio if entry.get("held")}
     costs={ticker:None for ticker in held}
@@ -367,7 +391,10 @@ def holding_costs(c, portfolio):
         return costs
     amounts={}
     incomplete=set()
-    for symbol,quantity,price in c.execute("SELECT symbol,quantity,share_price FROM symbols WHERE quantity > 0"):
+    query = "SELECT symbol,quantity,share_price FROM symbols WHERE quantity > 0"
+    if account:
+        query += " AND COALESCE(account,'') IN (" + ",".join("?" for _ in account) + ")"
+    for symbol,quantity,price in c.execute(query, account or []):
         ticker=str(symbol or "").strip().upper()
         if ticker not in held:
             continue
@@ -392,11 +419,11 @@ def holding_costs(c, portfolio):
 
 
 @router.get("")
-def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
+def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:AccountFilter=None):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     with closing(db()) as c:
         cfg=config(c)
-        p=govinfo.portfolio_context(c)
+        p,accounts=account_portfolio(c,account)
         allowed={e["ticker"] for e in p}
         where,args=filing_filter(p,ticker,form,scope)
         total=c.execute("SELECT COUNT(*)"+where,args).fetchone()[0]
@@ -410,7 +437,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all"):
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
         executive_takeaways=saved_executive_takeaways(c,allowed)
-        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"portfolio":p,"holding_costs":holding_costs(c,p),"filing_coverage":filing_coverage(c,p),
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"accounts":accounts,"portfolio":p,"holding_costs":holding_costs(c,p,account),"filing_coverage":filing_coverage(c,p),
                 "executive_saved":sorted(executive_takeaways), "executive_takeaways":executive_takeaways,
                 "executive_running":EXECUTIVE_STATE.get("ticker") if EXECUTIVE_STATE.get("state")=="running" else None,
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
@@ -574,11 +601,11 @@ async def _batch_analysis_job(accessions,override_budget=None):
 
 
 @router.post("/analysis-batch-start")
-async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None):
+async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None):
     global ANALYSIS_TASK
     if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
         raise HTTPException(409,"EDGAR is busy. Try again shortly.")
-    accessions=batch_candidates(ticker,form,scope)
+    accessions=batch_candidates(ticker,form,scope,account)
     if batch_token(accessions)!=token:
         raise HTTPException(409,"Matching unanalyzed filings changed. Preview Analyze all again.")
     if not accessions:

@@ -16,9 +16,49 @@ button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});stat
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
 button(controls,"Test SEC API",async()=>{const d=await request("/run?trigger=test",{});await load(false);status.textContent="SEC API test: "+d.status+" · "+d.requests+" requests · "+(d.errors||[]).join("; ")});
 button(controls,"Refresh",()=>load(true));
-node("p",panel,"Issuer filings and XBRL are free. Scheduled retrieval uses no paid AI. Form 4 filings are alerts, not confirmed purchases/sales. Quarterly values use direct quarterly facts; missing values are not zero. Ticker amounts are total recorded position cost (quantity × cost/share, all accounts). 📊 Holdings have no outstanding stored filings (including zero retrieved); this does not certify SEC coverage. 🤔 Saved executive assessment available (View saved summary). 🟢 Positive, 🔴 negative, ⚪ neutral takeaway from the latest saved executive assessment.");
-const history=node("div",panel), filters=node("div",panel);filters.style.cssText="display:flex;flex-wrap:wrap;gap:12px;align-items:center";
-node("span",filters,"Ticker");const ticker=node("select",filters);node("span",filters,"Form");const form=node("select",filters);
+node("p",panel,"Issuer filings and XBRL are free. Scheduled retrieval uses no paid AI. Form 4 filings are alerts, not confirmed purchases/sales. Quarterly values use direct quarterly facts; missing values are not zero. Ticker amounts are total recorded position cost (quantity × cost/share, selected accounts). 📊 Holdings have no outstanding stored filings (including zero retrieved); this does not certify SEC coverage. 🤔 Saved executive assessment available (View saved summary). 🟢 Positive, 🔴 negative, ⚪ neutral takeaway from the latest saved executive assessment.");
+const history=node("div",panel), filters=node("div",panel);filters.style.cssText="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start";
+function multiFilter(name,changed){
+ const menu=node("details",filters);
+ const summary=node("summary",menu);
+ summary.style.cssText="cursor:pointer;padding:6px 12px;border:1px solid #728191;border-radius:16px";
+ const list=node("div",menu);
+ list.style.cssText="max-height:16rem;overflow:auto;padding:6px";
+ const selected=new Set(), all="All "+name.toLowerCase()+"s";
+ let choices=[];
+ function update(){
+  const label=selected.size===1?([...selected][0]||"No account"):selected.size+" selected";
+  summary.textContent=name+" · "+(selected.size?label:all);
+  for(const input of list.querySelectorAll("input"))
+   input.checked=input.dataset.all?!selected.size:selected.has(input.value);
+ }
+ function option(value,label){
+  const row=node("label",list);
+  row.style.cssText="display:flex;gap:8px;align-items:center;min-height:34px;cursor:pointer";
+  const box=node("input",row);box.type="checkbox";if(value===null)box.dataset.all="true";box.value=value??"";
+  node("span",row,label);
+  box.onchange=()=>{
+   if(value===null)selected.clear();
+   else if(box.checked)selected.add(value);
+   else selected.delete(value);
+   update();changed();
+  };
+ }
+ update();
+ return {selected,get value(){return [...selected].join(",")},
+  reset(){selected.clear();menu.open=false;update()},
+  populate(items){
+   if(JSON.stringify(items)===JSON.stringify(choices)&&list.childElementCount)return;
+   choices=items;
+   const scroll=list.scrollTop;
+   list.replaceChildren();option(null,all);
+   for(const [value,label] of items)option(value,label);
+   update();list.scrollTop=scroll;
+  }};
+}
+const account=multiFilter("Account",()=>{ticker.reset();ticker.populate([]);filtersChanged()});
+const ticker=multiFilter("Ticker",filtersChanged);
+node("span",filters,"Form");const form=node("select",filters);
 const holdingCost=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const opt=(select,value,label)=>{const o=node("option",select,label);o.value=value;return o};
 ["","10-K","10-Q","8-K","4","3","5","20-F","40-F","6-K","S-1","S-3","424B5","DEF 14A","SC 13D","SC 13G"].forEach(v=>opt(form,v,v||"All forms"));
@@ -35,7 +75,7 @@ const batchPrompt=node("div",panel);batchPrompt.hidden=true;
 const batchMessage=node("p",panel);batchMessage.setAttribute("role","status");batchMessage.setAttribute("aria-live","polite");batchMessage.hidden=true;
 const stopBatch=node("button",panel,"Stop after current filing");stopBatch.type="button";stopBatch.className="news-search-submit";stopBatch.hidden=true;
 let batchState={}, batchPending=false;
-function batchQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&scope="+encodeURIComponent(scope.value)}
+function batchQuery(){return "?ticker="+encodeURIComponent(ticker.value)+[...account.selected].map(a=>"&account="+encodeURIComponent(a)).join("")+"&form="+encodeURIComponent(form.value)+"&scope="+encodeURIComponent(scope.value)}
 function clearBatchPrompt(){batchPrompt.replaceChildren();batchPrompt.hidden=true}
 function showBatchMessage(message){batchMessage.hidden=!message;batchMessage.textContent=message}
 function renderBatch(b){
@@ -58,7 +98,7 @@ async function previewBatch(override=false){
   batchPrompt.hidden=false;
   if(!preview.count){node("p",batchPrompt,"No matching unanalyzed filings.");return}
   const scopeName=scope.options[scope.selectedIndex].textContent;
-  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch and allows full-document analysis up to "+preview.character_limit.toLocaleString()+" characters per filing. Longer filings require more paid AI requests; filings above this ceiling are not truncated. Already saved analyses will not be rerun.":" Extended filings require Analyze all — override or individual approval."));
+  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+([...account.selected].map(a=>a||"No account").join(", ")||"All accounts")+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch and allows full-document analysis up to "+preview.character_limit.toLocaleString()+" characters per filing. Longer filings require more paid AI requests; filings above this ceiling are not truncated. Already saved analyses will not be rerun.":" Extended filings require Analyze all — override or individual approval."));
   const confirmBatch=button(batchPrompt,(override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
     if(q!==batchQuery()){clearBatchPrompt();return}
     batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
@@ -78,7 +118,8 @@ stopBatch.onclick=async()=>{
  catch(e){showBatchMessage(e.message);stopBatch.disabled=false}
 };
 const filings=node("div",panel),page=node("div",panel);page.style.cssText="display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0";let offset=0, data=null, busy=false, pending=false, pendingConfig=false;
-ticker.onchange=form.onchange=scope.onchange=()=>{clearBatchPrompt();offset=0;load(false)};
+function filtersChanged(){clearBatchPrompt();offset=0;load(false)}
+form.onchange=scope.onchange=filtersChanged;
 const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margin:"Operating margin",net_income:"Net income",eps:"Diluted EPS",cash_flow:"Operating cash flow",capex:"Capex",fcf:"Free cash flow",cash:"Cash",debt:"Reported long-term debt",shares:"Shares outstanding",rd:"R&D",interest:"Interest expense"};
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 let financeView="List", financeMetric="revenue";
@@ -182,8 +223,8 @@ function financeControls(periods,box,chart,group){
   update();
 }
 
-function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.value){const symbol=ticker.value;button(head,d.executive_running===symbol?"Working…":"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit";if(d.executive_saved?.includes(symbol))button(head,"View saved summary",async()=>briefing(await request("/executive-saved?ticker="+encodeURIComponent(symbol)))).className="news-search-submit"}
-if(!ticker.value){node("p",financials,"Select a ticker to compare quarters.");return}
+function renderFinance(d){financials.replaceChildren();const head=node("div",financials);head.style.cssText="display:flex;align-items:center;gap:12px;flex-wrap:wrap";node("h3",head,"Quarterly financial comparison");const f=d.financials.find(f=>f.ticker===ticker.value);if(ticker.selected.size===1){const symbol=ticker.value;button(head,d.executive_running===symbol?"Working…":"Executive summary",async()=>executiveDialog(symbol)).className="news-search-submit";if(d.executive_saved?.includes(symbol))button(head,"View saved summary",async()=>briefing(await request("/executive-saved?ticker="+encodeURIComponent(symbol)))).className="news-search-submit"}
+if(ticker.selected.size!==1){node("p",financials,"Select one ticker to compare quarters.");return}
 if(!f||!f.periods.length){node("p",financials,"No comparable quarterly US-GAAP facts stored yet.");return}node("p",financials,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins.");
 for(const a of f.alerts){const p=node("p",financials,"● "+a.label+" "+a.change+a.unit+" · "+a.end);p.style.color="#ff8181"}
 const group=node("div",financials);
@@ -334,7 +375,10 @@ function tickerLabel(p,d){
  const dot=Object.hasOwn(dots,sentiment)?dots[sentiment]:"";
  return dot+p.ticker+(p.held?" · "+(Number.isFinite(d.holding_costs?.[p.ticker])?holdingCost.format(d.holding_costs[p.ticker]):"Cost unavailable"):"")+(complete?" 📊":"")+(saved?" 🤔":"");
 }
-function render(d){data=d;renderBatch(d.batch);history.replaceChildren();let selected=ticker.value;ticker.replaceChildren();opt(ticker,"","All tickers");for(const p of d.portfolio){opt(ticker,p.ticker,tickerLabel(p,d));}ticker.value=selected;
+function render(d){data=d;renderBatch(d.batch);history.replaceChildren();
+account.populate(d.accounts.map(a=>[a,a||"No account"]));
+ticker.populate(d.portfolio.map(p=>[p.ticker,tickerLabel(p,d)]));
+
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filingControls.clear();filings.replaceChildren();
@@ -348,7 +392,7 @@ const range=node("span",page,d.filings.length?(offset+1).toLocaleString()+"–"+
 range.setAttribute("role","status");range.style.fontVariantNumeric="tabular-nums";
 if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)}).className="news-search-submit";
 }
-function filingQuery(){return "?ticker="+encodeURIComponent(ticker.value)+"&form="+encodeURIComponent(form.value)+"&offset="+offset+"&scope="+encodeURIComponent(scope.value)}
+function filingQuery(){return batchQuery()+"&offset="+offset}
 async function load(setConfig){if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}busy=true;const query=filingQuery();try{const d=await request(query);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}if(query===filingQuery())render(d)}catch(e){status.textContent=e.message}finally{busy=false;if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}}}
 panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.analysis_running||data?.executive_running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();

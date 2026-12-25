@@ -49,5 +49,5 @@ test('EDGAR ticker dropdown marks saved executive reports independently of filin
  assert.equal(ctx.tickerLabel({ticker:'NO_TAG',held:false},d),'NO_TAG 🤔');
  assert.equal(ctx.tickerLabel({ticker:'RKLB',held:true},{...d,executive_takeaways:undefined}),'RKLB · $120,049.00 📊 🤔');
  assert.equal(ctx.tickerLabel({ticker:'RKLB',held:true},{...d,executive_saved:undefined}),'RKLB · $120,049.00 📊');
- assert.match(edgar,/opt\(ticker,p\.ticker,tickerLabel\(p,d\)\)/);
+ assert.match(edgar,/ticker\.populate\(d\.portfolio\.map\(p=>\[p\.ticker,tickerLabel\(p,d\)\]/);
 });
