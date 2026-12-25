@@ -51,3 +51,20 @@ test('EDGAR ticker dropdown marks saved executive reports independently of filin
  assert.equal(ctx.tickerLabel({ticker:'RKLB',held:true},{...d,executive_saved:undefined}),'RKLB · $120,049.00 📊');
  assert.match(edgar,/ticker\.populate\(d\.portfolio\.map\(p=>\[p\.ticker,tickerLabel\(p,d\)\]/);
 });
+
+test('EDGAR chart opinions use metric direction and distinguish missing data from neutral',()=>{
+ const js=readFileSync('app/options/static/edgar.js','utf8');
+ const ctx=vm.createContext({});
+ vm.runInContext(js.slice(js.indexOf('const metricNames='),js.indexOf('function explainMetric(')),ctx);
+ const assess=(key,...values)=>ctx.assessMetric(key,values.map((v,i)=>({end:'2026-0'+(i+1)+'-01',values:{[key]:v}})).reverse());
+ for(const key of vm.runInContext('Object.keys(metricNames)',ctx)){
+   assert.equal(assess(key,0,null).rating,'Insufficient data');
+   assert.equal(assess(key,0,0).rating,'Neutral');
+   const expected=['rd','capex'].includes(key)?'Neutral':['debt','shares','interest'].includes(key)?'Negative':'Positive';
+   assert.equal(assess(key,1,2).rating,expected);
+ }
+ const margin=assess('operating_margin',-5,null,-2);
+ assert.match(margin.summary,/3 percentage points/);
+ assert.match(margin.detail,/below zero/);
+ assert.equal(assess('interest',10,5).rating,'Positive');
+});

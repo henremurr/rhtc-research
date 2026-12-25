@@ -192,6 +192,72 @@ function drawQuarterLine(plot, periods, key=financeMetric) {
   }
 }
 
+// Definition, interpretation of a rise, interpretation of a fall, preferred direction.
+const metricGuide={
+ revenue:["Sales before expenses.","Sales grew, though costs may have risen too.","Sales fell, putting pressure on growth.",1],
+ gross_margin:["The percentage of sales left after direct costs.","More of each sales dollar remained after direct costs.","Direct costs consumed more of each sales dollar.",1],
+ operating_margin:["Operating profit as a percentage of sales. Very small sales can produce extreme margins.","Operating results improved per dollar of sales.","Operating results weakened per dollar of sales.",1],
+ net_income:["Profit after expenses and taxes, including one-time items.","The bottom line improved.","The bottom line weakened.",1],
+ eps:["Earnings per diluted share. Both profit and share count affect it.","Earnings improved per share.","Earnings weakened per share.",1],
+ cash_flow:["Cash generated or used by operations, including working capital changes.","Operating cash generation improved.","Operating cash generation weakened.",1],
+ capex:["Spending on long-lived assets.","More investment uses cash now but may expand capacity.","Lower spending preserves cash but may delay investment.",0],
+ fcf:["Operating cash flow less capital spending.","More cash was available after investment, or the shortfall narrowed.","Less cash was available after investment, or the shortfall widened.",1],
+ cash:["Cash reserves at the reporting date.","The liquidity cushion grew. Check whether borrowing funded it.","The liquidity cushion shrank. Check for investment or debt repayment.",1],
+ debt:["Reported long-term borrowing, excluding obligations outside this measure.","Higher debt adds repayment obligations.","Lower debt reduces long-term obligations, unless debt shifted to short-term maturities.",-1],
+ shares:["The number of shares outstanding.","More shares can dilute existing owners unless the change reflects a split.","Fewer shares can increase ownership per share unless a reverse split explains the change.",-1],
+ rd:["Research and development expense.","More spending may support innovation but raises current costs.","Lower spending reduces current costs but may slow development.",0],
+ interest:["The expense of servicing borrowing.","Higher financing costs weigh on earnings.","Lower financing costs ease pressure on earnings.",-1]
+};
+
+function assessMetric(key,periods){
+  const points=periods.filter(p=>Number.isFinite(p.values[key])).sort((a,b)=>a.end.localeCompare(b.end));
+  const margin=key.endsWith("margin");
+  const amount=v=>(v<0?"−":"")+(margin||key==="shares"?"":"$")+fmt(Math.abs(v),key);
+  const describe=p=>amount(p.values[key])+" ("+p.end+")";
+  if(points.length<2)return {rating:"Insufficient data",detail:points.length?
+    "Only one reported value, "+describe(points[0])+".":"No reported values in the displayed periods."};
+  const first=points[0],previous=points.at(-2),last=points.at(-1);
+  const value=last.values[key],change=value-previous.values[key];
+  const [,rise,fall,preferred]=metricGuide[key];
+  const score=Math.sign(change)*preferred;
+  const rating=score>0?"Positive":score<0?"Negative":"Neutral";
+  const move=change===0?"Unchanged":change>0?"Up":"Down";
+  let detail=change===0?"The latest two reported values were equal.":change>0?rise:fall;
+  if(value<0&&["operating_margin","gross_margin","eps","net_income","cash_flow","fcf"].includes(key))
+    detail+=" The latest value remains below zero.";
+  if(points.length>2){
+    const net=value-first.values[key];
+    detail+=" Across "+points.length+" readings, the latest value is "+(net===0?"equal to":net>0?"above":"below")+" the first, "+describe(first)+".";
+  }
+  if(points.length<periods.length)detail+=" Some periods lack data.";
+  const delta=margin&&change?" by "+Number(Math.abs(change).toFixed(4))+" percentage points":"";
+  return {rating,detail,summary:move+delta+" · "+describe(previous)+" → "+describe(last)};
+}
+
+function explainMetric(key,facts){
+  const dialog=node("dialog",document.body);
+  dialog.style.cssText="box-sizing:border-box;width:min(680px,94vw);max-height:85dvh;overflow:auto;background:#151e29;color:#e3e9f0;border:1px solid #d4b76b;border-radius:12px;padding:0 20px 18px;line-height:1.5";
+  dialog.setAttribute("aria-label",metricNames[key]+" explanation");
+  const bar=node("div",dialog);
+  bar.style.cssText="display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:#151e29;gap:10px";
+  node("h3",bar,metricNames[key]).style.color="#edcf82";
+  const close=node("button",bar,"Close");
+  close.type="button";close.className="btn";close.style.minHeight="44px";
+  close.onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  node("div",dialog,metricGuide[key][0]);
+  node("p",dialog,"Ratings reflect the latest change between reported values. Neutral means flat or open to interpretation. Dates and chart scales can differ across tickers.");
+  for(const symbol of comparison){
+    const {rating,summary,detail}=assessMetric(key,facts.get(symbol)||[]);
+    const row=node("section",dialog);
+    row.style.cssText="border-top:1px solid #435163;padding:12px 0";
+    node("strong",row,symbol+" · "+rating).style.color=sentimentColors[rating.toLowerCase()]||"#bdc7d4";
+    if(summary)node("div",row,summary).style.cssText="color:#edcf82;margin:4px 0";
+    node("div",row,detail);
+  }
+  dialog.showModal();
+}
+
 const collapsedMetrics=new Set();
 let comparison=[], comparisonSeed="", comparisonScroll=[0,0];
 
@@ -252,15 +318,25 @@ function renderComparison(d){
       header.style.cssText="position:sticky;top:0;z-index:1;background:#171e27;color:#edcf82;text-align:center;padding:10px";
     }
     for(const [key,label] of Object.entries(metricNames)){
-      const heading=node("button",grid);
+      const strip=node("div",grid);
+      strip.style.cssText="grid-column:1/-1;background:#293440";
+      const actions=node("div",strip);
+      actions.style.cssText="position:sticky;left:0;display:flex;width:fit-content;align-items:center";
+      const heading=node("button",actions);
       heading.type="button";
       heading.style.cssText="grid-column:1/-1;background:#293440;color:#eee;padding:8px 12px;min-height:44px;border:0;text-align:left;cursor:pointer;font:inherit;font-weight:bold";
       const caption=node("span",heading);
-      caption.style.cssText="position:sticky;left:12px";
+
       const arrow=node("span",caption);
       arrow.setAttribute("aria-hidden","true");
       arrow.style.color="#edcf82";
       node("span",caption,label);
+      const explain=node("button",actions,"Explain");
+      explain.type="button";
+      explain.setAttribute("aria-label","Explain "+label);
+      explain.setAttribute("aria-haspopup","dialog");
+      explain.style.cssText="min-height:44px;padding:0 12px;color:#edcf82;background:transparent;border:0;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px";
+      explain.onclick=()=>explainMetric(key,facts);
       const cells=[];
       function updateRow(){
         const collapsed=collapsedMetrics.has(key);
