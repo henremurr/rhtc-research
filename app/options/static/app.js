@@ -332,6 +332,8 @@ function openFullscreenModal(backdrop,modal,toggle=null){modal.classList.add('is
 function resetFullscreenModal(backdrop,modal,toggle=null){modal.classList.remove('is-fullscreen');backdrop.classList.remove('is-fullscreen','open');if(toggle){toggle.setAttribute('aria-label','Enter full screen');toggle.title='Enter full screen';toggle.setAttribute('aria-pressed','false')}}
 function openSymbols(prefillTicker=''){state.editingSymbol=null;setSymbolError();$('#symbol-filter').value='';$('#symbol-order-by').value='expy';if(prefillTicker){clearNewSymbolForm();$('#new-symbol').value=prefillTicker}const backdrop=$('#symbols-modal');openFullscreenModal(backdrop,backdrop.querySelector('.modal'));renderSymbolList();if(prefillTicker)requestAnimationFrame(()=>$('#new-symbol').focus())}
 const screenerQuantityOverrides = new Map();
+const screenerLevelModels = new Map();
+let displayedScreenerRows = [];
 
 function screenerCallKey(row) {
   return JSON.stringify([row.symbol, row.expiry, row.strike, row.contract, row.historyAt, row.savedPin?.account, row.recordedCall?.account, row.recordedCall?.index]);
@@ -350,8 +352,45 @@ function screenerQuantityLimit(row) {
   return holding ? coveredCallAvailability(holding).available : 0;
 }
 
+function isLevelModel(row) {
+  return Boolean(row.savedPin && !row.recordedCall && state.customAccounts?.includes(row.savedPin.account)
+    && screenerLevelModels.has(screenerCallKey(row)));
+}
+
+function screenerEditableQuantityLimit(row) {
+  const covered = screenerQuantityLimit(row);
+  return isLevelModel(row) ? Math.max(covered, screenerLevelModels.get(screenerCallKey(row))) : covered;
+}
+
 function screenerQuantity(row) {
-  return boundedScreenerQuantity(screenerQuantityOverrides.get(screenerCallKey(row)), screenerQuantityLimit(row));
+  return boundedScreenerQuantity(screenerQuantityOverrides.get(screenerCallKey(row)), screenerEditableQuantityLimit(row));
+}
+
+function levelDisplayedCalls() {
+  if (state.mode === 'history') return;
+  const pricedRows = displayedScreenerRows.filter(row => row.symbol !== 'CASH' && Number.isFinite(Number(row.price)) && Number(row.price) > 0);
+  const maxLast = Math.max(0, ...pricedRows.map(row => Number(row.price)));
+  const calls = pricedRows.filter(row => row.savedPin && !row.recordedCall && !row.error);
+  if (!maxLast || !calls.length) {
+    toast('No quoted pinned calls to level.');
+    return;
+  }
+  let capped = 0;
+  for (const row of calls) {
+    const key = screenerCallKey(row);
+    const target = Math.trunc(maxLast / Number(row.price));
+    if (state.customAccounts?.includes(row.savedPin.account)) {
+      screenerLevelModels.set(key, target);
+      screenerQuantityOverrides.set(key, target);
+    } else {
+      screenerLevelModels.delete(key);
+      const quantity = boundedScreenerQuantity(target, screenerQuantityLimit(row));
+      if (quantity < target) capped++;
+      screenerQuantityOverrides.set(key, quantity);
+    }
+  }
+  renderRows();
+  toast('Leveled '+calls.length+' pinned calls using $'+fmt(maxLast)+(capped?' · '+capped+' limited by covered shares':''));
 }
 
 const visibleScreenerCalls = [];
@@ -449,7 +488,7 @@ function updateIncomeTimeline(calls) {
     totals.premium += incomeCents;
     const gross = grossAssignmentCents(call);
     const holding = screenerReportHolding(row, holdings.get(row.symbol));
-    const basis = holding?.share_price;
+    const basis = isLevelModel(row) ? row.price : holding?.share_price;
     const net = gross === null || basis == null || basis === '' || !Number.isFinite(Number(basis))
       ? null : Math.round((Number(row.strike) - Number(basis)) * quantity * 100 * 100);
     totals.assignment = totals.assignment === null || net === null ? null : totals.assignment + net;
@@ -507,7 +546,7 @@ function tradeSheetSnapshot() {
       const gross = grossAssignmentCents(call);
       if (gross === null) missingStrike = true;
       else assignmentCents += gross;
-      const price = Number(holdings.has(row.symbol) ? holding?.share_price : row.price);
+      const price = Number(isLevelModel(row) ? row.price : holdings.has(row.symbol) ? holding?.share_price : row.price);
       if (quantity > 0 && Number.isFinite(price) && price > 0) {
         costCents += Math.round(price * quantity * 100 * 100);
       } else {
@@ -527,7 +566,7 @@ function tradeSheetSnapshot() {
     const holding = screenerReportHolding(row, holdings.get(row.symbol));
     return [
       row.symbol,
-      row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account',
+      (row.recordedCall?.account || row.savedPin?.account || holding?.account || 'No account')+(isLevelModel(row)?' (Level model)':''),
       holding ? Number(holding.quantity).toLocaleString('en-US', {maximumFractionDigits: 8}) : '—',
       '$' + fmt(row.price),
       contractLabel(row), fmt(quantity, 0),
@@ -557,7 +596,7 @@ $('#rows').addEventListener('change', event => {
   if (!input.matches('.screener-call-qty')) return;
   const ceiling = Number(input.max);
   const quantity = boundedScreenerQuantity(input.value, ceiling);
-  if (quantity === ceiling) screenerQuantityOverrides.delete(input.dataset.callKey);
+  if (quantity === ceiling && !screenerLevelModels.has(input.dataset.callKey)) screenerQuantityOverrides.delete(input.dataset.callKey);
   else screenerQuantityOverrides.set(input.dataset.callKey, quantity);
   renderRows();
 });
@@ -686,6 +725,8 @@ function renderRows(){
     rows.sort((a,b)=>a.error?(b.error?0:1):b.error?-1:(Number(b[state.sort])||0)-(Number(a[state.sort])||0));
   }
   visibleScreenerCalls.length = 0;
+  displayedScreenerRows = [];
+  $('#level-displayed-calls-btn').disabled = true;
   if(!rows.length){
     $('#rows').innerHTML='<tr><td colspan="15" class="empty">'+screenerEmptyMarkup()+'</td></tr>';
     updateScreenerTotals();
@@ -696,6 +737,8 @@ function renderRows(){
   const limitedRows=orderedRows.slice(0,Number(state.displayLimit)||300);
   const showGroupedRows=state.mode!=='history'&&state.sort!=='income_dte'&&(state.accounts.length!==1||state.peaks.length>0);
   const subset=showGroupedRows?groupScreenerRowsByTicker(limitedRows):limitedRows;
+  displayedScreenerRows = subset;
+  $('#level-displayed-calls-btn').disabled = state.mode === 'history' || !subset.some(row => row.savedPin && !row.recordedCall && !row.error && Number.isFinite(Number(row.price)) && Number(row.price)>0);
   $('#rows').innerHTML=subset.map((r,index)=>{
     const continuation=showGroupedRows&&subset[index-1]?.symbol===r.symbol;
     const key = screenerCallKey(r);
@@ -707,8 +750,9 @@ function renderRows(){
       if (locked) {
         visibleScreenerCalls.push({row: r, quantity: qtyValue || 0, incomeCents: Math.round((income || 0) * 100)});
       }
-      const ceiling = screenerQuantityLimit(r);
-      const quantityTitle = r.savedPin?.assume_hundred&&ceiling===1
+      const ceiling = screenerEditableQuantityLimit(r);
+      const quantityTitle = isLevelModel(r) ? 'Hypothetical Level quantity for comparison; requires '+(qtyValue*100)+' shares'
+        : r.savedPin?.assume_hundred&&ceiling===1
         ? "One modeled contract assuming 100 shares"
         : r.savedPin
         ? ceiling > 0 ? `Maximum ${ceiling} contracts covered by available shares` : 'No confirmed shares available to cover another contract'
@@ -732,7 +776,7 @@ function renderRows(){
       : noListedExpiration?'None listed':error?'Options data unavailable':safe(contractLabel(r));
     const saved = r.recordedCall || r.savedPin;
     const callStatus = saved
-      ? '<small>'+(r.recordedCall?'Recorded':saved.assume_hundred?'Pinned / Assuming 100':'Pinned')+' · '+safe(saved.account||'No account')+'</small>'+
+      ? '<small>'+(r.recordedCall?'Recorded':isLevelModel(r)?'Pinned / Level model':saved.assume_hundred?'Pinned / Assuming 100':'Pinned')+' · '+safe(saved.account||'No account')+'</small>'+
         (error?'<small>'+safe(error)+'</small>':'')
       : '';
     return `<tr class="${continuation?'call-set-alternative':'call-set-start'}">${stockCells}<td data-label="Call contract"><div class="contract"><b>${contract}</b>${callStatus}${error&&!r.pinSlot&&!noListedExpiration?`<small>${safe(error)}</small>`:''}${r.historyAt?`<small>Saved ${new Date(r.historyAt).toLocaleDateString()}</small>`:''}</div></td><td data-label="DTE"><span class="number">${r.dte??'—'}</span></td><td data-label="Qty"><span class="number">${qty}</span></td><td data-label="Bid / ask" class="quote">${error?'—':`<span class="bid">$${fmt(r.bid)}</span>/${fmt(r.ask)}`}</td><td data-label="Bid / ask yield"><span class="yield-pill ${yieldVal>1.5?'high':''}">${error?'—':`${fmt(yieldVal)}%/${askYield===null?'—':fmt(askYield)+'%'}`}</span></td><td data-label="Income"><span class="number income-value ${incomeClass}">${income===null?'—':fmt(income)}</span></td><td data-label="I/DTE"><span class="number">${perDay===null?'—':fmt(perDay)}</span></td><td data-label="Volume"><span class="quote-size quote-volume">${error?'—':`${Number(r.bid_size||0).toLocaleString()} × ${Number(r.ask_size||0).toLocaleString()}`}</span></td><td data-label="OI / Vol"><span class="oi">${error?'—':`${Number(r.open_interest||0).toLocaleString()}/${Number(r.volume||0).toLocaleString()}`}</span></td></tr>`
@@ -5544,6 +5588,7 @@ function hideInfrastructureInventory(){
 
 $('#infra-audit-btn').addEventListener('click',showInfrastructureInventory);$('#infra-refresh').addEventListener('click',runInfrastructureInventory);
 $('#theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
+$('#level-displayed-calls-btn').addEventListener('click',levelDisplayedCalls);
 $('#analyze-displayed-btn').addEventListener('click',()=>analyzeDisplayedSymbols());$('#retry-call-analysis-btn').addEventListener('click',()=>analyzeDisplayedSymbols(true));$('#analyze-displayed-stocks-btn').addEventListener('click',analyzeDisplayedStocks);
 const tickerSearch=$('#search');
 const quotedTickerDialog=$('#quoted-ticker-dialog');
