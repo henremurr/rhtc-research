@@ -179,3 +179,49 @@ test('custom watchlist accounts include assigned tickers without share details b
   controls['#symbol-peak-filter'].value = 'All';
   assert.equal(rows().length, 6);
 });
+
+test('watchlist price sorting uses market quotes, keeps unavailable quotes last, and reorders after async refresh', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/options/static/app.js'), 'utf8');
+  const row = (symbol, share_price) => ({symbol, share_price});
+  const data = [row('PANW', 1), row('GEN', 999), row('NET', 2), row('NOQUOTE', 5), row('GEN', 8)];
+  let rows = data.map(item => ({dataset: item}));
+  let editing = false;
+  const order = {value: 'price-asc'};
+  const cache = new Map();
+  const requests = [];
+  const list = {
+    querySelector: () => editing ? {} : null,
+    querySelectorAll: () => rows,
+    append: (...sorted) => { rows = sorted; },
+  };
+  const context = vm.createContext({
+    $: selector => ({'#symbol-order-by': order, '#symbol-list': list, '#symbols-modal': {classList: {contains: () => true}}})[selector],
+    watchlistLastQuoteCache: cache, watchlistLastQuoteRequest: null,
+    AbortController, URLSearchParams,
+    updateWatchlistLastPriceDisplay() {},
+    fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve})),
+  });
+  vm.runInContext(source.slice(source.indexOf('function compareSymbolRows('), source.indexOf('function canAddCoveredCall(')), context);
+  vm.runInContext(source.slice(source.indexOf('function cancelWatchlistLastPrices('), source.indexOf('function strategicEquityMarkup(')), context);
+  const pending = context.refreshWatchlistLastPrices(data);
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ok: true, json: async () => ({prices: {PANW: 500.95, GEN: 32.82, NET: 396.92, NOQUOTE: null}})});
+  await pending;
+  const symbols = () => rows.map(item => item.dataset.symbol);
+  assert.deepEqual(symbols(), ['GEN', 'GEN', 'NET', 'PANW', 'NOQUOTE']);
+  assert.deepEqual(Array.from(data.slice().sort((a,b) => context.compareManagerRows(a,b,'price-desc')), item => item.symbol), ['PANW','NET','GEN','GEN','NOQUOTE']);
+  order.value = 'price-desc';
+  context.reorderWatchlistPriceRows();
+  assert.deepEqual(symbols(), ['PANW','NET','GEN','GEN','NOQUOTE']);
+  editing = true;
+  order.value = 'price-asc';
+  context.reorderWatchlistPriceRows();
+  assert.deepEqual(symbols(), ['PANW','NET','GEN','GEN','NOQUOTE']);
+  editing = false;
+  order.value = 'symbol';
+  context.reorderWatchlistPriceRows();
+  assert.deepEqual(symbols(), ['PANW','NET','GEN','GEN','NOQUOTE']);
+  order.value = 'price-asc';
+  context.reorderWatchlistPriceRows();
+  assert.deepEqual(symbols(), ['GEN','GEN','NET','PANW','NOQUOTE']);
+});
