@@ -23,6 +23,7 @@ def test_upload_feed_download_and_cleanup(client):
         result = client.post("/api/news/add-attachments", files=files)
         assert result.status_code == 200, result.text
         assert result.json()["added"] is added
+        assert result.json()["extraction_warnings"]
     item = client.get("/api/news").json()["items"][0]
     picture, document = item["attachments"]
     assert picture["image"] and not document["image"]
@@ -43,3 +44,52 @@ def test_text_import_and_rejection(client):
     result = client.post("/api/news/add-attachments", files={"files": ("story.txt", story)})
     assert result.json()["item"]["snippet"] == story
     assert client.post("/api/news/add-content", json={"content":story}).is_success
+
+
+def test_ocr_to_analysis(client, monkeypatch):
+    import io
+    import shutil
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.utils import ImageReader
+    from app.options import api
+
+    if not all(shutil.which(tool) for tool in ("tesseract", "pdftoppm", "pdftotext", "prlimit")):
+        pytest.skip("Requires production OCR utilities")
+    image = io.BytesIO()
+    canvas = Canvas(image, pagesize=(720, 120))
+    canvas.setFont("Helvetica", 26)
+    canvas.drawString(30, 60, "Semiconductor sales increased by 25 percent")
+    canvas.save()
+    import subprocess
+    png = subprocess.check_output(["/usr/bin/pdftoppm", "-singlefile", "-png", "-"], input=image.getvalue())
+    pdf = io.BytesIO()
+    canvas = Canvas(pdf, pagesize=(720, 120))
+    canvas.drawString(20, 70, "Quarterly demand grew across all regions in the latest company report.")
+    canvas.showPage()
+    canvas.drawImage(ImageReader(io.BytesIO(png)), 0, 0, width=720, height=120)
+    canvas.save()
+    for name, body in [("clipboard.png", png), ("report.pdf", pdf.getvalue())]:
+        result = client.post("/api/news/add-attachments", data={"content":"Market update"},
+                             files={"files":(name,body)}).json()
+        assert not result["extraction_warnings"], result
+        item = result["item"]
+        assert "Market update" in item["snippet"]
+        assert "Semiconductor sales" in item["snippet"]
+        if name.endswith(".pdf"):
+            assert "Quarterly demand" in item["snippet"]
+        monkeypatch.setenv("OPENAI_API_KEY", "test")
+        request = AsyncMock(return_value=SimpleNamespace(output_text="Analysis", output=[]))
+        monkeypatch.setattr(api, "request_analysis_with_web_search", request)
+        response = client.post("/api/news/analyze", json={"title":item["title"],"url":item["url"]})
+        assert response.is_success, response.text
+        assert "Semiconductor sales" in request.await_args.args[2]
+
+    with closing(news.connect_db()) as db:
+        db.execute("UPDATE news_items SET story_content='Story attachments: report.pdf',snippet='' WHERE url=?", (item["url"],))
+        db.commit()
+    request.reset_mock()
+    response = client.post("/api/news/analyze", json={"title":item["title"],"url":item["url"]})
+    assert response.is_success, response.text
+    assert "Semiconductor sales" in request.await_args.args[2]

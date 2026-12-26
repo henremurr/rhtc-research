@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Use Debian's signed FFmpeg package and reject older builds while allowing security updates.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng poppler-utils libheif-examples util-linux \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ffmpeg)" ge 7.1.5-0+deb13u1 \
     && ffmpeg -version \
     && rm -rf /var/lib/apt/lists/*

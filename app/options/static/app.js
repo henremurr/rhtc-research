@@ -5224,7 +5224,7 @@ async function submitPastedNews(event){
   const status=$('#paste-news-status');
   button.disabled=true;
   button.textContent='Adding…';
-  status.textContent='Reading and categorizing the story…';
+  status.textContent=storyFiles.length?'Extracting story text and categorizing…':'Reading and categorizing the story…';
   try{
     const fields={
       content,
@@ -5251,7 +5251,9 @@ async function submitPastedNews(event){
     $('#news-search').value='';
     closePasteNewsModal();
     await loadNews({quiet:true});
-    toast(data.added?'Pasted story added to the feed.':'This pasted story already existed and was refreshed.');
+    if(data.extraction_warnings?.length){
+      window.alert('Story saved with attachments. Check the text before analysis.\n\n'+data.extraction_warnings.join('\n'));
+    }else toast(data.added?'Story added to the feed.':'Existing story refreshed.');
   }catch(error){status.textContent=error.message||'Could not add the pasted story.'}
   finally{button.disabled=false;button.textContent='Add story to feed'}
 }
