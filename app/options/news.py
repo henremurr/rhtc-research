@@ -24,7 +24,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from threading import Event, Lock
 from typing import Annotated, Any, Callable, Literal
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import quote, parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -32,7 +32,7 @@ from app.model_fallbacks import response_with_fallback
 from app.application_metrics import workflow as metric_workflow
 from app.options.public_http import pinned_public_request
 from langdetect import DetectorFactory, LangDetectException, detect_langs
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -502,6 +502,11 @@ def connect_db() -> sqlite3.Connection:
             list(merged.values()),
         )
         connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('url_normalization_version','1')")
+    connection.execute("""CREATE TABLE IF NOT EXISTS news_attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, name TEXT NOT NULL,
+        mime TEXT NOT NULL, digest TEXT NOT NULL, body BLOB NOT NULL, UNIQUE(url,digest))""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS delete_news_attachments AFTER DELETE ON news_items
+        BEGIN DELETE FROM news_attachments WHERE url=OLD.url; END""")
     topic_version = connection.execute("SELECT value FROM news_meta WHERE key='topic_normalization_version'").fetchone()
     if not topic_version or topic_version["value"] != "2":
         topics = [row["topic"] for row in connection.execute(
@@ -3335,6 +3340,11 @@ async def get_news(
             for key in ("total", "high", "medium", "low", "not_ranked")
         }
         rows = [dict(row) for row in connection.execute(query, [*range_params, *params])]
+        by_url = {row["url"]: row for row in rows}
+        for file in connection.execute("SELECT id,url,name,mime FROM news_attachments ORDER BY id"):
+            if file["url"] in by_url:
+                by_url[file["url"]].setdefault("attachments", []).append(
+                    dict(id=file["id"], name=file["name"], image=file["mime"].startswith("image/")))
         range_columns = ", ".join(f"COUNT(CASE WHEN {clause} THEN 1 END)" for clause, _ in ranges.values())
         range_where = " WHERE " + " AND ".join(facet_filters) if facet_filters else ""
         range_counts = dict(zip(ranges, connection.execute(
@@ -3687,11 +3697,87 @@ async def update_news_artwork(data: NewsArtworkInput) -> dict[str, Any]:
     return {"status": "updated", "url": url, "artwork_theme": data.artwork_theme}
 
 
+MAX_NEWS_UPLOAD = 10 * 1024 * 1024
+NEWS_DOCUMENTS = {".pdf", ".txt", ".md", ".csv", ".docx", ".xlsx", ".pptx", ".rtf", ".heic", ".heif"}
+
+
+def attachment_type(name, body):
+    for signature, mime in [(b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+                            (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")]:
+        if body.startswith(signature):
+            return mime
+    if body.startswith(b"RIFF") and body[8:12] == b"WEBP":
+        return "image/webp"
+    if os.path.splitext(name)[1].lower() in NEWS_DOCUMENTS:
+        return "application/octet-stream"
+    raise HTTPException(422, f"Unsupported file type for {name}.")
+
+
+@router.get("/attachments/{attachment_id}")
+def news_attachment(attachment_id: int, download: bool = False):
+    with closing(connect_db()) as connection:
+        row = connection.execute("SELECT name,mime,body FROM news_attachments WHERE id=?", (attachment_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Attachment unavailable.")
+    disposition = "inline" if row["mime"].startswith("image/") and not download else "attachment"
+    return Response(row["body"], media_type=row["mime"], headers={
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(row['name'], safe='')}",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    })
+
+
+@router.post("/add-attachments")
+async def upload_news_story(request: Request):
+    length = request.headers.get("content-length", "")
+    if not length.isdecimal() or int(length) > MAX_NEWS_UPLOAD + 300000:
+        raise HTTPException(413, "Upload up to 10 MB total.")
+    attachments = []
+    async with request.form(max_files=6, max_fields=5) as form:
+        remaining = MAX_NEWS_UPLOAD
+        for upload in form.getlist("files"):
+            if not getattr(upload, "filename", None):
+                raise HTTPException(422, "Choose a file.")
+            name = re.split(r"[/\\]", upload.filename)[-1].strip()
+            if not name or len(name) > 255 or not name.isprintable():
+                raise HTTPException(422, "Choose a shorter, printable filename.")
+            body = await upload.read(remaining + 1)
+            if not body or len(body) > remaining:
+                raise HTTPException(413, "Choose nonempty files up to 10 MB total.")
+            remaining -= len(body)
+            attachments.append((name, attachment_type(name, body), hashlib.sha256(body).hexdigest(), body))
+        if not attachments:
+            raise HTTPException(422, "Choose at least one attachment.")
+        fields = {key: form.get(key, "") for key in ("content", "title", "source", "published_at", "url")}
+        if not all(isinstance(v, str) for v in fields.values()):
+            raise HTTPException(422, "Invalid story fields.")
+        content = fields["content"].strip()
+        if not content:
+            content = "\n\n".join(body.decode("utf-8-sig", errors="replace").strip()
+                                   for name, _, _, body in attachments if name.lower().endswith((".txt", ".md", ".csv")))
+        if len(content) < 20:
+            fields["title"] = fields["title"].strip() or content or attachments[0][0]
+            content = (content + "\n" if content else "") + "Story attachments: " + ", ".join(a[0] for a in attachments)
+        fields["content"] = content
+        try:
+            data = NewsContentInput(**fields)
+        except ValueError:
+            raise HTTPException(422, "Check story fields. Story text is limited to 50,000 characters.")
+    return save_news_story(data, attachments)
+
+
 @router.post("/add-content")
 async def add_news_content(data: NewsContentInput) -> dict[str, Any]:
     """Add a pasted news story to the feed while retaining the complete supplied text."""
+    return save_news_story(data, ())
+
+
+def save_news_story(data, attachments):
     seen_at = now_pacific().isoformat()
     item = pasted_story_record(data, seen_at)
+    if attachments and not data.url.strip():
+        identity = item["url"] + "".join(a[2] for a in attachments)
+        item["url"] = "https://manual.rhtc.invalid/story/" + hashlib.sha256(identity.encode()).hexdigest()[:32]
     symbols = news_watchlist_symbols()
     with closing(connect_db()) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -3716,6 +3802,10 @@ async def add_news_content(data: NewsContentInput) -> dict[str, Any]:
                  peak=excluded.peak,
                  last_seen_at=excluded.last_seen_at""",
             item,
+        )
+        connection.executemany(
+            "INSERT OR IGNORE INTO news_attachments(url,name,mime,digest,body) VALUES(?,?,?,?,?)",
+            ((item["url"], *attachment) for attachment in attachments),
         )
         stored_item = dict(connection.execute(
             "SELECT url,title,snippet,story_content FROM news_items WHERE url=?", (item["url"],)
@@ -4113,6 +4203,7 @@ def remove_duplicate_news(report: Callable[[str, int, int], None], *, scan_only:
                 )
             for item in group:
                 if item["url"] != keep["url"]:
+                    connection.execute("UPDATE OR IGNORE news_attachments SET url=? WHERE url=?", (keep["url"], item["url"]))
                     deleted = connection.execute("DELETE FROM news_items WHERE url=?", (item["url"],))
                     removed += deleted.rowcount
                     report("removing", removed, 0)

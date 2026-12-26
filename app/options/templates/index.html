@@ -262,7 +262,7 @@
       <footer class="footer"><span>Rocking Horse Trading Company <i>|</i> (c) 2025 All Rights Reserved</span><span class="source-pill" id="source-pill"><span class="source-dot"></span> Loading ...</span></footer>
       </div>
       <section id="news-view" class="news-view" aria-label="News Feed" hidden>
-        <div class="page-head"><div class="head-actions"><button class="news-search-submit" type="button" id="open-news-sources" title="Open News Source Manager">Three Peaks Research</button><button id="refresh-news" class="news-search-submit" type="button" title="Reload saved news without a new scan">Refresh saved news</button><button class="news-search-submit news-add-url-btn" id="add-news-url" type="button" title="Paste a news story URL and add it to the feed">＋ Add news URL</button><button class="news-search-submit news-paste-content-btn" id="paste-news-content" type="button" title="Paste the text of a news story and add it to the feed">▤ Paste story</button><button class="news-search-submit news-topics-btn" id="build-topic-filters" type="button" title="Rebuild automatic topics for selected stories or all saved stories">Re-build topics</button><button class="news-search-submit news-relevance-btn" id="rank-news-relevance" type="button" title="Re-rank automatic relevance for selected stories or all saved stories">Re-rank relevance</button><button class="news-search-submit news-dedupe-btn" id="dedupe-news" type="button" title="Compare story text and remove duplicate reports, even when headlines differ" aria-label="Remove duplicate stories">Remove duplicates</button><button class="news-search-submit" id="remove-irrelevant-stories" type="button" title="Remove unpublished stories with Low credibility or Low / Medium relevance across all dates and topics">Remove Irrelevant Stories</button><button class="news-search-submit" id="reclassify-other" type="button" disabled title="Select only Other stories in the topic map">Reclassify Other</button></div></div>
+        <div class="page-head"><div class="head-actions"><button class="news-search-submit" type="button" id="open-news-sources" title="Open News Source Manager">Three Peaks Research</button><button id="refresh-news" class="news-search-submit" type="button" title="Reload saved news without a new scan">Refresh saved news</button><button class="news-search-submit news-add-url-btn" id="add-news-url" type="button" title="Paste a news story URL and add it to the feed">＋ Add news URL</button><button class="news-search-submit news-paste-content-btn" id="paste-news-content" type="button" title="Paste text or images, or upload files">▤ Paste or upload story</button><button class="news-search-submit news-topics-btn" id="build-topic-filters" type="button" title="Rebuild automatic topics for selected stories or all saved stories">Re-build topics</button><button class="news-search-submit news-relevance-btn" id="rank-news-relevance" type="button" title="Re-rank automatic relevance for selected stories or all saved stories">Re-rank relevance</button><button class="news-search-submit news-dedupe-btn" id="dedupe-news" type="button" title="Compare story text and remove duplicate reports, even when headlines differ" aria-label="Remove duplicate stories">Remove duplicates</button><button class="news-search-submit" id="remove-irrelevant-stories" type="button" title="Remove unpublished stories with Low credibility or Low / Medium relevance across all dates and topics">Remove Irrelevant Stories</button><button class="news-search-submit" id="reclassify-other" type="button" disabled title="Select only Other stories in the topic map">Reclassify Other</button></div></div>
         <section class="content-card news-card">
           <div class="table-header"><div class="table-controls"><label class="review-limit-control"><select id="news-peak" aria-label="Filter news by RHTC peak"><option value="All">All Peaks</option><option value="AI/I">AI / Infrastructure</option><option value="EFM/I">Energy / Infrastructure</option><option value="DS/I">Defense / Space</option><option value="Cross-Peak">Cross-Peak</option><option value="Other">Other</option></select></label><label class="review-limit-control"><select id="news-story-range" aria-label="Filter news by story date"><option value="breaking">Breaking</option><option value="24h" selected>24 hours</option><option value="48h">48 hours</option><option value="3d">Last 3 days</option><option value="7d">Last 7 days</option><option value="14d">Last 14 days</option><option value="30d">Last 30 days</option><option value="3m">Last 3 months</option><option value="older-3m">Older than 3 months</option></select></label><div class="review-limit-control" role="group" aria-label="Relevance filter"><details id="news-relevance-menu"><summary class="news-search-submit" id="news-relevance-label" aria-label="Relevance filter: All relevance">All relevance</summary><fieldset class="news-relevance-options" aria-label="Relevance levels"><button class="news-search-submit" id="clear-news-relevance" type="button">All relevance</button>
 <label><input type="checkbox" value="High" data-relevance-count="high"><span>High · 0 stories</span></label>
@@ -306,11 +306,20 @@
   <section class="modal paste-news-modal" role="dialog" aria-modal="true" aria-labelledby="paste-news-title">
     <button class="modal-close" type="button" data-dashboard-action="closePasteNewsModal" aria-label="Close pasted-story form">×</button>
     <div class="eyebrow">RHTC NEWS FEED</div>
-    <h2 id="paste-news-title">Paste a news story</h2>
-    <p class="paste-news-intro">Paste the complete story below. The headline, source, and date fields are optional; when blank, the feed derives them from the pasted text.</p>
+    <h2 id="paste-news-title">Add a news story</h2>
+    <p class="paste-news-intro">Paste text or an image into Story content, or attach files below. You can submit attachments alone. When the editor is blank, TXT, Markdown and CSV files supply the story text. For images and other documents, add text for analysis.</p>
     <form id="paste-news-form" class="paste-news-form">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button type="button" class="news-search-submit" id="choose-story-images">Upload images</button>
+        <input hidden type="file" id="story-images" accept="image/png,image/jpeg,image/webp,image/gif,.heic,.heif" multiple>
+        <button type="button" class="news-search-submit" id="choose-story-documents">Upload files</button>
+        <input hidden type="file" id="story-documents" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.rtf,.jpg,.jpeg,.png,.gif,.webp,.heic,.heif" multiple>
+        <small>Up to 6 files · 10 MB total</small>
+      </div>
+      <div id="story-upload-message" role="alert"></div>
+      <div id="story-files" aria-live="polite"></div>
       <label class="paste-news-content-label">Story content
-        <textarea id="pasted-news-content" maxlength="50000" rows="18" required placeholder="Paste the complete news story here…"></textarea>
+        <textarea id="pasted-news-content" maxlength="50000" rows="12" placeholder="Paste story text or an image here…"></textarea>
       </label>
       <div class="paste-news-fields">
         <label>Headline <input id="pasted-news-title" maxlength="500" placeholder="Optional — first line used when blank"></label>
@@ -493,7 +502,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=screener-level-20261225"></script>
+<script src="/options/static/app.js?v=news-files-20261226"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
