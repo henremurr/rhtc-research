@@ -2342,14 +2342,22 @@ body:not(.news-mode) .dashboard-navigation :is(.news-status, #scan-news) { displ
 #screener-forecast { grid-area: 4 / 1; }
 #recorded-forecast, #screener-forecast {
   place-self: center end;
-  padding: 5px 8px;
+  padding: 0 8px;
+  appearance: none;
+  position: relative;
   font: inherit;
   font-weight: 600;
-  border: 1px solid #ac8732;
-  border-radius: 5px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px #ac8732;
+  border-radius: 3px;
   color: var(--ink);
   background: rgba(210,166,60,.16);
   cursor: pointer;
+}
+#recorded-forecast::after, #screener-forecast::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
 }
 #recorded-forecast:disabled, #screener-forecast:disabled {
   cursor: default;
