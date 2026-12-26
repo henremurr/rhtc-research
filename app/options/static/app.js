@@ -499,26 +499,27 @@ function updateIncomeTimeline(calls) {
   renderIncomeTimeline(incomeTimelineColumns());
 }
 
-let showScreenerForecast = false;
-function renderPinnedPremium(pinnedCents) {
-  const toggle = $('#screener-forecast');
-  const calls = visibleScreenerCalls.filter(({row, quantity}) =>
-    quantity > 0 && Number.isFinite(row.dte) && row.dte > 0);
-  const averageDte = calls.length ? calls.reduce((sum, {row}) => sum + row.dte, 0) / calls.length : 0;
-  const forecast = showScreenerForecast && averageDte > 0;
+const forecastModes = {Recorded: false, Pinned: false};
+function renderPremium(kind, cents, averageDte) {
+  const recorded = kind === 'Recorded';
+  const toggle = $(recorded ? '#recorded-forecast' : '#screener-forecast');
+  const label = $(recorded ? '#recorded-premium-label' : '#screener-premium-label');
+  const premium = $(recorded ? '#screener-holding-recorded' : '#screener-holding-pinned');
+  const forecast = forecastModes[kind] && averageDte > 0;
   toggle.disabled = !averageDte;
-  toggle.textContent = forecast ? 'Pinned' : 'Forecast';
+  toggle.textContent = forecast ? kind : 'Forecast';
+  toggle.ariaLabel = forecast ? 'Restore ' + kind + ' premium' : 'Forecast ' + kind + ' premium';
   toggle.title = !averageDte ? 'Select a covered call with positive DTE' : forecast
-    ? 'Restore the pinned premium'
-    : '52 × pinned premium ÷ (' + fmt(averageDte) + ' average DTE ÷ 7)';
+    ? toggle.ariaLabel
+    : '52 × ' + kind + ' premium ÷ (' + fmt(averageDte) + ' average DTE ÷ 7)';
   toggle.onclick = () => {
-    showScreenerForecast = !forecast;
-    renderPinnedPremium(pinnedCents);
+    forecastModes[kind] = !forecast;
+    renderPremium(kind, cents, averageDte);
   };
-  $('#screener-premium-label').textContent = forecast ? '52-weeks' : 'Pinned';
-  const premium = $('#screener-holding-pinned');
-  premium.textContent = screenerDollars(forecast ? Math.round(52 / (averageDte / 7) * pinnedCents) : pinnedCents);
+  label.textContent = forecast ? '52-weeks' : kind;
+  premium.textContent = screenerDollars(forecast ? Math.round(52 / (averageDte / 7) * cents) : cents);
   premium.title = forecast ? 'Estimate assuming repeated premiums at ' + fmt(averageDte) + ' average DTE'
+    : recorded ? 'Total saved premiums for recorded calls shown in the screener'
     : 'Total estimated premiums for pinned calls shown in the screener';
 }
 
@@ -547,8 +548,11 @@ function updateScreenerTotals(rows = []) {
   }
   $('#screener-holding-cost').textContent = missingCost ? '—' : screenerDollars(costCents);
   $('#screener-holding-current').textContent = missingLast ? '—' : screenerDollars(currentCents);
-  $('#screener-holding-recorded').textContent = screenerDollars(recordedCents);
-  renderPinnedPremium(pinnedCents);
+  const calls = visibleScreenerCalls.filter(({row, quantity}) =>
+    quantity > 0 && Number.isFinite(row.dte) && row.dte > 0);
+  const averageDte = calls.length ? calls.reduce((sum, {row}) => sum + row.dte, 0) / calls.length : 0;
+  renderPremium('Recorded', recordedCents, averageDte);
+  renderPremium('Pinned', pinnedCents, averageDte);
   $('#trade-sheet-open').disabled = !visibleScreenerCalls.some(({row, quantity}) => quantity > 0 || row.recordedCall);
   updateIncomeTimeline(visibleScreenerCalls);
 }
