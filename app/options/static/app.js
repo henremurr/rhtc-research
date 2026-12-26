@@ -499,6 +499,29 @@ function updateIncomeTimeline(calls) {
   renderIncomeTimeline(incomeTimelineColumns());
 }
 
+let showScreenerForecast = false;
+function renderPinnedPremium(pinnedCents) {
+  const toggle = $('#screener-forecast');
+  const calls = visibleScreenerCalls.filter(({row, quantity}) =>
+    quantity > 0 && Number.isFinite(row.dte) && row.dte > 0);
+  const averageDte = calls.length ? calls.reduce((sum, {row}) => sum + row.dte, 0) / calls.length : 0;
+  const forecast = showScreenerForecast && averageDte > 0;
+  toggle.disabled = !averageDte;
+  toggle.textContent = forecast ? 'Pinned' : 'Forecast';
+  toggle.title = !averageDte ? 'Select a covered call with positive DTE' : forecast
+    ? 'Restore the pinned premium'
+    : '52 × pinned premium ÷ (' + fmt(averageDte) + ' average DTE ÷ 7)';
+  toggle.onclick = () => {
+    showScreenerForecast = !forecast;
+    renderPinnedPremium(pinnedCents);
+  };
+  $('#screener-premium-label').textContent = forecast ? '52-weeks' : 'Pinned';
+  const premium = $('#screener-holding-pinned');
+  premium.textContent = screenerDollars(forecast ? Math.round(52 / (averageDte / 7) * pinnedCents) : pinnedCents);
+  premium.title = forecast ? 'Estimate assuming repeated premiums at ' + fmt(averageDte) + ' average DTE'
+    : 'Total estimated premiums for pinned calls shown in the screener';
+}
+
 function updateScreenerTotals(rows = []) {
   const quotes = new Map(rows.map(row => [row.symbol, Number(row.price)]));
   const holdings = screenerReportHoldings();
@@ -525,7 +548,7 @@ function updateScreenerTotals(rows = []) {
   $('#screener-holding-cost').textContent = missingCost ? '—' : screenerDollars(costCents);
   $('#screener-holding-current').textContent = missingLast ? '—' : screenerDollars(currentCents);
   $('#screener-holding-recorded').textContent = screenerDollars(recordedCents);
-  $('#screener-holding-pinned').textContent = screenerDollars(pinnedCents);
+  renderPinnedPremium(pinnedCents);
   $('#trade-sheet-open').disabled = !visibleScreenerCalls.some(({row, quantity}) => quantity > 0 || row.recordedCall);
   updateIncomeTimeline(visibleScreenerCalls);
 }

@@ -79,7 +79,29 @@ test('reports reconcile premium and assignment across accounts, with distinct co
   calls.push(pin);
   context.updateScreenerTotals([{symbol: 'ABC', price: 22}]);
   assert.equal(controls.get('#screener-holding-recorded').textContent, '$180.03');
-  assert.equal(controls.get('#screener-holding-pinned').textContent, '$12.34');
+  const premium = controls.get('#screener-holding-pinned');
+  const toggle = controls.get('#screener-forecast');
+  const label = controls.get('#screener-premium-label');
+  assert.equal(premium.textContent, '$12.34');
+  assert.equal(toggle.disabled, true);
+  calls[0].row.dte = 14;
+  calls[1].row.dte = 0;
+  calls[2].row.dte = 100;
+  pin.row.dte = 26;
+  pin.incomeCents = 1207500;
+  context.updateScreenerTotals();
+  assert.equal(toggle.disabled, false);
+  toggle.onclick();
+  assert.equal(toggle.textContent, 'Pinned');
+  assert.equal(label.textContent, '52-weeks');
+  assert.equal(premium.textContent, '$219765.00');
+  calls[0].row.dte = 2;
+  context.updateScreenerTotals();
+  assert.equal(premium.textContent, '$313950.00');
+  toggle.onclick();
+  assert.equal(premium.textContent, '$12075.00');
+  assert.equal(label.textContent, 'Pinned');
+  assert.equal(toggle.textContent, 'Forecast');
 });
 
 test('composite score uses the server-verified FIS eligibility and expires in the browser', () => {
