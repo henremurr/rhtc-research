@@ -2346,12 +2346,10 @@ body:not(.news-mode) .dashboard-navigation :is(.news-status, #scan-news) { displ
   appearance: none;
   position: relative;
   font: inherit;
-  font-weight: 600;
+  font-weight: 400;
   border: 0;
-  box-shadow: inset 0 0 0 1px #ac8732;
+  box-shadow: inset 0 0 0 1px var(--call-alternative-border);
   border-radius: 3px;
-  color: var(--ink);
-  background: rgba(210,166,60,.16);
   cursor: pointer;
 }
 #recorded-forecast::after, #screener-forecast::after {
@@ -2602,6 +2600,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   --call-alternative-background: #204363;
   --call-alternative-border: #70b9ed;
 }
+#recorded-forecast, #screener-forecast,
 #open-news-sources,
 .covered-call-matrix button[data-comparison-alternative="true"],
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"] {
@@ -2609,6 +2608,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   background: var(--call-alternative-background);
   border-color: var(--call-alternative-border);
 }
+#recorded-forecast:enabled:hover, #screener-forecast:enabled:hover,
 #open-news-sources:hover,
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
