@@ -192,6 +192,7 @@ def reserve(request, provider, module):
                 "SELECT 1 FROM calls WHERE digest=? AND state='pending'", (digest,)
             ).fetchone():
                 state = "duplicate"
+                result = "An identical request is already in progress."
             elif not (not auto and p.override_until > now):
                 monthly, daily, count = db.execute(
                     """SELECT total(usd),total(iif(stamp>=?,usd,0)),
@@ -199,14 +200,17 @@ def reserve(request, provider, module):
                     (today, today, module, month),
                 ).fetchone()
                 ceiling = p.normal if auto and not priority.get() else p.daily
-                if (
-                    auto
-                    and not p.automatic
-                    or monthly + hold > p.monthly
-                    or daily + hold > ceiling
-                    or cap
-                    and count + cap > p.limits.get(module, p.limits["*"])
-                ):
+                limit = p.limits.get(module, p.limits["*"])
+                if auto and not p.automatic:
+                    result = "Automatic research is disabled."
+                elif monthly + hold > p.monthly:
+                    result = f"Monthly budget of ${p.monthly:.2f} cannot cover this request. Resets on the first at 00:00 UTC."
+                elif daily + hold > ceiling:
+                    result = f"Daily budget of ${ceiling:.2f} cannot cover this request. Resets at 00:00 UTC."
+                elif cap and count + cap > limit:
+                    result = (f"{module} daily search limit. {count:g} of {limit} used or reserved, "
+                              f"{cap} needed for this request. Resets at 00:00 UTC.")
+                if result:
                     state = "deferred"
         pending = state == "pending"
         ident = db.execute(
@@ -318,6 +322,7 @@ def local_response(ticket, request):
             "error": {
                 "message": "Research deferred by API Cost Management",
                 "code": "budget_deferred",
+                "reason": ticket[2],
             }
         },
         headers={"x-should-retry": "false"},

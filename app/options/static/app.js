@@ -4000,6 +4000,12 @@ function newsFactCheckDetails(result){
 }
 
 let newsFactCheckRunning=false;
+const deferredChecks=new Map();
+const retryChecks=$('#retry-news-checks');
+retryChecks.onclick=()=>{
+  const pending=[...deferredChecks.values()].filter(story=>!story.fact_check);
+  if(pending.length)return checkNewsStories(pending);
+};
 let stopNewsFactCheck=false;
 
 function uncheckedSelectedNewsStories(){
@@ -4007,6 +4013,12 @@ function uncheckedSelectedNewsStories(){
 }
 
 function updateNewsFactCheckControls(){
+  for(const [url,story] of deferredChecks){
+    if(story.fact_check||topicMapStories.some(item=>item.url===url&&item.fact_check))deferredChecks.delete(url);
+  }
+  retryChecks.hidden=!deferredChecks.size;
+  retryChecks.disabled=newsFactCheckRunning;
+  retryChecks.textContent='Retry deferred ('+deferredChecks.size+')';
   const pending=uncheckedSelectedNewsStories().length;
   const button=$('#fact-check-news');
   button.disabled=newsFactCheckRunning||pending===0;
@@ -4027,7 +4039,16 @@ async function checkNewsStories(stories){
   stopNewsFactCheck=false;
   updateNewsFactCheckControls();
   const status=$('#news-fact-check-status');
-  let saved=0, skipped=0, failed=0;
+  let saved=0, skipped=0, failed=0, deferred=0, blocked='';
+  const issues=$('#news-check-errors'), list=issues.querySelector('ul');
+  issues.hidden=true;
+  list.replaceChildren();
+  function issue(story,message){
+    const line=document.createElement('li');
+    line.textContent=story.title+' — '+message;
+    list.append(line);
+    issues.hidden=false;
+  }
   try{
     for(const [index,story] of stories.entries()){
       if(stopNewsFactCheck)break;
@@ -4038,7 +4059,20 @@ async function checkNewsStories(stories){
         const response=await fetch('/options/api/news/fact-check',{
           method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:story.url})
         });
-        const payload=await response.json();
+        const payload=await response.json().catch(()=>{throw Error('Invalid server response (HTTP '+response.status+').')});
+        const reason=response.headers.get('X-Fact-Check-Deferred');
+        if(!response.ok&&reason){
+          const pause=reason==='budget';
+          const queued=pause?stories.slice(index):[story];
+          for(const pending of queued)deferredChecks.set(pending.url,pending);
+          deferred+=queued.length;
+          issue(story,payload.detail);
+          const details=card()?.querySelector('.news-fact-check-result');
+          if(details)details.textContent=payload.detail;
+          if(pause){blocked=payload.detail;break}
+          continue;
+        }
+        deferredChecks.delete(story.url);
         if(!response.ok)throw Error(typeof payload.detail==='string'?payload.detail:'Could not check this story.');
         const {already_checked,...data}=payload;
         story.fact_check=data;
@@ -4055,6 +4089,7 @@ async function checkNewsStories(stories){
         else saved++;
         updateNewsFactCheckControls();
       }catch(error){
+        issue(story,error.message||'Could not check this story.');
         failed++;
         const details=card()?.querySelector('.news-fact-check-result');
         if(details)details.textContent=error.message||'Could not check this story.';
@@ -4065,7 +4100,12 @@ async function checkNewsStories(stories){
         }
       }
     }
-    status.textContent=`${saved} fact check${saved===1?'':'s'} saved${skipped?` · ${skipped} already checked`:''}${failed?` · ${failed} failed`:''}${stopNewsFactCheck?' · stopped':''}.`;
+    const counts=[saved+' fact check'+(saved===1?'':'s')+' saved'];
+    if(skipped)counts.push(skipped+' already checked');
+    if(failed)counts.push(failed+' failed');
+    if(deferred)counts.push(deferred+' deferred');
+    if(stopNewsFactCheck)counts.push('stopped');
+    status.textContent=counts.join(' · ')+'.'+(blocked?' Batch paused. '+blocked:'');
     toast(status.textContent);
   }finally{
     newsFactCheckRunning=false;

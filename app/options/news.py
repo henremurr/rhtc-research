@@ -2787,19 +2787,29 @@ async def finish_news_scan(run_id: str) -> dict[str, Any]:
     if len(queued) < len(pending):
         news_scan_event(f"Checking {len(queued)} priority stories. Remaining stories stay pending.", "warning")
 
+    blocked = False
+
     async def check(story):
+        nonlocal blocked
         costs.automatic.set(True)
         costs.priority.set(held_story(story) or (story["relevance_score"] or 0) >= 4)
         try:
             outcome = await fact_check_news_story(SavedNewsStoryInput(url=story["url"]))
         except HTTPException as exc:
-            results["fact_checks_failed"] += 1
+            reason = (exc.headers or {}).get("X-Fact-Check-Deferred")
+            if reason == "budget":
+                blocked = True
+            if not reason:
+                results["fact_checks_failed"] += 1
             news_scan_event(f"Fact check pending for {story['title']}: {exc.detail}", "warning")
         else:
             results["fact_checks_saved"] += int(not outcome.get("already_checked"))
         NEWS_SCAN_ACTIVITY["fact_check_done"] += 1
 
     for start in range(0, len(queued), 4):
+        if blocked:
+            news_scan_event("Budget limit reached. Remaining fact checks stay pending.", "warning")
+            break
         await asyncio.gather(*(check(story) for story in queued[start:start + 4]))
         news_scan_event(f"Fact checks processed: {NEWS_SCAN_ACTIVITY['fact_check_done']} of {len(pending)}")
 
@@ -4338,7 +4348,7 @@ async def fact_check_news_story(data: SavedNewsStoryInput) -> dict[str, Any]:
     if not url:
         raise HTTPException(400, "Invalid story URL.")
     if url in NEWS_FACT_CHECKS_IN_PROGRESS:
-        raise HTTPException(409, "This story is already being fact-checked.")
+        raise HTTPException(409, "This story is already being fact-checked.", headers={"X-Fact-Check-Deferred": "active"})
     NEWS_FACT_CHECKS_IN_PROGRESS.add(url)
     try:
         return await _check_saved_news_story(url)
@@ -4396,6 +4406,20 @@ async def _check_saved_news_story(url: str) -> dict[str, Any]:
                 store=False,
             )
     except Exception as exc:
+        body = getattr(exc, "body", None)
+        error = body.get("error", body) if isinstance(body, dict) else {}
+        if not isinstance(error, dict):
+            error = {}
+        code = error.get("code") or getattr(exc, "code", None)
+        if code == "budget_deferred":
+            active = getattr(exc, "status_code", None) == 409
+            detail = error.get("reason") or "Check API Cost Management before retrying."
+            logger.info("News fact check deferred: %s", detail)
+            raise HTTPException(409 if active else 429, detail, headers={
+                "X-Fact-Check-Deferred": "active" if active else "budget"
+            }) from exc
+        if code in {"insufficient_quota", "credit_balance_exhausted"}:
+            raise HTTPException(429, openai_error_message(exc), headers={"X-Fact-Check-Deferred": "budget"}) from exc
         raise HTTPException(502, openai_error_message(exc)) from exc
 
     rating, _, findings = (response.output_text or "").strip().partition("\n")

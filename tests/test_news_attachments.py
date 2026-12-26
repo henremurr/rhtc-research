@@ -93,3 +93,18 @@ def test_ocr_to_analysis(client, monkeypatch):
     response = client.post("/api/news/analyze", json={"title":item["title"],"url":item["url"]})
     assert response.is_success, response.text
     assert "Semiconductor sales" in request.await_args.args[2]
+
+
+def test_fact_check_pause(client, monkeypatch):
+    import httpx
+    from openai import PermissionDeniedError
+    from unittest.mock import AsyncMock
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    item = client.post("/api/news/add-content", json={"content":"Sample story for a budget check"}).json()["item"]
+    error = PermissionDeniedError("Deferred", response=httpx.Response(403, request=httpx.Request("POST","https://example.org")),
+                                  body={"code":"budget_deferred","reason":"Daily search limit reached."})
+    monkeypatch.setattr(news, "response_with_fallback", AsyncMock(side_effect=error))
+    result = client.post("/api/news/fact-check", json={"url":item["url"]})
+    assert result.status_code == 429
+    assert result.headers["X-Fact-Check-Deferred"] == "budget"
+    assert result.json()["detail"] == "Daily search limit reached."

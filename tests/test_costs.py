@@ -189,3 +189,13 @@ class CostTests(unittest.TestCase):
                 ],
                 1,
             )
+
+
+def test_fact_check_limit_reason(tmp_path, monkeypatch):
+    monkeypatch.setenv("RHTC_DATA_DIR", str(tmp_path))
+    c.save(c.Policy(limits={"*": 100, "News Fact Check": 2}))
+    admit("first", "News Fact Check")
+    ticket = admit("second", "News Fact Check")
+    response = c.local_response(ticket, httpx.Request("POST", "https://example.org"))
+    assert "2 of 2 used or reserved" in response.json()["error"]["reason"]
+    assert response.json()["error"]["code"] == "budget_deferred"

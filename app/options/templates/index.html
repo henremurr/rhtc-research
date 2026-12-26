@@ -291,6 +291,8 @@
               <label class="review-limit-control" id="news-ticker-order-label"><span>Order by</span><select id="news-ticker-order"><option value="ticker">Ticker (A–Z)</option><option value="count">Story count (highest first)</option></select></label>
             </div>
             <output id="news-fact-check-status" role="status"></output>
+            <button type="button" class="news-search-submit" id="retry-news-checks" hidden>Retry deferred</button>
+            <details id="news-check-errors" hidden><summary>Fact check issues</summary><ul></ul></details>
             <div id="news-topic-map"></div>
           </section>
           <h2 id="news-list-scope" hidden></h2>
@@ -502,7 +504,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=news-ocr-20261226"></script>
+<script src="/options/static/app.js?v=news-defer-20261226"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
