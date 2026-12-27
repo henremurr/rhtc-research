@@ -51,10 +51,10 @@ class TestUSAspending(unittest.TestCase):
     def test_store_revision_totals_delete_and_ticker(self):
         d=self.normalize();loan=self.normalize(LOAN,"loans")
         positive=self.normalize({**RAW,"Mod":"P0003","Transaction Amount":"1000"})
+        revised=self.normalize({**RAW,"Transaction Amount":"-100"})
         with closing(u.db()) as c:
             self.assertEqual(u.store(c,[d,loan,positive],STAMP.isoformat(),{}),(3,0,0,0))
             self.assertEqual(u.store(c,[d],STAMP.isoformat(),{}),(0,0,1,0))
-            revised=self.normalize({**RAW,"Transaction Amount":"-100"})
             self.assertEqual(u.store(c,[revised],STAMP.isoformat(),{}),(0,1,0,0))
             row=dict(c.execute("SELECT * FROM news_items WHERE url=?",(d["url"],)).fetchone())
             self.assertEqual(row["published_at"],"")
