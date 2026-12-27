@@ -301,26 +301,33 @@ def saved_executive_takeaways(c, allowed):
 AccountFilter = Annotated[list[str] | None, Query()]
 
 
-def account_portfolio(c, account):
+def account_portfolio(c, account, peak=""):
     portfolio = govinfo.portfolio_context(c)
-    if "account" not in {r[1] for r in c.execute("PRAGMA table_info(symbols)")}:
-        return ([] if account else portfolio), []
+    peaks = sorted({name for entry in portfolio for name in entry.get("peaks", []) if name})
+    columns = {r[1] for r in c.execute("PRAGMA table_info(symbols)")}
+    if "account" not in columns:
+        if peak:
+            portfolio = [entry for entry in portfolio if peak in entry.get("peaks", [])]
+        return ([] if account else portfolio), [], peaks
     accounts = set()
     selected = set(account or [])
     held = {}
-    for name, symbol, quantity in c.execute("SELECT account,symbol,quantity FROM symbols"):
+    query = "SELECT account,symbol,quantity FROM symbols"
+    if peak:
+        query += " WHERE peak=?"
+    for name, symbol, quantity in c.execute(query, (peak,) if peak else ()):
         name = name or ""
         accounts.add(name)
-        if name in selected:
+        if not selected or name in selected:
             ticker = str(symbol or "").strip().upper()
             held[ticker] = held.get(ticker, False) or float(quantity or 0) > 0
-    if selected:
+    if selected or peak:
         portfolio = [dict(p, held=held[p["ticker"]]) for p in portfolio if p["ticker"] in held]
         portfolio.sort(key=lambda p: (not p["held"], p["ticker"]))
-    return portfolio, sorted(accounts)
+    return portfolio, sorted(accounts), peaks
 
 
-def filing_filter(portfolio,ticker,form,scope):
+def filing_filter(portfolio,ticker,form,scope,analysis=""):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     allowed={e["ticker"] for e in portfolio}
     held={e["ticker"] for e in portfolio if e.get("held")}
@@ -333,15 +340,26 @@ def filing_filter(portfolio,ticker,form,scope):
     else:
         where+=" AND ticker IN ("+",".join("?" for _ in filing_tickers)+")"; args.extend(sorted(filing_tickers))
     if form: where+=" AND form=?"; args.append(form)
+    if analysis:
+        if analysis not in {"analyzed","unanalyzed","positive","negative","neutral"}:
+            raise HTTPException(422, "Invalid analysis filter.")
+        where += " AND NOT EXISTS" if analysis == "unanalyzed" else " AND EXISTS"
+        where += " (SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession"
+        if analysis in {"positive","negative","neutral"}:
+            where += " AND filing_sentiment(b.result)=?"
+            args.append(analysis)
+        where += ")"
     return where,args
 
 
-def batch_candidates(ticker,form,scope,account=None):
+def batch_candidates(ticker,form,scope,account=None,peak="",analysis=""):
     """Snapshot unique unsaved accessions, across every page of the current filters."""
     with closing(db()) as c:
-        where,args=filing_filter(account_portfolio(c,account)[0],ticker,form,scope)
+        portfolio, _, _ = account_portfolio(c, account, peak)
+        where,args=filing_filter(portfolio,ticker,form,scope,analysis or "unanalyzed")
+        if analysis and analysis != "unanalyzed":
+            return []  # Saved analyses are never billed again.
         rows=c.execute("SELECT f.accession,MAX(f.filed) AS newest"+where+
-                       " AND NOT EXISTS (SELECT 1 FROM edgar_briefs b WHERE b.accession=f.accession)"
                        " GROUP BY f.accession ORDER BY newest DESC,f.accession DESC",args)
         return [r[0] for r in rows]
 
@@ -351,8 +369,8 @@ def batch_token(accessions):
 
 
 @router.get("/analysis-batch-preview")
-async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False,account:AccountFilter=None):
-    candidates=batch_candidates(ticker,form,scope,account)
+async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False,account:AccountFilter=None,peak:str="",analysis:str=""):
+    candidates=batch_candidates(ticker,form,scope,account,peak,analysis)
     result={"count":len(candidates),"token":batch_token(candidates)}
     if override:
         with closing(db()) as c:
@@ -381,7 +399,7 @@ def filing_coverage(c, portfolio):
     return counts
 
 
-def holding_costs(c, portfolio, account=None):
+def holding_costs(c, portfolio, account=None, peak=""):
     """UI-only position cost, summed across positive account holdings; never passed to AI."""
     held={entry["ticker"] for entry in portfolio if entry.get("held")}
     costs={ticker:None for ticker in held}
@@ -394,7 +412,11 @@ def holding_costs(c, portfolio, account=None):
     query = "SELECT symbol,quantity,share_price FROM symbols WHERE quantity > 0"
     if account:
         query += " AND COALESCE(account,'') IN (" + ",".join("?" for _ in account) + ")"
-    for symbol,quantity,price in c.execute(query, account or []):
+    params = list(account or [])
+    if peak:
+        query += " AND peak=?"
+        params.append(peak)
+    for symbol,quantity,price in c.execute(query, params):
         ticker=str(symbol or "").strip().upper()
         if ticker not in held:
             continue
@@ -419,13 +441,14 @@ def holding_costs(c, portfolio, account=None):
 
 
 @router.get("")
-def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:AccountFilter=None):
+def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:AccountFilter=None,peak:str="",analysis:str=""):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     with closing(db()) as c:
         cfg=config(c)
-        p,accounts=account_portfolio(c,account)
+        p,accounts,peaks=account_portfolio(c,account,peak)
         allowed={e["ticker"] for e in p}
-        where,args=filing_filter(p,ticker,form,scope)
+        c.create_function("filing_sentiment",1,saved_takeaway_sentiment)
+        where,args=filing_filter(p,ticker,form,scope,analysis)
         total=c.execute("SELECT COUNT(*)"+where,args).fetchone()[0]
         offset=min(max(0,offset),((total-1)//100)*100) if total else 0
         q="SELECT metadata,(SELECT result FROM edgar_briefs b WHERE b.accession=f.accession) AS saved_brief"+where
@@ -437,7 +460,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
         executive_takeaways=saved_executive_takeaways(c,allowed)
-        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"accounts":accounts,"portfolio":p,"holding_costs":holding_costs(c,p,account),"filing_coverage":filing_coverage(c,p),
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"peaks":peaks,"accounts":accounts,"portfolio":p,"holding_costs":holding_costs(c,p,account,peak),"filing_coverage":filing_coverage(c,p),
                 "executive_saved":sorted(executive_takeaways), "executive_takeaways":executive_takeaways,
                 "executive_running":EXECUTIVE_STATE.get("ticker") if EXECUTIVE_STATE.get("state")=="running" else None,
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
@@ -601,11 +624,11 @@ async def _batch_analysis_job(accessions,override_budget=None):
 
 
 @router.post("/analysis-batch-start")
-async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None):
+async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None,peak:str="",analysis:str=""):
     global ANALYSIS_TASK
     if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
         raise HTTPException(409,"EDGAR is busy. Try again shortly.")
-    accessions=batch_candidates(ticker,form,scope,account)
+    accessions=batch_candidates(ticker,form,scope,account,peak,analysis)
     if batch_token(accessions)!=token:
         raise HTTPException(409,"Matching unanalyzed filings changed. Preview Analyze all again.")
     if not accessions:

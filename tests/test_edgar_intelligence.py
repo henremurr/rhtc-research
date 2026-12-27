@@ -510,6 +510,22 @@ def test_edgar_holding_costs_are_aggregated_and_ui_only(monkeypatch,tmp_path):
         assert {f["ticker"] for f in filtered["filings"]}==expected
         assert set(edgar.batch_candidates("ABC,ZERO","","holding",accounts))==expected
 
+    with closing(edgar.db()) as c:
+        c.execute("UPDATE symbols SET peak='DS/I' WHERE account='IRA' AND symbol='ABC'")
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)", ("ABC",json.dumps({"briefing":"## Takeaway\n[negative] risk"})))
+        c.commit()
+    filtered=edgar.status(peak="AI/I",analysis="negative")
+    assert filtered["peaks"]==["AI/I","DS/I"]
+    assert filtered["holding_costs"]=={"ABC":1250,"ZERO":0}
+    assert filtered["total"]==1 and filtered["filings"][0]["ticker"]=="ABC"
+    assert edgar.status(peak="AI/I",account=["IRA"],analysis="analyzed")["total"]==0
+    assert edgar.status(analysis="analyzed")["total"]==1
+    assert edgar.status(analysis="neutral")["total"]==0
+    assert edgar.status(analysis="positive")["total"]==0
+    assert edgar.status(analysis="unanalyzed")["total"]==2
+    assert edgar.batch_candidates("","","all",peak="AI/I",analysis="unanalyzed")==["ZERO"]
+    assert edgar.batch_candidates("","","all",analysis="negative")==[]
+
 
 def test_saved_executive_remains_viewable_after_evidence_changes(monkeypatch,tmp_path):
     import asyncio, sqlite3, json
