@@ -929,7 +929,12 @@ async def _generate_brief(doc, content, portfolio, workflow_name, executive=Fals
         if code=="invalid_prompt":
             raise HTTPException(422,"OpenAI rejected this evidence (invalid_prompt). The provider rejection cannot be overridden; no completed AI briefing was saved.") from None
         if code=="budget_deferred":
-            raise HTTPException(403,"Research deferred. Check API Cost Management for limits or an active request.") from None
+            if status==409:
+                raise HTTPException(409,"An identical request is already in progress.",
+                                    headers={"X-Research-Deferred":"duplicate"}) from None
+            reason=body.get("error",body) if isinstance(body,dict) else {}
+            detail=reason.get("reason") if isinstance(reason,dict) else None
+            raise HTTPException(403,"API Cost Management: "+(detail or "Check research limits before retrying.")) from None
         raise HTTPException(status if status in (401,403,429) and status!=401 else 502,
                             openai_error_message(exc)) from None
     return {"briefing":brief.replace("**",""),"partial":False,"analysis_version":ANALYSIS_VERSION,

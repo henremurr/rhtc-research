@@ -555,6 +555,8 @@ async def _analysis_job(accession,override,extended):
     except HTTPException as exc:
         log.warning("EDGAR analysis rejected: accession=%s status=%s",accession,exc.status_code)
         ANALYSIS_STATE.update(state="failed",status=exc.status_code,error=str(exc.detail))
+        if (exc.headers or {}).get("X-Research-Deferred")=="duplicate":
+            ANALYSIS_STATE["duplicate"]=True
     except asyncio.CancelledError:
         ANALYSIS_STATE.update(state="failed",error="Analysis interrupted. No automatic retry was made.")
         raise
@@ -589,6 +591,9 @@ async def _batch_analysis_job(accessions,override_budget=None):
             await _analysis_job(accession,False,override_budget is not None)
             if override_budget is not None:
                 BATCH_STATE["override_requests"]=override_budget.count
+            if ANALYSIS_STATE.get("duplicate"):
+                BATCH_STATE["deferred"]+=1
+                continue
             if ANALYSIS_STATE["state"]=="completed":
                 result=ANALYSIS_STATE["result"]
                 if result.get("cached"):
@@ -637,7 +642,7 @@ async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",overri
     if override and override_limit!=override_budget.limit:
         raise HTTPException(409,"Override allowance changed. Preview and confirm the override again.")
     BATCH_STATE.clear()
-    BATCH_STATE.update(state="running",total=len(accessions),completed=0,failed=0,skipped=0,
+    BATCH_STATE.update(state="running",total=len(accessions),completed=0,failed=0,skipped=0,deferred=0,
                        estimated_cost_usd=0.0,unknown_cost=0,current=None,stop_requested=False,
                        ticker=ticker,form=form,scope=scope,last_error=None,override=override,
                        override_limit=override_budget.limit if override_budget else 0,override_requests=0,

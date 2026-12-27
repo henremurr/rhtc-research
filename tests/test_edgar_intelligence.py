@@ -603,3 +603,20 @@ def test_local_executive_is_saved_and_does_not_block_paid_summary(monkeypatch,tm
     assert edgar.executive_saved("ABC")["local"] and not edgar.executive_saved("ABC")["stale"]
     assert edgar.status()["executive_saved"]==["ABC"]
     assert asyncio.run(edgar.executive_status("ABC"))["state"]=="idle"
+
+
+def test_batch_defers_duplicate_and_continues(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+    from app.options import edgar
+    monkeypatch.setattr(edgar,"ANALYSIS_STATE",{})
+    monkeypatch.setattr(edgar,"BATCH_STATE",dict(deferred=0,completed=0,failed=0,estimated_cost_usd=0))
+    async def analysis(accession,*args):
+        if accession=="first":
+            raise HTTPException(409,"Already active",headers={"X-Research-Deferred":"duplicate"})
+        return {"briefing":"Saved","estimated_cost_usd":0.02}
+    monkeypatch.setattr(edgar,"analyze",analysis)
+    asyncio.run(edgar._batch_analysis_job(["first","second"]))
+    assert edgar.BATCH_STATE["state"]=="completed"
+    assert edgar.BATCH_STATE["deferred"]==edgar.BATCH_STATE["completed"]==1
+    assert edgar.BATCH_STATE["failed"]==0

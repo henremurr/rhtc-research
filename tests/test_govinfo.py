@@ -201,11 +201,18 @@ class TestGovInfo(unittest.TestCase):
                 self.assertNotIn("tools",call.kwargs)
                 self.assertFalse(call.kwargs["store"])
             request.reset_mock(side_effect=True)
+            request.side_effect=ProviderError(409,"budget_deferred")
+            with self.assertRaises(HTTPException) as duplicate:
+                asyncio.run(govinfo.generate_sec_brief(doc,"Official text",[]))
+            self.assertEqual(duplicate.exception.headers["X-Research-Deferred"],"duplicate")
+            request.reset_mock(side_effect=True)
             request.side_effect=ProviderError(403,"budget_deferred")
+            request.side_effect.body={"reason":"Daily budget reached."}
             with self.assertRaises(HTTPException) as caught:
                 asyncio.run(govinfo.generate_document_brief(doc,"Official text",[]))
             self.assertEqual(caught.exception.status_code,403)
             self.assertIn("API Cost Management",caught.exception.detail)
+            self.assertIn("Daily budget reached.",caught.exception.detail)
             self.assertEqual(request.await_count,1)
 
     def test_full_document_sections_and_economic_prompt(self):
