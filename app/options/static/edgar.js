@@ -73,7 +73,24 @@ opt(peak,"","All");
 for(const label of ["All","Analyzed","Unanalyzed","Positive","Negative","Neutral"]){
  opt(analysis,label==="All"?"":label.toLowerCase(),label);
 }
-["","10-K","10-Q","8-K","4","3","5","20-F","40-F","6-K","S-1","S-3","424B5","DEF 14A","SC 13D","SC 13G"].forEach(v=>opt(form,v,v||"All forms"));
+opt(form,"","All forms");
+[
+ ["10-K","Annual report"],
+ ["10-Q","Quarterly report"],
+ ["8-K","Major company events"],
+ ["4","Insider ownership changes"],
+ ["3","Initial insider holdings"],
+ ["5","Annual insider transactions"],
+ ["20-F","Foreign issuer annual report"],
+ ["40-F","Canadian issuer annual report"],
+ ["6-K","Foreign issuer updates"],
+ ["S-1","Securities registration"],
+ ["S-3","Short-form registration"],
+ ["424B5","Prospectus supplement"],
+ ["DEF 14A","Definitive proxy statement"],
+ ["SC 13D","Major ownership disclosure"],
+ ["SC 13G","Short-form ownership disclosure"]
+].forEach(([code,description])=>opt(form,code,code+" — "+description));
 const financials=node("div",panel);
 const filingHeader=node("div",panel);filingHeader.style.cssText="display:flex;flex-wrap:wrap;align-items:center;gap:12px";
 node("h3",filingHeader,"Recent official filings");
