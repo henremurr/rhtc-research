@@ -21,7 +21,8 @@ class NewsSourceManagerTests(unittest.TestCase):
     def test_expanded_registry_and_persistent_controls(self):
         sources = {x["domain"]: x for x in news.news_sources()["sources"]}
         self.assertEqual(len(news.CURATED_NEWS_DOMAINS), 29)
-        self.assertEqual(len(sources), 33)
+        self.assertEqual(len(sources), 34)
+        self.assertIn("lda.gov", sources)
         self.assertIn("sec.gov", sources)
         self.assertEqual(sources["sec.gov"]["periods"]["1"]["api_cost"], 0.0)
         self.assertIn('govinfo.gov', sources)

@@ -172,6 +172,45 @@ async function govAction(path){
  finally{govBusy=false;await govLoad(false);}
 }
 govRun.onclick=()=>govAction('run');govOverride.onclick=()=>{if(confirm('Run GovInfo now with up to '+govOverrideLimit+' requests, overriding the normal daily allowance? All requests remain logged.'))govAction('run-override');};govTest.onclick=()=>govAction('test');
+// Federal lobbying disclosures: separate, bounded official API; no paid AI.
+const ldaPanel=document.createElement('details');ldaPanel.id='lobbying-control';ldaPanel.style.margin='12px 0';govPanel.after(ldaPanel);
+node('summary','Government Policy & Strategic Influence — Lobbying Disclosures',ldaPanel).style.cursor='pointer';
+const ldaStatus=node('p','Loading…',ldaPanel);ldaStatus.setAttribute('role','status');
+const ldaFields=node('div','',ldaPanel);ldaFields.className='source-filter-grid';
+function ldaInput(label,type){const wrapper=node('label',label+' ',ldaFields);const field=document.createElement('input');field.type=type;wrapper.append(field);return field;}
+const ldaEnabled=ldaInput('Automatic daily scan','checkbox'),ldaTime=ldaInput('Pacific scan time','time'),ldaLimit=ldaInput('Requests per UTC day (1–30)','number');ldaLimit.min='1';ldaLimit.max='30';
+const ldaButtons=node('div','',ldaPanel);ldaButtons.className='source-filter-grid';
+function ldaButton(label){const b=node('button',label,ldaButtons);b.type='button';b.className='news-search-submit';return b;}
+const ldaSave=ldaButton('Save schedule'),ldaRun=ldaButton('Run now'),ldaTest=ldaButton('Test API'),ldaRefresh=ldaButton('Refresh');
+node('p','Official federal filings · Rolling two-day lookback with overlap · Up to 25 records per request · $0 provider fee. Coverage is bounded; disclosed lobbying is not proof of an award or policy outcome.',ldaPanel);
+const ldaHistory=node('div','',ldaPanel),ldaRecords=node('div','',ldaPanel);
+const ldaLink=node('a','OpenSecrets research (external)',ldaPanel);ldaLink.href='https://www.opensecrets.org/';ldaLink.target='_blank';ldaLink.rel='noopener noreferrer';
+let ldaBusy=false,ldaWasRunning=false;
+async function ldaRequest(path,method='GET',body){
+ const r=await fetch('/options/api/news/lobbying/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);return d;
+}
+function ldaRender(d,fields=true){
+ if(fields){ldaEnabled.checked=d.config.enabled;ldaTime.value=d.config.time_pt;ldaLimit.value=d.config.daily_limit;}
+ ldaStatus.textContent=(d.source_enabled?'Source enabled':'Source disabled in source list')+' · '+(d.authenticated?'API key configured':'Anonymous public access')+' · '+d.used_today_utc+'/'+d.config.daily_limit+' requests today (UTC) · '+d.total+' stored filings'+(d.running?' · Running':'');
+ ldaRun.disabled=ldaTest.disabled=ldaBusy||d.running||!d.source_enabled||d.used_today_utc>=d.config.daily_limit;
+ ldaHistory.replaceChildren();node('h4','Recent scans and tests',ldaHistory);
+ for(const h of d.history){const r=h.result||{};node('p',dateLabel(h.started)+' PT · '+h.trigger+' · '+(r.status||'running')+' · '+(r.retrieved??0)+' retrieved'+(r.available!=null?' / '+r.available+' reported available':'')+' · '+(r.matched??0)+' relevant · '+(r.added??0)+' new · '+(r.revised??0)+' revised · '+(r.duplicates??0)+' duplicates'+(r.error?' · '+r.error:''),ldaHistory);}
+ ldaRecords.replaceChildren();node('h4','Recent relevant disclosures',ldaRecords);
+ for(const doc of d.records){const p=node('p','',ldaRecords);const a=node('a',doc.title,p);a.href=doc.url;a.target='_blank';a.rel='noopener noreferrer';p.append(document.createTextNode(' · '+dateLabel(doc.posted)+' PT · '+doc.peak+' · '+doc.period));node('p',doc.issues,ldaRecords);}
+ if(ldaWasRunning&&!d.running){load();if(typeof loadNews==='function')loadNews({quiet:true});}ldaWasRunning=d.running;
+}
+async function ldaLoad(fields=true){try{ldaRender(await ldaRequest('status'),fields)}catch(e){ldaStatus.textContent='Lobbying status unavailable: '+e.message;}}
+ldaPanel.addEventListener('toggle',()=>{if(ldaPanel.open)ldaLoad();});
+setInterval(()=>{if(dialog.open&&ldaPanel.open&&!ldaBusy)ldaLoad(false);},10000);
+ldaRefresh.onclick=()=>ldaLoad();
+ldaSave.onclick=async()=>{try{ldaRender(await ldaRequest('config','PUT',{enabled:ldaEnabled.checked,time_pt:ldaTime.value,daily_limit:Number(ldaLimit.value)}));}catch(e){ldaStatus.textContent='Save failed: '+e.message;}};
+async function ldaAction(path){
+ if(ldaBusy)return;ldaBusy=true;ldaRun.disabled=ldaTest.disabled=true;ldaStatus.textContent='Contacting official API…';
+ try{const r=await ldaRequest(path,'POST');if(r.status==='started')ldaWasRunning=true;ldaBusy=false;await ldaLoad(false);ldaStatus.textContent+=' · '+r.status;}
+ catch(e){ldaBusy=false;await ldaLoad(false);ldaStatus.textContent+=' · Request failed: '+e.message;}
+}
+ldaRun.onclick=()=>ldaAction('run');ldaTest.onclick=()=>ldaAction('test');
 const filterIds=['search','type','peak','status'];
 const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
 let sourceCards=[];
