@@ -172,8 +172,60 @@ async function govAction(path){
  finally{govBusy=false;await govLoad(false);}
 }
 govRun.onclick=()=>govAction('run');govOverride.onclick=()=>{if(confirm('Run GovInfo now with up to '+govOverrideLimit+' requests, overriding the normal daily allowance? All requests remain logged.'))govAction('run-override');};govTest.onclick=()=>govAction('test');
+// Phase 3: legislative research over existing GovInfo evidence, no new API calls.
+const legPanel=document.createElement('details');legPanel.id='legislation-control';legPanel.style.margin='12px 0';govPanel.after(legPanel);
+node('summary','Legislative Intelligence — Bills, Laws & Regulation',legPanel).style.cursor='pointer';
+node('p','Follow measures and view stored bill versions, public laws, appropriations, rules and deadlines. Latest stored publication is not a verified current legislative status. Ticker mentions are not funding or equity signals.',legPanel);
+const legFields=node('div','',legPanel);legFields.className='source-filter-grid';
+function legSelect(label,options){const wrap=node('label',label,legFields),sel=node('select','',wrap);for(const [v,t] of options){const o=node('option',t,sel);o.value=v;}return sel;}
+function legInput(label,placeholder){const wrap=node('label',label,legFields),el=node('input','',wrap);el.type='search';el.placeholder=placeholder;el.maxLength=120;return el;}
+const legQuery=legInput('Search measures','Bill number, title or keyword');
+const legDays=legSelect('Publication window',[['90','Last 90 days'],['30','Last 30 days'],['365','Last year'],['0','All stored']]);
+const legPeak=legSelect('Three Peaks',[['','All Peaks'],['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I'],['Cross-Peak','Cross-Peak']]);
+const legKind=legSelect('Document type',[['','All types']]);
+const legFocus=legSelect('Policy focus',[['','All policy topics']]);
+const legStage=legSelect('Latest stored stage',[['','All stages']]);
+const legTicker=legInput('Watchlist ticker','e.g. OKLO');legTicker.maxLength=10;
+const legFollowed=legSelect('Following',[['false','All measures'],['true','Followed only']]);
+const legApply=node('button','Apply / Refresh',legFields);legApply.type='button';legApply.className='news-search-submit';
+const legStatus=node('p','',legPanel);legStatus.setAttribute('role','status');legStatus.setAttribute('aria-live','polite');
+const legRecords=node('div','',legPanel),legPages=node('div','',legPanel);legPages.className='source-filter-grid';
+const legPrev=node('button','Previous page',legPages),legNext=node('button','Next page',legPages);for(const b of [legPrev,legNext]){b.type='button';b.className='news-search-submit';b.disabled=true;}
+let legPage=1,legRequestId=0;
+function legOptions(select,options,label){const current=select.value;select.replaceChildren();for(const v of ['',...options]){const o=node('option',v||label,select);o.value=v;}select.value=options.includes(current)?current:'';}
+function legLink(text,url,parent){const a=node('a',text,parent);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;}
+async function legLoad(page=1){
+ const id=++legRequestId;legStatus.textContent='Loading stored evidence…';legPrev.disabled=legNext.disabled=true;
+ const query=new URLSearchParams({days:legDays.value,peak:legPeak.value,kind:legKind.value,focus:legFocus.value,stage:legStage.value,ticker:legTicker.value.trim(),q:legQuery.value.trim(),followed:legFollowed.value,page:String(page)});
+ try{
+  const d=await govRequest('legislation?'+query);if(id!==legRequestId)return;
+  legPage=d.page;legOptions(legKind,d.kinds,'All types');legOptions(legFocus,d.focuses,'All policy topics');legOptions(legStage,d.stages,'All stages');
+  const pages=Math.max(1,Math.ceil(d.total/d.page_size));if(legPage>pages){await legLoad(pages);return;}
+  legStatus.textContent=d.total+' measures · '+d.followed_count+' followed · '+d.stored_documents+' stored documents reviewed · Page '+legPage+' of '+pages+(d.bounded?' · Bounded to newest 5,000 documents; history may be incomplete':'')+' · $0 additional API cost';
+  legRecords.replaceChildren();
+  if(!d.measures.length)node('p','No matching stored publications. Adjust filters or run GovInfo.',legRecords);
+  for(const g of d.measures){
+   const row=node('div','',legRecords);row.style.cssText='border-bottom:1px solid #847450;padding:10px 0;overflow-wrap:anywhere';
+   node('strong',g.label,row);
+   node('p',g.latest_title,row);
+   node('p',g.latest_date+' · '+g.kind+' · '+g.latest_stages.join(' / ')+' · '+g.peaks.join(', ')+(g.tickers.length?' · Watchlist mentions: '+g.tickers.join(', '):''),row);
+   if(g.focus.length)node('p',g.focus.join(' · '),row);
+   const controls=node('div','',row);controls.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:center';
+   const pin=node('button',g.followed?'Unfollow':'Follow measure',controls);pin.type='button';pin.className='news-search-submit';pin.setAttribute('aria-pressed',String(g.followed));
+   pin.onclick=async()=>{pin.disabled=true;try{await govRequest('legislation/follow','PUT',{measure_id:g.id,followed:!g.followed});await legLoad(legPage);}catch(e){legStatus.textContent='Follow update failed: '+e.message;pin.disabled=false;}};
+   if(g.congress_url)legLink('Verify status on Congress.gov',g.congress_url,controls);
+   const history=node('details','',row);node('summary',g.version_count+' stored publication'+(g.version_count===1?'':'s')+' — evidence and dates',history);
+   for(const v of g.versions){const line=node('p','',history);legLink(v.title,v.url,line);line.append(document.createTextNode(' · '+v.published_at+' · '+v.stage+(v.modified?' · Modified '+v.modified.slice(0,10):'')));for(const event of v.dates)node('p',event.label+': '+event.date,history);govDocumentControls(v.url,history);}
+  }
+  legPrev.disabled=legPage<=1;legNext.disabled=legPage>=pages;
+ }catch(e){if(id===legRequestId)legStatus.textContent='Legislative tracker unavailable: '+e.message;}
+}
+legPanel.addEventListener('toggle',()=>{if(legPanel.open)legLoad();});
+legApply.onclick=()=>legLoad();legPrev.onclick=()=>legLoad(legPage-1);legNext.onclick=()=>legLoad(legPage+1);
+for(const el of [legDays,legPeak,legKind,legFocus,legStage,legFollowed])el.onchange=()=>legLoad();
+for(const el of [legQuery,legTicker])el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();legLoad();}});
 // Federal lobbying disclosures: separate, bounded official API; no paid AI.
-const ldaPanel=document.createElement('details');ldaPanel.id='lobbying-control';ldaPanel.style.margin='12px 0';govPanel.after(ldaPanel);
+const ldaPanel=document.createElement('details');ldaPanel.id='lobbying-control';ldaPanel.style.margin='12px 0';legPanel.after(ldaPanel);
 node('summary','Government Policy & Strategic Influence — Lobbying Disclosures',ldaPanel).style.cursor='pointer';
 const ldaStatus=node('p','Loading…',ldaPanel);ldaStatus.setAttribute('role','status');
 const ldaFields=node('div','',ldaPanel);ldaFields.className='source-filter-grid';

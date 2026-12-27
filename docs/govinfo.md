@@ -34,3 +34,32 @@ Existing user topic overrides and permanent news deletions are retained.
 ### Manual document research
 
 Use View Full Text, Save Full Text or Analyze Document on a GovInfo news item or in the News Source Manager. Retrieval uses the official package or granule HTML endpoint and is counted against the normal GovInfo request limit; an explicit one-request override is available. Text viewing uses a bounded 30-minute in-memory cache; Save retains the current document revision in SQLite. Text over 4 MiB or unavailable HTML is not silently truncated: open the official record. Analysis is user-triggered only, uses the configured OpenAI analysis model with no web tools or automatic retries, and is subject to API Cost Management. It reuses a stored briefing for the same revision, reports estimated usage cost, and labels analysis of documents above 40,000 characters as excerpt-based. No new paid AI is used by scans, viewing, or saving.
+
+### Phase 3 — Legislative Intelligence
+
+Open News Feed → News Source Manager → Legislative Intelligence — Bills, Laws & Regulation.
+It reuses existing GovInfo retrieval, schedule, API key and request cap. No new API or AI fees
+are incurred by the tracker or its Follow measure action. Existing optional document analysis
+retains its separate user-triggered cost controls.
+
+The tracker groups stored congressional bill versions by Congress, bill type and bill number
+using the official GovInfo package identifier (see https://www.govinfo.gov/help/bills).
+Public laws use their own Congress/law number identity; rules, reports, hearings, executive and
+budget documents remain individual publications. A bill and a law are not linked by title or
+similarity. The Congress.gov link is for independently verifying current bill status, actions and
+relationships. The tracker reports latest stored publication dates and stages, including same-day
+versions with no established order; it does not assert the present legal status, legislative
+probability, obligations, awards or causation. Public law identification requires the official
+public-law package format (https://www.govinfo.gov/help/plaw).
+
+Search/filters: measure identifier/title, publication window, Three Peaks (including Cross-Peak),
+document type, latest stored stage, policy topic (local keyword tags), watchlist mention and followed measures.
+Following is persistent and sorts priority measures first; it does not trigger new external
+requests or change the GovInfo ingestion scope. All stored matching measure versions in the last
+5,000 documents are shown, even if some versions are outside the selected publication window.
+Pages contain 30 measure groups. The coverage limit is indicated in the UI. Ticker mentions use
+existing local matching and do not identify beneficiaries. Official document links, dates and
+existing analysis controls remain available; permanent news deletions are excluded. GovInfo's
+existing subject search also includes additional strategic-industry terms. There is no automatic
+appropriation-to-obligation match or inferred beneficiary; cross-source correlation belongs to
+Phase 4.
