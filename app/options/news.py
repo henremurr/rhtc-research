@@ -465,7 +465,7 @@ def connect_db() -> sqlite3.Connection:
         successes INTEGER NOT NULL DEFAULT 0)""")
     connection.execute("CREATE INDEX IF NOT EXISTS news_source_events_time ON news_source_events(domain, observed_at)")
     connection.executemany("INSERT OR IGNORE INTO news_source_settings(domain,peak,credibility) VALUES(?,?,?)",
-        [(domain, *source_defaults(domain)) for domain in CURATED_NEWS_DOMAINS + ["drudgereport.com", "govinfo.gov", "sec.gov", "lda.gov"]])
+        [(domain, *source_defaults(domain)) for domain in CURATED_NEWS_DOMAINS + ["drudgereport.com", "govinfo.gov", "sec.gov", "lda.gov", "usaspending.gov"]])
     version = connection.execute("SELECT value FROM news_meta WHERE key='url_normalization_version'").fetchone()
     if not version or version["value"] != "1":
         rows = [dict(row) for row in connection.execute("SELECT * FROM news_items ORDER BY first_seen_at, last_seen_at")]
@@ -972,7 +972,7 @@ def curated_feed_items(root, feed_url, seen_at, *, corporate=False):
     return results
 
 
-SOURCE_NAMES = {"lda.gov":"Federal Lobbying Disclosure — Strategic Influence", "sec.gov":"SEC EDGAR — Corporate Filings", "govinfo.gov":"GovInfo — Government & Regulatory Intelligence", "asml.com":"ASML", "usgs.gov":"USGS", "federalregister.gov":"Federal Register",
+SOURCE_NAMES = {"usaspending.gov":"USAspending — Federal Awards & Obligations", "lda.gov":"Federal Lobbying Disclosure — Strategic Influence", "sec.gov":"SEC EDGAR — Corporate Filings", "govinfo.gov":"GovInfo — Government & Regulatory Intelligence", "asml.com":"ASML", "usgs.gov":"USGS", "federalregister.gov":"Federal Register",
     "bls.gov":"Bureau of Labor Statistics", "bea.gov":"Bureau of Economic Analysis",
     "ec.europa.eu":"European Commission", "arxiv.org":"arXiv", "nature.com":"Nature",
     "science.org":"Science", "drudgereport.com":"Drudge Report", "api.perplexity.ai":"Perplexity Search"}
@@ -1206,7 +1206,7 @@ def news_sources():
                 for key in ("high","irrelevant","duplicates"):
                     stats[key+"_pct"] = round(100*stats[key]/n, 1) if n else None
                 stats["avg_ms"] = round(stats["elapsed_ms"]/stats["attempts"]) if stats["attempts"] else None
-                stats["api_cost"] = 0.0 if domain in {"govinfo.gov", "sec.gov", "lda.gov"} else None
+                stats["api_cost"] = 0.0 if domain in {"govinfo.gov", "sec.gov", "lda.gov", "usaspending.gov"} else None
                 if domain == "api.perplexity.ai":
                     from app.application_metrics import estimate_cost
                     rate = estimate_cost("Perplexity", "Search Fast", None, None, None, "Search")
@@ -2896,7 +2896,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
             settings = {d: bool(r["enabled"]) for d, r in source_rows.items()}
             matched, corporate = corporate_targets(connection, settings, query)
             all_corporate = [dict(row) for row in connection.execute("SELECT w.symbol,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)")]
-        enabled_domains = [d for d, enabled in settings.items() if enabled and d not in {"drudgereport.com", "govinfo.gov", "sec.gov", "lda.gov"}]
+        enabled_domains = [d for d, enabled in settings.items() if enabled and d not in {"drudgereport.com", "govinfo.gov", "sec.gov", "lda.gov", "usaspending.gov"}]
         queries_to_run = list(SEARCH_QUERIES)
         if query and query.strip():
             topic = " ".join(query.split())[:200]
@@ -3081,7 +3081,7 @@ async def _perform_news_scan(*, scheduled: bool = False, query: str | None = Non
                     if registered.get("peak") in {"AI/I", "EFM/I", "DS/I"} and any(
                         r["domain"] == registered.get("domain") for r in corporate):
                         cleaned["peak"] = registered["peak"]
-                if cleaned and owning_domain not in {"govinfo.gov","sec.gov","lda.gov"} and settings.get(owning_domain, True):
+                if cleaned and owning_domain not in {"govinfo.gov","sec.gov","lda.gov","usaspending.gov"} and settings.get(owning_domain, True):
                     candidates.append(cleaned)
 
         if targeted_search:
@@ -3204,6 +3204,9 @@ def news_ticker_matcher(symbols, corporate_rows):
     unqualified = symbols - ambiguous
     # Bare short company names that coincide with ticker-like acronyms are also ambiguous.
     def matches(row, domain):
+        if row.get("source") == "usaspending.gov":
+            verified = re.match(r"^Federal (?:contract|grant|loan) action — \$([A-Z][A-Z0-9.-]{0,9}) · ", row.get("title") or "")
+            return [verified.group(1)] if verified and verified.group(1) in symbols else []
         raw = html.unescape(f"{row.get('title') or ''} {row.get('snippet') or ''}")
         result = {m.group(1).rstrip(".").upper() for m in explicit.finditer(raw)} & symbols
         result.update({m.group().rstrip(".") for m in bare.finditer(raw)} & unqualified)
@@ -3310,7 +3313,7 @@ async def get_news(
         ))""")
         term = f"%{q.strip()}%"
         params.extend([term, term, term, q.strip(), q.strip()])
-        filters.append("length(published_at) >= 16 AND julianday(published_at) BETWEEN julianday(?) AND julianday(?)")
+        filters.append("(length(published_at) >= 16 OR source='usaspending.gov') AND julianday(COALESCE(NULLIF(published_at,''),first_seen_at)) BETWEEN julianday(?) AND julianday(?)")
         params.extend([(current_utc - timedelta(hours=NEWS_SEARCH_HOURS)).isoformat(), current_utc.isoformat()])
     source_filters = [range_filter, *filters]
     if relevance_filter:
@@ -3393,7 +3396,7 @@ async def get_news(
     for row in rows:
         row["fact_check"] = json.loads(row["fact_check"]) if row["fact_check"] else None
         domain = corporate_source_domain(row["source"], corporate_rows, corporate_domains)
-        row["source_type"] = "Official Corporate News" if domain in corporate_domains else ""
+        row["source_type"] = "Official Government Award" if row["source"]=="usaspending.gov" else ("Official Corporate News" if domain in corporate_domains else "")
         row["tickers"] = match_tickers(row, domain)
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
@@ -4107,7 +4110,7 @@ def remove_duplicate_news(report: Callable[[str, int, int], None], *, scan_only:
 
     with closing(connect_db()) as connection:
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items WHERE COALESCE(source,'') NOT IN ('govinfo.gov','sec.gov','lda.gov') ORDER BY first_seen_at,url"
+            "SELECT url,title,published_at,snippet,story_content,topic,topic_override,relevance_override,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check,scan_fact_check_pending FROM news_items WHERE COALESCE(source,'') NOT IN ('govinfo.gov','sec.gov','lda.gov','usaspending.gov') ORDER BY first_seen_at,url"
         )]
         words_by_url = {row["url"]: set(content_words(row)) for row in rows}
         document_frequency: dict[str, int] = {}
@@ -5273,3 +5276,6 @@ router.include_router(edgar.router)
 
 from . import lobbying
 router.include_router(lobbying.router)
+
+from . import usaspending
+router.include_router(usaspending.router)
