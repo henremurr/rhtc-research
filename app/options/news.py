@@ -5279,3 +5279,6 @@ router.include_router(lobbying.router)
 
 from . import usaspending
 router.include_router(usaspending.router)
+
+from . import cross_source
+router.include_router(cross_source.router)

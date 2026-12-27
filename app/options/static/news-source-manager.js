@@ -319,6 +319,65 @@ async function usaAction(path){
  catch(e){usaBusy=false;await usaLoad(false);usaStatus.textContent+=' · Request failed: '+e.message;}
 }
 usaRun.onclick=()=>usaAction('run');usaTest.onclick=()=>usaAction('test');
+// Cross-source research over stored official evidence, no model or external API calls.
+const crossPanel=document.createElement('details');crossPanel.id='cross-source-control';crossPanel.style.margin='12px 0';usaPanel.after(crossPanel);
+node('summary','Cross-Source Intelligence — Government & Corporate Evidence',crossPanel).style.cursor='pointer';
+node('p','Same-ticker evidence is an association, not proof of influence, funding, causation or a stock signal. Explicit bill/law citations and shared-topic context are shown separately.',crossPanel);
+const crossFields=node('div','',crossPanel);crossFields.className='source-filter-grid';
+function crossSelect(label,options){const w=node('label',label,crossFields),sel=node('select','',w);for(const [v,t] of options){const o=node('option',t,sel);o.value=v;}return sel;}
+const crossDays=crossSelect('Evidence window',[['90','Last 90 days'],['30','Last 30 days'],['7','Last 7 days'],['180','Last 180 days'],['365','Last year']]);
+const crossPeak=crossSelect('Three Peaks',[['','All Peaks'],['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I']]);
+const crossScope=crossSelect('Scope',[['false','Master Universe'],['true','Current holdings only']]);
+const crossTicker=crossSelect('Company evidence',[['','Select a ticker']]);
+const crossRefresh=node('button','Refresh stored evidence',crossFields);crossRefresh.type='button';crossRefresh.className='news-search-submit';
+const crossStatus=node('p','',crossPanel);crossStatus.setAttribute('role','status');crossStatus.setAttribute('aria-live','polite');
+const crossCoverage=node('details','',crossPanel);node('summary','Source coverage & scan status',crossCoverage);const crossCoverageBody=node('div','',crossCoverage);
+const crossDetail=node('div','',crossPanel);const crossMatrix=node('div','',crossPanel);
+let crossSeq=0;
+function crossEvidence(e,parent,labels){
+ const r=node('div','',parent);r.style.cssText='border-bottom:1px solid #847450;padding:8px 0;overflow-wrap:anywhere';
+ const p=node('p','',r);legLink(e.title,e.url,p);p.append(document.createTextNode(' · '+e.date+' · '+labels[e.source]));
+ node('p',e.basis+(e.stage?' · '+e.stage:'')+(e.period?' · Reporting period '+e.period:''),r);
+ if(e.source==='awards')node('p',(e.category==='loans'?'Loan value '+usd(e.loan_value)+' · Subsidy '+usd(e.subsidy_cost):'Signed action obligation '+usd(e.amount))+(e.mod?' · Mod '+e.mod:'')+(e.agency?' · '+e.agency:''),r);
+ if(e.detail)node('p',e.detail,r);
+}
+function crossRender(d){
+ const chosen=crossTicker.value;crossTicker.replaceChildren();const blank=node('option','Select a ticker',crossTicker);blank.value='';
+ for(const m of [...d.matrix].sort((a,b)=>a.ticker.localeCompare(b.ticker))){const o=node('option',m.ticker+(m.held?' · Held':''),crossTicker);o.value=m.ticker;}
+ if(d.matrix.some(m=>m.ticker===chosen))crossTicker.value=chosen;
+ crossStatus.textContent=d.cutoff+' – '+d.as_of+' · '+d.matrix.length+' current tickers · '+d.matrix.filter(m=>m.source_count>=2).length+' with evidence in 2+ sources · $0 additional API cost';
+ crossCoverageBody.replaceChildren();
+ for(const [key,v] of Object.entries(d.coverage))node('p',d.sources[key]+': '+(v.available?v.records_reviewed+' stored records reviewed':'No stored source table')+(v.bounded?' · Bounded to '+d.source_limit:'')+(v.enabled===false?' · Source disabled, historical evidence only':'')+(v.last_scan?' · Last scan '+dateLabel(v.last_scan.started)+' PT · '+v.last_scan.status:' · No recorded scan'),crossCoverageBody);
+ crossDetail.replaceChildren();
+ if(d.detail){
+  const t=d.detail;node('h3',t.ticker+' — Evidence timeline',crossDetail);
+  node('p','Observed net contract obligations: '+usd(t.net_obligations.contracts)+' · Grant obligations: '+usd(t.net_obligations.grants)+' · '+t.excluded_awards+' uncertain/conflicted award actions excluded. Not cash received, revenue, or exhaustive totals.',crossDetail);
+  node('p',t.total_events+' attributed records · '+t.sec_cached_text_checked+' cached SEC texts checked for explicit bill/law citations (up to '+d.sec_text_limit+' texts, '+d.sec_chars.toLocaleString()+' characters each; '+t.sec_text_truncated+' truncated).',crossDetail);
+  const bill=node('details','',crossDetail);bill.open=true;node('summary','Exact shared bill / public-law identifiers ('+t.link_count+')',bill);
+  if(!t.links.length)node('p','No explicit bill or public-law identifier shared with stored GovInfo publications in this window.',bill);
+  for(const g of t.links){
+   node('h4',g.policy_id.replaceAll(':',' '),bill);node('p',g.publication_count+' stored policy publications · '+g.reference_count+' issuer/client/recipient citations; links identify a referenced measure, not an outcome.',bill);
+   for(const e of g.references)crossEvidence(e,bill,d.sources);for(const e of g.publications)crossEvidence(e,bill,d.sources);
+  }
+  const timeline=node('details','',crossDetail);timeline.open=true;node('summary','Company-attributed records ('+t.events.length+' of '+t.total_events+')',timeline);
+  if(!t.events.length)node('p','No attributed official records in this bounded window. This is not evidence of absence.',timeline);
+  for(const e of t.events)crossEvidence(e,timeline,d.sources);
+  const context=node('details','',crossDetail);node('summary','Related-sector policy context (up to 10 of '+t.context_count+')',context);
+  for(const e of t.context)crossEvidence(e,context,d.sources);
+ }
+ crossMatrix.replaceChildren();node('h4','Company evidence coverage',crossMatrix);node('p','Counts of stored directly attributed records; multiple source types are not a confidence, probability or investment score. Click a ticker to inspect evidence.',crossMatrix);
+ const scroll=node('div','',crossMatrix);scroll.style.overflowX='auto';const table=node('table','',scroll);table.style.cssText='width:100%;border-collapse:collapse;text-align:left;white-space:nowrap';
+ const header=node('tr','',table);for(const s of ['Ticker','Peaks','GovInfo','LDA','Awards','EDGAR','Sources'])node('th',s,header);
+ for(const m of d.matrix){const row=node('tr','',table);const cell=node('td','',row);const b=node('button',m.ticker+(m.held?' ✓':''),cell);b.type='button';b.className='news-search-submit';b.onclick=()=>{crossTicker.value=m.ticker;crossLoad();};for(const v of [m.peaks.join(', '),m.counts.govinfo,m.counts.lobbying,m.counts.awards,m.counts.edgar,m.source_count+'/4']){const c=node('td',String(v),row);c.style.padding='4px 8px';}}
+}
+async function crossLoad(){
+ const seq=++crossSeq;crossStatus.textContent='Reading stored official evidence…';
+ const qs=new URLSearchParams({days:crossDays.value,peak:crossPeak.value,held:crossScope.value,ticker:crossTicker.value});
+ try{const r=await fetch('/options/api/news/cross-source?'+qs);const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);if(seq!==crossSeq)return;if(d.detail&&!d.matrix.some(m=>m.ticker===d.detail.ticker)){crossTicker.value='';await crossLoad();return;}crossRender(d);}
+ catch(e){if(seq===crossSeq)crossStatus.textContent='Cross-source view unavailable: '+e.message;}
+}
+crossPanel.addEventListener('toggle',()=>{if(crossPanel.open)crossLoad();});
+crossRefresh.onclick=()=>crossLoad();for(const el of [crossDays,crossTicker])el.onchange=()=>crossLoad();for(const el of [crossPeak,crossScope])el.onchange=()=>{crossTicker.value='';crossLoad();};
 const filterIds=['search','type','peak','status'];
 const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
 let sourceCards=[];
