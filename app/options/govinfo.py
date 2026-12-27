@@ -17,7 +17,7 @@ import sqlite3
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from app.application_metrics import workflow
 
@@ -32,9 +32,9 @@ COLLECTIONS = {
 }
 # Require concrete subject language in the title or an excerpt, never infer a ticker from a sector.
 SUBJECTS = {
-    "AI/I": ("semiconductor", "artificial intelligence", "advanced computing", "data center", "data centres", "export control", "microelectronics", "quantum computing", "high performance computing"),
-    "EFM/I": ("advanced nuclear", "nuclear reactor", "nuclear energy", "uranium", "critical mineral", "rare earth", "electric grid", "electricity", "transmission line", "energy infrastructure", "natural gas", "liquefied natural gas", "helium", "fuel cycle", "power generation"),
-    "DS/I": ("national defense", "defense industrial", "defense production act", "defense authorization", "space force", "space launch", "satellite", "aerospace", "unmanned aircraft", "drone", "NASA", "space exploration", "missile defense"),
+    "AI/I": ("semiconductor", "artificial intelligence", "advanced computing", "data center", "data centres", "export control", "microelectronics", "quantum computing", "high performance computing", "CHIPS Act", "advanced packaging"),
+    "EFM/I": ("advanced nuclear", "nuclear reactor", "nuclear energy", "uranium", "critical mineral", "rare earth", "electric grid", "electricity", "transmission line", "energy infrastructure", "natural gas", "liquefied natural gas", "helium", "fuel cycle", "power generation", "nuclear regulatory commission", "strategic petroleum reserve", "domestic mineral production"),
+    "DS/I": ("national defense", "defense industrial", "defense production act", "defense authorization", "space force", "space launch", "satellite", "aerospace", "unmanned aircraft", "drone", "NASA", "space exploration", "missile defense", "defense procurement", "defense appropriations", "counter unmanned aircraft", "counter-UAS"),
 }
 TERMS = tuple(term for terms in SUBJECTS.values() for term in terms)
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
@@ -76,6 +76,8 @@ def db():
     c.execute("""CREATE TABLE IF NOT EXISTS govinfo_briefings(
         url TEXT PRIMARY KEY, modified TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL)""")
     c.execute("CREATE INDEX IF NOT EXISTS govinfo_requests_day ON govinfo_requests(day)")
+    c.execute("""CREATE TABLE IF NOT EXISTS govinfo_legislative_follow(
+        measure_id TEXT PRIMARY KEY, followed_at TEXT NOT NULL)""")
     c.execute("INSERT OR IGNORE INTO news_source_settings(domain,peak,credibility) VALUES('govinfo.gov','All','Government primary source')")
     c.commit()
     return c
@@ -114,7 +116,8 @@ def document_stage(collection, package, title):
         m = re.search(r"\d([a-z]+)$", package.lower())
         return STAGES.get(m.group(1) if m else "", "Bill version; enactment unverified")
     if collection == "PLAW":
-        return "Enacted public law (not proof of obligated funding)"
+        return ("Enacted public law (not proof of obligated funding)" if re.fullmatch(r"PLAW-\d+publ\d+", package, re.I)
+                else "Law publication; public-law status requires verification")
     if collection == "FR":
         return "Federal Register publication; rule status requires source verification"
     return {"CRPT":"Committee report; not enacted law", "CHRG":"Hearing record; not a decision",
@@ -512,6 +515,40 @@ def status():
     reset = datetime.combine(stamp.astimezone(timezone.utc).date()+timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     return {"reset_at":reset.isoformat(),"configured":bool(os.getenv("GOVINFO_API_KEY")),"source_enabled":enabled,"config":config.model_dump(),"collections":COLLECTIONS,
             "running":LOCK.locked() or bool(MANUAL_TASK and not MANUAL_TASK.done()),"used_today_utc":used,"override_limit":OVERRIDE_LIMIT,"record_limit":RECORD_LIMIT,"api_cost_usd":0,"history":history,"documents":papers,"total":total,"analyzed_urls":reviewed}
+
+
+class LegislativeFollow(BaseModel):
+    measure_id: str = Field(min_length=1, max_length=500)
+    followed: bool
+
+
+@router.get("/legislation")
+def legislative_status(days: int = Query(90, ge=0, le=365),
+                       peak: str = Query("", max_length=20),
+                       kind: str = Query("", max_length=60),
+                       focus: str = Query("", max_length=80),
+                       stage: str = Query("", max_length=100),
+                       ticker: str = Query("", max_length=10),
+                       q: str = Query("", max_length=120),
+                       followed: bool = False,
+                       page: int = Query(1, ge=1, le=200)):
+    from . import legislation, news
+    with closing(db()) as c:
+        matcher = news.news_ticker_matcher(watchlist_symbols(c), [
+            dict(r) for r in c.execute("SELECT symbol,company,domain FROM watchlist_newsrooms")])
+        return legislation.load_view(c, now().date(), matcher, days=days, peak=peak,
+            kind=kind, focus=focus, stage=stage, ticker=ticker.strip().upper(), q=q, followed=followed, page=page)
+
+
+@router.put("/legislation/follow")
+def legislative_follow(data: LegislativeFollow):
+    from . import legislation
+    with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        if not legislation.set_followed(c, data.measure_id, data.followed, now().isoformat()):
+            raise HTTPException(404, "Measure is not in the stored official evidence.")
+        c.commit()
+    return {"measure_id":data.measure_id,"followed":data.followed}
 
 
 @router.put("/config")
