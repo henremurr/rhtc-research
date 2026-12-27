@@ -426,6 +426,7 @@ const a=node("a",financials,"Official XBRL facts");a.href=f.source;a.target="_bl
 const filingControls=new Map();
 const sentimentColors={positive:"#64d99b",negative:"#ff747d",neutral:"#fff"};
 function renderAnalysisControl(f,b,r){
+ b.classList.toggle("edgar-working",Boolean(f.analysis_running));
  b.textContent=f.analysis_running?"Working…":f.analyzed?"View analysis":"Analyze";
  b.title=f.analysis_running?"Analysis is running in the background; click to check progress":"";
  const marker=r.querySelector(".edgar-takeaway");

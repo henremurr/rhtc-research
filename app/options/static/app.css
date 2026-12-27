@@ -2602,6 +2602,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 }
 #recorded-forecast, #screener-forecast,
 #open-news-sources,
+:root button.news-search-submit.edgar-working,
 .covered-call-matrix button[data-comparison-alternative="true"],
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"] {
   color: var(--call-alternative-ink);
@@ -2610,6 +2611,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 }
 #recorded-forecast:enabled:hover, #screener-forecast:enabled:hover,
 #open-news-sources:hover,
+:root button.news-search-submit.edgar-working:hover,
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
 .covered-call-matrix button[name="chooseComparisons"][aria-pressed="true"]:hover { background: #2b5377; }
 /* News maintenance controls: positive market-quote green with the alternatives button treatment. */
