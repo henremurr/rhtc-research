@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 BUCKET = 300
 PERIODS = ("current", "24h", "7d", "30d", "monthly", "quarterly", "annual", "all")
 PROVIDERS = ("OpenAI", "Perplexity", "Tradier", "Finnhub", "Polymarket", "Kalshi",
-             "Google / YouTube", "X", "GovInfo", "SEC EDGAR", "Federal Lobbying", "Other external")
+             "Google / YouTube", "X", "GovInfo", "SEC EDGAR", "Federal Lobbying", "USAspending", "Other external")
 AI = {"OpenAI", "Perplexity"}
 _scope = contextvars.ContextVar("rhtc_metrics_workflow", default="Unclassified / background")
 _events = queue.Queue(maxsize=20000)
@@ -110,6 +110,7 @@ def provider_for(host):
         "GovInfo": ("api.govinfo.gov",),
         "SEC EDGAR": ("sec.gov",),
         "Federal Lobbying": ("lda.gov",),
+        "USAspending": ("api.usaspending.gov",),
         "Finnhub": ("finnhub.io",),
         "Polymarket": ("polymarket.com",),
         "Kalshi": ("kalshi.com", "kalshi.co"),
@@ -183,7 +184,7 @@ def rate_table():
 
 
 def estimate_cost(provider, model, inp, out, cached, operation):
-    if provider in {"GovInfo","SEC EDGAR","Federal Lobbying"} or (provider == "OpenAI" and operation == "Models"):
+    if provider in {"GovInfo","SEC EDGAR","Federal Lobbying","USAspending"} or (provider == "OpenAI" and operation == "Models"):
         return 0.0
     rates = rate_table().get(provider, {})
     if not isinstance(rates, dict):

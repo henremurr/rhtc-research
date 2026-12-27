@@ -211,6 +211,62 @@ async function ldaAction(path){
  catch(e){ldaBusy=false;await ldaLoad(false);ldaStatus.textContent+=' · Request failed: '+e.message;}
 }
 ldaRun.onclick=()=>ldaAction('run');ldaTest.onclick=()=>ldaAction('test');
+// USAspending: separate prime award action intelligence with signed obligations.
+const usaPanel=document.createElement('details');usaPanel.id='usaspending-control';usaPanel.style.margin='12px 0';ldaPanel.after(usaPanel);
+node('summary','Government Awards & Obligations — USAspending',usaPanel).style.cursor='pointer';
+const usaStatus=node('p','Loading…',usaPanel);usaStatus.setAttribute('role','status');
+const usaFields=node('div','',usaPanel);usaFields.className='source-filter-grid';
+function usaInput(label,type,parent=usaFields){const wrapper=node('label',label+' ',parent);const field=document.createElement('input');field.type=type;wrapper.append(field);return field;}
+const usaEnabled=usaInput('Automatic daily scan','checkbox'),usaTime=usaInput('Pacific scan time','time'),usaLimit=usaInput('Requests per UTC day (1–90)','number'),usaDays=usaInput('Action lookback (7–120 days)','number');
+usaLimit.min='1';usaLimit.max='90';usaDays.min='7';usaDays.max='120';
+const usaButtons=node('div','',usaPanel);usaButtons.className='source-filter-grid';
+function usaButton(label,parent=usaButtons){const b=node('button',label,parent);b.type='button';b.className='news-search-submit';return b;}
+const usaSave=usaButton('Save schedule'),usaRun=usaButton('Run now'),usaTest=usaButton('Test API'),usaRefresh=usaButton('Refresh');
+node('p','Prime contracts, grants and loans. Exact recipient name matches only; verified subsidiaries can be added below. $0 provider fee; no paid AI. Negative obligations reduce spending, loan amounts are separate, and awards are not company revenue. Reporting delays and bounded pages mean totals are not exhaustive.',usaPanel);
+const usaCoverage=node('p','',usaPanel);
+const usaAliasDetails=node('details','',usaPanel);node('summary','Recipient aliases / unmapped tickers',usaAliasDetails);
+const usaMissing=node('p','',usaAliasDetails),usaAliasFields=node('div','',usaAliasDetails);usaAliasFields.className='source-filter-grid';
+const usaTickerLabel=node('label','Ticker ',usaAliasFields),usaTicker=document.createElement('select');usaTickerLabel.append(usaTicker);
+const usaRecipient=usaInput('Verified legal recipient name','text',usaAliasFields);usaRecipient.maxLength=200;
+const usaAliasSave=usaButton('Add alias',usaAliasFields),usaAliasList=node('div','',usaAliasDetails);
+node('p','Only add a recipient after verifying its relationship to the listed company. Removing an alias stops future matches and excludes unmatched history from totals; historical news is retained.',usaAliasDetails);
+const usaHistory=node('div','',usaPanel),usaTotals=node('div','',usaPanel),usaRecords=node('div','',usaPanel);
+const usaOfficial=node('a','USAspending.gov',usaPanel);usaOfficial.href='https://www.usaspending.gov/';usaOfficial.target='_blank';usaOfficial.rel='noopener noreferrer';
+let usaBusy=false,usaWasRunning=false;
+async function usaRequest(path,method='GET',body){
+ const r=await fetch('/options/api/news/usaspending/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);return d;
+}
+const usd=v=>v==null?'—':Number(v).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2});
+function usaRender(d,fields=true){
+ if(fields){usaEnabled.checked=d.config.enabled;usaTime.value=d.config.time_pt;usaLimit.value=d.config.daily_limit;usaDays.value=d.config.lookback_days;}
+ usaStatus.textContent=(d.source_enabled?'Source enabled':'Source disabled in source list')+' · '+d.used_today_utc+'/'+d.config.daily_limit+' requests today (UTC) · '+d.total+' stored actions'+(d.running?' · Running':'');
+ usaRun.disabled=usaTest.disabled=usaBusy||d.running||!d.source_enabled||d.used_today_utc>=d.config.daily_limit;
+ usaCoverage.textContent=d.mapped_tickers+' mapped of '+d.universe_tickers.length+' Three Peaks tickers · '+d.unmapped_tickers.length+' unmapped';
+ usaMissing.textContent='Unmapped: '+(d.unmapped_tickers.join(', ')||'None');
+ const selected=usaTicker.value;usaTicker.replaceChildren();for(const t of d.universe_tickers){const opt=node('option',t,usaTicker);opt.value=t;}if(d.universe_tickers.includes(selected))usaTicker.value=selected;
+ usaAliasList.replaceChildren();for(const alias of d.aliases){const row=node('p',alias.ticker+' · '+alias.recipient+' ',usaAliasList);const b=node('button','Remove',row);b.type='button';b.onclick=async()=>{if(!confirm('Remove this verified alias from future matching? Historical news remains.'))return;try{usaRender(await usaRequest('aliases','DELETE',alias),false);}catch(e){usaStatus.textContent=e.message;}};}
+ usaHistory.replaceChildren();node('h4','Recent scans and tests',usaHistory);
+ for(const h of d.history){const r=h.result||{};node('p',dateLabel(h.started)+' PT · '+h.trigger+' · '+(r.status||'running')+' · '+(r.requests??0)+' requests · '+(r.batches??0)+'/'+(r.batches_total??0)+' recipient batches · '+(r.retrieved??0)+' retrieved · '+(r.matched??0)+' matched · '+(r.added??0)+' new · '+(r.revised??0)+' revised · '+(r.duplicates??0)+' duplicates'+(r.bounded_batches?' · '+r.bounded_batches+' bounded batches':'')+(r.errors?.length?' · '+r.errors.join('; '):''),usaHistory);}
+ usaTotals.replaceChildren();node('h4','Observed net obligations by ticker',usaTotals);node('p','Signed actions in the scanned sample only. Uncertain action identities and loans are excluded; no contract ceiling or revenue estimate.',usaTotals);
+ if(d.totals.length){const scroller=node('div','',usaTotals);scroller.style.overflowX='auto';const table=node('table','',scroller);table.style.cssText='width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;';const header=node('tr','',table);for(const x of ['Ticker','Type','30-day net',d.config.lookback_days+'-day net','Actions','Excluded'])node('th',x,header);
+ const recent=new Map((d.totals_30d||[]).map(x=>[x.ticker+'|'+x.category,x]));for(const t of d.totals){const row=node('tr','',table);for(const x of [t.ticker,t.category,usd(recent.get(t.ticker+'|'+t.category)?.net_obligation),usd(t.net_obligation),String(t.actions),String(t.excluded)]){const cell=node('td',x,row);cell.style.padding='4px 8px';}}}
+ else node('p','No matched award actions in the configured lookback.',usaTotals);
+ usaRecords.replaceChildren();node('h4','Recently retrieved award actions',usaRecords);
+ for(const doc of d.records){const p=node('p','',usaRecords);const a=node('a',doc.ticker+' · '+doc.recipient+' · '+doc.category,p);a.href=doc.official_url;a.target='_blank';a.rel='noopener noreferrer';p.append(document.createTextNode(' · Action '+doc.action_date+' · '+doc.agency+' · Modification '+(doc.mod||'not reported')));
+ node('p',(doc.category==='loans'?'Loan value '+usd(doc.loan_value)+' · Subsidy cost '+usd(doc.subsidy_cost):'Signed obligation '+usd(doc.transaction_amount))+(doc.conflicted||doc.identity_uncertain?' · Identity uncertain; excluded from totals':'')+' · '+doc.description,usaRecords);}
+ if(usaWasRunning&&!d.running){load();if(typeof loadNews==='function')loadNews({quiet:true});}usaWasRunning=d.running;
+}
+async function usaLoad(fields=true){try{usaRender(await usaRequest('status'),fields)}catch(e){usaStatus.textContent='USAspending status unavailable: '+e.message;}}
+usaPanel.addEventListener('toggle',()=>{if(usaPanel.open)usaLoad();});setInterval(()=>{if(dialog.open&&usaPanel.open&&!usaBusy)usaLoad(false);},10000);
+usaRefresh.onclick=()=>usaLoad();usaSave.onclick=async()=>{try{usaRender(await usaRequest('config','PUT',{enabled:usaEnabled.checked,time_pt:usaTime.value,daily_limit:Number(usaLimit.value),lookback_days:Number(usaDays.value)}));}catch(e){usaStatus.textContent='Save failed: '+e.message;}};
+usaAliasSave.onclick=async()=>{if(!usaTicker.value||!usaRecipient.value.trim())return;if(!confirm('Confirm that this legal recipient is a verified match for '+usaTicker.value+'.'))return;try{usaRender(await usaRequest('aliases','POST',{ticker:usaTicker.value,recipient:usaRecipient.value.trim()}),false);usaRecipient.value='';}catch(e){usaStatus.textContent=e.message;}};
+async function usaAction(path){
+ if(usaBusy)return;usaBusy=true;usaRun.disabled=usaTest.disabled=true;usaStatus.textContent='Contacting USAspending…';
+ try{const r=await usaRequest(path,'POST');if(r.status==='started')usaWasRunning=true;usaBusy=false;await usaLoad(false);usaStatus.textContent+=' · '+r.status;}
+ catch(e){usaBusy=false;await usaLoad(false);usaStatus.textContent+=' · Request failed: '+e.message;}
+}
+usaRun.onclick=()=>usaAction('run');usaTest.onclick=()=>usaAction('test');
 const filterIds=['search','type','peak','status'];
 const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
 let sourceCards=[];
