@@ -49,6 +49,9 @@ test('ticker grid renders every matched symbol and count, even when many stories
   ctx.renderTickerMap(counts,map);
   assert.equal(map.children[0]['data-holding'],'true');
   assert.equal(map.children[1]['data-holding'],undefined);
+  assert.equal(map.children[0]['data-outside-watchlist'],undefined);
+  assert.equal(map.children[1]['data-outside-watchlist'],undefined);
+  assert.equal(map.children[2]['data-outside-watchlist'],'true');
   assert.equal(map.children.length,130);
   assert.equal(map.children[0].children[0].textContent,'T000');
   assert.equal(map.children[0].children[1].textContent,'1');

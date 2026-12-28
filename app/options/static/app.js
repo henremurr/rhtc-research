@@ -4816,6 +4816,7 @@ function toggleNewsMapGroup(name){
 }
 
 function renderTickerMap(counts,map){
+  const watchlist=new Set(state.watchlist.map(row=>row.symbol));
   const holdings=new Set(state.watchlist.filter(row=>
     row.symbol!=='CASH' && typeof row.quantity!=='boolean' && Number.isFinite(Number(row.quantity)) && Number(row.quantity)>0 &&
     (!selectedNewsTickerAccounts.size || selectedNewsTickerAccounts.has(row.account))
@@ -4837,6 +4838,9 @@ function renderTickerMap(counts,map){
     if(holdings.has(name)){
       tile.setAttribute('data-holding','true');
       tile.title+=', holding';
+    }else if(!watchlist.has(name)){
+      tile.setAttribute('data-outside-watchlist','true');
+      tile.title+=', outside universal watchlist';
     }
     tile.setAttribute('aria-label',tile.title);
     tile.style.setProperty('--topic-light',(18+13*Math.sqrt(count/largest))+'%');

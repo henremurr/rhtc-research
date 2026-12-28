@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=award-types-20261228">
+  <link rel="stylesheet" href="/options/static/app.css?v=watchlist-grey-20261228">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=trade-print-position">
   <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
@@ -44,6 +44,7 @@
   border-color:var(--call-alternative-border);
   color:var(--call-alternative-ink);
 }
+.news-ticker-map-tile[data-outside-watchlist="true"][aria-pressed="false"]{background:hsl(0 0% calc(var(--topic-light) + 6%));border-color:#858585;color:#f5f5f5}
 .news-ticker-map-tile strong{font-weight:600;overflow-wrap:anywhere;text-align:center}
 .news-ticker-map-tile[aria-pressed="true"]{background:#176044;border-color:#74d6a5}
 .news-ticker-map-tile:focus-visible,#news-unmatched-tickers:focus-visible{outline:2px solid #ffd878;outline-offset:-2px}
@@ -302,7 +303,7 @@
                 <button class="news-search-submit" id="group-news-ticker" type="button" aria-pressed="false">Ticker</button>
               </div>
             </div>
-            <p id="news-ticker-map-note" hidden>Blue indicates holdings · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
+            <p id="news-ticker-map-note" hidden>Blue indicates holdings · gold indicates other watchlist tickers · grey indicates tickers outside the universal watchlist · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
             <div id="news-ticker-grid-controls" hidden>
               <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
               <div class="review-limit-control" id="news-ticker-account-control"><span>Accounts</span><details id="news-ticker-accounts"><summary class="news-search-submit" id="news-ticker-account-label">All tickers</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="Ticker accounts"><button class="news-search-submit" id="clear-news-ticker-accounts" type="button">All tickers</button><div id="news-ticker-account-items"></div></fieldset></details></div>
@@ -523,7 +524,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=award-types-20261228"></script>
+<script src="/options/static/app.js?v=watchlist-grey-20261228"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
