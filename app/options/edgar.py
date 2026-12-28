@@ -302,7 +302,10 @@ def saved_executive_takeaways(c, allowed):
 AccountFilter = Annotated[list[str] | None, Query()]
 
 
-def account_portfolio(c, account, peak=""):
+NO_SUMMARY = "no executive summary"
+
+
+def account_portfolio(c, account, peak="", analysis=""):
     portfolio = govinfo.portfolio_context(c)
     peaks = sorted({name for entry in portfolio for name in entry.get("peaks", []) if name})
     columns = {r[1] for r in c.execute("PRAGMA table_info(symbols)")}
@@ -325,6 +328,9 @@ def account_portfolio(c, account, peak=""):
     if selected or peak:
         portfolio = [dict(p, held=held[p["ticker"]]) for p in portfolio if p["ticker"] in held]
         portfolio.sort(key=lambda p: (not p["held"], p["ticker"]))
+    if analysis == NO_SUMMARY:
+        saved = {row[0] for row in c.execute("SELECT DISTINCT ticker FROM edgar_executive")}
+        portfolio = [p for p in portfolio if p["ticker"] not in saved]
     return portfolio, sorted(accounts), peaks
 
 
@@ -341,7 +347,7 @@ def filing_filter(portfolio,ticker,form,scope,analysis=""):
     else:
         where+=" AND ticker IN ("+",".join("?" for _ in filing_tickers)+")"; args.extend(sorted(filing_tickers))
     if form: where+=" AND form=?"; args.append(form)
-    if analysis:
+    if analysis and analysis != NO_SUMMARY:
         if analysis not in {"analyzed","unanalyzed","positive","negative","neutral"}:
             raise HTTPException(422, "Invalid analysis filter.")
         where += " AND NOT EXISTS" if analysis == "unanalyzed" else " AND EXISTS"
@@ -371,9 +377,11 @@ def ticker_indicators(c,portfolio,sentiment):
 def batch_candidates(ticker,form,scope,account=None,peak="",analysis="",sentiment=""):
     """Snapshot unique unsaved accessions, across every page of the current filters."""
     with closing(db()) as c:
-        portfolio, _, _ = account_portfolio(c, account, peak)
+        portfolio, _, _ = account_portfolio(c, account, peak, analysis)
         if sentiment:
             portfolio,_=ticker_indicators(c,portfolio,sentiment)
+        if analysis == NO_SUMMARY:
+            analysis = ""  # Already applied at ticker level.
         where,args=filing_filter(portfolio,ticker,form,scope,analysis or "unanalyzed")
         if analysis and analysis != "unanalyzed":
             return []  # Saved analyses are never billed again.
@@ -467,10 +475,10 @@ def holding_costs(c, portfolio, account=None, peak=""):
 
 
 @router.get("/filters")
-def filter_options(account:AccountFilter=None,peak:str="",sentiment:str=""):
+def filter_options(account:AccountFilter=None,peak:str="",sentiment:str="",analysis:str=""):
     """Allow portfolio selection even if the full filings response is unavailable."""
     with closing(db()) as c:
-        portfolio,accounts,peaks=account_portfolio(c,account,peak)
+        portfolio,accounts,peaks=account_portfolio(c,account,peak,analysis)
         indicators={}
         if sentiment:
             portfolio,indicators=ticker_indicators(c,portfolio,sentiment)
@@ -483,7 +491,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     with closing(db()) as c:
         cfg=config(c)
-        p,accounts,peaks=account_portfolio(c,account,peak)
+        p,accounts,peaks=account_portfolio(c,account,peak,analysis)
         p,indicators=ticker_indicators(c,p,sentiment)
         allowed={e["ticker"] for e in p}
         c.create_function("filing_sentiment",1,saved_takeaway_sentiment)
@@ -869,13 +877,13 @@ async def _executive_job(coverage,content,source):
 
 def executive_plan(ticker,form,scope,account,peak,analysis,sentiment,override):
     with closing(db()) as c:
-        portfolio,_,_=account_portfolio(c,account,peak)
+        portfolio,_,_=account_portfolio(c,account,peak,analysis)
         if sentiment:
             portfolio,_=ticker_indicators(c,portfolio,sentiment)
         c.create_function("filing_sentiment",1,saved_takeaway_sentiment)
         where,args=filing_filter(portfolio,ticker,form,scope,analysis)
         symbols={r[0] for r in c.execute("SELECT DISTINCT f.ticker"+where,args)}
-        if not form and not analysis:
+        if not form and analysis in ("", NO_SUMMARY):
             selected=set(ticker.split(",")) if ticker else None
             symbols.update(p["ticker"] for p in portfolio
                            if (not selected or p["ticker"] in selected)

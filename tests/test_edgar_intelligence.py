@@ -545,6 +545,13 @@ def test_edgar_holding_costs_are_aggregated_and_ui_only(monkeypatch,tmp_path):
     assert edgar.status(analysis="unanalyzed")["total"]==2
     assert edgar.batch_candidates("","","all",peak="AI/I",analysis="unanalyzed")==["ZERO"]
     assert edgar.batch_candidates("","","all",analysis="negative")==[]
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_executive VALUES ('saved','ZERO','{}')")
+        c.commit()
+    missing = edgar.status(analysis="no executive summary")
+    assert "ZERO" not in {p["ticker"] for p in missing["portfolio"]}
+    assert {f["ticker"] for f in missing["filings"]} == {"ABC", "DEF"}
+    assert edgar.batch_candidates("","","all",analysis="no executive summary") == ["DEF"]
 
 
 def test_saved_executive_remains_viewable_after_evidence_changes(monkeypatch,tmp_path):

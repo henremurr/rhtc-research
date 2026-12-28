@@ -77,7 +77,7 @@ for(const [value,label] of [["","All"],["positive","🟢 Positive"],["neutral","
 sentimentFilter.onchange=()=>{ticker.reset();ticker.populate([]);filtersChanged()};
 const standardPeaks=["AI/I","EFM/I","DS/I"];
 for(const name of standardPeaks)opt(peak,name,name);
-for(const label of ["All","Analyzed","Unanalyzed","Positive","Negative","Neutral"]){
+for(const label of ["All","Analyzed","Unanalyzed","No executive summary","Positive","Negative","Neutral"]){
  opt(analysis,label==="All"?"":label.toLowerCase(),label);
 }
 opt(form,"","All forms");
