@@ -352,10 +352,27 @@ def filing_filter(portfolio,ticker,form,scope,analysis=""):
     return where,args
 
 
-def batch_candidates(ticker,form,scope,account=None,peak="",analysis=""):
+def ticker_indicators(c,portfolio,sentiment):
+    if sentiment not in ("","positive","neutral","negative"):
+        raise HTTPException(422,"Invalid ticker sentiment.")
+    coverage=filing_coverage(c,portfolio)
+    executive=saved_executive_takeaways(c,{p["ticker"] for p in portfolio})
+    if sentiment:
+        matching={symbol for symbol,counts in coverage.items()
+                  if executive.get(symbol,counts.get("latest_sentiment"))==sentiment}
+        portfolio=[p for p in portfolio if p["ticker"] in matching]
+        coverage={k:v for k,v in coverage.items() if k in matching}
+        executive={k:v for k,v in executive.items() if k in matching}
+    return portfolio,{"filing_coverage":coverage,"executive_saved":sorted(executive),
+                      "executive_takeaways":executive}
+
+
+def batch_candidates(ticker,form,scope,account=None,peak="",analysis="",sentiment=""):
     """Snapshot unique unsaved accessions, across every page of the current filters."""
     with closing(db()) as c:
         portfolio, _, _ = account_portfolio(c, account, peak)
+        if sentiment:
+            portfolio,_=ticker_indicators(c,portfolio,sentiment)
         where,args=filing_filter(portfolio,ticker,form,scope,analysis or "unanalyzed")
         if analysis and analysis != "unanalyzed":
             return []  # Saved analyses are never billed again.
@@ -369,8 +386,8 @@ def batch_token(accessions):
 
 
 @router.get("/analysis-batch-preview")
-async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False,account:AccountFilter=None,peak:str="",analysis:str=""):
-    candidates=batch_candidates(ticker,form,scope,account,peak,analysis)
+async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False,account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str=""):
+    candidates=batch_candidates(ticker,form,scope,account,peak,analysis,sentiment)
     result={"count":len(candidates),"token":batch_token(candidates)}
     if override:
         with closing(db()) as c:
@@ -449,20 +466,24 @@ def holding_costs(c, portfolio, account=None, peak=""):
 
 
 @router.get("/filters")
-def filter_options(account:AccountFilter=None,peak:str=""):
+def filter_options(account:AccountFilter=None,peak:str="",sentiment:str=""):
     """Allow portfolio selection even if the full filings response is unavailable."""
     with closing(db()) as c:
         portfolio,accounts,peaks=account_portfolio(c,account,peak)
-        return {"peaks":peaks,"accounts":accounts,"portfolio":portfolio,
+        indicators={}
+        if sentiment:
+            portfolio,indicators=ticker_indicators(c,portfolio,sentiment)
+        return {**indicators,"peaks":peaks,"accounts":accounts,"portfolio":portfolio,
                 "holding_costs":holding_costs(c,portfolio,account,peak)}
 
 
 @router.get("")
-def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:AccountFilter=None,peak:str="",analysis:str=""):
+def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str=""):
     if scope not in {"holding","watchlist","all"}: raise HTTPException(422,"Invalid filing scope.")
     with closing(db()) as c:
         cfg=config(c)
         p,accounts,peaks=account_portfolio(c,account,peak)
+        p,indicators=ticker_indicators(c,p,sentiment)
         allowed={e["ticker"] for e in p}
         c.create_function("filing_sentiment",1,saved_takeaway_sentiment)
         where,args=filing_filter(p,ticker,form,scope,analysis)
@@ -476,9 +497,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
         finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
-        executive_takeaways=saved_executive_takeaways(c,allowed)
-        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"peaks":peaks,"accounts":accounts,"portfolio":p,"holding_costs":holding_costs(c,p,account,peak),"filing_coverage":filing_coverage(c,p),
-                "executive_saved":sorted(executive_takeaways), "executive_takeaways":executive_takeaways,
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"peaks":peaks,"accounts":accounts,"portfolio":p,"holding_costs":holding_costs(c,p,account,peak),**indicators,
                 "executive_running":EXECUTIVE_STATE.get("ticker") if EXECUTIVE_STATE.get("state")=="running" else None,
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 
@@ -646,11 +665,11 @@ async def _batch_analysis_job(accessions,override_budget=None):
 
 
 @router.post("/analysis-batch-start")
-async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None,peak:str="",analysis:str=""):
+async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str=""):
     global ANALYSIS_TASK
     if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
         raise HTTPException(409,"EDGAR is busy. Try again shortly.")
-    accessions=batch_candidates(ticker,form,scope,account,peak,analysis)
+    accessions=batch_candidates(ticker,form,scope,account,peak,analysis,sentiment)
     if batch_token(accessions)!=token:
         raise HTTPException(409,"Matching unanalyzed filings changed. Preview Analyze all again.")
     if not accessions:

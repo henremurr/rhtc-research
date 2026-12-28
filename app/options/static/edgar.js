@@ -25,7 +25,7 @@ function multiFilter(name,changed){
  summary.style.cssText="cursor:pointer;padding:6px 12px;border:1px solid #728191;border-radius:16px";
  const list=node("div",menu);
  list.style.cssText="max-height:16rem;overflow:auto;padding:6px";
- const selected=new Set(), all="All "+name.toLowerCase()+"s";
+ const selected=new Set(), all=name==="Account"?"All":"All tickers";
  let choices=[];
  function update(){
   const label=selected.size===1?([...selected][0]||"No account"):selected.size+" selected";
@@ -65,12 +65,16 @@ function filterSelect(name){
 }
 const peak=filterSelect("Peak");
 const account=multiFilter("Account",()=>{ticker.reset();ticker.populate([]);filtersChanged()});
+const sentimentFilter=filterSelect("Ticker sentiment");
 const ticker=multiFilter("Ticker",filtersChanged);
 const analysis=filterSelect("Analysis");
 node("span",filters,"Form");const form=node("select",filters);
 const holdingCost=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const opt=(select,value,label)=>{const o=node("option",select,label);o.value=value;return o};
 opt(peak,"","All");
+for(const [value,label] of [["","All"],["positive","🟢 Positive"],["neutral","⚪ Neutral"],["negative","🔴 Negative"]])
+ opt(sentimentFilter,value,label);
+sentimentFilter.onchange=()=>{ticker.reset();ticker.populate([]);filtersChanged()};
 const standardPeaks=["AI/I","EFM/I","DS/I"];
 for(const name of standardPeaks)opt(peak,name,name);
 for(const label of ["All","Analyzed","Unanalyzed","Positive","Negative","Neutral"]){
@@ -107,7 +111,7 @@ const batchPrompt=node("div",panel);batchPrompt.hidden=true;
 const batchMessage=node("p",panel);batchMessage.setAttribute("role","status");batchMessage.setAttribute("aria-live","polite");batchMessage.hidden=true;
 const stopBatch=node("button",panel,"Stop after current filing");stopBatch.type="button";stopBatch.className="news-search-submit";stopBatch.hidden=true;
 let batchState={}, batchPending=false;
-function batchQuery(){return "?peak="+encodeURIComponent(peak.value)+"&analysis="+encodeURIComponent(analysis.value)+"&ticker="+encodeURIComponent(ticker.value)+[...account.selected].map(a=>"&account="+encodeURIComponent(a)).join("")+"&form="+encodeURIComponent(form.value)+"&scope="+encodeURIComponent(scope.value)}
+function batchQuery(){return "?peak="+encodeURIComponent(peak.value)+"&sentiment="+sentimentFilter.value+"&analysis="+encodeURIComponent(analysis.value)+"&ticker="+encodeURIComponent(ticker.value)+[...account.selected].map(a=>"&account="+encodeURIComponent(a)).join("")+"&form="+encodeURIComponent(form.value)+"&scope="+encodeURIComponent(scope.value)}
 function clearBatchPrompt(){batchPrompt.replaceChildren();batchPrompt.hidden=true}
 function showBatchMessage(message){batchMessage.hidden=!message;batchMessage.textContent=message}
 function renderBatch(b){
@@ -130,7 +134,7 @@ async function previewBatch(override=false){
   batchPrompt.hidden=false;
   if(!preview.count){node("p",batchPrompt,"No matching unanalyzed filings.");return}
   const scopeName=scope.options[scope.selectedIndex].textContent;
-  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(peak.value||"All peaks")+" · "+([...account.selected].map(a=>a||"No account").join(", ")||"All accounts")+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch and allows full-document analysis up to "+preview.character_limit.toLocaleString()+" characters per filing. Longer filings require more paid AI requests; filings above this ceiling are not truncated. Already saved analyses will not be rerun.":" Extended filings require Analyze all — override or individual approval."));
+  node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(peak.value||"All peaks")+(sentimentFilter.value?" · "+sentimentFilter.selectedOptions[0].text:"")+" · "+([...account.selected].map(a=>a||"No account").join(", ")||"All accounts")+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch and allows full-document analysis up to "+preview.character_limit.toLocaleString()+" characters per filing. Longer filings require more paid AI requests; filings above this ceiling are not truncated. Already saved analyses will not be rerun.":" Extended filings require Analyze all — override or individual approval."));
   const confirmBatch=button(batchPrompt,(override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
     if(q!==batchQuery()){clearBatchPrompt();return}
     batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
@@ -300,7 +304,7 @@ let comparison=[], comparisonSeed="", comparisonScroll=[0,0];
 
 function renderComparison(d){
   const symbols=d.portfolio.map(p=>p.ticker);
-  const seed=JSON.stringify([peak.value,[...account.selected],[...ticker.selected]]);
+  const seed=JSON.stringify([peak.value,sentimentFilter.value,[...account.selected],[...ticker.selected]]);
   if(seed!==comparisonSeed){
     comparisonSeed=seed;
     comparison=ticker.selected.size<=4?[...ticker.selected]:[];
@@ -569,7 +573,7 @@ function tickerLabel(p,d){
  return dot+p.ticker+(p.held?" · "+(Number.isFinite(d.holding_costs?.[p.ticker])?holdingCost.format(d.holding_costs[p.ticker]):"Cost unavailable"):"")+(coverage?.analyzed>0?" ✓":"")+(complete?" 📊":"")+(saved?" 🤔":"");
 }
 function renderFilters(d){
-loadedPortfolio=JSON.stringify([peak.value,...account.selected]);
+loadedPortfolio=JSON.stringify([peak.value,sentimentFilter.value,...account.selected]);
 const currentPeak=peak.value;
 const peaks=[...new Set([...(d.peaks||[]),...standardPeaks,currentPeak].filter(Boolean))];
 if(JSON.stringify(peaks)!==peak.dataset.choices){
@@ -609,7 +613,7 @@ async function load(setConfig){
    catch(e){
     if(![502,503,504].includes(e.status)||attempt>=2||!panel.open)throw e;
     status.textContent=e.message+" · Retrying…";
-    if(attempt===0&&loadedPortfolio!==JSON.stringify([peak.value,...account.selected])){
+    if(attempt===0&&loadedPortfolio!==JSON.stringify([peak.value,sentimentFilter.value,...account.selected])){
      try{
       const options=await request("/filters"+query);
       if(query===filingQuery())renderFilters(options);
