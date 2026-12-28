@@ -10,7 +10,8 @@ const enabled=input("Daily scan","checkbox"),time=input("Pacific time","time"),l
 limit.min=1;limit.max=600;lookback.min=1;lookback.max=90;
 const status=node("p",panel);status.setAttribute("role","status");
 const button=(parent,label,fn)=>{const b=node("button",parent,label);b.type="button";b.className="btn";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{b.disabled=false}};return b};
-async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});let d;try{d=await r.json()}catch(_){throw Error("EDGAR response unavailable (HTTP "+r.status+"). Refresh or reopen the filing; do not submit repeatedly.")}if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
+async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(path.startsWith("?")&&body===undefined&&[502,503,504].includes(r.status))throw Object.assign(Error("EDGAR request failed ("+r.status+")"),{status:r.status});
+let d;try{d=await r.json()}catch(_){throw Error("EDGAR response unavailable (HTTP "+r.status+"). Refresh or reopen the filing; do not submit repeatedly.")}if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
 button(controls,"Save schedule",async()=>{await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value)});await load(true)});
 button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});status.textContent="Scan started. No paid AI used.";setTimeout(()=>load(false),1500)});
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
@@ -70,6 +71,8 @@ node("span",filters,"Form");const form=node("select",filters);
 const holdingCost=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const opt=(select,value,label)=>{const o=node("option",select,label);o.value=value;return o};
 opt(peak,"","All");
+const standardPeaks=["AI/I","EFM/I","DS/I"];
+for(const name of standardPeaks)opt(peak,name,name);
 for(const label of ["All","Analyzed","Unanalyzed","Positive","Negative","Neutral"]){
  opt(analysis,label==="All"?"":label.toLowerCase(),label);
 }
@@ -146,7 +149,7 @@ stopBatch.onclick=async()=>{
  try{renderBatch(await request("/analysis-batch-stop",{}))}
  catch(e){showBatchMessage(e.message);stopBatch.disabled=false}
 };
-const filings=node("div",panel),page=node("div",panel);page.style.cssText="display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0";let offset=0, data=null, busy=false, pending=false, pendingConfig=false;
+const filings=node("div",panel),page=node("div",panel);page.style.cssText="display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0";let loadedPortfolio="", offset=0, data=null, busy=false, pending=false, pendingConfig=false;
 function filtersChanged(){clearBatchPrompt();offset=0;load(false)}
 peak.onchange=()=>{
  account.reset();account.populate([]);
@@ -565,9 +568,10 @@ function tickerLabel(p,d){
  const dot=Object.hasOwn(dots,sentiment)?dots[sentiment]:"";
  return dot+p.ticker+(p.held?" · "+(Number.isFinite(d.holding_costs?.[p.ticker])?holdingCost.format(d.holding_costs[p.ticker]):"Cost unavailable"):"")+(coverage?.analyzed>0?" ✓":"")+(complete?" 📊":"")+(saved?" 🤔":"");
 }
-function render(d){data=d;renderBatch(d.batch);history.replaceChildren();
+function renderFilters(d){
+loadedPortfolio=JSON.stringify([peak.value,...account.selected]);
 const currentPeak=peak.value;
-const peaks=[...new Set([...(d.peaks||[]),currentPeak].filter(Boolean))];
+const peaks=[...new Set([...(d.peaks||[]),...standardPeaks,currentPeak].filter(Boolean))];
 if(JSON.stringify(peaks)!==peak.dataset.choices){
  peak.dataset.choices=JSON.stringify(peaks);
  peak.replaceChildren();opt(peak,"","All");
@@ -577,6 +581,9 @@ if(JSON.stringify(peaks)!==peak.dataset.choices){
 account.populate(d.accounts.map(a=>[a,a||"No account"]));
 ticker.populate(d.portfolio.map(p=>[p.ticker,tickerLabel(p,d)]));
 
+}
+function render(d){data=d;renderBatch(d.batch);history.replaceChildren();
+renderFilters(d);
 status.textContent=(d.running?"Scanning…":"Idle")+" · "+d.used+"/"+d.config.daily_limit+" EDGAR requests today (UTC) · $0 paid AI during scans";
 for(const h of d.history){node("p",history,new Date(h.started).toLocaleString()+" · "+h.trigger+" · "+h.status+" · "+(h.requests||0)+" requests · "+(h.new||0)+" new · "+(h.scanned||0)+"/"+(h.watchlist||0)+" issuers · "+(h.financials||0)+" financial histories"+(h.unmapped?.length?" · Unmapped: "+h.unmapped.join(", "):"")+(h.errors?.length?" · "+h.errors.join("; "):""))}
 renderFinance(d);filingControls.clear();filings.replaceChildren();
@@ -591,6 +598,37 @@ range.setAttribute("role","status");range.style.fontVariantNumeric="tabular-nums
 if(d.more)button(page,"Next 100",()=>{offset+=100;return load(false)}).className="news-search-submit";
 }
 function filingQuery(){return batchQuery()+"&offset="+offset}
-async function load(setConfig){if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}busy=true;const query=filingQuery();try{const d=await request(query);if(setConfig){enabled.checked=d.config.enabled;time.value=d.config.scan_time;limit.value=d.config.daily_limit;lookback.value=d.config.lookback}if(query===filingQuery())render(d)}catch(e){status.textContent=e.message}finally{busy=false;if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}}}
+async function load(setConfig){
+ if(busy){pending=true;pendingConfig=pendingConfig||setConfig;return}
+ busy=true;
+ const query=filingQuery();
+ try{
+  let d;
+  for(let attempt=0; ;attempt++){
+   try{d=await request(query);break}
+   catch(e){
+    if(![502,503,504].includes(e.status)||attempt>=2||!panel.open)throw e;
+    status.textContent=e.message+" · Retrying…";
+    if(attempt===0&&loadedPortfolio!==JSON.stringify([peak.value,...account.selected])){
+     try{
+      const options=await request("/filters"+query);
+      if(query===filingQuery())renderFilters(options);
+     }catch{ /* Keep existing choices while the status request retries. */ }
+    }
+    await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));
+    if(!panel.open||query!==filingQuery())return;
+   }
+  }
+  if(setConfig||!data){
+   enabled.checked=d.config.enabled;time.value=d.config.scan_time;
+   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;
+  }
+  if(query===filingQuery())render(d);
+ }catch(e){status.textContent=e.message}
+ finally{
+  busy=false;
+  if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}
+ }
+}
 panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.analysis_running||data?.executive_running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();

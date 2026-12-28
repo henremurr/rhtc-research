@@ -357,6 +357,9 @@ def test_holding_filing_coverage_ignores_filters_and_requires_complete_briefs(mo
                 c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(accession,json.dumps({"briefing":"complete"})))
         c.commit()
     snapshot=edgar.status(ticker="HELD",form="10-Q",scope="holding")
+    options=edgar.filter_options()
+    assert options["portfolio"]==snapshot["portfolio"]
+    assert options["accounts"]==snapshot["accounts"] and options["peaks"]==snapshot["peaks"]
     assert snapshot["total"]==1
     assert snapshot["filing_coverage"]=={"HELD":{"total":102,"analyzed":101},"EMPTY":{"total":0,"analyzed":0},
                                         "WATCH":{"total":3,"analyzed":2,"latest_sentiment":"negative"}}
