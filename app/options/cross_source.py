@@ -90,7 +90,7 @@ def metadata(row):
         return {}
 
 
-def view(c,today,days=90,ticker="",peak="",held=False):
+def view(c,today,days=90,ticker="",peak="",held=False,*,signal_inputs=False):
     cutoff=(today-timedelta(days=days-1)).isoformat()
     end=today.isoformat()
     universe={p["ticker"]:p for p in govinfo.portfolio_context(c)
@@ -199,8 +199,22 @@ def view(c,today,days=90,ticker="",peak="",held=False):
     for t,p in universe.items():
         if peak and peak not in p["peaks"] or held and not p["held"]:continue
         counts={s:len(found[t][s]) for s in SOURCES}
-        matrix.append({**p,"counts":counts,"source_count":sum(bool(x) for x in counts.values()),
-                       "excluded_awards":excluded_awards[t]})
+        row={**p,"counts":counts,"source_count":sum(bool(x) for x in counts.values()),
+             "excluded_awards":excluded_awards[t]}
+        if signal_inputs:
+            events=[e for items in found[t].values() for e in items]
+            recent=(today-timedelta(days=6)).isoformat()
+            positive=[e for e in events if e["source"]=="awards" and e.get("amount") is not None and Decimal(e["amount"])>0]
+            negative=[e for e in events if e["source"]=="awards" and e.get("amount") is not None and Decimal(e["amount"])<0]
+            policy=[e for e in events if e["source"] in {"govinfo","lobbying"}]
+            def latest(items):return sorted(items,key=lambda e:(e["date"],e["url"]),reverse=True)[:3]
+            row["signal_inputs"]={"positive_actions":len(positive),"negative_actions":len(negative),
+                "policy_7d":sum(e["date"]>=recent for e in policy),
+                "policy_30d":len(policy),"sec_7d":sum(e["source"]=="edgar" and e["date"]>=recent for e in events),
+                "net_obligations":{k:format(totals[t][k],"f") if included[t][k] else None for k in ("contracts","grants")},
+                "evidence":{"positive":latest(positive),"negative":latest(negative),"policy":latest(policy),
+                            "sec":latest([e for e in events if e["source"]=="edgar" and e["date"]>=recent])}}
+        matrix.append(row)
     matrix.sort(key=lambda x:(-x["source_count"],not x["held"],x["ticker"]))
     detail=None
     if ticker:

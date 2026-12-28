@@ -145,6 +145,15 @@ def recipients(c):
     return exact,{t:next(iter(p)) if len(p)==1 else "Cross-Peak" for t,p in peaks.items()},sorted(set(peaks)-mapped)
 
 
+def recipient_fingerprints(exact):
+    """Fingerprint per-ticker mappings for prospective local outcome validation."""
+    names=defaultdict(list)
+    for name,ticker in exact.items():
+        names[ticker].append(name)
+    return {ticker:hashlib.sha256(json.dumps(sorted(values),separators=(",",":")).encode()).hexdigest()
+            for ticker,values in names.items()}
+
+
 def plan(exact):
     # Interleave award families per recipient batch; rotate cursor when budget is exhausted.
     names=sorted(exact)
@@ -352,7 +361,8 @@ async def run(trigger="manual"):
                 jobs=plan(exact)
                 row=c.execute("SELECT value FROM news_meta WHERE key='usaspending_cursor'").fetchone()
                 cursor=int(row[0]) if row else 0
-            result.update(mapped_tickers=len(set(exact.values())),unmapped_tickers=missing,batches_total=len(jobs))
+            result.update(mapped_tickers=len(set(exact.values())),unmapped_tickers=missing,batches_total=len(jobs),
+                          recipient_fingerprints=recipient_fingerprints(exact))
             if not jobs and trigger!="test":
                 result["status"]="no eligible recipient names mapped"
                 return result

@@ -5282,3 +5282,6 @@ router.include_router(usaspending.router)
 
 from . import cross_source
 router.include_router(cross_source.router)
+
+from . import strategic_signals
+router.include_router(strategic_signals.router)
