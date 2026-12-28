@@ -34,7 +34,7 @@ FORMS = {"10-K","10-Q","8-K","20-F","40-F","6-K","4","3","5","S-1","S-3","424B2"
 REPORTS = {"10-K","10-Q","20-F","40-F","8-K","6-K"}
 ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 PATH = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?$")
-MAX_TEXT = 8_000_000
+MB = 1_000_000
 MAX_ANALYSIS = 240_000
 EXTENDED_ANALYSIS = 1_000_000
 ANALYSIS_TASK = None
@@ -51,6 +51,7 @@ class Settings(BaseModel):
     enabled: bool = True
     scan_time: str = Field(default="05:30",pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     daily_limit: int = Field(default=600,ge=1,le=600)
+    full_text_limit_mb: int = Field(default=8, ge=1, le=32, strict=True)
     lookback: int = Field(default=30,ge=1,le=90)
 
 def db():
@@ -513,6 +514,8 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
 @router.post("/settings")
 def save_settings(data:Settings):
     with closing(db()) as c:
+        if "full_text_limit_mb" not in data.model_fields_set:
+            data.full_text_limit_mb = config(c).full_text_limit_mb
         c.execute("INSERT OR REPLACE INTO edgar_config VALUES(1,?)",(data.model_dump_json(),))
         c.commit()
     return data
@@ -526,6 +529,13 @@ async def start(trigger:str="manual"):
     return {"started":True}
 
 @router.post("/analyze")
+def check_download_size(response, label, limit_mb):
+    size = len(response.content)
+    if size > limit_mb * MB:
+        raise HTTPException(422, f"{label} ({size:,} bytes) exceeds the {limit_mb} MB full-text safety limit. "
+                            "No partial analysis was performed.")
+
+
 @workflow("SEC EDGAR Document Analysis")
 async def analyze(accession:str,override:bool=False,extended:bool=False):
     # Saved briefings are always readable, including while a scan runs.
@@ -542,6 +552,7 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
             if cached: return {**json.loads(cached[0]),"cached":True}
             saved=c.execute("SELECT content FROM edgar_text WHERE accession=?",(accession,)).fetchone()
             portfolio=govinfo.portfolio_context(c)
+            limit_mb = config(c).full_text_limit_mb
         if saved: content=saved[0]
         else:
             budget=BATCH_OVERRIDE_BUDGET.get() or Budget(override)
@@ -552,7 +563,7 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
                         retrieval=d["base"]+d["name"].split("/")[-1]
                     response=await budget.get(http,retrieval,"filing text")
                 except httpx.HTTPStatusError as exc: raise HTTPException(502,f"SEC filing retrieval HTTP {exc.response.status_code}.") from None
-                if len(response.content)>MAX_TEXT: raise HTTPException(422,"Filing exceeds the full-text safety limit; no partial analysis was performed.")
+                check_download_size(response, "Filing", limit_mb)
                 content=response.text if d["name"].lower().endswith(".xml") else govinfo.official_text(response.text)
                 if not content.strip(): raise HTTPException(422,"Official filing text unavailable.")
                 if d["form"].removesuffix("/A") in {"8-K","6-K"}:
@@ -560,7 +571,7 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
                         full=await budget.get(http,d["base"]+accession+".txt","submission exhibits")
                     except httpx.HTTPStatusError as exc:
                         raise HTTPException(502,f"SEC exhibit retrieval HTTP {exc.response.status_code}. No incomplete analysis saved.") from None
-                    if len(full.content)>MAX_TEXT: raise HTTPException(422,"Submission exceeds the full-text safety limit; no partial analysis was performed.")
+                    check_download_size(full, "Submission", limit_mb)
                     for match in re.finditer(r"<DOCUMENT>(.*?)</DOCUMENT>",full.text,re.S|re.I):
                         section=match.group(1)
                         if re.search(r"<TYPE>EX-99(?:\.\d+)?\s",section,re.I):

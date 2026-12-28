@@ -694,3 +694,29 @@ def test_executive_batch_filters_confirmation_stop_and_cache(tmp_path,monkeypatc
         assert edgar.executive_saved("DEF")["partial"]
         assert edgar.executive_batch_preview(override=True)["count"]==0
     asyncio.run(exercise())
+
+
+def test_full_text_safety_limit(monkeypatch, tmp_path):
+    from contextlib import closing
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+    from app.options import edgar, news
+
+    monkeypatch.setattr(news, "db_path", lambda: tmp_path / "limits.sqlite")
+    assert edgar.Settings.model_validate_json("{}").full_text_limit_mb == 8
+    for invalid in [0, 33, 1.5, True]:
+        with pytest.raises(ValidationError):
+            edgar.Settings(full_text_limit_mb=invalid)
+    response = SimpleNamespace(content=bytes(9_000_000))
+    for label in ["Filing", "Submission"]:
+        with pytest.raises(HTTPException) as exc:
+            edgar.check_download_size(response, label, 8)
+        assert exc.value.status_code == 422
+        assert "9,000,000 bytes" in exc.value.detail
+        edgar.check_download_size(response, label, 9)
+    edgar.save_settings(edgar.Settings(full_text_limit_mb=16))
+    edgar.save_settings(edgar.Settings(lookback=20))
+    with closing(edgar.db()) as db:
+        assert edgar.config(db).full_text_limit_mb == 16

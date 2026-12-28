@@ -12,7 +12,15 @@ const status=node("p",panel);status.setAttribute("role","status");
 const button=(parent,label,fn)=>{const b=node("button",parent,label);b.type="button";b.className="btn";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{b.disabled=false}};return b};
 async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(path.startsWith("?")&&body===undefined&&[502,503,504].includes(r.status))throw Object.assign(Error("EDGAR request failed ("+r.status+")"),{status:r.status});
 let d;try{d=await r.json()}catch(_){throw Error("EDGAR response unavailable (HTTP "+r.status+"). Refresh or reopen the filing; do not submit repeatedly.")}if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
-button(controls,"Save schedule",async()=>{await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value)});await load(true)});
+const fullTextLimit=input("Full-text safety limit (MB)","number");
+fullTextLimit.min=1;fullTextLimit.max=32;fullTextLimit.required=true;
+fullTextLimit.title="1–32 MB per SEC filing or submission. AI character limits apply separately.";
+button(controls,"Save settings",async()=>{
+ if(!fullTextLimit.reportValidity())return;
+ await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value),full_text_limit_mb:fullTextLimit.valueAsNumber});
+ await load(true);
+});
+node("small",controls,"1–32 MB per SEC download. AI character limits apply separately.");
 button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});status.textContent="Scan started. No paid AI used.";setTimeout(()=>load(false),1500)});
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
 button(controls,"Test SEC API",async()=>{const d=await request("/run?trigger=test",{});await load(false);status.textContent="SEC API test: "+d.status+" · "+d.requests+" requests · "+(d.errors||[]).join("; ")});
@@ -142,7 +150,7 @@ function renderBatch(b){
   if(active)clearBatchPrompt();
   return;
  }
- showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings"+(batchState.override?" · Override SEC requests: "+batchState.override_requests+"/"+batchState.override_limit+(batchState.character_limit?" · Filing limit: "+batchState.character_limit.toLocaleString()+" characters":""):"")+" · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+(batchState.deferred?" · "+batchState.deferred+" deferred (identical request in progress). Check Unanalyzed later.":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
+ showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings"+(batchState.override?" · Override SEC requests: "+batchState.override_requests+"/"+batchState.override_limit+(batchState.character_limit?" · AI text limit: "+batchState.character_limit.toLocaleString()+" characters":""):"")+" · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+(batchState.deferred?" · "+batchState.deferred+" deferred (identical request in progress). Check Unanalyzed later.":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
  if(active)clearBatchPrompt();
 }
 async function previewBatch(override=false,executive=false){
@@ -658,7 +666,7 @@ async function load(setConfig){
   }
   if(setConfig||!data){
    enabled.checked=d.config.enabled;time.value=d.config.scan_time;
-   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;
+   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;fullTextLimit.value=d.config.full_text_limit_mb;
   }
   if(query===filingQuery())render(d);
  }catch(e){status.textContent=e.message}
