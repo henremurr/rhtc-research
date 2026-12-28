@@ -5547,7 +5547,7 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
             if previous:
                 drawing.add(Line(*previous, x, y, strokeColor=gold, strokeWidth=1.6))
             drawing.add(Circle(x, y, 3, fillColor=gold, strokeColor=dark_gold))
-            drawing.add(String(x, y + 7, tick[:16], textAnchor="middle", fontSize=8, fillColor=ink))
+            drawing.add(String(x, y + 7, tick[:16], textAnchor="middle", fontSize=8, fillColor=colors.HexColor("#C00000") if value < 0 else colors.black))
             previous = (x, y)
         story.append(drawing)
 
