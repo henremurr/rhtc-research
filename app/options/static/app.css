@@ -2669,6 +2669,8 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   text-align: start;
   white-space: nowrap;
 }
+.covered-call-comparison th { font-size: 10px; letter-spacing: .4px; }
+.covered-call-comparison td { font-size: 12px; }
 .covered-call-comparison thead th { background: var(--bg); white-space: normal; }
 .covered-call-comparison thead button {
   padding: 4px 0;
