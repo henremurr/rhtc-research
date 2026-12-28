@@ -68,7 +68,7 @@ const account=multiFilter("Account",()=>{ticker.reset();ticker.populate([]);filt
 const sentimentFilter=filterSelect("Ticker sentiment");
 const ticker=multiFilter("Ticker",filtersChanged);
 const analysis=filterSelect("Analysis");
-node("span",filters,"Form");const form=node("select",filters);
+const form=filterSelect("Form");
 const holdingCost=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const opt=(select,value,label)=>{const o=node("option",select,label);o.value=value;return o};
 opt(peak,"","All");
@@ -101,8 +101,7 @@ opt(form,"","All forms");
 const financials=node("div",panel);
 const filingHeader=node("div",panel);filingHeader.style.cssText="display:flex;flex-wrap:wrap;align-items:center;gap:12px";
 node("h3",filingHeader,"Recent official filings");
-const scopeLabel=node("label",filters,"Filing scope ");scopeLabel.style.cssText="display:flex;align-items:center;gap:8px";
-const scope=node("select",scopeLabel);scope.setAttribute("aria-label","Filing scope");
+const scope=filterSelect("Filing scope");
 for(const [value,label] of [["holding","Holding"],["watchlist","Watchlist"],["all","All scope"]])opt(scope,value,label);
 scope.value="all";
 const batchButton=node("button",filingHeader,"Analyze all");batchButton.type="button";batchButton.className="news-search-submit";
