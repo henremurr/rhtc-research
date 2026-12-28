@@ -3084,3 +3084,10 @@ body.news-mode .income-timeline { display: none; }
 #ticker-print-report .stock-edgar-grid svg text { fill:#344255 }
 #ticker-print-report .stock-edgar-grid svg [stroke="#dfbf66"] { stroke:#957124 }
 #ticker-print-report .stock-edgar-grid svg line:not([stroke-dasharray]) { stroke:#cbd2d9 }
+#news-award-control[hidden] { display:none }
+#news-award-filter-label { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+@media (min-width:981px) {
+  .news-view .table-header > .table-controls:has(#news-award-control:not([hidden])) {
+    grid-template-columns: minmax(0,1fr) minmax(0,1.1fr) repeat(3,minmax(0,1fr)) minmax(110px,1fr) minmax(0,2fr) auto;
+  }
+}

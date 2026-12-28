@@ -3234,6 +3234,7 @@ async def get_news(
     summary_preview: bool = False,
     sources: Annotated[list[str] | None, Query()] = None,
     topics: Annotated[list[str] | None, Query()] = None,
+    award_types: Annotated[list[str] | None, Query()] = None,
 ):
     query = """SELECT url,title,source,published_at,snippet,peak,topic,relevance_score,youtube_series,first_seen_at,last_seen_at,youtube_published,youtube_video_id,youtube_url,youtube_published_at,youtube_privacy_status,x_published,x_post_id,x_post_url,x_published_at,fact_check FROM news_items"""
     count_query = """SELECT
@@ -3315,6 +3316,28 @@ async def get_news(
         params.extend([term, term, term, q.strip(), q.strip()])
         filters.append("(length(published_at) >= 16 OR source='usaspending.gov') AND julianday(COALESCE(NULLIF(published_at,''),first_seen_at)) BETWEEN julianday(?) AND julianday(?)")
         params.extend([(current_utc - timedelta(hours=NEWS_SEARCH_HOURS)).isoformat(), current_utc.isoformat()])
+    # Count the other choices before applying this facet so multi-select stays usable.
+    award_filters = [range_filter, *filters, "topic = 'Government Contracts'", "source = 'usaspending.gov'"]
+    award_params = [*range_params, *params]
+    if relevance_filter:
+        award_filters.append(relevance_filter)
+    if sources:
+        award_filters.append("source IN (" + ",".join("?" for _ in sources) + ")")
+        award_params.extend(sources)
+    award_field = "COALESCE(NULLIF(TRIM(json_extract(a.metadata, '$.award_type')), ''), 'Unspecified')"
+    if award_types:
+        choices = list(dict.fromkeys(award_types))
+        if len(choices) > 250 or any(len(choice) > 100 for choice in choices):
+            raise HTTPException(400, "Choose valid award types.")
+        award_clause = (
+            "(topic IS NOT 'Government Contracts' OR source IS NOT 'usaspending.gov' OR "
+            "url NOT IN (SELECT a.url FROM usaspending_actions a WHERE a.category='contracts' AND "
+            + award_field + " NOT IN (" + ",".join("?" for _ in choices) + ")))"
+        )
+        filters.append(award_clause)
+        params.extend(choices)
+        topic_filters.append(award_clause)
+        topic_params.extend(choices)
     source_filters = [range_filter, *filters]
     if relevance_filter:
         source_filters.append(relevance_filter)
@@ -3334,6 +3357,11 @@ async def get_news(
     query += " ORDER BY last_seen_at DESC, COALESCE(NULLIF(published_at,''), first_seen_at) DESC"
     symbols = news_watchlist_symbols() if rank_missing or not summary_preview else None
     with closing(connect_db()) as connection:
+        has_awards = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='usaspending_actions'"
+        ).fetchone()
+        if award_types and not has_awards:
+            raise HTTPException(400, "No contract awards available. Clear the award type filter.")
         if rank_missing:
             unranked_rows = [dict(row) for row in connection.execute(
                 "SELECT url,title,snippet,story_content FROM news_items WHERE relevance_score IS NULL"
@@ -3367,6 +3395,12 @@ async def get_news(
         ).fetchone()))
         meta = {row["key"]: row["value"] for row in connection.execute("SELECT key,value FROM news_meta")}
         scan_status = latest_news_scan_status(connection)
+        award_counts = [dict(row) for row in connection.execute(
+            "SELECT " + award_field + " AS award_type, COUNT(*) AS count FROM news_items "
+            "JOIN usaspending_actions a USING(url) WHERE a.category='contracts' AND "
+            + " AND ".join(award_filters) + " GROUP BY award_type ORDER BY award_type COLLATE NOCASE",
+            award_params,
+        )] if has_awards else []
         source_counts = [dict(row) for row in connection.execute(
             "SELECT source, COUNT(*) AS count FROM news_items"
             + source_where
@@ -3406,6 +3440,7 @@ async def get_news(
         "topics": topics,
         "available_topics": available_topics,
         "source_counts": source_counts,
+        "award_type_counts": award_counts,
         "relevance_counts": relevance_counts,
         "story_range_counts": range_counts,
         "relevance_scan_at": meta.get("relevance_scan_at"),

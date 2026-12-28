@@ -9,16 +9,16 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=news-text-20261228">
+  <link rel="stylesheet" href="/options/static/app.css?v=award-types-20261228">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=trade-print-position">
   <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
   <style>
 .brief-positive::marker{color:#16834d}.brief-negative::marker{color:#c52d38}.brief-neutral::marker{color:#17202b}body[data-theme="dark"] .brief-positive::marker{color:#63d994}body[data-theme="dark"] .brief-negative::marker{color:#ff6674}body[data-theme="dark"] .brief-neutral::marker{color:#fff}
-#news-source-filter,#news-topic-filter{position:relative}
-#news-source-filter-label,#news-topic-filter-label{cursor:pointer;white-space:nowrap}
+#news-source-filter,#news-topic-filter,#news-award-filter{position:relative}
+#news-source-filter-label,#news-topic-filter-label,#news-award-filter-label{cursor:pointer;white-space:nowrap}
 .news-source-filter-options{min-width:min(230px,80vw);width:max-content;max-width:min(350px,80vw)}
-#news-source-filter-items,#news-topic-filter-items{max-height:min(320px,45vh);overflow:auto;overflow-wrap:anywhere}
+#news-source-filter-items,#news-topic-filter-items,#news-award-filter-items{max-height:min(320px,45vh);overflow:auto;overflow-wrap:anywhere}
 
 #news-relevance-menu{position:relative}
 #news-relevance-label{cursor:pointer;white-space:nowrap}
@@ -277,7 +277,17 @@
 <label><input type="checkbox" value="Medium" data-relevance-count="medium"><span>Medium · 0 stories</span></label>
 <label><input type="checkbox" value="Low" data-relevance-count="low"><span>Low · 0 stories</span></label>
 <label><input type="checkbox" value="Not ranked" data-relevance-count="not_ranked"><span>Not ranked · 0 stories</span></label>
-</fieldset></details><input id="news-relevance" type="hidden" value="All relevance"></div><div class="review-limit-control" role="group" aria-label="News source filter"><details id="news-source-filter"><summary class="news-search-submit" id="news-source-filter-label">All sources</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News sources"><button class="news-search-submit" id="clear-news-sources" type="button">All sources</button><div id="news-source-filter-items"></div></fieldset></details></div><div class="review-limit-control" role="group" aria-label="Topic filter"><details id="news-topic-filter"><summary class="news-search-submit" id="news-topic-filter-label">All topics</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News topics"><button class="news-search-submit" id="clear-news-topics" type="button">All topics</button><div id="news-topic-filter-items"></div></fieldset></details></div><form id="news-search-form" class="news-search-form"><label class="searchbox"><span>⌕</span><input id="news-search" type="search" placeholder="Search stories · last 6 hours" autocomplete="off" required></label><button id="news-search-submit" class="news-search-submit" type="submit" title="Search for stories published in the last 6 hours">Search web</button></form><button class="news-search-submit news-summarize-btn" id="summarize-news" type="button" title="Create a printable summary of stories matching the current filters">Summarize</button></div></div>
+</fieldset></details><input id="news-relevance" type="hidden" value="All relevance"></div><div class="review-limit-control" role="group" aria-label="News source filter"><details id="news-source-filter"><summary class="news-search-submit" id="news-source-filter-label">All sources</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News sources"><button class="news-search-submit" id="clear-news-sources" type="button">All sources</button><div id="news-source-filter-items"></div></fieldset></details></div><div class="review-limit-control" role="group" aria-label="Topic filter"><details id="news-topic-filter"><summary class="news-search-submit" id="news-topic-filter-label">All topics</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="News topics"><button class="news-search-submit" id="clear-news-topics" type="button">All topics</button><div id="news-topic-filter-items"></div></fieldset></details></div>
+<div class="review-limit-control" role="group" aria-label="Government Contracts award type filter" id="news-award-control" hidden>
+  <details id="news-award-filter">
+    <summary class="news-search-submit" id="news-award-filter-label">All award types</summary>
+    <fieldset class="news-relevance-options news-source-filter-options" aria-label="Award types">
+      <strong>Government Contracts only</strong>
+      <button class="news-search-submit" id="clear-news-awards" type="button">All award types</button>
+      <div id="news-award-filter-items"></div>
+    </fieldset>
+  </details>
+</div><form id="news-search-form" class="news-search-form"><label class="searchbox"><span>⌕</span><input id="news-search" type="search" placeholder="Search stories · last 6 hours" autocomplete="off" required></label><button id="news-search-submit" class="news-search-submit" type="submit" title="Search for stories published in the last 6 hours">Search web</button></form><button class="news-search-submit news-summarize-btn" id="summarize-news" type="button" title="Create a printable summary of stories matching the current filters">Summarize</button></div></div>
           <section id="news-topic-map-panel" aria-label="Topic heat map" hidden>
             <div class="news-topic-map-actions">
               <button class="news-search-submit" id="list-selected-news" type="button" disabled>List selected stories</button>
@@ -513,7 +523,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=holding-tiles-20261228"></script>
+<script src="/options/static/app.js?v=award-types-20261228"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

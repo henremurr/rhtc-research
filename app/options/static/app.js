@@ -3982,6 +3982,7 @@ async function summarizeFilteredNews(){
   const accountScope=allowedTickers===null?'All tickers':[...selectedNewsTickerAccounts].map(newsAccountLabel).join(', ');
   const scope=[...filters,
     ['Topic','topics',{value:[...selectedTopicFilters].join(', ')||'All topics'}],
+    ...(selectedNewsAwards.size?[['Contract award types','award_types',{value:[...selectedNewsAwards].join(', ')}]]:[]),
     ['News source','sources',{value:[...selectedNewsSources].join(', ')||'All sources'}],
     ...(grouping==='ticker'?[['Ticker accounts','accounts',{value:accountScope}]]:[]),
     ['Heat-map selection ('+grouping+')','selection',{value:[...chosenGroups].join(', ')||'All matching stories'}]
@@ -4571,10 +4572,12 @@ newsTopicFilter.addEventListener('keydown',event=>{
     $('#news-topic-filter-label').focus();
   }
 });
+const selectedNewsAwards=new Set();
 const selectedNewsSources=new Set();
 const newsSourceFilter=$('#news-source-filter');
 
 function appendNewsSources(params){
+  for(const award of selectedNewsAwards)params.append('award_types',award);
   for(const source of selectedNewsSources)params.append('sources',source);
 }
 
@@ -4590,21 +4593,24 @@ function resetNewsSources(){
 }
 
 function updateNewsSourceOptions(sources){
-  const items=$('#news-source-filter-items');
-  const options=new Map(sources.map(({source,count})=>[source??'',count]));
-  for(const source of selectedNewsSources)if(!options.has(source))options.set(source,0);
+  renderNewsChoices($('#news-source-filter-items'),selectedNewsSources,
+    new Map(sources.map(({source,count})=>[source??'',count])));
+}
+
+function renderNewsChoices(items,selected,options){
+  for(const value of selected)if(!options.has(value))options.set(value,0);
   const scroll=items.scrollTop;
   const focused=items.contains(document.activeElement)?document.activeElement.value:null;
   items.replaceChildren();
-  for(const [source,count] of options){
+  for(const [value,count] of options){
     const label=document.createElement('label');
     const checkbox=document.createElement('input');
     checkbox.type='checkbox';
-    checkbox.value=source;
-    checkbox.checked=selectedNewsSources.has(source);
-    label.append(checkbox,(source||'Unknown source')+' · '+count.toLocaleString());
+    checkbox.value=value;
+    checkbox.checked=selected.has(value);
+    label.append(checkbox,(value||'Unknown source')+' · '+count.toLocaleString());
     items.append(label);
-    if(focused===source)checkbox.focus({preventScroll:true});
+    if(focused===value)checkbox.focus({preventScroll:true});
   }
   items.scrollTop=scroll;
 }
@@ -4622,6 +4628,39 @@ newsSourceFilter.addEventListener('keydown',event=>{
     event.stopPropagation();
     newsSourceFilter.open=false;
     $('#news-source-filter-label').focus();
+  }
+});
+
+const awardMenu=$('#news-award-filter');
+const awardLabel=$('#news-award-filter-label');
+function syncAwardLabel(){
+  const count=selectedNewsAwards.size;
+  awardLabel.textContent=count===0?'All award types':count===1?'1 award type':count+' award types';
+  awardLabel.title=[...selectedNewsAwards].join(', ')||'Government Contracts only';
+}
+function updateAwardOptions(rows){
+  $('#news-award-control').hidden=!rows.length&&!selectedNewsAwards.size;
+  renderNewsChoices($('#news-award-filter-items'),selectedNewsAwards,
+    new Map(rows.map(row=>[row.award_type,row.count])));
+}
+awardMenu.addEventListener('change',event=>{
+  const option=event.target;
+  if(option.checked)selectedNewsAwards.add(option.value);else selectedNewsAwards.delete(option.value);
+  syncAwardLabel();
+  loadNews();
+});
+$('#clear-news-awards').addEventListener('click',()=>{
+  selectedNewsAwards.clear();
+  for(const option of awardMenu.querySelectorAll('input'))option.checked=false;
+  syncAwardLabel();
+  loadNews();
+});
+document.addEventListener('click',event=>{if(!awardMenu.contains(event.target))awardMenu.open=false});
+awardMenu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&awardMenu.open){
+    event.stopPropagation();
+    awardMenu.open=false;
+    awardLabel.focus();
   }
 });
 
@@ -5067,6 +5106,7 @@ async function loadNews({quiet=false,reuse=false}={}){
     const data=await response.json();
     if(sequence!==newsLoadSequence)return;
     updateNewsSourceOptions(data.source_counts||[]);
+    updateAwardOptions(data.award_type_counts||[]);
     if(updateNewsTopicOptions(data.available_topics||data.topics||[],data.topics||[]))return loadNews({quiet});
     updateNewsRelevanceOptions(data.relevance_counts||{});
     updateNewsStoryRangeCounts(data.story_range_counts);
