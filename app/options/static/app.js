@@ -58,7 +58,7 @@ function peakName(peak){return ({'AI/I':'AI / Infrastructure','EFM/I':'Energy / 
 function compactPeakName(peak){return ({'AI/I':'AI/I','EFM/I':'EFM/I','DS/I':'DS/I','Other':'Other'})[peak]||peak}
 function updateWatchlistCounts(){$('#count-overview').textContent=state.watchlist.length}
 function updateStorageNote(){const note=$('#symbol-storage-status');note.textContent=state.editingEnabled?'This shared list is saved on the RHTC server and appears in every browser.':'Shared editing is locked until Railway has a persistent Volume mounted at /data (RHTC_DATA_DIR=/data).';$('#import-browser-list').hidden=!(state.migrationOpen&&Array.isArray(state.legacyWatchlist)&&state.legacyWatchlist.length)}
-async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;updateCustomAccounts(data.custom_accounts||[]);updateSavedScreenerFilters(data.saved_filters||[]);state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded();else if(newsMapGrouping==='ticker'&&selectedNewsTickerAccounts.size)renderNewsTopicMap(topicMapStories)}
+async function initializeWatchlist(){try{const response=await fetch('/options/api/watchlist');if(!response.ok)throw Error('Watchlist unavailable');const data=await response.json();state.watchlist=data.rows;updateCustomAccounts(data.custom_accounts||[]);updateSavedScreenerFilters(data.saved_filters||[]);state.migrationOpen=Boolean(data.migration_open);state.editingEnabled=Boolean(data.editing_enabled);try{const saved=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'null');if(state.migrationOpen&&Array.isArray(saved))state.legacyWatchlist=saved}catch(e){}updateWatchlistCounts();updateStorageNote()}catch(e){toast('Could not load the shared RHTC symbol list.');state.watchlist=[];updateWatchlistCounts()}if(state.mode!=='news')ensureScreenerLoaded();else if(newsMapGrouping==='ticker')renderNewsTopicMap(topicMapStories)}
 function setSymbolError(message=''){$('#symbol-error').textContent=message}
 function hasPositiveQuantity(r){const quantity=Number(r.quantity);return r.quantity!==null&&r.quantity!==undefined&&r.quantity!==''&&Number.isFinite(quantity)}
 function hasHoldingDetails(r){return hasPositiveQuantity(r)}
@@ -4777,6 +4777,10 @@ function toggleNewsMapGroup(name){
 }
 
 function renderTickerMap(counts,map){
+  const holdings=new Set(state.watchlist.filter(row=>
+    row.symbol!=='CASH' && typeof row.quantity!=='boolean' && Number.isFinite(Number(row.quantity)) && Number(row.quantity)>0 &&
+    (!selectedNewsTickerAccounts.size || selectedNewsTickerAccounts.has(row.account))
+  ).map(row=>row.symbol));
   // A large unmatched group must not crowd out individual companies.
   const unmatched=counts.get('No ticker matched')||0;
   const unmatchedButton=$('#news-unmatched-tickers');
@@ -4791,6 +4795,10 @@ function renderTickerMap(counts,map){
     tile.type='button';
     tile.className='news-ticker-map-tile';
     tile.title=name+', '+count+' '+(count===1?'story':'stories');
+    if(holdings.has(name)){
+      tile.setAttribute('data-holding','true');
+      tile.title+=', holding';
+    }
     tile.setAttribute('aria-label',tile.title);
     tile.style.setProperty('--topic-light',(18+13*Math.sqrt(count/largest))+'%');
     const sync=()=>tile.setAttribute('aria-pressed',String(selectedNewsGroups.has(name)));
@@ -4981,7 +4989,7 @@ newsTickerAccountMenu.addEventListener('keydown',event=>{
   }
 });
 document.addEventListener('rhtc:watchlist-changed',()=>{
-  if(newsMapGrouping==='ticker'&&selectedNewsTickerAccounts.size)renderNewsTopicMap(topicMapStories);
+  if(newsMapGrouping==='ticker')renderNewsTopicMap(topicMapStories);
 });
 $('#news-ticker-order').addEventListener('change',event=>{
   newsTickerOrder=event.target.value==='count'?'count':'ticker';

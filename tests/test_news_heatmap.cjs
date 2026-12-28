@@ -41,11 +41,14 @@ test('ticker grid renders every matched symbol and count, even when many stories
   const map=element();
   const ctx=vm.createContext({
     $:id=>{if(!elements.has(id))elements.set(id,element());return elements.get(id);},
+    state:{watchlist:[{symbol:'T000',quantity:2},{symbol:'T001',quantity:0}]},
     renderNewsTopicMap:()=>{},document:{createElement:element},updateTopicMapSelection:()=>{},
   });
   vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
   const counts=new Map([['No ticker matched',5000],...Array.from({length:130},(_,i)=>['T'+String(i).padStart(3,'0'),i===1?4:1])]);
   ctx.renderTickerMap(counts,map);
+  assert.equal(map.children[0]['data-holding'],'true');
+  assert.equal(map.children[1]['data-holding'],undefined);
   assert.equal(map.children.length,130);
   assert.equal(map.children[0].children[0].textContent,'T000');
   assert.equal(map.children[0].children[1].textContent,'1');
