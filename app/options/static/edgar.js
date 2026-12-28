@@ -106,6 +106,12 @@ for(const [value,label] of [["holding","Holding"],["watchlist","Watchlist"],["al
 scope.value="all";
 const batchButton=node("button",filingHeader,"Analyze all");batchButton.type="button";batchButton.className="news-search-submit";
 const overrideBatch=node("button",filingHeader,"Analyze all — override");overrideBatch.type="button";overrideBatch.className="news-search-submit";overrideBatch.title="Confirm one batch with additional SEC requests and extended-length filing analysis";
+const executiveBatch=node("button",filingHeader,"Executive summary");
+const executiveOverride=node("button",filingHeader,"Executive summary — override");
+for(const control of [executiveBatch,executiveOverride]){
+ control.type="button";control.className="news-search-submit";
+ control.onclick=()=>previewBatch(control===executiveOverride,true);
+}
 const batchPrompt=node("div",panel);batchPrompt.hidden=true;
 const batchMessage=node("p",panel);batchMessage.setAttribute("role","status");batchMessage.setAttribute("aria-live","polite");batchMessage.hidden=true;
 const stopBatch=node("button",panel,"Stop after current filing");stopBatch.type="button";stopBatch.className="news-search-submit";stopBatch.hidden=true;
@@ -115,35 +121,63 @@ function clearBatchPrompt(){batchPrompt.replaceChildren();batchPrompt.hidden=tru
 function showBatchMessage(message){batchMessage.hidden=!message;batchMessage.textContent=message}
 function renderBatch(b){
  batchState=b||{};const active=batchState.state==="running";
- batchButton.disabled=overrideBatch.disabled=active||batchPending;batchButton.textContent=active?"Working…":"Analyze all";
+ executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=active||batchPending;batchButton.textContent=active&&!batchState.executive?"Working…":"Analyze all";
+ for(const control of [executiveBatch,executiveOverride]){
+  const override=control===executiveOverride;
+  const running=active&&batchState.executive&&batchState.override===override;
+  control.textContent=running?"Working…":override?"Executive summary — override":"Executive summary";
+  control.classList.toggle("edgar-working",!!running);
+ }
+ stopBatch.textContent=batchState.executive?"Stop after current ticker":"Stop after current filing";
  stopBatch.hidden=!active;stopBatch.disabled=!!batchState.stop_requested;
  if(!batchState.total)return;
  const processed=batchState.completed+batchState.failed+batchState.skipped+(batchState.deferred||0);
- const label=active?(batchState.stop_requested?"Stopping after current filing":"Working"):(batchState.state==="completed"?"Batch finished":"Batch stopped");
+ const label=active?(batchState.stop_requested?stopBatch.textContent.replace("Stop ","Stopping "):"Working"):(batchState.state==="completed"?"Batch finished":"Batch stopped");
+ if(batchState.executive){
+  showBatchMessage("Executive summary"+(batchState.override?" — override":"")+" · "+label+
+   (batchState.current?" · "+batchState.current:"")+" · "+processed+" of "+batchState.total+" tickers · "+
+   batchState.completed+" saved · "+batchState.failed+" failed · "+batchState.skipped+" already saved · "+
+   batchState.deferred+" deferred · Estimated AI cost (saved summaries only) $"+batchState.estimated_cost_usd.toFixed(4)+
+   (batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
+  if(active)clearBatchPrompt();
+  return;
+ }
  showBatchMessage(label+" ("+batchState.scope+" · "+(batchState.ticker||"All tickers")+" · "+(batchState.form||"All forms")+") · "+processed.toLocaleString()+" of "+batchState.total.toLocaleString()+" filings"+(batchState.override?" · Override SEC requests: "+batchState.override_requests+"/"+batchState.override_limit+(batchState.character_limit?" · Filing limit: "+batchState.character_limit.toLocaleString()+" characters":""):"")+" · "+batchState.completed+" saved · "+batchState.failed+" failed"+(batchState.skipped?" · "+batchState.skipped+" already saved":"")+(batchState.deferred?" · "+batchState.deferred+" deferred (identical request in progress). Check Unanalyzed later.":"")+" · Estimated AI cost (saved briefings only): $"+batchState.estimated_cost_usd.toFixed(4)+(batchState.unknown_cost?" · "+batchState.unknown_cost+" unknown cost":"")+(batchState.last_error?" · Last issue: "+batchState.last_error:""));
  if(active)clearBatchPrompt();
 }
-async function previewBatch(override=false){
+async function previewBatch(override=false,executive=false){
+ const endpoint=executive?"/executive-batch":"/analysis-batch";
  if(batchPending||batchState.state==="running")return;
- batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();
+ batchPending=true;executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();
  const q=batchQuery();
  try{
-  const preview=await request("/analysis-batch-preview"+q+"&override="+override);
+  const preview=await request(endpoint+"-preview"+q+"&override="+override);
   if(q!==batchQuery())return;
   batchPrompt.hidden=false;
+  if(executive){
+   node("p",batchPrompt,preview.count+" eligible tickers · "+preview.saved+" already saved · "+
+    preview.incomplete+" need more filing analyses · "+preview.unavailable+" unavailable or over the size limit.");
+   if(!preview.count)return;
+   node("p",batchPrompt,"Generate one paid executive summary per matching ticker across all pages? Each uses up to six quarters and all stored filings for that issuer. "+
+    (override?"Override allows "+preview.partial+" partial summaries. Unanalyzed filings contribute metadata only. ":"Only fully reviewed filing sets are included. ")+
+    "No new SEC requests. AI spending limits apply. Cost varies with evidence length.");
+   const names=node("p",batchPrompt,preview.tickers.join(", "));
+   names.style.cssText="max-height:7rem;overflow:auto";
+  }else{
   if(!preview.count){node("p",batchPrompt,"No matching unanalyzed filings.");return}
   const scopeName=scope.options[scope.selectedIndex].textContent;
   node("p",batchPrompt,"Analyze "+preview.count.toLocaleString()+" unanalyzed unique filings across all pages ("+scopeName+" · "+(peak.value||"All peaks")+(sentimentFilter.value?" · "+sentimentFilter.selectedOptions[0].text:"")+" · "+([...account.selected].map(a=>a||"No account").join(", ")||"All accounts")+" · "+(ticker.value||"All tickers")+" · "+(form.value||"All forms")+")? This creates paid AI briefings. Cost depends on filing length; existing analyses are free to view. Standard SEC rate and AI spending limits apply."+(override?" Override grants up to "+preview.override_limit.toLocaleString()+" additional SEC requests shared across this batch and allows full-document analysis up to "+preview.character_limit.toLocaleString()+" characters per filing. Longer filings require more paid AI requests; filings above this ceiling are not truncated. Already saved analyses will not be rerun.":" Extended filings require Analyze all — override or individual approval."));
-  const confirmBatch=button(batchPrompt,(override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
+  }
+  const confirmBatch=button(batchPrompt,(executive?(override?"Confirm override — summarize ":"Confirm summarize "):override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
     if(q!==batchQuery()){clearBatchPrompt();return}
-    batchPending=true;batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
-    try{renderBatch(await request("/analysis-batch-start"+q+"&token="+encodeURIComponent(preview.token)+"&override="+override+(override?"&override_limit="+preview.override_limit:""),{}));await load(false)}
+    batchPending=true;executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
+    try{renderBatch(await request(endpoint+"-start"+q+"&token="+encodeURIComponent(preview.token)+"&override="+override+(override&&!executive?"&override_limit="+preview.override_limit:""),{}));await load(false)}
     catch(e){await load(false);showBatchMessage(e.message)}
-    finally{batchPending=false;batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
+    finally{batchPending=false;executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
   });confirmBatch.className="news-search-submit";
   button(batchPrompt,"Cancel",async()=>clearBatchPrompt()).className="news-search-submit";
  }catch(e){showBatchMessage(e.message)}
- finally{batchPending=false;batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
+ finally{batchPending=false;executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
 }
 batchButton.onclick=()=>previewBatch(false);
 overrideBatch.onclick=()=>previewBatch(true);

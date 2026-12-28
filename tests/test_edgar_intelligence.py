@@ -640,3 +640,50 @@ def test_batch_defers_duplicate_and_continues(monkeypatch):
     assert edgar.BATCH_STATE["state"]=="completed"
     assert edgar.BATCH_STATE["deferred"]==edgar.BATCH_STATE["completed"]==1
     assert edgar.BATCH_STATE["failed"]==0
+
+
+def test_executive_batch_filters_confirmation_stop_and_cache(tmp_path,monkeypatch):
+    import asyncio, sqlite3, json, pytest
+    from contextlib import closing
+    from fastapi import HTTPException
+    from app.options import edgar, news
+    monkeypatch.setattr(news,"connect_db",lambda:sqlite3.connect(tmp_path/"summary.sqlite"))
+    monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[
+        {"ticker":"ABC","held":True},{"ticker":"DEF","held":False}])
+    monkeypatch.setattr(edgar,"BATCH_STATE",{})
+    monkeypatch.setattr(edgar,"EXECUTIVE_STATE",{})
+    monkeypatch.setattr(edgar,"ANALYSIS_TASK",None)
+    with closing(edgar.db()) as c:
+        for symbol in ["ABC","DEF"]:
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(symbol,symbol,"2026-01-01","4","{}"))
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)",("ABC",json.dumps({"briefing":"Reviewed"})))
+        c.commit()
+    calls=[]
+    async def generate(doc,content,portfolio):
+        calls.append(json.loads(content)["ticker"])
+        if len(calls)==1:
+            await edgar.batch_stop()
+        return {"briefing":"Test","estimated_cost_usd":0.05}
+    monkeypatch.setattr(edgar.govinfo,"generate_sec_executive_brief",generate)
+    async def exercise():
+        normal=edgar.executive_batch_preview()
+        assert normal["tickers"]==["ABC"] and normal["incomplete"]==1
+        assert edgar.executive_batch_preview(scope="watchlist",override=True)["tickers"]==["DEF"]
+        assert edgar.executive_batch_preview(form="10-Q")["count"]==0
+        with pytest.raises(HTTPException):
+            await edgar.executive_batch_start(normal["token"],override=True)
+        assert not calls
+        preview=edgar.executive_batch_preview(override=True)
+        assert preview["partial"]==1
+        await edgar.executive_batch_start(preview["token"],override=True)
+        await edgar.ANALYSIS_TASK
+        assert calls==["ABC"] and edgar.BATCH_STATE["state"]=="stopped"
+        assert edgar.BATCH_STATE["estimated_cost_usd"]==0.05
+        remaining=edgar.executive_batch_preview(override=True)
+        assert remaining["saved"]==1 and remaining["tickers"]==["DEF"]
+        await edgar.executive_batch_start(remaining["token"],override=True)
+        await edgar.ANALYSIS_TASK
+        assert calls==["ABC","DEF"] and edgar.BATCH_STATE["state"]=="completed"
+        assert edgar.executive_saved("DEF")["partial"]
+        assert edgar.executive_batch_preview(override=True)["count"]==0
+    asyncio.run(exercise())

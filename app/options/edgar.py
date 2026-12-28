@@ -855,7 +855,8 @@ async def _executive_job(coverage,content,source):
             c.commit()
         EXECUTIVE_STATE.update(state="completed",result=result)
     except HTTPException as exc:
-        EXECUTIVE_STATE.update(state="failed",error=str(exc.detail))
+        EXECUTIVE_STATE.update(state="failed",error=str(exc.detail),status=exc.status_code,
+                               duplicate=(exc.headers or {}).get("X-Research-Deferred")=="duplicate")
     except asyncio.CancelledError:
         EXECUTIVE_STATE.update(state="failed",error="Executive summary interrupted. No automatic retry.")
         raise
@@ -863,6 +864,114 @@ async def _executive_job(coverage,content,source):
         log.warning("EDGAR executive summary failed: %s",type(exc).__name__)
         EXECUTIVE_STATE.update(state="failed",error="Executive summary failed. No automatic retry.")
 
+
+
+def executive_plan(ticker,form,scope,account,peak,analysis,sentiment,override):
+    with closing(db()) as c:
+        portfolio,_,_=account_portfolio(c,account,peak)
+        if sentiment:
+            portfolio,_=ticker_indicators(c,portfolio,sentiment)
+        c.create_function("filing_sentiment",1,saved_takeaway_sentiment)
+        where,args=filing_filter(portfolio,ticker,form,scope,analysis)
+        symbols={r[0] for r in c.execute("SELECT DISTINCT f.ticker"+where,args)}
+        if not form and not analysis:
+            selected=set(ticker.split(",")) if ticker else None
+            symbols.update(p["ticker"] for p in portfolio
+                           if (not selected or p["ticker"] in selected)
+                           and (scope=="all" or bool(p.get("held"))==(scope=="holding")))
+        saved={r[0] for r in c.execute("SELECT fingerprint FROM edgar_executive")}
+    plan=[]
+    counts=dict(saved=0,incomplete=0,partial=0,unavailable=0)
+    for symbol in sorted(symbols):
+        try:
+            info,content,_=executive_snapshot(symbol)
+        except HTTPException as exc:
+            if exc.status_code!=422:
+                raise
+            counts["unavailable"]+=1
+            continue
+        key=info["fingerprint"]
+        if key in saved:
+            counts["saved"]+=1
+        elif len(content)>EXTENDED_ANALYSIS:
+            counts["unavailable"]+=1
+        elif info["missing"] and not override:
+            counts["incomplete"]+=1
+        else:
+            counts["partial"]+=int(bool(info["missing"]))
+            plan.append((symbol,key))
+    token=batch_token(["executive",str(override)]+[key for _,key in plan])
+    return plan,dict(count=len(plan),token=token,tickers=[s for s,_ in plan],**counts)
+
+
+@router.get("/executive-batch-preview")
+def executive_batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=False,
+                            account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str=""):
+    return executive_plan(ticker,form,scope,account,peak,analysis,sentiment,override)[1]
+
+
+async def _executive_batch_job(plan,override):
+    try:
+        for symbol,key in plan:
+            if BATCH_STATE.get("stop_requested"):
+                BATCH_STATE["state"]="stopped"
+                break
+            BATCH_STATE["current"]=symbol
+            info,content,source=executive_snapshot(symbol)
+            if info["fingerprint"]!=key or (info["missing"] and not override) or len(content)>EXTENDED_ANALYSIS:
+                BATCH_STATE.update(state="stopped",last_error=f"{symbol} evidence changed. Preview again.")
+                break
+            with closing(db()) as c:
+                if c.execute("SELECT 1 FROM edgar_executive WHERE fingerprint=?",(key,)).fetchone():
+                    BATCH_STATE["skipped"]+=1
+                    continue
+            EXECUTIVE_STATE.clear()
+            EXECUTIVE_STATE.update(state="running",ticker=symbol,fingerprint=key)
+            await _executive_job(info,content,source)
+            if EXECUTIVE_STATE.get("duplicate"):
+                BATCH_STATE["deferred"]+=1
+            elif EXECUTIVE_STATE["state"]=="completed":
+                BATCH_STATE["completed"]+=1
+                cost=EXECUTIVE_STATE["result"].get("estimated_cost_usd")
+                if isinstance(cost,(int,float)) and math.isfinite(cost) and cost>=0:
+                    BATCH_STATE["estimated_cost_usd"]+=cost
+                else:
+                    BATCH_STATE["unknown_cost"]+=1
+            else:
+                BATCH_STATE["failed"]+=1
+                BATCH_STATE["last_error"]=symbol+" · "+EXECUTIVE_STATE["error"]
+                if EXECUTIVE_STATE.get("status")!=422:
+                    BATCH_STATE["state"]="stopped"
+                    break
+        else:
+            BATCH_STATE["state"]="completed"
+    except asyncio.CancelledError:
+        BATCH_STATE.update(state="stopped",last_error="Batch interrupted. Saved summaries retained.")
+        raise
+    except Exception:
+        log.exception("Executive batch interrupted")
+        BATCH_STATE.update(state="stopped",last_error="Batch interrupted. Saved summaries retained.")
+    finally:
+        BATCH_STATE["current"]=None
+
+
+@router.post("/executive-batch-start")
+async def executive_batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,
+                                account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str=""):
+    global ANALYSIS_TASK
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
+        raise HTTPException(409,"EDGAR is busy. Try again shortly.")
+    plan,preview=await asyncio.to_thread(executive_plan,ticker,form,scope,account,peak,analysis,sentiment,override)
+    if not plan or preview["token"]!=token:
+        raise HTTPException(409,"Executive summary selection or evidence changed. Preview again.")
+    if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
+        raise HTTPException(409,"EDGAR is busy. Try again shortly.")
+    BATCH_STATE.clear()
+    BATCH_STATE.update(state="running",executive=True,total=len(plan),completed=0,failed=0,skipped=0,deferred=0,
+                       estimated_cost_usd=0.0,unknown_cost=0,current=None,stop_requested=False,
+                       ticker=ticker,form=form,scope=scope,last_error=None,override=override)
+    ANALYSIS_TASK=asyncio.create_task(_executive_batch_job(plan,override))
+    return dict(BATCH_STATE)
 
 @router.post("/executive-start")
 async def executive_start(ticker:str,fingerprint:str,allow_partial:bool=False):
