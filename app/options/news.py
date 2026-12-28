@@ -4527,11 +4527,22 @@ async def analyze_news_story(data: NewsAnalysisInput) -> dict[str, Any]:
         "Prefer primary sources and cite decisive evidence. Do not expand the search to unrelated themes or companies. "
         "Do not print raw URLs; citations are displayed separately."
     )
+    symbols = set((stored or {}).get("tickers", []))
+    if scope["tickers"]:
+        symbols.intersection_update(scope["tickers"])
+    prior = {}
+    if symbols:
+        from .edgar import saved_research, RESEARCH_POLICY
+        prior = await asyncio.to_thread(saved_research, sorted(symbols), max_tickers=6, filing_limit=1, chars=300)
+        if prior:
+            instructions += " " + RESEARCH_POLICY + " Use prior commentary only as leads for verification."
     prompt = (
         f"Selected scope (JSON): {json.dumps(scope, ensure_ascii=False)}\n"
         f"Lead story (JSON): {json.dumps(article, ensure_ascii=False)}"
     )
 
+    if prior:
+        prompt += "\nPrior SEC commentary: " + json.dumps(prior, ensure_ascii=False)
     try:
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=api_key, timeout=75, max_retries=0)
@@ -4872,6 +4883,14 @@ async def _build_news_summary(data: NewsSummaryInput, job_id: str | None = None)
         instructions += (" Only use supplementary prediction-market context when independently "
                          "corroborated by the selected stories and material to their scope. These are "
                          "unverified expectations, not facts or standalone trade signals; never cite them as news.")
+    symbols = sorted({ticker for source in references for ticker in source.get("tickers", [])})
+    if symbols:
+        from .edgar import saved_research, RESEARCH_POLICY
+        prior = await asyncio.to_thread(saved_research, symbols, max_tickers=6, filing_limit=1, chars=300)
+        if prior:
+            instructions += (" " + RESEARCH_POLICY + " Use this context only to prioritize questions "
+                             "supported by the selected stories. Never cite it as news or add outside claims.")
+            supplementary += "\nPrior SEC commentary: " + json.dumps(prior, ensure_ascii=False)
     prompt = (
         f"Selected scope (JSON): {json.dumps(scope, ensure_ascii=False)}\n"
         f"Matching stories: {len(sources)}; reviewed stories: {len(references)}.\n"

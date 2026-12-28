@@ -3023,7 +3023,7 @@ async def buffett_screen(data: BuffettScreenInput):
     names = {1:"Industry leader",2:"Cash-adjusted P/E at or below 5",3:"Dividend yield at least 6%",4:"Gross margin at least 60%",5:"Return on equity at least 20%",6:"Net profit margin at least 15%",7:"Asset-light; limited ongoing reinvestment required",8:"Durable products and independent pricing power through inflation",9:"Low debt and at least three-year cash survival under a severe revenue-drop scenario",10:"Widely recognized national brand",11:"Trustworthy management without a material record of misleading or exploiting shareholders",12:"Simple, focused core business",13:"Enduring demand with concentrated supply; frequent repeat purchase is favorable"}
     from app.options.forward_intelligence import ticker_context, POLICY
     prediction = await asyncio.to_thread(ticker_context,symbol,"buffett")
-    from .edgar import ticker_context as sec_context
+    from .edgar import ticker_context as sec_context, RESEARCH_POLICY
     edgar_evidence = await asyncio.to_thread(sec_context,symbol)
     instructions = (
         "Use evidence in this exact order: (1) review every saved stock analysis in newest-to-oldest order and compare how its thesis and rating changed; (2) review every fetched document from their cited source links; "
@@ -3101,7 +3101,7 @@ async def buffett_screen(data: BuffettScreenInput):
             "additionalProperties": False,
         }
         response = await request_analysis_with_web_search(
-            client, instructions=instructions + "\n" + POLICY + " Use market context solely to identify independent research questions about competitive advantage, pricing power, durable demand and structural risk. Never treat it as a criterion pass/fail input; only independently verified business evidence may affect the existing 13 criteria.",
+            client, instructions=instructions + "\n" + RESEARCH_POLICY + "\n" + POLICY + " Use market context solely to identify independent research questions about competitive advantage, pricing power, durable demand and structural risk. Never treat it as a criterion pass/fail input; only independently verified business evidence may affect the existing 13 criteria.",
             prompt=json.dumps({
                 "ticker": symbol,
                 "prediction_market_context": prediction,
@@ -3543,7 +3543,7 @@ async def assess_ceo_risk(data: BuffettScreenInput):
         raise HTTPException(503, "CEO Risk research requires OPENAI_API_KEY on the server.")
     from app.options.forward_intelligence import ticker_context, POLICY
     prediction = await asyncio.to_thread(ticker_context,symbol,"ceo")
-    from .edgar import ticker_context as sec_context
+    from .edgar import ticker_context as sec_context, RESEARCH_POLICY
     edgar_evidence = await asyncio.to_thread(sec_context,symbol)
     dimensions = [
         "CEO control over strategy, product, capital allocation, and key decisions",
@@ -3582,7 +3582,7 @@ async def assess_ceo_risk(data: BuffettScreenInput):
             "Discuss sudden temporary absence, permanent departure, and a damaging event such as scandal or loss of credibility. Separate documented facts from inference. Keep evidence concise and specific; do not invent source details."
         )
         response = await request_analysis_with_web_search(
-            client, instructions=instructions + "\n" + POLICY + " Investigate company-specific leadership, succession, governance and regulatory leads. No speculation about personal health or misconduct as fact; score the six existing dimensions on independently verified evidence only. Summarize any material lead and verification status in monitor_signals.",
+            client, instructions=instructions + "\n" + RESEARCH_POLICY + "\n" + POLICY + " Investigate company-specific leadership, succession, governance and regulatory leads. No speculation about personal health or misconduct as fact; score the six existing dimensions on independently verified evidence only. Summarize any material lead and verification status in monitor_signals.",
             prompt=json.dumps({"ticker": symbol, "peak": row["peak"], "risk_dimensions": dimensions,
                               "prediction_market_context": prediction, "cached_edgar_evidence": edgar_evidence, "recent_saved_stock_analysis": [dict(item) for item in saved]}, ensure_ascii=False),
             text={"format": {"type": "json_schema", "name": "ceo_risk_assessment", "strict": True, "schema": schema}},
@@ -4849,6 +4849,10 @@ async def generate_long_game_analysis(job_id, job, storage, activity):
         facts = portfolio_facts(watchlist, prices, now.date().isoformat())
         from app.options.prediction_markets import research_context
         facts["prediction_market_evidence"] = await asyncio.to_thread(research_context)
+        from .edgar import portfolio_research
+        sec = await asyncio.to_thread(portfolio_research, watchlist)
+        if sec:
+            facts["saved_sec_research"] = sec
         job["inputs"] = (facts, stock, ceo, news, timestamp)
         storage.save_inputs(job_id, job["inputs"])
     facts, stock, ceo, news, timestamp = job["inputs"]
@@ -5053,6 +5057,10 @@ async def generate_uncertainty_analysis(job_id, job, storage, activity):
         now = now_pacific()
         timestamp = now.strftime("%B %d, %Y at %I:%M %p %Z")
         facts = portfolio_facts(watchlist, prices, now.date().isoformat())
+        from .edgar import portfolio_research
+        sec = await asyncio.to_thread(portfolio_research, watchlist)
+        if sec:
+            facts["saved_sec_research"] = sec
         job["inputs"] = (facts, stock, ceo, news, timestamp)
         storage.save_inputs(job_id, job["inputs"])
     facts, stock, ceo, news, timestamp = job["inputs"]
@@ -5937,7 +5945,7 @@ async def analyze_stock(data: StockAnalysisInput):
 
     from app.options.forward_intelligence import ticker_context, POLICY, extract_fis_candidate, assess_fis_candidate, persist_fis
     prediction = await asyncio.to_thread(ticker_context,symbol,"stock")
-    from .edgar import ticker_context as sec_context
+    from .edgar import ticker_context as sec_context, RESEARCH_POLICY
     edgar_evidence = await asyncio.to_thread(sec_context,symbol)
     quote_fields = (
         "symbol", "description", "source", "quote_time", "price", "change", "change_pct", "bid", "ask",
@@ -5988,7 +5996,7 @@ async def analyze_stock(data: StockAnalysisInput):
         f"Analyze {symbol} for the RHTC Three Peaks research framework.\n"
         f"Quote and company metrics supplied by the dashboard: {quote_json}\n"
         f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
-        f"Cached official SEC filings and quarterly facts (verify dates and comparability): {json.dumps(edgar_evidence,ensure_ascii=False)}\n"
+        f"Cached SEC filings, quarterly facts and prior research (verify dates and comparability): {json.dumps(edgar_evidence,ensure_ascii=False)}\n"
         "Search the latest available company filings, earnings, guidance, and material news. If a metric is missing "
         "or appears stale or implausible, say so and do not invent a replacement."
     )
@@ -5996,7 +6004,7 @@ async def analyze_stock(data: StockAnalysisInput):
         from openai import AsyncOpenAI
         async with AsyncOpenAI(api_key=key, timeout=75, max_retries=0) as client:
             response = await request_analysis_with_web_search(
-                client, instructions + "\n" + ANALYSIS_POLICY, prompt,
+                client, instructions + "\n" + RESEARCH_POLICY + "\n" + ANALYSIS_POLICY, prompt,
                 workflow="Stock analysis", fallback_variable="RHTC_STOCK_ANALYSIS_FALLBACK_MODEL",
                 max_output_tokens=7000, max_tool_calls=6,
             )
@@ -6149,10 +6157,14 @@ async def analyze_call_contract(data: SymbolAnalysisInput, *, record: bool = Tru
         "shown separately by the application. Clearly distinguish facts from inference. Bid yield is bid divided by "
         "share price, not expected return. Do not give personalized financial advice or assume holdings/suitability."
     )
+    from .edgar import saved_research, RESEARCH_POLICY
+    prior = await asyncio.to_thread(saved_research, [symbol])
+    instructions += "\n" + RESEARCH_POLICY
     instructions += "\n" + POLICY + " Review the supplied event leads only for the displayed contract window. A market end date is not proof of an event date; independently establish timing before treating it as a pre-expiry catalyst. Preserve existing income, cushion and liquidity score rules. Unconfirmed events are monitoring leads, not score inputs."
     prompt = (
         f"Analyze ticker {symbol} (RHTC theme: {peak}).\n"
         f"Recorded accounts for this ticker (not verified balances): {[{k: r.get(k) for k in ('account', 'tax_status', 'funding_status', 'quantity')} for r in read_watchlist() if r.get('symbol') == symbol and (r.get('quantity') or 0) > 0]}\n"
+        f"Prior SEC research: {json.dumps(prior,ensure_ascii=False)}\n"
         f"Current dashboard quote/options snapshot, if available: {screen_json}\n"
         f"Supplementary prediction and strategic-calendar context: {json.dumps(prediction,ensure_ascii=False)}\n"
         "Search current public information, including the next earnings date, recent filings, guidance, and company news."
