@@ -4815,6 +4815,146 @@ function toggleNewsMapGroup(name){
   updateTopicMapSelection();
 }
 
+let classRenderVersion=0;
+function classifyNewsTickers(names,stories,context,limit){
+  const docs=new Map([...names].sort().map(name=>[name,new Map()]));
+  const ignored=new Set('the and are for this that from with have has was will its their into over about after not more than new company corp inc stock shares market reported report filing quarter revenue growth action award contract federal government type date modification recipient exact match description'.split(' '));
+  function add(doc,text,weight){
+    for(const word of String(text||'').toLowerCase().match(/[a-z]{3,}/g)||[]){
+      if(!ignored.has(word)&&!docs.has(word.toUpperCase()))doc.set(word,(doc.get(word)||0)+weight);
+    }
+  }
+  for(const story of stories){
+    for(const name of newsGroupNames(story,'ticker')){
+      const doc=docs.get(name);
+      if(!doc)continue;
+      add(doc,story.title,3);
+      add(doc,story.topic,2);
+      add(doc,story.snippet,1);
+      add(doc,story.fact_check?.findings,1);
+    }
+  }
+  const freq=new Map();
+  for(const [name,doc] of docs){
+    const info=context[name]||{};
+    add(doc,info.analysis,2);
+    if(info.industry)doc.set(info.industry.toLowerCase(),30);
+    for(const term of doc.keys())freq.set(term,(freq.get(term)||0)+1);
+  }
+  // Weight shared distinctive terms and normalize so prolific tickers don't dominate.
+  const normalize=doc=>{
+    const length=Math.sqrt([...doc.values()].reduce((n,v)=>n+v*v,0))||1;
+    for(const [term,v] of doc)doc.set(term,v/length);
+    return doc;
+  };
+  for(const doc of docs.values()){
+    for(const [term,v] of doc){
+      const n=freq.get(term);
+      doc.set(term,Math.log1p(v)*(0.3+Math.log((docs.size+1)/(1+n)))*(n===1?0.35:1));
+    }
+    normalize(doc);
+  }
+  const similarity=(doc,center)=>{
+    let score=0;
+    for(const [term,v] of doc)score+=v*(center.get(term)||0);
+    return score;
+  };
+  // Farthest-first seeds stay in their groups even when evidence is identical.
+  const groups=[],remaining=new Map([...docs.keys()].map(name=>[name,0]));
+  while(remaining.size&&groups.length<Math.min(limit,10)){
+    let seed,best=Infinity;
+    for(const [name,value] of remaining)if(value<best){seed=name;best=value;}
+    remaining.delete(seed);
+    const center=docs.get(seed);
+    groups.push({seed,center});
+    for(const [name,value] of remaining)remaining.set(name,Math.max(value,similarity(docs.get(name),center)));
+  }
+  if(!groups.length)return [];
+  for(let pass=0;pass<4;pass++){
+    for(const group of groups)group.members=[group.seed];
+    for(const name of remaining.keys()){
+      let winner,score=-1;
+      for(const group of groups){
+        const value=similarity(docs.get(name),group.center);
+        if(value>score||(value===score&&group.members.length<winner.members.length)){winner=group;score=value;}
+      }
+      winner.members.push(name);
+    }
+    for(const group of groups){
+      const sum=new Map();
+      for(const name of group.members)for(const [term,v] of docs.get(name))sum.set(term,(sum.get(term)||0)+v);
+      group.center=normalize(sum);
+    }
+  }
+  const used=new Set();
+  return groups.sort((a,b)=>b.members.length-a.members.length).map(({members,center})=>{
+    const terms=[...center].sort((a,b)=>b[1]-a[1]).map(([term])=>term).filter(term=>!used.has(term)).slice(0,2);
+    terms.forEach(term=>used.add(term));
+    const label=terms.map(term=>term[0].toUpperCase()+term.slice(1)).join(' · ')||members[0]+' group';
+    return {label,members:members.sort()};
+  });
+}
+
+async function renderNewsClasses(counts,map){
+  const version=++classRenderVersion;
+  const panel=$('#news-classes'),grid=$('#news-class-map'),status=$('#news-class-status');
+  const limit=Number($('#news-class-count').value);
+  panel.hidden=newsMapGrouping!=='ticker'||!limit;
+  if(panel.hidden)return;
+  const names=[...counts.keys()].filter(name=>name!=='No ticker matched').sort();
+  grid.replaceChildren();
+  map.replaceChildren();
+  status.textContent=names.length?'Grouping tickers…':'No matching tickers to group.';
+  if(!names.length)return;
+  const context=Object.create(null);
+  let failed=false;
+  for(let i=0;i<names.length;i+=400){
+    try{
+      const response=await fetch('/options/api/news/ticker-context',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(names.slice(i,i+400))});
+      if(!response.ok)throw Error();
+      Object.assign(context,await response.json());
+    }catch{failed=true;}
+    if(version!==classRenderVersion)return;
+  }
+  const groups=classifyNewsTickers(names,topicMapStories,context,limit);
+  const coverage=key=>names.filter(name=>context[name]?.[key]).length;
+  status.textContent=groups.length+' sub-classes · '+names.length+' tickers · '+coverage('analysis')+' with saved analysis · '+coverage('industry')+' with industry data. Shading shows ticker count. Select a class to see its tickers.'+(failed?' Some research was unavailable.':'');
+  function sync(){
+    for(const [i,button] of [...grid.children].entries()){
+      const members=groups[i].members;
+      const n=members.filter(name=>selectedNewsGroups.has(name)).length;
+      button.setAttribute('aria-pressed',n===members.length?'true':n?'mixed':'false');
+    }
+  }
+  for(const {label,members} of groups){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='news-ticker-map-tile';
+    button.style.setProperty('--topic-light',(18+13*Math.sqrt(members.length/groups[0].members.length))+'%');
+    button.title=members.join(', ');
+    const title=document.createElement('strong'),count=document.createElement('span');
+    title.textContent=label;
+    count.textContent=members.length+(members.length===1?' ticker':' tickers');
+    button.append(title,count);
+    button.addEventListener('click',()=>{
+      const clear=members.every(name=>selectedNewsGroups.has(name));
+      for(const name of members)clear?selectedNewsGroups.delete(name):selectedNewsGroups.add(name);
+      topicMapMode='map';
+      drawMembers();
+      updateTopicMapSelection();
+      showNewsTopicList();
+    });
+    grid.append(button);
+  }
+  function drawMembers(){
+    sync();
+    const visible=new Set(groups.filter(g=>g.members.some(name=>selectedNewsGroups.has(name))).flatMap(g=>g.members));
+    renderTickerMap(new Map([...counts].filter(([name])=>visible.has(name)||name==='No ticker matched')),map);
+  }
+  drawMembers();
+  map.onclick=sync;
+}
+
 function renderTickerMap(counts,map){
   const watchlist=new Set(state.watchlist.map(row=>row.symbol));
   const holdings=new Set(state.watchlist.filter(row=>
@@ -5001,8 +5141,11 @@ function renderNewsTopicMap(items){
   panel.hidden=!counts.size&&newsMapGrouping!=='ticker';
   map.classList.toggle('ticker-grid',newsMapGrouping==='ticker');
   $('#news-unmatched-tickers').hidden=true;
+  $('#news-class-control').hidden=newsMapGrouping!=='ticker';
+  map.onclick=null;
+  renderNewsClasses(counts,map);
   if(newsMapGrouping==='ticker'){
-    renderTickerMap(counts,map);
+    if(!Number($('#news-class-count').value))renderTickerMap(counts,map);
   }else if(topicMapOrder.length){
     const largest=Math.max(...counts.values());
     const topics=topicMapOrder.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
@@ -5033,6 +5176,11 @@ newsTickerAccountMenu.addEventListener('keydown',event=>{
 });
 document.addEventListener('rhtc:watchlist-changed',()=>{
   if(newsMapGrouping==='ticker')renderNewsTopicMap(topicMapStories);
+});
+$('#news-class-count').addEventListener('change',()=>{
+  selectedNewsGroups.clear();
+  topicMapMode='map';
+  renderNewsTopicMap(topicMapStories);
 });
 $('#news-ticker-order').addEventListener('change',event=>{
   newsTickerOrder=event.target.value==='count'?'count':'ticker';

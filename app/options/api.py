@@ -4172,6 +4172,35 @@ async def stock_funded_backlog(symbol: str):
     return await funded_backlog(symbol)
 
 
+@app.post("/api/news/ticker-context")
+def news_ticker_context(symbols: list[str]):
+    """Only use existing research and profiles for news grouping."""
+    from .edgar import saved_research
+    names = list(dict.fromkeys(s for s in symbols if SYMBOL_PATTERN.fullmatch(s)))
+    if len(names) > 400:
+        raise HTTPException(400, "Request up to 400 symbols at once.")
+    research = saved_research(names, max_tickers=len(names), filing_limit=1)
+    result = {}
+    with closing(connect_watchlist_db()) as db:
+        for symbol in names:
+            row = db.execute(
+                "SELECT summary, quote_json FROM stock_analysis_reports WHERE symbol=? "
+                "ORDER BY created_at DESC, report_id DESC LIMIT 1", (symbol,)
+            ).fetchone()
+            try:
+                quote = json.loads(row["quote_json"]) if row else {}
+            except (TypeError, ValueError):
+                quote = {}
+            metrics = _FINNHUB_METRICS_CACHE.get(symbol, (0, {}))[1]
+            profile = metrics.get("company_profile") or {}
+            saved = quote.get("company_profile") if isinstance(quote, dict) else {}
+            industry = profile.get("industry") or (saved.get("industry") if isinstance(saved, dict) else None)
+            analysis = [(row["summary"] or "")[:600]] if row else []
+            analysis.extend(item["excerpt"] for item in research.get(symbol, []))
+            result[symbol] = {"industry": industry, "analysis": " ".join(analysis).strip()}
+    return result
+
+
 @app.get("/api/company-profile/{symbol}")
 async def stock_company_profile(symbol: str):
     symbol = symbol.strip().upper()

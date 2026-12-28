@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=watchlist-grey-20261228">
+  <link rel="stylesheet" href="/options/static/app.css?v=ticker-classes-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=trade-print-position">
   <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
@@ -30,6 +30,11 @@
 #news-items[hidden],#news-list-scope[hidden],.news-topic-map-actions button[hidden]{display:none}
 #news-list-scope{margin:0;padding:12px;border-top:1px solid var(--line);font:600 14px var(--sans);color:var(--ink);scroll-margin-top:85px}
 .news-topic-map-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+#news-class-control{margin-left:auto}
+#news-class-status{font-size:13px;color:var(--muted);margin:8px 0}
+#news-class-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:6px;margin-bottom:10px}
+#news-class-map button{font-size:15px;white-space:normal}
+#news-class-map span{font-size:13px}
 .news-map-grouping{display:flex;align-items:center;gap:6px;margin-left:auto}
 .news-map-grouping button[aria-pressed="true"]{border-color:#c6a75e;color:#e3c77d;background:#332d22}
 #news-ticker-map-note{font-size:12px;color:var(--muted);margin:0 0 8px}
@@ -297,6 +302,9 @@
               <button class="news-delete-btn" id="delete-selected-news" type="button" disabled>Permanently delete selected stories</button>
               <button class="news-search-submit" id="fact-check-news" type="button" title="Fact-check saved stories in the selected groups" disabled>Fact Check</button>
               <button class="news-search-submit" id="stop-fact-check-news" type="button" hidden>Stop after current story</button>
+              <label id="news-class-control" hidden>Sub-classes
+                <select id="news-class-count" class="news-search-submit"><option value="0">Off</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
+              </label>
               <span id="news-topic-selection" role="status"></span>
               <div class="news-map-grouping" role="group" aria-label="Heat map grouping">
                 <button class="news-search-submit" id="group-news-topic" type="button" aria-pressed="true">Topic</button>
@@ -312,6 +320,10 @@
             <output id="news-fact-check-status" role="status"></output>
             <button type="button" class="news-search-submit" id="retry-news-checks" hidden>Retry deferred</button>
             <details id="news-check-errors" hidden><summary>Fact check issues</summary><ul></ul></details>
+            <div id="news-classes" hidden>
+              <p id="news-class-status" role="status"></p>
+              <div id="news-class-map"></div>
+            </div>
             <div id="news-topic-map"></div>
           </section>
           <h2 id="news-list-scope" hidden></h2>
@@ -524,7 +536,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=watchlist-grey-20261228"></script>
+<script src="/options/static/app.js?v=ticker-classes-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

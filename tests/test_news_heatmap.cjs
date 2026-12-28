@@ -185,3 +185,21 @@ test('custom research accounts include watchlist-only symbols in news and mixed 
   vm.runInContext("selectedNewsTickerAccounts.delete('CyberSecurity');",ctx);
   assert.deepEqual(Array.from(ctx.newsStoriesInAccountScope(),s=>s.url),['mu']);
 });
+
+test('sub-classes group distinct filtered tickers using stories, industry and saved analysis',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  const names=['AAA','BBB','CCC','DDD'];
+  const stories=[{tickers:['AAA','AAA','OUT'],title:'Radar sensors'},
+                 {tickers:['CCC'],title:'Solar panels'}, {tickers:[]}];
+  const context={BBB:{analysis:'Radar sensors'},DDD:{industry:'Solar'}};
+  const groups=ctx.classifyNewsTickers(names,stories,context,2);
+  assert.deepEqual(Array.from(groups,g=>g.members.join(',')),['AAA,BBB','CCC,DDD']);
+  assert.match(groups[0].label,/Radar/);
+  for(const n of [1,3,10]){
+    const sparse=ctx.classifyNewsTickers(names,[],{},n);
+    assert.equal(sparse.length,Math.min(n,names.length));
+    assert.deepEqual(Array.from(sparse.flatMap(g=>g.members)).sort(),names);
+  }
+  assert.equal(ctx.classifyNewsTickers([],[],{},5).length,0);
+});
