@@ -11,7 +11,7 @@ test('switching heatmap grouping clears stale selections and overlapping ticker 
     $:id=>{if(!controls.has(id))controls.set(id,{setAttribute(key,value){this[key]=value;}});return controls.get(id);},
     renderNewsTopicMap:items=>rendered=items,
   });
-  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicTile(')),ctx);
   vm.runInContext(`topicMapStories=[
     {url:'one',topic:'AI',tickers:['NVDA','MU','NVDA']},
     {url:'two',topic:'AI',tickers:['MU']},
@@ -44,7 +44,7 @@ test('ticker grid renders every matched symbol and count, even when many stories
     state:{watchlist:[{symbol:'T000',quantity:2},{symbol:'T001',quantity:0}]},
     renderNewsTopicMap:()=>{},document:{createElement:element},updateTopicMapSelection:()=>{},
   });
-  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicTile(')),ctx);
   const counts=new Map([['No ticker matched',5000],...Array.from({length:130},(_,i)=>['T'+String(i).padStart(3,'0'),i===1?4:1])]);
   ctx.renderTickerMap(counts,map);
   assert.equal(map.children[0]['data-holding'],'true');
@@ -90,7 +90,7 @@ test('multiple ticker accounts restrict all list actions to union of positive sh
     {symbol:'PL',account:'Fidelity IRA',quantity:-1},{symbol:'BW',account:'Fidelity IRA',quantity:'bad'},
     {symbol:'TEST',account:'Fidelity IRA',quantity:true}
   ]}});
-  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicTile(')),ctx);
   vm.runInContext(`topicMapStories=[
     {url:'one',topic:'AI',tickers:['MU','OKLO']},
     {url:'two',topic:'AI',tickers:['MU','NVDA']},
@@ -165,7 +165,7 @@ test('custom research accounts include watchlist-only symbols in news and mixed 
     {symbol:'PANW',account:'',quantity:0},{symbol:'MU',account:'Fidelity IRA',quantity:100},
     {symbol:'NVDA',account:'Fidelity IRA'},{symbol:'NET',account:'',quantity:0}
   ]}});
-  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicTile(')),ctx);
   vm.runInContext(`topicMapStories=[
     {url:'panw',topic:'Cybersecurity',tickers:['PANW','NVDA']},
     {url:'crwd',topic:'Cybersecurity',tickers:['CRWD','FTNT']},

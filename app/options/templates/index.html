@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=ticker-industries-2">
+  <link rel="stylesheet" href="/options/static/app.css?v=topic-rows-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=trade-print-position">
   <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
@@ -38,8 +38,8 @@
 .news-map-grouping{display:flex;align-items:center;gap:6px;margin-left:auto}
 .news-map-grouping button[aria-pressed="true"]{border-color:#c6a75e;color:#e3c77d;background:#332d22}
 #news-ticker-map-note{font-size:12px;color:var(--muted);margin:0 0 8px}
-#news-topic-map{height:clamp(280px,55vh,560px);display:flex;overflow:hidden}
-#news-topic-map:empty{display:none}
+#news-topic-map:not(.ticker-grid){height:clamp(280px,55vh,560px);display:flex;flex-direction:column;gap:5px;overflow-y:auto;scrollbar-gutter:stable}
+#news-topic-map:not(.ticker-grid):empty{display:none}
 #news-topic-map.ticker-grid{height:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,100px),1fr));gap:5px;overflow:visible}
 #news-topic-map.ticker-grid:empty{display:none}
 .news-ticker-map-tile{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:76px;padding:8px 4px;border:1px solid #796238;border-radius:4px;background:hsl(42 45% var(--topic-light));color:#fff7df;font:500 14px var(--sans);cursor:pointer}
@@ -67,18 +67,14 @@
 #news-unmatched-tickers{margin:0}
 #news-unmatched-tickers[aria-pressed="true"]{background:#176044;border-color:#74d6a5;color:#fff7df}
 #news-unmatched-tickers[hidden]{display:none}
-.news-topic-map-split{display:flex;min-width:0;min-height:0;width:100%;height:100%}
-.news-topic-map-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;padding:3px;border:1px solid #594b2f;border-radius:3px;background:hsl(42 45% var(--topic-light));color:#fff7df;cursor:pointer}
-.news-topic-map-tile span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.news-topic-row{display:flex;gap:5px;flex-shrink:0;min-height:110px}
+.news-topic-map-tile{box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;flex-basis:0;min-width:min(100%,175px);padding:30px 10px 14px;border:1px solid #796238;border-radius:4px;background:hsl(42 45% var(--topic-light));color:#fff7df;text-align:center}
+.news-topic-map-tile span{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 .news-topic-map-tile.is-selected{background:#176044;border-color:#74d6a5}
-.news-topic-map-tile{position:relative;cursor:default;container-type:size}
 .news-topic-tile-controls{position:absolute;top:2px;left:2px;right:2px;display:flex;justify-content:flex-end;gap:1px}
 .news-topic-tile-controls button{border:1px solid #c6a75e;border-radius:3px;background:#302a20;color:#fff7df;min-width:24px;min-height:24px;padding:0 4px;cursor:pointer}
 .news-topic-tile-controls button:focus-visible{outline:2px solid #ffd878;outline-offset:-2px}
 .news-topic-tile-controls button[aria-pressed="true"]{color:#a7efcb}
-@container (max-height:65px){.news-topic-tile-controls{position:static}.news-topic-tile-controls~span{display:none}}
-@container (max-width:72px){.news-topic-tile-controls button{min-width:0;padding:0 2px}.news-topic-tile-controls~span{display:none}}
-
 #dedupe-news{cursor:pointer}
 #dedupe-news:disabled{opacity:1;cursor:progress}
 #symbol-analysis-modal .analysis-header{display:grid;gap:4px;flex:none;margin:0 0 8px}
@@ -536,7 +532,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=ticker-industries-2"></script>
+<script src="/options/static/app.js?v=topic-rows-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

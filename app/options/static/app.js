@@ -4739,7 +4739,6 @@ async function refreshNewsScanStatus(){
 setInterval(refreshNewsScanStatus,15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshNewsScanStatus();});
 let topicMapStories=[];
-let topicMapOrder=[];
 let topicMapMode='map';
 const selectedNewsGroups=new Set();
 let newsMapGrouping='topic';
@@ -4787,7 +4786,6 @@ function setNewsMapGrouping(grouping){
   if(grouping===newsMapGrouping)return;
   newsMapGrouping=grouping;
   selectedNewsGroups.clear();
-  topicMapOrder=[];
   topicMapMode='map';
   $('#group-news-topic').setAttribute('aria-pressed',String(grouping==='topic'));
   $('#group-news-ticker').setAttribute('aria-pressed',String(grouping==='ticker'));
@@ -4947,56 +4945,66 @@ function renderTickerMap(counts,map){
   }));
 }
 
-function renderTopicMapBranch(topics,width,height){
-  if(topics.length===1){
-    const {name,count,light}=topics[0];
-    const tile=document.createElement('div');
-    tile.className='news-topic-map-tile';
-    tile.title=name+', '+count+' stories';
-    tile.style.setProperty('--topic-light',light+'%');
-
-    const controls=document.createElement('div');
-    controls.className='news-topic-tile-controls';
-    const select=document.createElement('button');
-    select.type='button';
-    select.title='Select '+name+' for the story list';
-    select.setAttribute('aria-label',select.title);
-    const syncSelection=()=>{
-      const selected=selectedNewsGroups.has(name);
-      select.textContent=selected?'●':'○';
-      select.setAttribute('aria-pressed',String(selected));
-      tile.classList.toggle('is-selected',selected);
-    };
+function renderTopicTile({name,count,weight,light}){
+  const tile=document.createElement('div');
+  tile.className='news-topic-map-tile';
+  tile.style.flexGrow=weight;
+  tile.title=name+', '+count+' stories';
+  tile.style.setProperty('--topic-light',light+'%');
+  const controls=document.createElement('div');
+  controls.className='news-topic-tile-controls';
+  const select=document.createElement('button');
+  select.type='button';
+  select.title='Select '+name+' for the story list';
+  select.setAttribute('aria-label',select.title);
+  const syncSelection=()=>{
+    const selected=selectedNewsGroups.has(name);
+    select.textContent=selected?'●':'○';
+    select.setAttribute('aria-pressed',String(selected));
+    tile.classList.toggle('is-selected',selected);
+  };
+  syncSelection();
+  select.addEventListener('click',()=>{
+    toggleNewsMapGroup(name);
     syncSelection();
-    select.addEventListener('click',()=>{
-      toggleNewsMapGroup(name);
-      syncSelection();
-    });
-    controls.append(select);
-    tile.append(controls);
-    for(const value of [name,count.toLocaleString()]){
-      const label=document.createElement('span');
-      label.textContent=value;
-      tile.append(label);
-    }
-    return tile;
+  });
+  controls.append(select);
+  tile.append(controls);
+  for(const value of [name,count.toLocaleString()]){
+    const label=document.createElement('span');
+    label.textContent=value;
+    tile.append(label);
   }
-  const total=topics.reduce((sum,topic)=>sum+topic.count,0);
-  let first=topics[0].count,cut=1;
-  while(cut<topics.length-1&&Math.abs(total/2-first-topics[cut].count)<Math.abs(total/2-first)){
-    first+=topics[cut].count;cut++;
-  }
-  const horizontal=width>=height;
-  const split=document.createElement('div');
-  split.className='news-topic-map-split';
-  split.style.flexDirection=horizontal?'row':'column';
-  for(const [group,fraction] of [[topics.slice(0,cut),first/total],[topics.slice(cut),1-first/total]]){
-    const child=renderTopicMapBranch(group,horizontal?width*fraction:width,horizontal?height:height*fraction);
-    child.style.flex='0 0 '+fraction*100+'%';
-    split.append(child);
-  }
-  return split;
+  return tile;
 }
+
+// Balance row lengths so a lone small topic never takes an entire final row.
+function layoutTopicRows(map,tiles){
+  const columns=Math.max(1,Math.floor((map.clientWidth+5)/185));
+  const rows=Math.ceil(tiles.length/columns);
+  const fragment=document.createDocumentFragment();
+  let start=0;
+  for(let i=0;i<rows;i++){
+    const end=Math.ceil(tiles.length*(i+1)/rows);
+    const row=document.createElement('div');
+    row.className='news-topic-row';
+    row.style.flexGrow=tiles[start].style.flexGrow;
+    row.style.minHeight=(110+18*(Number(row.style.flexGrow)-1))+"px";
+    row.append(...tiles.slice(start,end));
+    fragment.append(row);
+    start=end;
+  }
+  map.replaceChildren(fragment);
+}
+
+let topicMapWidth=0;
+const topicMapObserver=new ResizeObserver(([entry])=>{
+  const map=entry.target;
+  if(map.classList.contains('ticker-grid')||!map.clientWidth||map.clientWidth===topicMapWidth)return;
+  topicMapWidth=map.clientWidth;
+  layoutTopicRows(map,[...map.querySelectorAll('.news-topic-map-tile')]);
+});
+topicMapObserver.observe($('#news-topic-map'));
 
 let reclassifyingOther=false;
 function selectedOtherStories(){
@@ -5080,13 +5088,6 @@ function renderNewsTopicMap(items){
   const counts=new Map();
   const allowed=newsAccountTickerSet();
   for(const item of items)for(const name of newsGroupNames(item,newsMapGrouping,allowed)){counts.set(name,(counts.get(name)||0)+1)}
-  if(topicMapOrder.length!==counts.size||topicMapOrder.some(name=>!counts.has(name))){
-    topicMapOrder=[...counts.keys()];
-    for(let i=topicMapOrder.length-1;i>0;i--){
-      const j=Math.floor(Math.random()*(i+1));
-      [topicMapOrder[i],topicMapOrder[j]]=[topicMapOrder[j],topicMapOrder[i]];
-    }
-  }
   for(const name of selectedNewsGroups)if(!counts.has(name))selectedNewsGroups.delete(name);
   if(topicMapMode==='selected'&&!selectedNewsGroups.size)topicMapMode='map';
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
@@ -5098,11 +5099,16 @@ function renderNewsTopicMap(items){
   renderNewsClasses(counts,map);
   if(newsMapGrouping==='ticker'){
     if(!Number($('#news-class-count').value))renderTickerMap(counts,map);
-  }else if(topicMapOrder.length){
-    const largest=Math.max(...counts.values());
-    const topics=topicMapOrder.map(name=>({name,count:counts.get(name),light:18+13*Math.sqrt(counts.get(name)/largest)}));
-    map.replaceChildren(renderTopicMapBranch(topics,map.clientWidth||600,map.clientHeight||350));
-  }else map.replaceChildren();
+  }else{
+    const largest=Math.max(1,...counts.values());
+    const tiles=[...counts].sort(([a,n],[b,m])=>m-n||a.localeCompare(b))
+      .map(([name,count])=>renderTopicTile({
+        name,count,weight:1+Math.min(2,Math.log2(count)/3),
+        light:18+13*Math.sqrt(count/largest)
+      }));
+    topicMapWidth=map.clientWidth;
+    layoutTopicRows(map,tiles);
+  }
   updateTopicMapSelection();
   showNewsTopicList();
 }
