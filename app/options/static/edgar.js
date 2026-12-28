@@ -16,7 +16,7 @@ button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});stat
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
 button(controls,"Test SEC API",async()=>{const d=await request("/run?trigger=test",{});await load(false);status.textContent="SEC API test: "+d.status+" · "+d.requests+" requests · "+(d.errors||[]).join("; ")});
 button(controls,"Refresh",()=>load(true));
-node("p",panel,"Issuer filings and XBRL are free. Scheduled retrieval uses no paid AI. Form 4 filings are alerts, not confirmed purchases/sales. Quarterly values use direct quarterly facts; missing values are not zero. Ticker amounts are total recorded position cost (quantity × cost/share, selected accounts). 📊 Holdings have no outstanding stored filings (including zero retrieved); this does not certify SEC coverage. 🤔 Saved executive assessment available (View saved summary). 🟢 Positive, 🔴 negative, ⚪ neutral takeaway from the latest saved executive assessment.");
+node("p",panel,"Issuer filings and XBRL are free. Scheduled retrieval uses no paid AI. Form 4 filings are alerts, not confirmed purchases/sales. Quarterly values use direct quarterly facts; missing values are not zero. Ticker amounts are total recorded position cost (quantity × cost/share, selected accounts). ✓ Filing analysis available. 📊 No outstanding stored filings (includes holdings with zero retrieved). SEC coverage may be incomplete. 🤔 Saved executive assessment available (View saved summary). 🟢 Positive, 🔴 negative, ⚪ neutral takeaway from the latest saved executive assessment or, if none, the most recent analyzed filing.");
 const history=node("div",panel), filters=node("div",panel);filters.style.cssText="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start";
 function multiFilter(name,changed){
  const menu=node("details",filters);
@@ -558,12 +558,12 @@ briefingContent(modal,d.briefing);
 if(d.url){const a=node("a",modal,d.kind==="executive"?"Open official XBRL facts":"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener"}modal.addEventListener("close",()=>modal.remove());modal.showModal()}
 function tickerLabel(p,d){
  const coverage=d.filing_coverage?.[p.ticker];
- const complete=p.held&&Number.isInteger(coverage?.total)&&coverage.total>=0&&coverage.analyzed===coverage.total;
+ const complete=Number.isInteger(coverage?.total)&&(p.held||coverage.total>0)&&coverage.total>=0&&coverage.analyzed===coverage.total;
  const saved=d.executive_saved?.includes(p.ticker);
- const sentiment=saved?d.executive_takeaways?.[p.ticker]:null;
+ const sentiment=saved?d.executive_takeaways?.[p.ticker]:coverage?.latest_sentiment;
  const dots={positive:"🟢 ",negative:"🔴 ",neutral:"⚪ "};
  const dot=Object.hasOwn(dots,sentiment)?dots[sentiment]:"";
- return dot+p.ticker+(p.held?" · "+(Number.isFinite(d.holding_costs?.[p.ticker])?holdingCost.format(d.holding_costs[p.ticker]):"Cost unavailable"):"")+(complete?" 📊":"")+(saved?" 🤔":"");
+ return dot+p.ticker+(p.held?" · "+(Number.isFinite(d.holding_costs?.[p.ticker])?holdingCost.format(d.holding_costs[p.ticker]):"Cost unavailable"):"")+(coverage?.analyzed>0?" ✓":"")+(complete?" 📊":"")+(saved?" 🤔":"");
 }
 function render(d){data=d;renderBatch(d.batch);history.replaceChildren();
 const currentPeak=peak.value;

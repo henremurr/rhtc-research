@@ -380,19 +380,23 @@ async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=
 
 
 def filing_coverage(c, portfolio):
-    """Coverage over all stored accessions per holding, independent of list filters."""
-    held={entry["ticker"] for entry in portfolio if entry.get("held")}
-    counts={ticker:{"total":0,"analyzed":0} for ticker in held}
-    if not held:
+    """Coverage over all stored accessions per ticker, independent of list filters."""
+    symbols={entry["ticker"] for entry in portfolio}
+    counts={ticker:{"total":0,"analyzed":0} for ticker in symbols}
+    if not symbols:
         return counts
     for ticker,raw in c.execute(
         "SELECT f.ticker,b.result FROM edgar_filings f LEFT JOIN edgar_briefs b ON b.accession=f.accession"
-        " WHERE f.ticker IN ("+",".join("?" for _ in held)+")",sorted(held)):
+        " WHERE f.ticker IN ("+",".join("?" for _ in symbols)+") ORDER BY f.filed DESC,f.accession DESC",sorted(symbols)):
         counts[ticker]["total"]+=1
         try:
             saved=json.loads(raw) if raw else {}
             brief=saved.get("briefing") if isinstance(saved,dict) else None
             if isinstance(brief,str) and brief.strip() and not saved.get("partial"):
+                if counts[ticker]["analyzed"]==0:
+                    sentiment=takeaway_sentiment(saved)
+                    if sentiment:
+                        counts[ticker]["latest_sentiment"]=sentiment
                 counts[ticker]["analyzed"]+=1
         except (ValueError, TypeError):
             pass

@@ -344,6 +344,11 @@ def test_holding_filing_coverage_ignores_filters_and_requires_complete_briefs(mo
     monkeypatch.setattr(edgar.govinfo,"portfolio_context",lambda c:[
         {"ticker":"HELD","held":True},{"ticker":"EMPTY","held":True},{"ticker":"WATCH","held":False}])
     with closing(edgar.db()) as c:
+        for index, tone in enumerate(["positive","negative",None]):
+            key=f"0000000002-26-{index:06}"
+            c.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",(key,"WATCH",f"2026-12-0{index+1}","4",json.dumps({"ticker":"WATCH","accession":key})))
+            if tone:
+                c.execute("INSERT INTO edgar_briefs VALUES (?,?)",(key,json.dumps({"briefing":f"## Takeaway\n- [{tone}] test"})))
         for i in range(102):
             accession=f"0000000001-26-{i:06}"
             form="10-Q" if i==0 else "4"
@@ -353,7 +358,8 @@ def test_holding_filing_coverage_ignores_filters_and_requires_complete_briefs(mo
         c.commit()
     snapshot=edgar.status(ticker="HELD",form="10-Q",scope="holding")
     assert snapshot["total"]==1
-    assert snapshot["filing_coverage"]=={"HELD":{"total":102,"analyzed":101},"EMPTY":{"total":0,"analyzed":0}}
+    assert snapshot["filing_coverage"]=={"HELD":{"total":102,"analyzed":101},"EMPTY":{"total":0,"analyzed":0},
+                                        "WATCH":{"total":3,"analyzed":2,"latest_sentiment":"negative"}}
     with closing(edgar.db()) as c:
         c.execute("INSERT INTO edgar_briefs VALUES (?,?)",("0000000001-26-000101",json.dumps({"briefing":"partial","partial":True})))
         c.commit()
