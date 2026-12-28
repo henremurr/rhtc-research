@@ -378,6 +378,57 @@ async function crossLoad(){
 }
 crossPanel.addEventListener('toggle',()=>{if(crossPanel.open)crossLoad();});
 crossRefresh.onclick=()=>crossLoad();for(const el of [crossDays,crossTicker])el.onchange=()=>crossLoad();for(const el of [crossPeak,crossScope])el.onchange=()=>{crossTicker.value='';crossLoad();};
+// Phase 5: early-warning evidence and prospective validation, never trade signals.
+const stratPanel=document.createElement('details');stratPanel.id='strategic-signals-control';stratPanel.style.margin='12px 0';crossPanel.after(stratPanel);
+node('summary','Predictive Strategic Intelligence — Early Warnings & Validation',stratPanel).style.cursor='pointer';
+node('p','Experimental 30-day federal award follow-up hypothesis: recent positive obligation activity plus directly attributed policy or lobbying evidence. Not a price forecast, recommendation or probability. Missing records do not establish absence.',stratPanel);
+const stratFields=node('div','',stratPanel);stratFields.className='source-filter-grid';
+function stratSelect(label,options){const wrap=node('label',label,stratFields),sel=node('select','',wrap);for(const [v,t] of options){const o=node('option',t,sel);o.value=v;}return sel;}
+const stratPeak=stratSelect('Three Peaks',[['','All Peaks'],['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I']]);
+const stratScope=stratSelect('Scope',[['false','Master Universe'],['true','Current holdings only']]);
+const stratFilter=stratSelect('Indicator',[['all','All tickers'],['flagged','Any review indicator'],['hypothesis','Award follow-up hypothesis'],['negative','Deobligation review']]);
+const stratRefresh=node('button','Refresh indicators',stratFields),stratMaintain=node('button','Capture / evaluate due cohorts',stratFields);
+for(const b of [stratRefresh,stratMaintain]){b.type='button';b.className='news-search-submit';}
+const stratStatus=node('p','',stratPanel);stratStatus.setAttribute('role','status');stratStatus.setAttribute('aria-live','polite');
+const stratCoverage=node('details','',stratPanel);node('summary','Evidence coverage',stratCoverage);const stratCovBody=node('div','',stratCoverage);
+const stratValidation=node('details','',stratPanel);stratValidation.open=true;node('summary','Prospective validation — observed USAspending actions',stratValidation);const stratValBody=node('div','',stratValidation);
+const stratRows=node('div','',stratPanel);let stratData=null,stratSeq=0;
+function stratPct(v){return v==null?'N/A':(v*100).toFixed(1)+'%';}
+function stratRenderRows(){
+ if(!stratData)return;const d=stratData;stratRows.replaceChildren();
+ const rows=d.rows.filter(r=>stratFilter.value==='all'||(stratFilter.value==='flagged'&&r.flags.length)||(stratFilter.value==='hypothesis'&&r.hypothesis)||(stratFilter.value==='negative'&&r.signal_inputs.negative_actions));
+ node('h4',rows.length+' of '+d.rows.length+' tickers · '+rows.filter(r=>r.hypothesis).length+' follow-up flags',stratRows);
+ if(!rows.length)node('p','No matching indicators in stored evidence.',stratRows);
+ for(const r of rows){
+  const f=r.signal_inputs,entry=node('details','',stratRows);entry.style.cssText='padding:8px 0;border-bottom:1px solid #847450;overflow-wrap:anywhere';
+  node('summary',r.ticker+(r.held?' ✓ Held':'')+' · '+r.peaks.join(', ')+' · '+(r.flags.length?r.flags.join(' / '):'No observed review indicator'),entry);
+  node('p','30-day positive actions '+f.positive_actions+' · Negative actions '+f.negative_actions+' · Direct policy/lobbying '+f.policy_30d+' · SEC filings last 7d '+f.sec_7d+' · '+r.source_count+'/4 sources with attributed records',entry);
+  node('p','Observed net obligations — contracts '+usd(f.net_obligations.contracts)+' · grants '+usd(f.net_obligations.grants)+(r.mapped?'':' · No current verified recipient mapping; not eligible for validation')+' · '+r.excluded_awards+' uncertain actions excluded',entry);
+  for(const [key,label] of [['positive','Positive signed actions'],['negative','Negative signed actions'],['policy','Direct policy or lobbying evidence'],['sec','Recent SEC metadata']]){
+   if(!f.evidence[key].length)continue;node('h4',label,entry);for(const e of f.evidence[key])crossEvidence(e,entry,d.sources);
+  }
+ }
+}
+function stratRender(d){
+ stratData=d;stratStatus.textContent=d.cutoff+' – '+d.as_of+' · 30-day evidence window · '+d.schedule_pt+' PT daily local maintenance · $0 extra API/AI cost';
+ stratCovBody.replaceChildren();for(const [k,v] of Object.entries(d.coverage))node('p',d.sources[k]+': '+(v.available?v.records_reviewed+' records reviewed':'No stored table')+(v.bounded?' · Bounded sample':'')+(v.enabled===false?' · Disabled':'')+(v.last_scan?' · Last scan '+dateLabel(v.last_scan.started)+' PT · '+v.last_scan.status:' · No recorded scan'),stratCovBody);
+ stratValBody.replaceChildren();node('p','All eligible mapped Three Peaks tickers (independent of view filters); frozen cohorts at least 30 days apart. Outcome: a verified positive contract/grant action dated within the next 30 days, observed after a minimum 14-day reporting lag. Evaluation requires a documented full unbounded scan with unchanged recipient mapping. No retroactive cohorts, inferred probabilities or market-return backtests.',stratValBody);
+ if(!d.cohorts.length)node('p','No eligible cohort captured yet. Capture starts when local awards, policy and lobbying sources have recorded scans and unbounded stored evidence.',stratValBody);
+ for(const c of d.cohorts){
+  const item=node('div','',stratValBody);item.style.cssText='border-bottom:1px solid #847450;padding:8px 0';
+  node('strong',c.day+' · '+c.flagged+' flagged / '+c.eligible+' mapped · '+(c.evaluation?.status||'Pending validation'),item);
+  node('p','Outcome window ends '+c.horizon_end+' · Earliest evaluation '+c.earliest_evaluation+' · '+c.version,item);
+  if(c.evaluation){const e=c.evaluation;node('p',e.evaluated+' evaluated · '+e.excluded+' excluded · '+e.observed_positive+' observed positive · Base rate '+stratPct(e.base_rate)+(e.reason?' · '+e.reason:''),item);
+   if(e.evaluated)for(const [label,m] of [['Hypothesis',e.hypothesis],['Prior-positive-action baseline',e.persistence]])node('p',label+': TP '+m.tp+' · FP '+m.fp+' · TN '+m.tn+' · FN '+m.fn+' · Precision '+stratPct(m.precision)+' · Recall '+stratPct(m.recall),item);
+  }else node('p','Waiting for outcome window and qualifying coverage. No validated accuracy yet.',item);
+ }
+ stratRenderRows();
+}
+async function stratLoad(){
+ const seq=++stratSeq;stratStatus.textContent='Reading observed evidence…';try{const r=await fetch('/options/api/news/strategic-signals?'+new URLSearchParams({peak:stratPeak.value,held:stratScope.value}));const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);if(seq===stratSeq)stratRender(d);}catch(e){if(seq===stratSeq)stratStatus.textContent='Strategic intelligence unavailable: '+e.message;}
+}
+stratPanel.addEventListener('toggle',()=>{if(stratPanel.open)stratLoad();});stratRefresh.onclick=()=>stratLoad();stratPeak.onchange=stratScope.onchange=()=>stratLoad();stratFilter.onchange=stratRenderRows;
+stratMaintain.onclick=async()=>{stratMaintain.disabled=true;try{const r=await fetch('/options/api/news/strategic-signals/maintain',{method:'POST'});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'HTTP '+r.status);await stratLoad();stratStatus.textContent+=' · '+(d.captured?'New prospective cohort captured':'No new cohort due or eligible')+' · '+d.evaluated+' cohort(s) evaluated';}catch(e){stratStatus.textContent='Maintenance failed: '+e.message;}finally{stratMaintain.disabled=false;}};
 const filterIds=['search','type','peak','status'];
 const filters=Object.fromEntries(filterIds.map(k=>[k,document.getElementById('source-filter-'+k)]));
 let sourceCards=[];
