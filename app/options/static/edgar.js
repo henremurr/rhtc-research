@@ -628,7 +628,7 @@ function tickerLabel(p,d){
  return dot+p.ticker+(p.held?" · "+(Number.isFinite(d.holding_costs?.[p.ticker])?holdingCost.format(d.holding_costs[p.ticker]):"Cost unavailable"):"")+(coverage?.analyzed>0?" ✓":"")+(complete?" 📊":"")+(saved?" 🤔":"");
 }
 function renderFilters(d){
-loadedPortfolio=JSON.stringify([peak.value,sentimentFilter.value,...account.selected]);
+loadedPortfolio=JSON.stringify([peak.value,sentimentFilter.value,analysis.value,form.value,scope.value,...account.selected]);
 const currentPeak=peak.value;
 const peaks=[...new Set([...(d.peaks||[]),...standardPeaks,currentPeak].filter(Boolean))];
 if(JSON.stringify(peaks)!==peak.dataset.choices){
@@ -638,7 +638,11 @@ if(JSON.stringify(peaks)!==peak.dataset.choices){
  peak.value=currentPeak;
 }
 account.populate(d.accounts.map(a=>[a,a||"No account"]));
-ticker.populate(d.portfolio.map(p=>[p.ticker,tickerLabel(p,d)]));
+const eligible=new Set(d.ticker_choices);
+const previous=ticker.value;
+for(const symbol of ticker.selected)if(!eligible.has(symbol))ticker.selected.delete(symbol);
+ticker.populate(d.portfolio.filter(p=>eligible.has(p.ticker)).map(p=>[p.ticker,tickerLabel(p,d)]));
+if(previous!==ticker.value)filtersChanged();
 
 }
 function render(d){data=d;renderBatch(d.batch);history.replaceChildren();
@@ -668,7 +672,7 @@ async function load(setConfig){
    catch(e){
     if(![502,503,504].includes(e.status)||attempt>=2||!panel.open)throw e;
     status.textContent=e.message+" · Retrying…";
-    if(attempt===0&&loadedPortfolio!==JSON.stringify([peak.value,sentimentFilter.value,...account.selected])){
+    if(attempt===0&&loadedPortfolio!==JSON.stringify([peak.value,sentimentFilter.value,analysis.value,form.value,scope.value,...account.selected])){
      try{
       const options=await request("/filters"+query);
       if(query===filingQuery())renderFilters(options);

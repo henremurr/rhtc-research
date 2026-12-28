@@ -479,15 +479,28 @@ def holding_costs(c, portfolio, account=None, peak=""):
     return costs
 
 
+def ticker_choices(c, portfolio, form, scope, analysis):
+    # Ignore the ticker selection itself so other matches remain selectable.
+    if not form and analysis in ("", NO_SUMMARY):
+        if scope == "all":
+            return [p["ticker"] for p in portfolio]
+        if scope in ("holding", "watchlist"):
+            return [p["ticker"] for p in portfolio if bool(p.get("held")) == (scope == "holding")]
+    c.create_function("filing_sentiment", 1, saved_takeaway_sentiment)
+    where, args = filing_filter(portfolio, "", form, scope, analysis)
+    matches = {r[0] for r in c.execute("SELECT DISTINCT f.ticker" + where, args)}
+    return [p["ticker"] for p in portfolio if p["ticker"] in matches]
+
+
 @router.get("/filters")
-def filter_options(account:AccountFilter=None,peak:str="",sentiment:str="",analysis:str=""):
+def filter_options(account:AccountFilter=None,peak:str="",sentiment:str="",analysis:str="",form:str="",scope:str="all"):
     """Allow portfolio selection even if the full filings response is unavailable."""
     with closing(db()) as c:
         portfolio,accounts,peaks=account_portfolio(c,account,peak,analysis)
         indicators={}
         if sentiment:
             portfolio,indicators=ticker_indicators(c,portfolio,sentiment)
-        return {**indicators,"peaks":peaks,"accounts":accounts,"portfolio":portfolio,
+        return {**indicators,"peaks":peaks,"accounts":accounts,"portfolio":portfolio,"ticker_choices":ticker_choices(c,portfolio,form,scope,analysis),
                 "holding_costs":holding_costs(c,portfolio,account,peak)}
 
 
@@ -498,8 +511,8 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
         cfg=config(c)
         p,accounts,peaks=account_portfolio(c,account,peak,analysis)
         p,indicators=ticker_indicators(c,p,sentiment)
+        choices=ticker_choices(c,p,form,scope,analysis)
         allowed={e["ticker"] for e in p}
-        c.create_function("filing_sentiment",1,saved_takeaway_sentiment)
         where,args=filing_filter(p,ticker,form,scope,analysis)
         total=c.execute("SELECT COUNT(*)"+where,args).fetchone()[0]
         offset=min(max(0,offset),((total-1)//100)*100) if total else 0
@@ -511,7 +524,7 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
         finances=[{**json.loads(r[0]),"checked":r[1]} for r in c.execute("SELECT data,checked FROM edgar_financials") if json.loads(r[0])["ticker"] in allowed]
         history=[{"started":r[0],"trigger":r[1],**json.loads(r[2])} for r in c.execute("SELECT started,trigger,result FROM edgar_runs ORDER BY started DESC LIMIT 6")]
         used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(now().date().isoformat(),)).fetchone()[0]
-        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"peaks":peaks,"accounts":accounts,"portfolio":p,"holding_costs":holding_costs(c,p,account,peak),**indicators,
+        return {"config":cfg.model_dump(),"running":LOCK.locked(),"used":used,"peaks":peaks,"accounts":accounts,"portfolio":p,"ticker_choices":choices,"holding_costs":holding_costs(c,p,account,peak),**indicators,
                 "executive_running":EXECUTIVE_STATE.get("ticker") if EXECUTIVE_STATE.get("state")=="running" else None,
                 "analysis_running":active.get("state")=="running","batch":dict(BATCH_STATE),"filings":rows,"total":total,"offset":offset,"more":offset+len(rows)<total,"financials":finances,"history":history}
 

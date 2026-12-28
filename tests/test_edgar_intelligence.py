@@ -535,6 +535,12 @@ def test_edgar_holding_costs_are_aggregated_and_ui_only(monkeypatch,tmp_path):
         c.execute("INSERT INTO edgar_briefs VALUES (?,?)", ("ABC",json.dumps({"briefing":"## Takeaway\n[negative] risk"})))
         c.commit()
     filtered=edgar.status(peak="AI/I",analysis="negative")
+    assert filtered["ticker_choices"] == ["ABC"]
+    assert edgar.status(analysis="positive")["ticker_choices"] == []
+    assert edgar.status(analysis="analyzed")["ticker_choices"] == ["ABC"]
+    for endpoint in (edgar.status, edgar.filter_options):
+        assert set(endpoint(analysis="unanalyzed")["ticker_choices"]) == {"DEF","ZERO"}
+    assert set(edgar.status(ticker="DEF", analysis="unanalyzed")["ticker_choices"]) == {"DEF","ZERO"}
     assert filtered["peaks"]==["AI/I","DS/I"]
     assert filtered["holding_costs"]=={"ABC":1250,"ZERO":0}
     assert filtered["total"]==1 and filtered["filings"][0]["ticker"]=="ABC"
@@ -552,6 +558,11 @@ def test_edgar_holding_costs_are_aggregated_and_ui_only(monkeypatch,tmp_path):
     assert "ZERO" not in {p["ticker"] for p in missing["portfolio"]}
     assert {f["ticker"] for f in missing["filings"]} == {"ABC", "DEF"}
     assert edgar.batch_candidates("","","all",analysis="no executive summary") == ["DEF"]
+    with closing(edgar.db()) as c:
+        c.execute("INSERT INTO edgar_briefs VALUES (?,?)", ("DEF", json.dumps({"briefing":"complete"})))
+        c.commit()
+    assert edgar.status(analysis="unanalyzed")["ticker_choices"] == ["ZERO"]
+    assert "DEF" in edgar.status()["ticker_choices"]
 
 
 def test_saved_executive_remains_viewable_after_evidence_changes(monkeypatch,tmp_path):

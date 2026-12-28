@@ -54,7 +54,7 @@ test('EDGAR ticker dropdown marks saved executive reports independently of filin
  assert.equal(ctx.tickerLabel(watch,d),"🔴 AREC ✓");
  d.filing_coverage.AREC.analyzed=3;
  assert.equal(ctx.tickerLabel(watch,d),"🔴 AREC ✓ 📊");
- assert.match(edgar,/ticker\.populate\(d\.portfolio\.map\(p=>\[p\.ticker,tickerLabel\(p,d\)\]/);
+ assert.match(edgar,/ticker\.populate\(d\.portfolio\.filter\(p=>eligible\.has\(p\.ticker\)\)\.map\(p=>\[p\.ticker,tickerLabel\(p,d\)\]/);
 });
 
 test('EDGAR chart opinions use metric direction and distinguish missing data from neutral',()=>{
