@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=ticker-classes-1">
+  <link rel="stylesheet" href="/options/static/app.css?v=ticker-industries-2">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=trade-print-position">
   <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
@@ -302,7 +302,7 @@
               <button class="news-delete-btn" id="delete-selected-news" type="button" disabled>Permanently delete selected stories</button>
               <button class="news-search-submit" id="fact-check-news" type="button" title="Fact-check saved stories in the selected groups" disabled>Fact Check</button>
               <button class="news-search-submit" id="stop-fact-check-news" type="button" hidden>Stop after current story</button>
-              <label id="news-class-control" hidden>Sub-classes
+              <label id="news-class-control" hidden>Industry sub-classes
                 <select id="news-class-count" class="news-search-submit"><option value="0">Off</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
               </label>
               <span id="news-topic-selection" role="status"></span>
@@ -321,7 +321,7 @@
             <button type="button" class="news-search-submit" id="retry-news-checks" hidden>Retry deferred</button>
             <details id="news-check-errors" hidden><summary>Fact check issues</summary><ul></ul></details>
             <div id="news-classes" hidden>
-              <p id="news-class-status" role="status"></p>
+              <div id="news-class-status" role="status"></div>
               <div id="news-class-map"></div>
             </div>
             <div id="news-topic-map"></div>
@@ -536,7 +536,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=ticker-classes-1"></script>
+<script src="/options/static/app.js?v=ticker-industries-2"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

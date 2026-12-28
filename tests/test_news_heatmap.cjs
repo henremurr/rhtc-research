@@ -186,20 +186,20 @@ test('custom research accounts include watchlist-only symbols in news and mixed 
   assert.deepEqual(Array.from(ctx.newsStoriesInAccountScope(),s=>s.url),['mu']);
 });
 
-test('sub-classes group distinct filtered tickers using stories, industry and saved analysis',()=>{
+test('industry groups keep company classifications intact and ignore story vocabulary',()=>{
   const ctx=vm.createContext({});
-  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('function renderTopicMapBranch(')),ctx);
-  const names=['AAA','BBB','CCC','DDD'];
-  const stories=[{tickers:['AAA','AAA','OUT'],title:'Radar sensors'},
-                 {tickers:['CCC'],title:'Solar panels'}, {tickers:[]}];
-  const context={BBB:{analysis:'Radar sensors'},DDD:{industry:'Solar'}};
-  const groups=ctx.classifyNewsTickers(names,stories,context,2);
-  assert.deepEqual(Array.from(groups,g=>g.members.join(',')),['AAA,BBB','CCC,DDD']);
-  assert.match(groups[0].label,/Radar/);
-  for(const n of [1,3,10]){
-    const sparse=ctx.classifyNewsTickers(names,[],{},n);
-    assert.equal(sparse.length,Math.min(n,names.length));
-    assert.deepEqual(Array.from(sparse.flatMap(g=>g.members)).sort(),names);
-  }
-  assert.equal(ctx.classifyNewsTickers([],[],{},5).length,0);
+  vm.runInContext(source.slice(source.indexOf('function classifyNewsTickers'),source.indexOf('async function renderNewsClasses')),ctx);
+  const names=['AAA','BBB','CCC','DDD','AAA'];
+  const context={AAA:{industry:'Electric Utilities',analysis:'Press release'},
+    BBB:{industry:' electric  utilities '},CCC:{industry:'Semiconductors'},DDD:{analysis:'Utilities'}};
+  const groups=ctx.classifyNewsTickers(names,context,10);
+  assert.deepEqual(Array.from(groups,g=>g.label),['Electric Utilities','Semiconductors','Industry unavailable']);
+  assert.equal(groups[0].members.join(','),'AAA,BBB');
+  const capped=ctx.classifyNewsTickers(names,context,2);
+  assert.equal(capped[1].label,'Other industries');
+  assert.match(capped[1].breakdown,/Semiconductors/);
+  assert.equal(capped[1].members.join(','),'CCC,DDD');
+  assert.equal(ctx.classifyNewsTickers(names,context,1)[0].members.length,4);
+  assert.equal(ctx.classifyNewsTickers(names,{},10).length,1);
+  assert.equal(ctx.classifyNewsTickers([],{},5).length,0);
 });

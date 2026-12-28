@@ -4816,83 +4816,29 @@ function toggleNewsMapGroup(name){
 }
 
 let classRenderVersion=0;
-function classifyNewsTickers(names,stories,context,limit){
-  const docs=new Map([...names].sort().map(name=>[name,new Map()]));
-  const ignored=new Set('the and are for this that from with have has was will its their into over about after not more than new company corp inc stock shares market reported report filing quarter revenue growth action award contract federal government type date modification recipient exact match description'.split(' '));
-  function add(doc,text,weight){
-    for(const word of String(text||'').toLowerCase().match(/[a-z]{3,}/g)||[]){
-      if(!ignored.has(word)&&!docs.has(word.toUpperCase()))doc.set(word,(doc.get(word)||0)+weight);
-    }
+function classifyNewsTickers(names,context,limit){
+  const cap=Math.min(10,Math.floor(limit));
+  if(!(cap>0))return [];
+  const industries=new Map();
+  for(const name of [...new Set(names)].sort()){
+    const raw=String(context[name]?.industry||'').trim().replace(/\s+/g,' ');
+    const label=/^(?:n\/a|unknown|none|unavailable|-)?$/i.test(raw)?'Industry unavailable':raw;
+    const key=label.toLowerCase();
+    if(!industries.has(key))industries.set(key,{label,members:[]});
+    industries.get(key).members.push(name);
   }
-  for(const story of stories){
-    for(const name of newsGroupNames(story,'ticker')){
-      const doc=docs.get(name);
-      if(!doc)continue;
-      add(doc,story.title,3);
-      add(doc,story.topic,2);
-      add(doc,story.snippet,1);
-      add(doc,story.fact_check?.findings,1);
-    }
-  }
-  const freq=new Map();
-  for(const [name,doc] of docs){
-    const info=context[name]||{};
-    add(doc,info.analysis,2);
-    if(info.industry)doc.set(info.industry.toLowerCase(),30);
-    for(const term of doc.keys())freq.set(term,(freq.get(term)||0)+1);
-  }
-  // Weight shared distinctive terms and normalize so prolific tickers don't dominate.
-  const normalize=doc=>{
-    const length=Math.sqrt([...doc.values()].reduce((n,v)=>n+v*v,0))||1;
-    for(const [term,v] of doc)doc.set(term,v/length);
-    return doc;
-  };
-  for(const doc of docs.values()){
-    for(const [term,v] of doc){
-      const n=freq.get(term);
-      doc.set(term,Math.log1p(v)*(0.3+Math.log((docs.size+1)/(1+n)))*(n===1?0.35:1));
-    }
-    normalize(doc);
-  }
-  const similarity=(doc,center)=>{
-    let score=0;
-    for(const [term,v] of doc)score+=v*(center.get(term)||0);
-    return score;
-  };
-  // Farthest-first seeds stay in their groups even when evidence is identical.
-  const groups=[],remaining=new Map([...docs.keys()].map(name=>[name,0]));
-  while(remaining.size&&groups.length<Math.min(limit,10)){
-    let seed,best=Infinity;
-    for(const [name,value] of remaining)if(value<best){seed=name;best=value;}
-    remaining.delete(seed);
-    const center=docs.get(seed);
-    groups.push({seed,center});
-    for(const [name,value] of remaining)remaining.set(name,Math.max(value,similarity(docs.get(name),center)));
-  }
-  if(!groups.length)return [];
-  for(let pass=0;pass<4;pass++){
-    for(const group of groups)group.members=[group.seed];
-    for(const name of remaining.keys()){
-      let winner,score=-1;
-      for(const group of groups){
-        const value=similarity(docs.get(name),group.center);
-        if(value>score||(value===score&&group.members.length<winner.members.length)){winner=group;score=value;}
-      }
-      winner.members.push(name);
-    }
-    for(const group of groups){
-      const sum=new Map();
-      for(const name of group.members)for(const [term,v] of docs.get(name))sum.set(term,(sum.get(term)||0)+v);
-      group.center=normalize(sum);
-    }
-  }
-  const used=new Set();
-  return groups.sort((a,b)=>b.members.length-a.members.length).map(({members,center})=>{
-    const terms=[...center].sort((a,b)=>b[1]-a[1]).map(([term])=>term).filter(term=>!used.has(term)).slice(0,2);
-    terms.forEach(term=>used.add(term));
-    const label=terms.map(term=>term[0].toUpperCase()+term.slice(1)).join(' · ')||members[0]+' group';
-    return {label,members:members.sort()};
+  const groups=[...industries.values()].sort((a,b)=>
+    Number(a.label==='Industry unavailable')-Number(b.label==='Industry unavailable')||
+    b.members.length-a.members.length||a.label.localeCompare(b.label));
+  if(groups.length<=cap)return groups;
+  // Keep whole industries together, even when the display limit is small.
+  const overflow=groups.splice(cap-1);
+  groups.push({
+    label:cap===1?'All industries':'Other industries',
+    members:overflow.flatMap(group=>group.members).sort(),
+    breakdown:overflow.map(group=>group.label+' ('+group.members.length+')').join(', ')
   });
+  return groups;
 }
 
 async function renderNewsClasses(counts,map){
@@ -4916,9 +4862,15 @@ async function renderNewsClasses(counts,map){
     }catch{failed=true;}
     if(version!==classRenderVersion)return;
   }
-  const groups=classifyNewsTickers(names,topicMapStories,context,limit);
-  const coverage=key=>names.filter(name=>context[name]?.[key]).length;
-  status.textContent=groups.length+' sub-classes · '+names.length+' tickers · '+coverage('analysis')+' with saved analysis · '+coverage('industry')+' with industry data. Shading shows ticker count. Select a class to see its tickers.'+(failed?' Some research was unavailable.':'');
+  const groups=classifyNewsTickers(names,context,limit);
+  const breakdown=groups.find(group=>group.breakdown)?.breakdown;
+  status.textContent=groups.length+' industry '+(groups.length===1?'group':'groups')+' · '+names.length+' tickers. Shading shows ticker count. Select a group to see its tickers.'+(failed?' Some industry data was unavailable.':'');
+  if(breakdown){
+    const details=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent=groups[groups.length-1].label+' breakdown';
+    details.append(summary,breakdown);
+    status.append(details);
+  }
   function sync(){
     for(const [i,button] of [...grid.children].entries()){
       const members=groups[i].members;
