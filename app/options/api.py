@@ -4283,9 +4283,17 @@ class TickerNewsInput(BaseModel):
     symbol: str = Field(min_length=1, max_length=10)
 
 
+class TickerReportChart(BaseModel):
+    label: str = Field(max_length=80)
+    dates: list[str] = Field(max_length=6)
+    values: list[float | None] = Field(max_length=6)
+    ticks: list[str] = Field(max_length=6)
+
+
 class TickerReportPdfSection(BaseModel):
+    charts: list[TickerReportChart] = Field(default_factory=list, max_length=16)
     title: str = Field(min_length=1, max_length=120)
-    text: str = Field(default="", max_length=50000)
+    text: str = Field(default="", max_length=500000)
 
 
 class TickerReportPdfInput(BaseModel):
@@ -5515,9 +5523,38 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
         if trailing:
             render_plain(trailing, section_title)
 
+    def quarterly_chart(chart):
+        from math import isfinite
+        from reportlab.graphics.shapes import Circle, Drawing, Line, String
+
+        width = doc.width - 16
+        drawing = Drawing(width, 124)
+        drawing.add(String(4, 108, chart.label, fontName="Helvetica-Bold", fontSize=10, fillColor=ink))
+        values = [v for v in chart.values if v is not None and isfinite(v)]
+        if not values:
+            return
+        low, high = min(values), max(values)
+        previous = None
+        count = len(chart.values)
+        for index, (date, value, tick) in enumerate(zip(chart.dates, chart.values, chart.ticks)):
+            x = width * (index + 0.5) / count
+            drawing.add(String(x, 9, date[:10], textAnchor="middle", fontSize=8, fillColor=muted))
+            if value is None or not isfinite(value):
+                previous = None
+                continue
+            y = 32 + 54 * ((value - low) / (high - low) if high > low else 0.5)
+            if previous:
+                drawing.add(Line(*previous, x, y, strokeColor=gold, strokeWidth=1.6))
+            drawing.add(Circle(x, y, 3, fillColor=gold, strokeColor=dark_gold))
+            drawing.add(String(x, y + 7, tick[:16], textAnchor="middle", fontSize=8, fillColor=ink))
+            previous = (x, y)
+        story.append(drawing)
+
     for section in data.sections:
         if not (is_earnings_calendar and section.title.strip().casefold() == "upcoming earnings"):
             story.append(Paragraph(xml_escape(section.title), section_style))
+        for chart in section.charts:
+            quarterly_chart(chart)
         body = section.text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
         body = body.replace("\r\n", "\n").replace("\r", "\n").strip()
         if not body:

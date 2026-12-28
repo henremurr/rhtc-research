@@ -2705,7 +2705,9 @@ async function printPreparedTickerReport(){
     const heading=copy.querySelector('h2');
     const title=heading?.textContent?.trim()||'Report section';
     heading?.remove();
-    return {title,text:reportHtmlToText(copy.innerHTML)};
+    const charts=Array.from(copy.querySelectorAll('.stock-edgar-grid article[data-series]'),card=>JSON.parse(card.dataset.series));
+    copy.querySelector('.stock-edgar-grid')?.remove();
+    return {title,text:reportHtmlToText(copy.innerHTML),charts};
   });
   const title=report.querySelector('.ticker-report-header h1')?.textContent?.trim()||symbol+' Research Report';
   const generatedAt=new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
@@ -2761,7 +2763,9 @@ async function printTickerReport(){
       reportJson('/options/api/ticker-news',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})}).then(data=>({data})).catch(error=>({error})),
       call?reportJson('/options/api/symbol-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,screen:analysisScreenForRow(call)})}).then(data=>({data})).catch(error=>({error})):Promise.resolve({error:new Error('No covered-call contract is selected.')})
     ];
-    const [stock,ceo,news,callReport]=await Promise.all(requests);
+    requests.push(window.stockEdgarReport(symbol).catch(error=>'<p>EDGAR unavailable. '+safe(error.message)+'</p>'));
+    const [stock,ceo,news,callReport,edgar]=await Promise.all(requests);
+    if(window.stockQuoteContext!==context)return;
     const overview=$('#detail-company-overview').innerHTML;
     const quoteData=$('#detail-quote-content').innerHTML;
     const quoteSource='<p class="detail-quote-source">'+safe(stockQuoteSource(context.quote))+'</p>';
@@ -2789,6 +2793,7 @@ async function printTickerReport(){
       reportSection('Company overview',overview)+
       reportSection('Quote data',quoteData+quoteSource+callDetails)+
       reportSection('Earnings dates and EPS',earnings)+
+      reportSection('SEC EDGAR',edgar)+
       reportSection('Stock analysis',stockMarkup,stock.error?'Saved stock analysis was not available.':'Latest saved assessment; created if missing.')+
       reportSection('Current news',newsMarkup,'Current-source search for this ticker.')+
       reportSection('Covered-call analysis',callMarkup,call?'Analysis of the displayed contract.':'No analyzable contract was selected on the quote screen.')+
@@ -3039,6 +3044,10 @@ async function viewChain(symbol,accountOverride,{showReports=false}={}){
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
   $('#detail-stock-earnings').replaceChildren();
   window.stockQuoteContext=null;
+  $('#stock-edgar-btn').disabled=true;
+  $('#stock-edgar-btn').setAttribute('aria-expanded','false');
+  $('#stock-edgar-results').hidden=true;
+  $('#stock-edgar-results').replaceChildren();
   renderSelectedCall();
   $('#stock-reports-btn').disabled=true;$('#stock-reports-btn').title='Saved stock reports';
   $('#detail-ceo-risk-btn').disabled=true;
@@ -3058,6 +3067,7 @@ async function viewChain(symbol,accountOverride,{showReports=false}={}){
     const quote=await fetchQuoteData('/options/api/quote/'+encodeURIComponent(symbol));
     if(view!==expectedMoveView)return;
     window.stockQuoteContext={symbol,quote};
+    $('#stock-edgar-btn').disabled=false;
     $('#detail-buffett-btn').disabled=false;
     $('#detail-stock-earnings').innerHTML=renderEarningsEvents(quote);
     const stockReportCount=Number(((state.rows||[]).find(row=>row.symbol===symbol)||(state.watchlist||[]).find(row=>row.symbol===symbol))?.stock_report_count)||0;

@@ -618,6 +618,144 @@ button(modal,"Close / return",async()=>modal.close());button(modal,"Print previe
 node("h2",modal,d.title);node("p",modal,briefingMetadata(d));node("p",modal,d.scope);
 briefingContent(modal,d.briefing);
 if(d.url){const a=node("a",modal,d.kind==="executive"?"Open official XBRL facts":"Open official SEC filing");a.href=d.url;a.target="_blank";a.rel="noopener"}modal.addEventListener("close",()=>modal.remove());modal.showModal()}
+const stockButton=document.getElementById("stock-edgar-btn");
+const stockPanel=document.getElementById("stock-edgar-results");
+
+async function stockData(symbol,start=0){
+ const d=await request("?ticker="+encodeURIComponent(symbol)+"&scope=all&offset="+start);
+ return {
+  financial:d.financials.find(f=>f.ticker===symbol),
+  summary:d.executive_saved?.includes(symbol),
+  filings:d.filings.filter(f=>f.ticker===symbol),
+  next:d.more?start+100:null
+ };
+}
+
+function stockCharts(parent,f,printing=false){
+ const periods=(f?.periods||[]).slice(0,6).reverse();
+ const metrics=Object.entries(metricNames).filter(([k])=>periods.some(p=>Number.isFinite(p.values[k])));
+ if(!metrics.length){node("p",parent,"No quarterly figures stored for this ticker.");return}
+ node("p",parent,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins. Gaps indicate missing data.");
+ for(const a of f.alerts||[])node("p",parent,"● "+a.label+" "+a.change+a.unit+" · "+a.end);
+ const grid=node("div",parent);
+ grid.className="stock-edgar-grid";
+ for(const [key,label] of metrics){
+  const card=node("article",grid);
+  node("h3",card,label);
+  drawQuarterLine(node("div",card),periods,key);
+  if(printing){
+   card.querySelectorAll("rect[role=button]").forEach(hit=>hit.remove());
+   card.dataset.series=JSON.stringify({label,dates:periods.map(p=>p.end),
+   values:periods.map(p=>p.values[key]??null),ticks:periods.map(p=>fmt(p.values[key],key))});
+  }
+ }
+ if(f.source){const link=node("a",parent,"Official XBRL facts");link.href=f.source;link.target="_blank";link.rel="noopener"}
+}
+
+async function savedReport(parent,symbol,filing,printing=false){
+ const body=node("div",parent,"Loading saved report…");
+ try{
+  const report=filing?(await request("/analysis-status?accession="+encodeURIComponent(filing.accession))).result:
+   await request("/executive-saved?ticker="+encodeURIComponent(symbol));
+  if(!report?.briefing){body.textContent="No saved report available.";return}
+  body.replaceChildren();
+  node("p",body,briefingMetadata(report));
+  briefingContent(body,report.briefing,printing);
+ }catch(error){body.textContent="Saved report unavailable. "+error.message}
+}
+
+function stockAction(parent,label,action){
+ const b=node("button",parent,label);
+ b.type="button";b.className="refresh-btn";b.onclick=action;
+ return b;
+}
+
+stockButton?.addEventListener("click",async()=>{
+ const symbol=window.stockQuoteContext?.symbol;
+ stockPanel.replaceChildren();
+ stockPanel.hidden=!stockPanel.hidden||!symbol;
+ stockButton.setAttribute("aria-expanded",String(!stockPanel.hidden));
+ if(stockPanel.hidden)return;
+ const root=node("div",stockPanel);
+ const bar=node("div",root);bar.className="edgar-toolbar";
+ node("h3",bar,symbol+" · SEC EDGAR");
+ const content=node("div",root,"Loading EDGAR data…");
+ try{
+  const data=await stockData(symbol);
+  if(!root.isConnected)return;
+  root.dataset.symbol=symbol;
+  content.replaceChildren();
+  function disclosure(label,render,open=false){
+   const view=node("div",content);
+   view.hidden=!open;
+   const b=stockAction(bar,label,()=>{
+    view.hidden=!view.hidden;
+    b.setAttribute("aria-expanded",String(!view.hidden));
+    if(!view.hidden&&!view.childNodes.length)render(view);
+   });
+   b.setAttribute("aria-expanded",String(open));
+   if(open)render(view);
+  }
+  disclosure("Executive summary",view=>{
+   node("h3",view,"Executive summary");
+   if(data.summary)savedReport(view,symbol);
+   else node("p",view,"No saved executive summary for "+symbol+".");
+  });
+  disclosure("Filing analyses",view=>{
+   function page(d){
+    for(const filing of d.filings){
+     const row=node("div",view);row.className="stock-edgar-row";
+     const a=node("a",row,filing.form+" · "+filing.filed+" · "+filing.company);
+     a.href=filing.url;a.target="_blank";a.rel="noopener";
+     if(!filing.analyzed){node("span",row,"No saved analysis");continue}
+     const detail=node("div",view);detail.hidden=true;
+     detail.dataset.filing=JSON.stringify({accession:filing.accession,form:filing.form,filed:filing.filed});
+     const toggle=stockAction(row,"View analysis",()=>{
+      detail.hidden=!detail.hidden;
+      toggle.textContent=detail.hidden?"View analysis":"Hide analysis";
+      toggle.setAttribute("aria-expanded",String(!detail.hidden));
+      if(!detail.hidden&&!detail.childNodes.length)savedReport(detail,symbol,filing);
+     });
+    }
+    if(d.next!==null){
+     const more=stockAction(view,"More filings",async()=>{
+      more.disabled=true;
+      try{const next=await stockData(symbol,d.next);more.remove();page(next)}
+      catch(error){more.disabled=false;more.textContent="Retry loading filings"}
+     });
+    }
+   }
+   page(data);
+   if(!view.childNodes.length)node("p",view,"No stored filings for "+symbol+".");
+  });
+  disclosure("Charts",view=>stockCharts(view,data.financial),true);
+ }catch(error){content.textContent=error.message}
+});
+
+window.stockEdgarReport=async symbol=>{
+ const root=document.createElement("div");
+ const selected=stockPanel.firstElementChild?.dataset.symbol===symbol
+  ?Array.from(stockPanel.querySelectorAll("[data-filing]")).filter(el=>!el.closest("[hidden]")).map(el=>JSON.parse(el.dataset.filing))
+  :[];
+ const data=await stockData(symbol);
+ stockCharts(root,data.financial,true);
+ node("h3",root,"Executive summary");
+ const summary=data.summary?savedReport(root,symbol,null,true):node("p",root,"No saved executive summary.");
+ if(!selected.length){
+  let page=data;
+  while(!page.filings.some(f=>f.analyzed)&&page.next!==null)page=await stockData(symbol,page.next);
+  const latest=page.filings.find(f=>f.analyzed);
+  if(latest)selected.push(latest);
+ }
+ if(!selected.length)node("p",root,"No saved filing analysis.");
+ for(const filing of selected){
+  node("h3",root,"Filing analysis · "+filing.form+" · "+filing.filed+" · "+filing.accession);
+  await savedReport(root,symbol,filing,true);
+ }
+ await summary;
+ return root.innerHTML;
+};
+
 function tickerLabel(p,d){
  const coverage=d.filing_coverage?.[p.ticker];
  const complete=Number.isInteger(coverage?.total)&&(p.held||coverage.total>0)&&coverage.total>=0&&coverage.analyzed===coverage.total;

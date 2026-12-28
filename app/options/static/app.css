@@ -2601,6 +2601,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   --call-alternative-border: #70b9ed;
 }
 #recorded-forecast, #screener-forecast,
+#stock-edgar-btn,
 #open-news-sources,
 :root button.news-search-submit.edgar-working,
 .covered-call-matrix button[data-comparison-alternative="true"],
@@ -2610,6 +2611,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   border-color: var(--call-alternative-border);
 }
 #recorded-forecast:enabled:hover, #screener-forecast:enabled:hover,
+#stock-edgar-btn:enabled:hover,
 #open-news-sources:hover,
 :root button.news-search-submit.edgar-working:hover,
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
@@ -3071,3 +3073,14 @@ body.news-mode .income-timeline { display: none; }
 :root[data-theme="dark"] .company-equity-heading small{color:#d4bd81}
 :root[data-theme="dark"] .company-equity-details,:root[data-theme="dark"] .company-equity-flag{color:#aab5c2}
 :root[data-theme="dark"] .company-equity-flag[data-flag="Y"]{color:#79d7a1}
+
+.stock-edgar .edgar-toolbar,.stock-edgar-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.stock-edgar .edgar-toolbar h3,.stock-edgar-row a { margin-right:auto }
+.stock-edgar .edgar-toolbar button[aria-expanded="true"] { background:#edcf82; color:#111923 }
+.stock-edgar-row { padding:12px 0; border-bottom:1px solid #66717b }
+.stock-edgar-grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); margin:12px 0 }
+.stock-edgar-grid article { background:#192431; color:#e3e9f0; border:1px solid #364657; border-radius:10px; padding:12px; min-width:0; break-inside:avoid }
+.stock-edgar-grid article h3 { margin:0; font-size:16px; color:#e3e9f0 }
+#ticker-print-report .stock-edgar-grid svg text { fill:#344255 }
+#ticker-print-report .stock-edgar-grid svg [stroke="#dfbf66"] { stroke:#957124 }
+#ticker-print-report .stock-edgar-grid svg line:not([stroke-dasharray]) { stroke:#cbd2d9 }
