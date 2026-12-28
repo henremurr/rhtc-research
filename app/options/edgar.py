@@ -51,6 +51,7 @@ class Settings(BaseModel):
     enabled: bool = True
     scan_time: str = Field(default="05:30",pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     daily_limit: int = Field(default=600,ge=1,le=600)
+    extended_filing_chars: int = Field(default=EXTENDED_ANALYSIS, ge=MAX_ANALYSIS, le=2_000_000, strict=True)
     full_text_limit_mb: int = Field(default=8, ge=1, le=32, strict=True)
     lookback: int = Field(default=30,ge=1,le=90)
 
@@ -87,7 +88,9 @@ async def sec_get(client,url):
 class Budget:
     def __init__(self,override=False):
         with closing(db()) as c:
-            self.limit=config(c).daily_limit
+            settings=config(c)
+            self.limit=settings.daily_limit
+            self.character_limit=settings.extended_filing_chars
             self.day=now().date().isoformat()
             self.used=c.execute("SELECT COUNT(*) FROM edgar_requests WHERE day=?",(self.day,)).fetchone()[0]
         self.remaining=self.limit if override else max(0,self.limit-self.used)
@@ -401,8 +404,9 @@ async def batch_preview(ticker:str="",form:str="",scope:str="all",override:bool=
     result={"count":len(candidates),"token":batch_token(candidates)}
     if override:
         with closing(db()) as c:
-            result["override_limit"]=config(c).daily_limit
-        result["character_limit"]=EXTENDED_ANALYSIS
+            settings=config(c)
+            result["override_limit"]=settings.daily_limit
+            result["character_limit"]=settings.extended_filing_chars
     return result
 
 
@@ -514,6 +518,8 @@ def status(ticker:str="",form:str="",offset:int=0,scope:str="all",account:Accoun
 @router.post("/settings")
 def save_settings(data:Settings):
     with closing(db()) as c:
+        if "extended_filing_chars" not in data.model_fields_set:
+            data.extended_filing_chars = config(c).extended_filing_chars
         if "full_text_limit_mb" not in data.model_fields_set:
             data.full_text_limit_mb = config(c).full_text_limit_mb
         c.execute("INSERT OR REPLACE INTO edgar_config VALUES(1,?)",(data.model_dump_json(),))
@@ -552,7 +558,10 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
             if cached: return {**json.loads(cached[0]),"cached":True}
             saved=c.execute("SELECT content FROM edgar_text WHERE accession=?",(accession,)).fetchone()
             portfolio=govinfo.portfolio_context(c)
-            limit_mb = config(c).full_text_limit_mb
+            settings = config(c)
+            limit_mb = settings.full_text_limit_mb
+            batch = BATCH_OVERRIDE_BUDGET.get()
+            extended_limit = batch.character_limit if batch else settings.extended_filing_chars
         if saved: content=saved[0]
         else:
             budget=BATCH_OVERRIDE_BUDGET.get() or Budget(override)
@@ -578,11 +587,11 @@ async def analyze(accession:str,override:bool=False,extended:bool=False):
                             body=re.search(r"<TEXT>(.*?)</TEXT>",section,re.S|re.I)
                             if body: content+="\n\nExhibit 99:\n"+govinfo.official_text(body.group(1))
                 
-            if len(content)<=EXTENDED_ANALYSIS:
+            if len(content)<=extended_limit:
                 with closing(db()) as c:
                     c.execute("INSERT OR REPLACE INTO edgar_text VALUES(?,?)",(accession,content)); c.commit()
-        if len(content)>(EXTENDED_ANALYSIS if extended else MAX_ANALYSIS):
-            raise HTTPException(422, f"Full filing has {len(content):,} characters and exceeds the {EXTENDED_ANALYSIS if extended else MAX_ANALYSIS:,}-character analysis limit. No AI analysis was performed or text omitted.")
+        if len(content)>(extended_limit if extended else MAX_ANALYSIS):
+            raise HTTPException(422, f"Full filing has {len(content):,} characters and exceeds the {extended_limit if extended else MAX_ANALYSIS:,}-character analysis limit. No AI analysis was performed or text omitted.")
         if ANALYSIS_STATE.get("accession")==accession:
             ANALYSIS_STATE["phase"]="Analyzing complete retrieved filing"
         result=await govinfo.generate_sec_brief({"title":f'{d["ticker"]} {d["form"]} — {d["company"]}',"stage":f'SEC issuer filing, {d["filed"]}'},content,portfolio)
@@ -685,7 +694,7 @@ async def _batch_analysis_job(accessions,override_budget=None):
 
 
 @router.post("/analysis-batch-start")
-async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str=""):
+async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",override:bool=False,override_limit:int|None=None,account:AccountFilter=None,peak:str="",analysis:str="",sentiment:str="",character_limit:int=EXTENDED_ANALYSIS):
     global ANALYSIS_TASK
     if LOCK.locked() or DOC_LOCK.locked() or (ANALYSIS_TASK and not ANALYSIS_TASK.done()):
         raise HTTPException(409,"EDGAR is busy. Try again shortly.")
@@ -695,14 +704,14 @@ async def batch_start(token:str,ticker:str="",form:str="",scope:str="all",overri
     if not accessions:
         raise HTTPException(422,"No matching unanalyzed filings.")
     override_budget=Budget(True) if override else None
-    if override and override_limit!=override_budget.limit:
+    if override and (override_limit!=override_budget.limit or character_limit!=override_budget.character_limit):
         raise HTTPException(409,"Override allowance changed. Preview and confirm the override again.")
     BATCH_STATE.clear()
     BATCH_STATE.update(state="running",total=len(accessions),completed=0,failed=0,skipped=0,deferred=0,
                        estimated_cost_usd=0.0,unknown_cost=0,current=None,stop_requested=False,
                        ticker=ticker,form=form,scope=scope,last_error=None,override=override,
                        override_limit=override_budget.limit if override_budget else 0,override_requests=0,
-                       character_limit=EXTENDED_ANALYSIS if override else MAX_ANALYSIS)
+                       character_limit=override_budget.character_limit if override else MAX_ANALYSIS)
     ANALYSIS_TASK=asyncio.create_task(_batch_analysis_job(accessions,override_budget))
     return dict(BATCH_STATE)
 

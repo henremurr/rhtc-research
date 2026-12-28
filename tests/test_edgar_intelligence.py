@@ -720,3 +720,47 @@ def test_full_text_safety_limit(monkeypatch, tmp_path):
     edgar.save_settings(edgar.Settings(lookback=20))
     with closing(edgar.db()) as db:
         assert edgar.config(db).full_text_limit_mb == 16
+
+
+def test_extended_filing_limit_preserves_complete_text(monkeypatch, tmp_path):
+    import asyncio
+    import json
+    from contextlib import closing
+    from unittest.mock import AsyncMock
+    import pytest
+    from fastapi import HTTPException
+    from app.options import edgar, news
+
+    monkeypatch.setattr(news, "db_path", lambda: tmp_path / "limits.sqlite")
+    monkeypatch.setattr(edgar.govinfo, "portfolio_context", lambda c: [])
+    brief = AsyncMock(return_value={"briefing": "complete"})
+    monkeypatch.setattr(edgar.govinfo, "generate_sec_brief", brief)
+    text = "x" * 1_301_195
+    doc = dict(ticker="FLEX", form="8-K", filed="2026-12-14", company="Flex", url="https://example.org")
+    with closing(edgar.db()) as db:
+        db.execute("INSERT INTO edgar_filings VALUES (?,?,?,?,?)",
+                   ("test","FLEX",doc["filed"],"8-K",json.dumps(doc)))
+        db.execute("INSERT INTO edgar_text VALUES (?,?)", ("test",text))
+        db.commit()
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(edgar.analyze("test", extended=True))
+    assert "1,000,000-character" in exc.value.detail
+    edgar.save_settings(edgar.Settings(full_text_limit_mb=32, extended_filing_chars=1_500_000))
+    monkeypatch.setattr(edgar, "batch_candidates", lambda *args: ["test"])
+    preview = asyncio.run(edgar.batch_preview(override=True))
+    assert preview["character_limit"] == 1_500_000
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(edgar.analyze("test"))
+    assert "240,000-character" in exc.value.detail
+    brief.assert_not_awaited()
+    async def run():
+        await edgar.batch_start(preview["token"], override=True, override_limit=preview["override_limit"],
+                                character_limit=preview["character_limit"])
+        await edgar.ANALYSIS_TASK
+    monkeypatch.setattr(edgar, "ANALYSIS_TASK", None)
+    monkeypatch.setattr(edgar, "BATCH_STATE", {})
+    monkeypatch.setattr(edgar, "ANALYSIS_STATE", {})
+    asyncio.run(run())
+    brief.assert_awaited_once()
+    assert brief.await_args.args[1] == text
+    assert "".join(edgar.govinfo.document_sections(text)) == text

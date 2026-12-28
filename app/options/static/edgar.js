@@ -12,15 +12,17 @@ const status=node("p",panel);status.setAttribute("role","status");
 const button=(parent,label,fn)=>{const b=node("button",parent,label);b.type="button";b.className="btn";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{b.disabled=false}};return b};
 async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(path.startsWith("?")&&body===undefined&&[502,503,504].includes(r.status))throw Object.assign(Error("EDGAR request failed ("+r.status+")"),{status:r.status});
 let d;try{d=await r.json()}catch(_){throw Error("EDGAR response unavailable (HTTP "+r.status+"). Refresh or reopen the filing; do not submit repeatedly.")}if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
-const fullTextLimit=input("Full-text safety limit (MB)","number");
+const fullTextLimit=input("SEC download limit (MB)","number");
 fullTextLimit.min=1;fullTextLimit.max=32;fullTextLimit.required=true;
 fullTextLimit.title="1–32 MB per SEC filing or submission. AI character limits apply separately.";
+const aiLimit=input("Extended AI limit (characters)","number");
+aiLimit.min=240000;aiLimit.max=2000000;aiLimit.required=true;aiLimit.style.width="10ch";
 button(controls,"Save settings",async()=>{
- if(!fullTextLimit.reportValidity())return;
- await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value),full_text_limit_mb:fullTextLimit.valueAsNumber});
+ if(!fullTextLimit.reportValidity()||!aiLimit.reportValidity())return;
+ await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value),full_text_limit_mb:fullTextLimit.valueAsNumber,extended_filing_chars:aiLimit.valueAsNumber});
  await load(true);
 });
-node("small",controls,"1–32 MB per SEC download. AI character limits apply separately.");
+node("small",controls,"SEC downloads 1–32 MB. Standard analysis covers 240,000 characters. Extended and override filing analysis allow 240,000–2,000,000. Larger filings may cost more.");
 button(controls,"Run now",async()=>{await request("/run?trigger=manual",{});status.textContent="Scan started. No paid AI used.";setTimeout(()=>load(false),1500)});
 button(controls,"Run now — override",async()=>{if(!confirm("Allow one scan up to the configured request limit, even if today's allowance is used? SEC rate limits still apply."))return;await request("/run?trigger=override",{});status.textContent="Override scan started.";setTimeout(()=>load(false),1500)});
 button(controls,"Test SEC API",async()=>{const d=await request("/run?trigger=test",{});await load(false);status.textContent="SEC API test: "+d.status+" · "+d.requests+" requests · "+(d.errors||[]).join("; ")});
@@ -179,7 +181,7 @@ async function previewBatch(override=false,executive=false){
   const confirmBatch=button(batchPrompt,(executive?(override?"Confirm override — summarize ":"Confirm summarize "):override?"Confirm override — analyze ":"Confirm analyze ")+preview.count.toLocaleString(),async()=>{
     if(q!==batchQuery()){clearBatchPrompt();return}
     batchPending=true;executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=true;clearBatchPrompt();showBatchMessage("Starting batch…");
-    try{renderBatch(await request(endpoint+"-start"+q+"&token="+encodeURIComponent(preview.token)+"&override="+override+(override&&!executive?"&override_limit="+preview.override_limit:""),{}));await load(false)}
+    try{renderBatch(await request(endpoint+"-start"+q+"&token="+encodeURIComponent(preview.token)+"&override="+override+(override&&!executive?"&override_limit="+preview.override_limit+"&character_limit="+preview.character_limit:""),{}));await load(false)}
     catch(e){await load(false);showBatchMessage(e.message)}
     finally{batchPending=false;executiveBatch.disabled=executiveOverride.disabled=batchButton.disabled=overrideBatch.disabled=batchState.state==="running"}
   });confirmBatch.className="news-search-submit";
@@ -504,7 +506,7 @@ function analysisDialog(f,onState){
  const control=(label,fn)=>{const b=button(actions,label,fn);b.className="news-search-submit";return b};
  const confirmStart=(extended=false,override=false)=>{
    actions.replaceChildren();
-   msg.textContent=extended?"Analyze the complete extended filing (up to 1 million characters)? More AI requests may be needed; spending limits still apply.":override?"Override the SEC request allowance for this analysis? Provider and AI spending limits still apply.":"Retrieve the official filing and create a paid, full-text AI briefing?";
+   msg.textContent=extended?"Analyze the complete extended filing (up to "+data.config.extended_filing_chars.toLocaleString()+" characters)? More AI requests may be needed; spending limits still apply.":override?"Override the SEC request allowance for this analysis? Provider and AI spending limits still apply.":"Retrieve the official filing and create a paid, full-text AI briefing?";
    control("Confirm analyze",async()=>{actions.replaceChildren();msg.textContent="Starting filing analysis…";started=Date.now();onState("running");
       try{await update(await request("/analysis-start"+q+"&extended="+extended+"&override="+override,{}),extended,override)}catch(e){msg.textContent=e.message;control("Check status",()=>check(extended,override))}
    });control("Cancel",async()=>modal.close());
@@ -666,7 +668,7 @@ async function load(setConfig){
   }
   if(setConfig||!data){
    enabled.checked=d.config.enabled;time.value=d.config.scan_time;
-   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;fullTextLimit.value=d.config.full_text_limit_mb;
+   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;fullTextLimit.value=d.config.full_text_limit_mb;aiLimit.value=d.config.extended_filing_chars;
   }
   if(query===filingQuery())render(d);
  }catch(e){status.textContent=e.message}
