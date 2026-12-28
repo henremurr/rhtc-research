@@ -12,14 +12,26 @@ const status=node("p",panel);status.setAttribute("role","status");
 const button=(parent,label,fn)=>{const b=node("button",parent,label);b.type="button";b.className="btn";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{b.disabled=false}};return b};
 async function request(path="",body,method="POST"){const r=await fetch("/options/api/news/edgar"+path,body===undefined?{}:{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(path.startsWith("?")&&body===undefined&&[502,503,504].includes(r.status))throw Object.assign(Error("EDGAR request failed ("+r.status+")"),{status:r.status});
 let d;try{d=await r.json()}catch(_){throw Error("EDGAR response unavailable (HTTP "+r.status+"). Refresh or reopen the filing; do not submit repeatedly.")}if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"EDGAR request failed ("+r.status+")");return d}
-const fullTextLimit=input("SEC download limit (MB)","number");
-fullTextLimit.min=1;fullTextLimit.max=32;fullTextLimit.required=true;
-fullTextLimit.title="1–32 MB per SEC filing or submission. AI character limits apply separately.";
-const aiLimit=input("Extended AI limit (characters)","number");
-aiLimit.min=240000;aiLimit.max=2000000;aiLimit.required=true;aiLimit.style.width="10ch";
+function limitMenu(name){
+ const select=node("select",node("label",controls,name+" "));
+ select.required=true;
+ return select;
+}
+const fullTextLimit=limitMenu("SEC download limit (MB)");
+const aiLimit=limitMenu("Extended AI limit (characters)");
+for(let mb=1;mb<=32;mb++)fullTextLimit.add(new Option(String(mb),String(mb)));
+fullTextLimit.selectedIndex=-1;
+function loadAiLimit(saved){
+ const choices=new Set([240000,250000,500000,750000,1000000,1250000,1500000,1750000,2000000,saved]);
+ aiLimit.replaceChildren();
+ for(const value of [...choices].sort((a,b)=>a-b)){
+  aiLimit.add(new Option(value.toLocaleString("en-US"),String(value)));
+ }
+ aiLimit.value=String(saved);
+}
 button(controls,"Save settings",async()=>{
  if(!fullTextLimit.reportValidity()||!aiLimit.reportValidity())return;
- await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value),full_text_limit_mb:fullTextLimit.valueAsNumber,extended_filing_chars:aiLimit.valueAsNumber});
+ await request("/settings",{enabled:enabled.checked,scan_time:time.value,daily_limit:Number(limit.value),lookback:Number(lookback.value),full_text_limit_mb:Number(fullTextLimit.value),extended_filing_chars:Number(aiLimit.value)});
  await load(true);
 });
 node("small",controls,"SEC downloads 1–32 MB. Standard analysis covers 240,000 characters. Extended and override filing analysis allow 240,000–2,000,000. Larger filings may cost more.");
@@ -668,7 +680,7 @@ async function load(setConfig){
   }
   if(setConfig||!data){
    enabled.checked=d.config.enabled;time.value=d.config.scan_time;
-   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;fullTextLimit.value=d.config.full_text_limit_mb;aiLimit.value=d.config.extended_filing_chars;
+   limit.value=d.config.daily_limit;lookback.value=d.config.lookback;fullTextLimit.value=d.config.full_text_limit_mb;loadAiLimit(d.config.extended_filing_chars);
   }
   if(query===filingQuery())render(d);
  }catch(e){status.textContent=e.message}
