@@ -2694,25 +2694,30 @@ function reportHtmlToText(markup){
 }
 async function printPreparedTickerReport(){
   const report=$('#ticker-print-report'),symbol=String(window.stockQuoteContext?.symbol||'').toUpperCase();
-  const action=document.querySelector('.ticker-report-toolbar button[data-dashboard-action="printPreparedTickerReport"]');
-  const toolbar=document.querySelector('.ticker-report-toolbar');
-  if(!symbol||!report||report.hidden||!toolbar)return;
+  const action=report?.querySelector('.ticker-report-toolbar button[data-dashboard-action="printPreparedTickerReport"]');
+  const toolbar=report?.querySelector('.ticker-report-toolbar');
+  if(!symbol||!report||report.hidden||!toolbar||!action||action.disabled)return;
+  const note=toolbar.querySelector('span');
+  note.setAttribute('role','status');
+  note.textContent='Preparing all report sections…';
   action.disabled=true;action.textContent='Generating PDF…';
   let pdfWindow=null;
   try{pdfWindow=window.open('about:blank','_blank');if(pdfWindow){pdfWindow.document.title='Preparing RHTC PDF';pdfWindow.document.body.textContent='Preparing your PDF…'}}catch(error){}
-  const sections=Array.from(report.querySelectorAll('.ticker-report-section')).map(section=>{
-    const copy=section.cloneNode(true);
-    const heading=copy.querySelector('h2');
-    const title=heading?.textContent?.trim()||'Report section';
-    heading?.remove();
-    const charts=Array.from(copy.querySelectorAll('.stock-edgar-grid article[data-series]'),card=>JSON.parse(card.dataset.series));
-    copy.querySelector('.stock-edgar-grid')?.remove();
-    return {title,text:reportHtmlToText(copy.innerHTML),charts};
-  });
-  const title=report.querySelector('.ticker-report-header h1')?.textContent?.trim()||symbol+' Research Report';
-  const generatedAt=new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),120000);
   try{
-    const response=await fetch('/options/api/ticker-report/pdf',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,title,generated_at:generatedAt,sections})});
+    const sections=Array.from(report.querySelectorAll('.ticker-report-section')).map(section=>{
+      const copy=section.cloneNode(true);
+      const heading=copy.querySelector('h2');
+      const title=heading?.textContent?.trim()||'Report section';
+      heading?.remove();
+      const charts=Array.from(copy.querySelectorAll('.stock-edgar-grid article[data-series]'),card=>JSON.parse(card.dataset.series));
+      copy.querySelector('.stock-edgar-grid')?.remove();
+      return {title,text:reportHtmlToText(copy.innerHTML),charts};
+    });
+    const title=report.querySelector('.ticker-report-header h1')?.textContent?.trim()||symbol+' Research Report';
+    const generatedAt=new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
+    const response=await fetch('/options/api/ticker-report/pdf',{signal:controller.signal,method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,title,generated_at:generatedAt,sections})});
     if(!response.ok){
       const error=await response.json().catch(()=>({}));
       throw Error(error.detail||'PDF generation failed ('+response.status+').');
@@ -2720,15 +2725,7 @@ async function printPreparedTickerReport(){
     const blob=await response.blob();
     if(tickerReportPdfUrl)URL.revokeObjectURL(tickerReportPdfUrl);
     tickerReportPdfUrl=URL.createObjectURL(blob);
-    if(pdfWindow){
-      const viewer=pdfWindow.document;
-      viewer.open();
-      viewer.write('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>RHTC '+safe(symbol)+' Research Report</title><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font:16px system-ui,-apple-system,sans-serif;color:#17202a;background:#eef1f4}header{height:58px;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#17202a;color:#fff}button,a{font:600 14px system-ui,-apple-system,sans-serif;padding:9px 13px;border-radius:6px;border:1px solid #b9944a;background:#f7f3e8;color:#17202a;text-decoration:none}header span{margin-left:auto;font-size:13px}iframe{display:block;width:100%;height:calc(100% - 58px);border:0;background:#fff}@media(max-width:520px){header{height:auto;min-height:58px;flex-wrap:wrap}header span{margin-left:0}iframe{height:calc(100% - 94px)}}</style></head><body><header><button id="back" type="button">Back to quote</button><a id="download">Download PDF</a><span>RHTC · '+safe(symbol)+' report</span></header><iframe title="RHTC '+safe(symbol)+' research report"></iframe></body></html>');
-      viewer.close();
-      viewer.getElementById('back').addEventListener('click',()=>{pdfWindow.close();try{window.focus()}catch(error){}});
-      const viewerDownload=viewer.getElementById('download');viewerDownload.href=tickerReportPdfUrl;viewerDownload.download='RHTC_'+symbol+'_Research_Report.pdf';
-      viewer.querySelector('iframe').src=tickerReportPdfUrl;
-    }
+    const pages=Number(response.headers.get('X-PDF-Pages'));
     const link=document.createElement('a');
     link.className='refresh-btn ticker-report-pdf-link';
     link.href=tickerReportPdfUrl;
@@ -2736,16 +2733,22 @@ async function printPreparedTickerReport(){
     link.textContent='Download PDF';
     const viewLink=document.createElement('a');
     viewLink.className='refresh-btn secondary';viewLink.href=tickerReportPdfUrl;viewLink.target='_blank';viewLink.rel='noopener';viewLink.textContent='Open PDF';
-    const back=document.createElement('button');
-    back.type='button';back.className='refresh-btn secondary';back.textContent='Back to quote';back.onclick=closeTickerReportPreview;
-    const note=document.createElement('span');
-    note.textContent=pdfWindow?'PDF opened in a separate tab. Use Back to quote in that tab to return here.':'PDF ready. Open it in a new tab or download it.';
-    toolbar.replaceChildren(viewLink,link,back,note);
+    action.replaceWith(viewLink,link);
+    note.textContent=pages>0?'PDF ready · '+pages+(pages===1?' page':' pages'):'PDF ready.';
   }catch(error){
-    if(pdfWindow&&!pdfWindow.closed)pdfWindow.close();
+    try{pdfWindow?.close()}catch{}
     action.disabled=false;action.textContent='Generate PDF';
-    const status=document.createElement('span');status.className='ticker-report-error';status.textContent='Could not create PDF: '+error.message;
-    toolbar.appendChild(status);
+    note.textContent=controller.signal.aborted?'PDF generation timed out. Try again.':'Could not create PDF. '+error.message;
+    return;
+  }finally{
+    clearTimeout(timeout);
+  }
+  // iPad Safari may display only page one of an embedded PDF.
+  // Navigate the whole tab after the preview's download controls are ready.
+  try{
+    if(pdfWindow&&!pdfWindow.closed)pdfWindow.location.replace(tickerReportPdfUrl);
+  }catch{
+    note.textContent+=' Select Open PDF to view the report.';
   }
 }
 async function printTickerReport(){

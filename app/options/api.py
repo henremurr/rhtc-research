@@ -5323,7 +5323,7 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
     )
     bullet_style = ParagraphStyle(
         "RHTCBullet", parent=body_style, leftIndent=13,
-        firstLineIndent=-10, spaceAfter=4,
+        firstLineIndent=0, bulletIndent=2, spaceAfter=4,
     )
     table_header_style = ParagraphStyle(
         "RHTCTableHeader", parent=body_style, fontName="Helvetica-Bold",
@@ -5371,14 +5371,15 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
     ]
     field_labels = sorted(set(quote_fields + company_fields), key=len, reverse=True)
 
-    def paragraph(text, style=body_style):
+    def paragraph(text, style=body_style, bullet=None):
         # ReportLab's built-in Helvetica font cannot encode the Unicode minus
         # used by the dashboard, so it otherwise appears as "?" in the PDF.
         safe = text.translate(str.maketrans({
+            "●": "•", "↗": "", "\ufe0f": "",
             "\u2212": "-", "\u2010": "-", "\u2011": "-",
             "\u2012": "-", "\u2013": "-", "\u2014": "-",
         })).encode("cp1252", "replace").decode("cp1252")
-        return Paragraph(xml_escape(safe).replace("\n", "<br/>"), style)
+        return Paragraph(xml_escape(safe).replace("\n", "<br/>"), style, bulletText=bullet)
 
     def add_table(rows, header=True):
         normalized = [row for row in rows if row and any(str(cell).strip() for cell in row)]
@@ -5488,15 +5489,15 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
                     continue
                 if line.casefold() in {"prior reported", "next scheduled"}:
                     continue
+            if line.startswith(("● ", "• ")):
+                flush_fields()
+                flush_prose()
+                story.append(paragraph(line[2:].lstrip(), bullet_style, bullet="•"))
+                continue
             pair = split_field(line)
             if pair:
                 flush_prose()
                 field_rows.append([pair[0], pair[1]])
-            elif line.startswith("• "):
-                flush_fields()
-                flush_prose()
-                bullet_text = line[2:].encode("cp1252", "replace").decode("cp1252")
-                story.append(Paragraph(xml_escape(bullet_text), bullet_style, bulletText="•"))
             else:
                 flush_fields()
                 prose.append(line)
@@ -5613,7 +5614,7 @@ async def create_ticker_report_pdf(data: TickerReportPdfInput):
     return Response(
         content=output.getvalue(),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"X-PDF-Pages": str(doc.page), "Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
