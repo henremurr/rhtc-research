@@ -1585,7 +1585,7 @@ async def ask_three_peaks_uploads(request: Request, response: Response):
     size = request.headers.get("content-length", "")
     if not size.isdigit() or int(size) > 11 * 1024 * 1024:
         raise HTTPException(413, "Choose attachments totaling at most 10 MB.")
-    async with request.form(max_files=4, max_fields=1) as form:
+    async with request.form(max_files=4, max_fields=5) as form:
         try:
             question = ThreePeaksQuestion.model_validate_json(form.get("question", ""))
         except (ValueError, TypeError):
@@ -1596,7 +1596,10 @@ async def ask_three_peaks_uploads(request: Request, response: Response):
         if sum(f.size for f in files) > 10 * 1024 * 1024:
             raise HTTPException(413, "Choose attachments totaling at most 10 MB.")
         uploads = [(f.filename, await f.read()) for f in files]
-    return await ask_three_peaks(question, uploads)
+        ocr = [form.get(f"ocr-{i}", "") for i in range(len(files))]
+        if any(not isinstance(text, str) or len(text.encode()) > 60000 for text in ocr):
+            raise HTTPException(422, "Use up to 60 KB of extracted text per image.")
+    return await ask_three_peaks(question, uploads, ocr)
 
 
 @app.post("/api/ask-three-peaks/discussion-summary")

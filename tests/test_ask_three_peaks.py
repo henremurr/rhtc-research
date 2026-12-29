@@ -69,7 +69,7 @@ class AskThreePeaksTests(unittest.TestCase):
                         developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[])
         result = type("Result", (), {"status": "completed", "model": "fixture", "output_text": answer.model_dump_json()})
         with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
-            "app.options.ask_three_peaks.collect_evidence", return_value=([], [])
+            "app.options.ask_three_peaks.collect_evidence", side_effect=lambda *_: ([], [])
         ), patch("app.options.ask_three_peaks.response_with_fallback", new_callable=AsyncMock, return_value=result) as model:
             files = [("files", ("report.pdf", b"%PDF-1.7")), ("files", ("photo.jpg", b"\xff\xd8\xffimage")),
                      ("files", ("prices.csv", b"private,123"))]
@@ -85,6 +85,14 @@ class AskThreePeaksTests(unittest.TestCase):
                             [("files", ("large.txt", b"x" * 60001))]]:
                 self.assertIn(self.client.post(path, data={"question": "{}"}, files=invalid).status_code, (400, 422))
             model.assert_awaited_once()
+            response = self.client.post(path, data={"question": "{}", "ocr-1": "Adjusted 501"}, files=files)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("Adjusted 501", response.text)
+            parts = model.call_args.kwargs["input"][0]["content"]
+            self.assertEqual(parts[4]["type"], "input_image")
+            self.assertEqual(parts[5]["text"], "Reviewed OCR for S2\nAdjusted 501")
+            self.assertEqual(parts[7]["text"], "private,123")
+            self.assertEqual(response.json()["coverage"]["Attachment"], 3)
 
     def test_transactions_aggregate_all_accounts_and_match_narrow_scope(self):
         rows = [

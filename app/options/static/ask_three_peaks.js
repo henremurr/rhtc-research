@@ -258,7 +258,27 @@ function showAttachments() {
     remove.type = 'button';
     remove.setAttribute('aria-label', 'Remove ' + file.name);
     remove.onclick = () => { attachments.splice(index, 1); showAttachments(); };
+    if (isImage(file)) {
+      const preview = new Image();
+      preview.alt = '';
+      const url = URL.createObjectURL(file);
+      preview.onload = preview.onerror = () => URL.revokeObjectURL(url);
+      preview.src = url;
+      row.append(preview);
+    }
     row.append(element('span', file.name), remove);
+    const ocr = imageText.get(file);
+    if (ocr && imageMode.value !== 'image') {
+      const label = element('label', 'Extracted text · review before submitting');
+      if (ocr.note) label.append(element('p', ocr.note, 'form-note'));
+      const editor = element('textarea');
+      editor.rows = 4;
+      editor.spellcheck = false;
+      editor.value = ocr.text;
+      editor.oninput = () => { ocr.text = editor.value; };
+      label.append(editor);
+      row.append(label);
+    }
     return row;
   }));
 }
@@ -294,14 +314,56 @@ async function prepareUpload(file) {
   }
 }
 
-const ocrField = document.getElementById('ocr-field');
-const ocrText = document.getElementById('ocr-text');
-function clearOcr() {
-  ocrText.value = '';
-  ocrField.hidden = true;
-  uploadStatus.textContent = '';
+const imageMode = document.getElementById('image-mode');
+const imageText = new WeakMap();
+const isImage = file => file.type.startsWith('image/');
+const modeHelp = document.getElementById('image-mode-help');
+
+async function prepareAttachments(files) {
+  uploadControls.disabled = askButton.disabled = newQuestion.disabled = true;
+  uploadStatus.textContent = 'Preparing attachments…';
+  try {
+    if (attachments.length + files.length > 4) throw Error('Choose up to 4 attachments.');
+    const added = [];
+    for (const file of files) added.push(await prepareUpload(file));
+    if ([...attachments, ...added].reduce((n, f) => n + f.size, 0) > 10 * 1024 * 1024)
+      throw Error('Choose attachments totaling at most 10 MB.');
+    attachments.push(...added);
+    if (imageMode.value !== 'image') {
+      for (const image of attachments.filter(isImage)) {
+        if (imageText.has(image)) continue;
+        uploadStatus.textContent = 'Reading text from ' + image.name + '…';
+        try {
+          const response = await fetch('/options/api/ask-three-peaks/ocr', {method:'POST', body:image});
+          const result = await response.json();
+          if (!response.ok) throw Error(result.detail || 'Could not extract text.');
+          imageText.set(image, {text:result.text, note:result.partial ? 'Only the first 50,000 characters were extracted.' : ''});
+        } catch (error) {
+          imageText.set(image, {text:'', note:error.message});
+        }
+      }
+    }
+    showAttachments();
+  } catch (error) {
+    uploadStatus.textContent = error.message;
+  } finally {
+    uploadControls.disabled = newQuestion.disabled = false;
+    askButton.disabled = discussion.length >= discussionLimit;
+  }
 }
-document.getElementById('clear-ocr').onclick = clearOcr;
+
+function updateImageMode() {
+  modeHelp.textContent = {
+    both:'OpenAI receives each image and its reviewed text. Images without text are still analyzed.',
+    text:'OpenAI receives only the reviewed text from each image. The dashboard server reads the image for OCR.',
+    image:'OpenAI receives each image without separate OCR text.'
+  }[imageMode.value];
+}
+imageMode.onchange = () => {
+  updateImageMode();
+  prepareAttachments([]);
+};
+updateImageMode();
 
 input.addEventListener('paste', async event => {
   const clipboard = event.clipboardData;
@@ -316,30 +378,7 @@ input.addEventListener('paste', async event => {
   if (!images.length) return;
   event.preventDefault();
   if (input.readOnly || uploadControls.disabled || askButton.disabled) return;
-  if (images.length > 4 || attachments.length >= 4) {
-    uploadStatus.textContent = 'Paste up to four images at once and leave one attachment slot for text.';
-    return;
-  }
-  uploadControls.disabled = askButton.disabled = newQuestion.disabled = true;
-  uploadStatus.textContent = 'Reading pasted image text…';
-  let partial = false;
-  try {
-    for (const file of images) {
-      const image = await prepareUpload(file);
-      const response = await fetch('/options/api/ask-three-peaks/ocr', {method:'POST', body:image});
-      const result = await response.json();
-      if (!response.ok) throw Error(result.detail || 'Could not extract text.');
-      ocrText.value += (ocrText.value ? '\n\n' : '') + result.text;
-      ocrField.hidden = false;
-      partial ||= result.partial;
-    }
-    uploadStatus.textContent = partial ? 'Only the first 50,000 characters per image were extracted. Review before submitting.' :
-      'Review the extracted text, especially numbers, before submitting.';
-  } catch (error) {
-    uploadStatus.textContent = error.message + ' Try a clearer image or use Photo.';
-  } finally {
-    uploadControls.disabled = askButton.disabled = newQuestion.disabled = false;
-  }
+  await prepareAttachments(images);
 });
 
 for (const button of uploadControls.querySelectorAll('[data-picker]')) {
@@ -349,41 +388,29 @@ for (const button of uploadControls.querySelectorAll('[data-picker]')) {
     const files = Array.from(picker.files);
     picker.value = '';
     if (!files.length) return;
-    uploadControls.disabled = askButton.disabled = newQuestion.disabled = true;
-    uploadStatus.textContent = 'Preparing attachments…';
-    try {
-      if (attachments.length + files.length + Number(Boolean(ocrText.value.trim())) > 4) throw Error('Choose up to 4 attachments.');
-      const added = [];
-      for (const file of files) added.push(await prepareUpload(file));
-      if ([...attachments, ...added].reduce((n, f) => n + f.size, 0) > 10 * 1024 * 1024)
-        throw Error('Choose attachments totaling at most 10 MB.');
-      attachments.push(...added);
-      showAttachments();
-    } catch (error) {
-      uploadStatus.textContent = error.message;
-    } finally {
-      uploadControls.disabled = newQuestion.disabled = false;
-      askButton.disabled = discussion.length >= discussionLimit;
-    }
+    await prepareAttachments(files);
   };
 }
 
 async function request(path, payload) {
-  const files = [...attachments];
-  if (path === '/options/api/ask-three-peaks' && ocrText.value.trim()) {
-    const text = new File([ocrText.value], 'pasted-image-text.txt', {type:'text/plain'});
-    if (text.size > 60000) throw Error('Shorten extracted text to 60 KB or less.');
-    files.push(text);
-    if (files.length > 4 || files.reduce((n,f) => n + f.size, 0) > 10 * 1024 * 1024)
-      throw Error('Use up to 4 attachments totaling 10 MB, including extracted text.');
-  }
-  const uploading = path === '/options/api/ask-three-peaks' && files.length;
+  const uploading = path === '/options/api/ask-three-peaks' && attachments.length;
   const headers = {};
   let body = JSON.stringify(payload);
   if (uploading) {
     const data = new FormData();
     data.append('question', body);
-    for (const file of files) data.append('files', file);
+    for (const [index, file] of attachments.entries()) {
+      const mode = imageMode.value;
+      const text = mode === 'image' ? '' : imageText.get(file)?.text.trim() || '';
+      if (new Blob([text]).size > 60000) throw Error('Shorten extracted text to 60 KB per image.');
+      if (isImage(file) && mode === 'text') {
+        if (!text) throw Error('Enter text for ' + file.name + ', remove it or choose an image mode.');
+        data.append('files', new File([text], 'image-' + (index + 1) + '.txt', {type:'text/plain'}));
+      } else {
+        data.append('files', file);
+        if (text) data.append('ocr-' + index, text);
+      }
+    }
     body = data;
   } else {
     headers['Content-Type'] = 'application/json';
@@ -448,7 +475,6 @@ newQuestion.addEventListener('click', () => {
   saveDraft(null);
   attachments.length = 0;
   showAttachments();
-  clearOcr();
   history.length = 0;
   discussion.length = 0;
   cachedBrief = null;
@@ -469,7 +495,7 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   const question = input.value.trim();
   const sourceUrls = sourceInput.value.split(/\s+/).filter(Boolean);
-  if ((!question && !sourceUrls.length && !attachments.length && !ocrText.value.trim()) || askButton.disabled || preparingBrief) return;
+  if ((!question && !sourceUrls.length && !attachments.length) || askButton.disabled || preparingBrief) return;
   if (discussion.length >= discussionLimit) return;
   uploadControls.disabled = askButton.disabled = true;
   newQuestion.disabled = printDiscussion.disabled = true;
@@ -480,10 +506,9 @@ form.addEventListener('submit', async event => {
   try {
     const answer = await request('/options/api/ask-three-peaks', {question, source_urls: [...new Set(sourceUrls)], history: history.slice(-4), dashboard_context: dashboardContext});
     cachedBrief = null;
-    const topic = question || (attachments.length || ocrText.value.trim() ? 'Research attachments' : 'Research linked sources');
+    const topic = question || (attachments.length ? 'Research attachments' : 'Research linked sources');
     attachments.length = 0;
     showAttachments();
-    clearOcr();
     renderAnswer(topic, answer);
     saveDraft(null);
     discussion.push({question: topic, answer});

@@ -125,3 +125,6 @@ main.wrap { padding-top: 4px; }
 #attachments [data-picker] { background: #204363; border-color: #70b9ed; color: #a7ddff; }
 #attachment-list span { overflow-wrap: anywhere; }
 #attachment-status { color: var(--gold); }
+#image-mode { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--page); color: var(--text); }
+#attachment-list img { width: 72px; height: 56px; object-fit: contain; }
+#attachment-list label { flex-basis: 100%; font-size: .9rem; }
