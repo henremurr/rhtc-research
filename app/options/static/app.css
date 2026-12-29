@@ -2602,6 +2602,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 }
 #recorded-forecast, #screener-forecast,
 #stock-edgar-btn,
+#level-displayed-calls-btn,
 #open-news-sources,
 :root button.news-search-submit.edgar-working,
 .covered-call-matrix button[data-comparison-alternative="true"],
@@ -2612,6 +2613,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 }
 #recorded-forecast:enabled:hover, #screener-forecast:enabled:hover,
 #stock-edgar-btn:enabled:hover,
+#level-displayed-calls-btn:enabled:hover,
 #open-news-sources:hover,
 :root button.news-search-submit.edgar-working:hover,
 .covered-call-matrix button[data-comparison-alternative="true"]:hover,
