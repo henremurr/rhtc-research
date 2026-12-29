@@ -831,5 +831,6 @@ async function load(setConfig){
   if(pending){const refreshConfig=pendingConfig;pending=false;pendingConfig=false;load(refreshConfig)}
  }
 }
+window.mountIntelligence?.({panel,node,stockData,stockCharts,savedReport,request,stockAction,holdingCost});
 panel.addEventListener("toggle",()=>{if(panel.open)load(true)});setInterval(()=>{if(panel.open&&panel.closest("dialog")?.open&&(batchState.state==="running"||data?.running||data?.analysis_running||data?.executive_running||data?.filings?.some(f=>f.analysis_running)))load(false)},5000);
 })();

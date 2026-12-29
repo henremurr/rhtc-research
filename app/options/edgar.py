@@ -1157,3 +1157,10 @@ def calendar_health(c):
             "coverage":result.get("status","awaiting first scan"),"last_attempt":row[0] if row else None,
             "count":c.execute("SELECT COUNT(*) FROM edgar_filings").fetchone()[0] if has_tables(c) else 0,
             "reason":"Issuer filing dates only; not scheduled earnings or inferred catalysts."}
+
+
+@router.get("/intelligence")
+def intelligence(days: int = Query(7, ge=1, le=30)):
+    from .intelligence_briefing import build
+    with closing(db()) as c:
+        return build(c, now(), days)

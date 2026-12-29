@@ -46,6 +46,7 @@ from app.options.dashboard_passkeys import (
 )
 from app.options.public_http import pinned_public_request
 from app.options.security_state import charge_limit, revoke_session, session_revoked
+from app.options import rebalance
 from app.options.news import router as news_router
 from app.options.youtube import router as youtube_router
 from app.options.x_publish import router as x_router
@@ -4033,6 +4034,12 @@ async def market_snapshot() -> dict[str, Any]:
             )
         _market_snapshot_cache = (time.monotonic(), snapshot)
         return snapshot
+
+
+@app.post("/api/rebalance")
+async def rebalance_snapshot(scan: rebalance.Scan, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await rebalance.snapshot(scan)
 
 
 @app.get("/api/watchlist/last-prices")

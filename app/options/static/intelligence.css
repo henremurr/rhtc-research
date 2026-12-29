@@ -1,0 +1,114 @@
+.intel {
+  padding: 12px 16px;
+  margin: 10px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.intel summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 9px 0;
+}
+.intel > details:first-child > summary {
+  color: var(--blue);
+}
+.intel details details {
+  border-top: 1px solid var(--line);
+  margin: 6px 0;
+}
+.intel article {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.intel .intel-bar,
+.intel .intel-bar label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.intel .intel-bar {
+  margin: 6px 0 10px;
+  gap: 12px;
+}
+.intel select,
+.intel input[type="search"] {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.intel p {
+  margin: 7px 0;
+}
+.intel .intel-ticker {
+  color: #a6dbff;
+  background: #224463;
+  border: 1px solid #61bbf5;
+  font-size: 16px;
+}
+.intel [data-signal] {
+  border-left: 5px solid #dbad48;
+  padding-left: 10px;
+}
+.intel [data-signal="Risk"] {
+  border-color: #ed6168;
+}
+.intel [data-signal="Opportunity"] {
+  border-color: #43ca89;
+}
+.intel [data-signal="Conflict"] {
+  border-color: #b596ee;
+}
+.intel .intel-scroll {
+  max-width: 100%;
+  overflow: auto;
+}
+.intel .intel-scroll table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.intel .intel-scroll :is(th, td) {
+  padding: 9px;
+  font-size: 14px;
+  white-space: nowrap;
+  text-align: right;
+}
+.intel .intel-scroll tr > :first-child {
+  text-align: left;
+}
+.intel-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+  max-height: 230px;
+  overflow: auto;
+}
+.intel-picks label {
+  padding: 8px;
+}
+.intel-picks input {
+  margin-right: 8px;
+}
+.intel input[type="number"] {
+  width: 110px;
+  padding: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.intel-focus {
+  padding: 14px 16px;
+  border: 1px solid #548eb8;
+  border-radius: 8px;
+  background: #418bc51a;
+  margin: 12px 0;
+}
+.intel-focus:empty {
+  display: none;
+}
