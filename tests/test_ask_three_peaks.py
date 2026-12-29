@@ -47,6 +47,30 @@ class AskThreePeaksTests(unittest.TestCase):
             self.assertIn("Print discussion summary", page.text)
             self.assertIn("no-store", page.headers["cache-control"])
 
+    def test_uploads_are_citable_and_not_echoed_in_source_details(self):
+        path = "/options/api/ask-three-peaks/uploads"
+        self.assertEqual(self.client.post(path).status_code, 401)
+        answer = Answer(status="answered", bottom_line=Point(text="Reviewed.", sources=["S1", "S2", "S3"]),
+                        developments=[], risks_and_gaps=[], hypotheses=[], what_to_watch=[])
+        result = type("Result", (), {"status": "completed", "model": "fixture", "output_text": answer.model_dump_json()})
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.ask_three_peaks.collect_evidence", return_value=([], [])
+        ), patch("app.options.ask_three_peaks.response_with_fallback", new_callable=AsyncMock, return_value=result) as model:
+            files = [("files", ("report.pdf", b"%PDF-1.7")), ("files", ("photo.jpg", b"\xff\xd8\xffimage")),
+                     ("files", ("prices.csv", b"private,123"))]
+            response = self.client.post(path, data={"question": "{}"}, files=files)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["coverage"]["Attachment"], 3)
+            self.assertNotIn("private,123", response.text)
+            parts = model.call_args.kwargs["input"][0]["content"]
+            self.assertTrue(parts[2]["file_data"].startswith("data:application/pdf;base64,"))
+            self.assertTrue(parts[4]["image_url"].startswith("data:image/jpeg;base64,"))
+            self.assertEqual(parts[6]["text"], "private,123")
+            for invalid in [[("files", ("bad.jpg", b"not an image"))], files * 2,
+                            [("files", ("large.txt", b"x" * 60001))]]:
+                self.assertIn(self.client.post(path, data={"question": "{}"}, files=invalid).status_code, (400, 422))
+            model.assert_awaited_once()
+
     def test_transactions_aggregate_all_accounts_and_match_narrow_scope(self):
         rows = [
             ["06/17/2026", "YOU BOUGHT", "OKLO", "", "", "10", "2", "0.4", "", "", "-20.4", "", ""],

@@ -247,12 +247,95 @@ function renderBrief(brief, sources) {
   }
 }
 
+const attachments = [];
+const uploadControls = document.getElementById('attachments');
+const uploadStatus = document.getElementById('attachment-status');
+function showAttachments() {
+  uploadStatus.textContent = '';
+  document.getElementById('attachment-list').replaceChildren(...attachments.map((file, index) => {
+    const row = element('div', undefined, 'form-actions');
+    const remove = element('button', 'Remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'Remove ' + file.name);
+    remove.onclick = () => { attachments.splice(index, 1); showAttachments(); };
+    row.append(element('span', file.name), remove);
+    return row;
+  }));
+}
+
+async function prepareUpload(file) {
+  if (!file.size) throw Error('Choose a nonempty file.');
+  if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|heic|heif)$/i.test(file.name)) {
+    if (!/\.(pdf|txt|csv|md)$/i.test(file.name)) throw Error('Choose a supported document or photo.');
+    if (!/\.pdf$/i.test(file.name) && file.size > 60000) throw Error('Text files must be 60 KB or smaller.');
+    return file;
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 2400 / Math.max(image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92));
+    canvas.width = canvas.height = 0;
+    if (!blob) throw Error();
+    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', {type:'image/jpeg'});
+  } catch {
+    throw Error('Could not read this photo. Try JPEG or PNG.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+for (const button of uploadControls.querySelectorAll('[data-picker]')) {
+  const picker = document.getElementById(button.dataset.picker);
+  button.onclick = () => picker.click();
+  picker.onchange = async () => {
+    const files = Array.from(picker.files);
+    picker.value = '';
+    if (!files.length) return;
+    uploadControls.disabled = askButton.disabled = newQuestion.disabled = true;
+    uploadStatus.textContent = 'Preparing attachments…';
+    try {
+      if (attachments.length + files.length > 4) throw Error('Choose up to 4 attachments.');
+      const added = [];
+      for (const file of files) added.push(await prepareUpload(file));
+      if ([...attachments, ...added].reduce((n, f) => n + f.size, 0) > 10 * 1024 * 1024)
+        throw Error('Choose attachments totaling at most 10 MB.');
+      attachments.push(...added);
+      showAttachments();
+    } catch (error) {
+      uploadStatus.textContent = error.message;
+    } finally {
+      uploadControls.disabled = newQuestion.disabled = false;
+      askButton.disabled = discussion.length >= discussionLimit;
+    }
+  };
+}
+
 async function request(path, payload) {
-  const response = await fetch(path, {
+  const uploading = path === '/options/api/ask-three-peaks' && attachments.length;
+  const headers = {};
+  let body = JSON.stringify(payload);
+  if (uploading) {
+    const data = new FormData();
+    data.append('question', body);
+    for (const file of attachments) data.append('files', file);
+    body = data;
+  } else {
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(uploading ? path + '/uploads' : path, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(payload),
+    headers, body,
   });
   const result = await response.json();
   if (path === '/options/api/ask-three-peaks' && (response.ok || response.headers.get('X-Analysis-Status') === 'credits')) {
@@ -307,6 +390,8 @@ try {
 
 newQuestion.addEventListener('click', () => {
   saveDraft(null);
+  attachments.length = 0;
+  showAttachments();
   history.length = 0;
   discussion.length = 0;
   cachedBrief = null;
@@ -327,9 +412,9 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   const question = input.value.trim();
   const sourceUrls = sourceInput.value.split(/\s+/).filter(Boolean);
-  if ((!question && !sourceUrls.length) || askButton.disabled || preparingBrief) return;
+  if ((!question && !sourceUrls.length && !attachments.length) || askButton.disabled || preparingBrief) return;
   if (discussion.length >= discussionLimit) return;
-  askButton.disabled = true;
+  uploadControls.disabled = askButton.disabled = true;
   newQuestion.disabled = printDiscussion.disabled = true;
   input.readOnly = sourceInput.readOnly = true;
   status.classList.remove('error');
@@ -338,7 +423,9 @@ form.addEventListener('submit', async event => {
   try {
     const answer = await request('/options/api/ask-three-peaks', {question, source_urls: [...new Set(sourceUrls)], history: history.slice(-4), dashboard_context: dashboardContext});
     cachedBrief = null;
-    const topic = question || 'Research linked sources';
+    const topic = question || (attachments.length ? 'Research attachments' : 'Research linked sources');
+    attachments.length = 0;
+    showAttachments();
     renderAnswer(topic, answer);
     saveDraft(null);
     discussion.push({question: topic, answer});
@@ -361,6 +448,7 @@ form.addEventListener('submit', async event => {
   } finally {
     askButton.disabled = discussion.length >= discussionLimit;
     newQuestion.disabled = printDiscussion.disabled = false;
+    uploadControls.disabled = false;
     input.readOnly = sourceInput.readOnly = askButton.disabled;
   }
 });

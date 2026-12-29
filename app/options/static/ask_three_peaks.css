@@ -119,3 +119,9 @@ label[for="source-urls"] { margin-top: 10px; }
 main.wrap { padding-top: 4px; }
 
 .embedded-ask .top { display: none; }
+#attachments { margin: 12px 0; border: 0; min-width: 0; padding: 0; }
+#attachments legend { padding: 0; font-weight: 600; }
+#attachments .form-note { margin-top: 6px; }
+#attachments [data-picker] { background: #204363; border-color: #70b9ed; color: #a7ddff; }
+#attachment-list span { overflow-wrap: anywhere; }
+#attachment-status { color: var(--gold); }

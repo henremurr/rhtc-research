@@ -1559,6 +1559,26 @@ async def ask_three_peaks_answer(data: ThreePeaksQuestion, response: Response):
     return await ask_three_peaks(data)
 
 
+@app.post("/api/ask-three-peaks/uploads")
+async def ask_three_peaks_uploads(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    size = request.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > 11 * 1024 * 1024:
+        raise HTTPException(413, "Choose attachments totaling at most 10 MB.")
+    async with request.form(max_files=4, max_fields=1) as form:
+        try:
+            question = ThreePeaksQuestion.model_validate_json(form.get("question", ""))
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Check the question and source links.") from None
+        files = form.getlist("files")
+        if not files or any(not getattr(f, "filename", None) for f in files):
+            raise HTTPException(422, "Choose a file or photo.")
+        if sum(f.size for f in files) > 10 * 1024 * 1024:
+            raise HTTPException(413, "Choose attachments totaling at most 10 MB.")
+        uploads = [(f.filename, await f.read()) for f in files]
+    return await ask_three_peaks(question, uploads)
+
+
 @app.post("/api/ask-three-peaks/discussion-summary")
 async def ask_three_peaks_discussion_summary(data: ThreePeaksDiscussion, response: Response):
     response.headers["Cache-Control"] = "private, no-store"

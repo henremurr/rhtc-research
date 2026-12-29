@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ask Three Peaks</title>
-  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=6">
-  <script src="/options/static/ask_three_peaks.js?v=10" defer></script>
+  <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=7">
+  <script src="/options/static/ask_three_peaks.js?v=11" defer></script>
 </head>
 <body>
   <header class="top">
@@ -31,6 +31,20 @@
       <button id="dictate" type="button" aria-label="Start dictation" aria-pressed="false" title="Start dictation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button>
       </div>
       <p id="dictation-status" class="form-note" role="status" aria-live="polite"></p>
+      <fieldset id="attachments">
+        <legend>Attachments <span class="form-note">(optional)</span></legend>
+        <div class="form-actions">
+          <button type="button" data-picker="ask-file">File</button>
+          <button type="button" data-picker="ask-photo">Photo</button>
+          <button type="button" data-picker="ask-camera">Camera</button>
+        </div>
+        <input hidden id="ask-file" type="file" multiple accept=".pdf,.txt,.csv,.md,.png,.jpg,.jpeg,.webp">
+        <input hidden id="ask-photo" type="file" multiple accept="image/*">
+        <input hidden id="ask-camera" type="file" accept="image/*" capture="environment">
+        <p class="form-note">Up to 4 attachments, 10 MB total. PDF, photos or UTF-8 text (TXT, CSV, MD up to 60 KB each). Sent to OpenAI only when you submit this question.</p>
+        <div id="attachment-list"></div>
+        <p role="status" id="attachment-status"></p>
+      </fieldset>
       <label for="source-urls">Source URLs <span class="form-note">(optional)</span></label>
       <textarea id="source-urls" name="source-urls" rows="4" maxlength="8195"
                 placeholder="Up to 4 links, one per line"></textarea>
