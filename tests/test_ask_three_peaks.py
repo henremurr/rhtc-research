@@ -47,6 +47,21 @@ class AskThreePeaksTests(unittest.TestCase):
             self.assertIn("Print discussion summary", page.text)
             self.assertIn("no-store", page.headers["cache-control"])
 
+    def test_pasted_image_ocr_requires_login_and_returns_text_before_analysis(self):
+        path = "/options/api/ask-three-peaks/ocr"
+        self.assertEqual(self.client.post(path, content=b"image").status_code, 401)
+        with patch("app.options.api.dashboard_authenticated", return_value=True), patch(
+            "app.options.news_ocr.extract", return_value=("Revenue $500", [])
+        ) as extract, patch("app.options.api.ask_three_peaks") as ask:
+            self.assertEqual(self.client.post(path, content=b"not an image").status_code, 422)
+            image = bytes.fromhex("ffd8ff")
+            result = self.client.post(path, content=image)
+            self.assertEqual(result.json(), {"text": "Revenue $500", "partial": False})
+            self.assertIn("no-store", result.headers["cache-control"])
+            extract.return_value = ("", ["No readable text"])
+            self.assertEqual(self.client.post(path, content=image).status_code, 422)
+            ask.assert_not_called()
+
     def test_uploads_are_citable_and_not_echoed_in_source_details(self):
         path = "/options/api/ask-three-peaks/uploads"
         self.assertEqual(self.client.post(path).status_code, 401)

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ask Three Peaks</title>
   <link rel="stylesheet" href="/options/static/ask_three_peaks.css?v=7">
-  <script src="/options/static/ask_three_peaks.js?v=11" defer></script>
+  <script src="/options/static/ask_three_peaks.js?v=12" defer></script>
 </head>
 <body>
   <header class="top">
@@ -31,12 +31,14 @@
       <button id="dictate" type="button" aria-label="Start dictation" aria-pressed="false" title="Start dictation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button>
       </div>
       <p id="dictation-status" class="form-note" role="status" aria-live="polite"></p>
+      <p class="form-note">Paste an image in the question box for English OCR on the dashboard server. Only the extracted text goes to OpenAI when you submit.</p>
       <fieldset id="attachments">
         <legend>Attachments <span class="form-note">(optional)</span></legend>
         <div class="form-actions">
           <button type="button" data-picker="ask-file">File</button>
           <button type="button" data-picker="ask-photo">Photo</button>
           <button type="button" data-picker="ask-camera">Camera</button>
+          <button class="primary" id="ask" type="submit">Submit</button>
         </div>
         <input hidden id="ask-file" type="file" multiple accept=".pdf,.txt,.csv,.md,.png,.jpg,.jpeg,.webp">
         <input hidden id="ask-photo" type="file" multiple accept="image/*">
@@ -44,12 +46,16 @@
         <p class="form-note">Up to 4 attachments, 10 MB total. PDF, photos or UTF-8 text (TXT, CSV, MD up to 60 KB each). Sent to OpenAI only when you submit this question.</p>
         <div id="attachment-list"></div>
         <p role="status" id="attachment-status"></p>
+        <div id="ocr-field" hidden>
+          <label for="ocr-text">Extracted text (editable, counts as one attachment)</label>
+          <textarea id="ocr-text" rows="5" spellcheck="false"></textarea>
+          <button type="button" id="clear-ocr">Remove extracted text</button>
+        </div>
       </fieldset>
       <label for="source-urls">Source URLs <span class="form-note">(optional)</span></label>
       <textarea id="source-urls" name="source-urls" rows="4" maxlength="8195"
                 placeholder="Up to 4 links, one per line"></textarea>
       <div class="form-actions">
-        <button class="primary" id="ask" type="submit">Submit</button>
         <button id="continue-topic" type="button" hidden>Continue topic</button>
         <button id="print-discussion" type="button" hidden>Print discussion summary</button>
         <button id="new-question" type="button" hidden>New question</button>

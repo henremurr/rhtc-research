@@ -1559,6 +1559,26 @@ async def ask_three_peaks_answer(data: ThreePeaksQuestion, response: Response):
     return await ask_three_peaks(data)
 
 
+@app.post("/api/ask-three-peaks/ocr")
+async def ask_three_peaks_ocr(request: Request, response: Response):
+    from app.options import news_ocr
+
+    response.headers["Cache-Control"] = "private, no-store"
+    image = bytearray()
+    async for chunk in request.stream():
+        if len(image) + len(chunk) > 10 * 1024 * 1024:
+            raise HTTPException(413, "Paste an image under 10 MB.")
+        image.extend(chunk)
+    if not image.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(422, "Could not read the pasted image.")
+    text, warnings = await asyncio.to_thread(
+        news_ocr.extract, [("pasted image", "image/jpeg", None, image)], ""
+    )
+    if not text:
+        raise HTTPException(422, warnings[0] if warnings else "No readable text found.")
+    return {"text": text, "partial": bool(warnings)}
+
+
 @app.post("/api/ask-three-peaks/uploads")
 async def ask_three_peaks_uploads(request: Request, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
