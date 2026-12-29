@@ -50,10 +50,22 @@
   color: var(--ink);
   background: var(--bg);
 }
+#ask-workspace.is-fullscreen {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+#ask-workspace > header, #ask-workspace > header form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 #ask-workspace[open] { display: flex; flex-direction: column; }
 #ask-workspace::backdrop { background: rgb(0 0 0 / 65%); }
 #ask-workspace > header {
-  display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 8px 14px;

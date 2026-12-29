@@ -6498,6 +6498,14 @@ window.addEventListener('pageshow',event=>{if(event.persisted)void refreshYouTub
 (() => {
   const dialog=$('#ask-workspace');
   const frames=$('#ask-workspace-frames');
+  const expand=$('#ask-expand');
+  function setExpanded(active){
+    dialog.classList.toggle('is-fullscreen',active);
+    expand.setAttribute('aria-pressed',String(active));
+    expand.textContent=active?'Exit full screen':'Full screen';
+  }
+  expand.addEventListener('click',()=>setExpanded(!dialog.classList.contains('is-fullscreen')));
+  dialog.addEventListener('close',()=>setExpanded(false));
   const askPath='/options/ask-three-peaks';
   let activeFrame=null;
   let opener=null;
