@@ -261,7 +261,7 @@ test('watchlist price sorting uses market quotes, keeps unavailable quotes last,
   assert.deepEqual(symbols(), ['GEN','GEN','NET','PANW','NOQUOTE']);
 });
 
-test('Level sizes custom research calls using the displayed maximum while protecting recorded and brokerage calls', () => {
+test('Level sizes custom research calls using Invest while protecting recorded and brokerage calls', () => {
   const source = fs.readFileSync(path.join(__dirname, '../app/options/static/app.js'), 'utf8');
   const messages = [];
   let renders = 0;
@@ -270,6 +270,9 @@ test('Level sizes custom research calls using the displayed maximum while protec
     fmt: value => value.toFixed(2), coveredCallAvailability: () => ({available: 1}), quantityForPrice: () => 1});
   vm.runInContext(source.slice(source.indexOf('const screenerQuantityOverrides ='), source.indexOf('const visibleScreenerCalls =')), ctx);
   const pin = (symbol, price, account = 'CyberSecurity') => ({symbol, price, savedPin: {account}, expiry: '2027-01-15', strike: 525});
+  const invest = {value: '$10,000'};
+  ctx.$ = selector => { assert.equal(selector, '#max-spend'); return invest; };
+  vm.runInContext(source.slice(source.indexOf('function parseMaxSpend'), source.indexOf('function formatMaxSpend')), ctx);
   const panw = pin('PANW', 500.95), akam = pin('AKAM', 118.59), gen = pin('GEN', 32.82);
   const brokerage = pin('REAL', 50, 'Fidelity IRA');
   const recorded = {...pin('REC', 50), recordedCall: {account: 'CyberSecurity', quantity: 2}};
@@ -277,9 +280,9 @@ test('Level sizes custom research calls using the displayed maximum while protec
   state.watchlist.push(...[panw, akam, gen, brokerage].map(row => ({symbol: row.symbol, account: row.savedPin.account, quantity: 100})));
   ctx.rows = [panw, akam, gen, brokerage, recorded, invalid, unavailable, {symbol: 'CASH', price: 9999}];
   vm.runInContext('displayedScreenerRows = rows; levelDisplayedCalls()', ctx);
-  assert.equal(ctx.screenerQuantity(panw), 1);
-  assert.equal(ctx.screenerQuantity(akam), 4);
-  assert.equal(ctx.screenerQuantity(gen), 15);
+  assert.equal(ctx.screenerQuantity(panw), 0);
+  assert.equal(ctx.screenerQuantity(akam), 0);
+  assert.equal(ctx.screenerQuantity(gen), 3);
   assert.equal(ctx.screenerQuantity(brokerage), 1);
   assert.equal(ctx.isLevelModel(akam), true);
   assert.equal(ctx.isLevelModel(brokerage), false);
@@ -288,4 +291,10 @@ test('Level sizes custom research calls using the displayed maximum while protec
   assert.equal(ctx.isLevelModel(unavailable), false);
   assert.equal(renders, 1);
   assert.match(messages[0], /1 limited by covered shares/);
+  invest.value = '$11,859';
+  ctx.levelDisplayedCalls();
+  assert.equal(ctx.screenerQuantity(akam), 1);
+  invest.value = '';
+  ctx.levelDisplayedCalls();
+  assert.equal(renders, 2);
 });

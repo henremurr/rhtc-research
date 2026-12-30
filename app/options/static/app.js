@@ -369,16 +369,20 @@ function screenerQuantity(row) {
 function levelDisplayedCalls() {
   if (state.mode === 'history') return;
   const pricedRows = displayedScreenerRows.filter(row => row.symbol !== 'CASH' && Number.isFinite(Number(row.price)) && Number(row.price) > 0);
-  const maxLast = Math.max(0, ...pricedRows.map(row => Number(row.price)));
+  const invest = parseMaxSpend($('#max-spend').value);
+  if (!Number.isFinite(invest) || invest < 0) {
+    toast('Enter a valid nonnegative Invest amount.');
+    return;
+  }
   const calls = pricedRows.filter(row => row.savedPin && !row.recordedCall && !row.error);
-  if (!maxLast || !calls.length) {
+  if (!calls.length) {
     toast('No quoted pinned calls to level.');
     return;
   }
   let capped = 0;
   for (const row of calls) {
     const key = screenerCallKey(row);
-    const target = Math.trunc(maxLast / Number(row.price));
+    const target = Math.trunc(invest / (Number(row.price) * 100));
     if (state.customAccounts?.includes(row.savedPin.account)) {
       screenerLevelModels.set(key, target);
       screenerQuantityOverrides.set(key, target);
@@ -390,7 +394,7 @@ function levelDisplayedCalls() {
     }
   }
   renderRows();
-  toast('Leveled '+calls.length+' pinned calls using $'+fmt(maxLast)+(capped?' · '+capped+' limited by covered shares':''));
+  toast('Leveled '+calls.length+' pinned calls using Invest $'+fmt(invest)+(capped?' · '+capped+' limited by covered shares':''));
 }
 
 const visibleScreenerCalls = [];
