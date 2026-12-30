@@ -339,11 +339,15 @@ function mountIntelligence({
         badge.dataset.signal = signal;
         const stock = button(line, r.ticker, () => {
           root.closest("dialog[open]")?.close();
-          return viewChain(r.ticker, undefined, {showReports: true});
+          // An empty account list includes all holdings, independent of the screener.
+          const preset = state.savedFilters.find(f => applied.includes("preset:" + f.name));
+          const accounts = preset?.account ? [preset.account] :
+            applied.every(v => v.startsWith("account:")) ? applied.map(v => v.slice(8)) : [];
+          return viewChain(r.ticker, accounts, {showEarnings: true});
         });
         stock.classList.add("intel-ticker");
-        stock.title = "Open stock analysis for " + r.ticker + ". A missing report may use AI credits.";
-        stock.setAttribute("aria-label", r.ticker + " stock analysis");
+        stock.title = "Open stock quote and covered call screener for " + r.ticker;
+        stock.setAttribute("aria-label", r.ticker + " stock quote and covered call screener");
         stock.setAttribute("aria-haspopup", "dialog");
         node(
           "span",

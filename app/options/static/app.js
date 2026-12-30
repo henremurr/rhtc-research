@@ -3032,7 +3032,7 @@ function stockQuoteSource(quote){
   return label+' · Quote time: '+quoteTimestamp(quote.quote_time);
 }
 
-async function viewChain(symbol,accountOverride,{showReports=false}={}){
+async function viewChain(symbol,accountOverride,{showReports=false,showEarnings=false}={}){
   const view=++expectedMoveView;
   closeStockReportViewer();
   $('#holding-call-picker').hidden=true;
@@ -3041,6 +3041,11 @@ async function viewChain(symbol,accountOverride,{showReports=false}={}){
   renderQuoteHoldings(symbol,accounts);
   const modal=$('#detail-modal'),quoteBox=$('#detail-quote-content');
   modal.querySelectorAll('.stock-details-group, .stock-details-section').forEach(section=>{section.open=false});
+  if(showEarnings){
+    const earnings=$('#detail-stock-earnings');
+    earnings.closest('.stock-details-group').open=true;
+    earnings.closest('.stock-details-section').open=true;
+  }
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
   document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: accounts.length===1?accounts[0]:'all'}}));
   $('#detail-subtitle').textContent='Loading stock quote…';
