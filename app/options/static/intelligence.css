@@ -199,4 +199,7 @@
 
 .intel .intel-votes { margin:0 0 0 auto; gap:6px }
 .intel-votes button[aria-pressed=true] { background:#176044; color:white; outline:2px solid #46d99a }
-.intel-votes button:last-child[aria-pressed=true] { background:#802431; outline-color:#ff727d }
+.intel-votes button[data-vote=dislike][aria-pressed=true] { background:#802431; outline-color:#ff727d }
+
+.intel span[data-vote=neutral] { display:inline-block; line-height:1; transform:rotate(90deg) }
+.intel-votes button[data-vote=neutral][aria-pressed=true] { background:#634f21; color:white; outline-color:#e5c877 }

@@ -12,6 +12,12 @@ test('legacy reviews stay neutral, votes persist, switch and clear', () => {
   assert.equal(vote(),undefined);
   ctx.saveVote(row,'like');
   assert.equal(vote(),'like');
+  ctx.saveVote(row,'neutral');
+  assert.equal(vote(),'neutral');
+  ctx.saveVote(row,'neutral');
+  assert.equal(ctx.reviewed().S,undefined);
+  ctx.saveVote(row,'neutral');
+  assert.equal(vote(),'neutral');
   ctx.saveVote(row,'dislike');
   assert.equal(vote(),'dislike');
   row.evidence.push({id:'new'});

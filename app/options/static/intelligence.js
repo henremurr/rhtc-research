@@ -276,7 +276,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. 👍 Like and 👎 Dislike mark the current evidence as reviewed in this browser. Tap the same button again to clear it. New evidence clears the displayed thumb.");
+    node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. Like, Neutral (sideways thumb) and Dislike mark the current evidence as reviewed in this browser. Tap the same button again to clear it. New evidence clears the displayed thumb.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -397,17 +397,25 @@ function mountIntelligence({
         votes.classList.add("intel-votes");
         votes.setAttribute("role", "group");
         votes.setAttribute("aria-label", "Rate " + r.ticker);
-        const choices = [["like", "👍", "Like"], ["dislike", "👎", "Dislike"]];
+        const choices = [["like", "👍", "Like"], ["neutral", "👍", "Neutral"], ["dislike", "👎", "Dislike"]];
+        function thumb(value, icon, label) {
+          const el = document.createElement("span");
+          el.textContent = icon;
+          el.dataset.vote = value;
+          el.setAttribute("role", "img");
+          el.setAttribute("aria-label", label);
+          return el;
+        }
         function showVote(entry) {
           const vote = currentVote(entry, r.evidence);
           tileTitle.textContent = r.ticker;
-          choices.forEach(([value, icon], i) => {
+          choices.forEach(([value, icon, label], i) => {
             votes.children[i].setAttribute("aria-pressed", String(value === vote));
-            if (value === vote) tileTitle.textContent += " " + icon;
+            if (value === vote) tileTitle.append(" ", thumb(value, icon, label));
           });
         }
         for (const [value, icon, label] of choices) {
-          button(votes, icon + " " + label, () => {
+          const control = button(votes, label, () => {
             try {
               seen[r.ticker] = saveVote(r, value);
             } catch {
@@ -417,6 +425,10 @@ function mountIntelligence({
             if (period.value === "0") render();
             else showVote(seen[r.ticker]);
           });
+          control.dataset.vote = value;
+          const symbol = thumb(value, icon, label);
+          symbol.setAttribute("aria-hidden", "true");
+          control.prepend(symbol, " ");
         }
         const lead = r.evidence.find((e) => signals.has(e.kind)) || r.evidence[0];
         node("p", row, lead.text);
