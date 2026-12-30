@@ -279,7 +279,22 @@ function mountIntelligence({
       shown = [],
       version = 0,
       working = false;
+    const quotes = new Map();
+    function loadTilePrices(rows) {
+      const missing = rows.map(r => r.ticker).filter(t => !quotes.has(t) && /^[A-Z][A-Z0-9.-]{0,9}$/.test(t));
+      for (let i = 0; i < missing.length; i += 50) {
+        const batch = missing.slice(i, i + 50);
+        const params = new URLSearchParams({symbols: batch.join(","), last_only: "true"});
+        const prices = fetch("/options/api/watchlist/last-prices?" + params, {cache: "no-store"})
+          .then(response => response.ok ? response.json() : null)
+          .then(data => data?.prices || {})
+          .catch(() => ({}));
+        for (const ticker of batch) quotes.set(ticker, prices);
+      }
+    }
+
     async function load(promise) {
+      quotes.clear();
       const id = ++version;
       status.textContent = "Checking saved evidence…";
       list.replaceChildren();
@@ -328,8 +343,9 @@ function mountIntelligence({
       const grid = node("div", list);
       grid.className = "intel-tiles";
       if (shown.length) {
-        node("p", grid, "Brighter tiles indicate higher review priority. Select a ticker for its summary, charts and evidence.");
+        node("p", grid, "Brighter tiles indicate higher review priority. Last prices may be delayed. Select a ticker for its summary, charts and evidence.");
       }
+      loadTilePrices(shown);
       let selected;
       for (const r of shown) {
         const row = node("article", list);
@@ -430,7 +446,16 @@ function mountIntelligence({
         tile.setAttribute("aria-pressed", "false");
         node("strong", tile, r.ticker + (done(r) ? " ✓" : ""));
         node("span", tile, r.score + " · " + signal);
-        node("small", tile, r.held ? "Holding" : "Watchlist");
+        const ownership = r.held ? "Holding" : "Watchlist";
+        const quote = node("small", tile, ownership + " · —");
+        quote.title = "Last trade price unavailable";
+        quotes.get(r.ticker)?.then(prices => {
+          const last = prices[r.ticker];
+          if (Number.isFinite(last) && last > 0) {
+            quote.textContent = ownership + " · " + money(last);
+            quote.title = "Last trade price (may be delayed)";
+          }
+        });
         detail.ontoggle = async () => {
           if (!detail.open || detail.dataset.loaded) return;
           detail.dataset.loaded = "1";

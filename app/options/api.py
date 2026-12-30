@@ -4103,16 +4103,18 @@ async def rebalance_snapshot(scan: rebalance.Scan, response: Response):
 
 
 @app.get("/api/watchlist/last-prices")
-async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=550)):
+async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=550), last_only: bool = False):
     requested = list(dict.fromkeys(symbol.strip().upper() for symbol in symbols.split(",")))
     if len(requested) > 50 or any(not SYMBOL_PATTERN.fullmatch(symbol) for symbol in requested):
         raise HTTPException(400, "Supply up to 50 valid ticker symbols.")
     token = os.getenv("TRADIER_API_TOKEN")
+    if not token and last_only:
+        return {"prices": {}}
     if not token:
         peaks = {row["symbol"]: row["peak"] for row in read_watchlist()}
         return {"prices": {symbol: demo_row(symbol, peaks.get(symbol, "Other"))["price"] for symbol in requested}}
 
-    return {"prices": await tradier_prices(token, requested)}
+    return {"prices": await tradier_prices(token, requested, last_only=last_only)}
 
 
 async def tradier_prices(token, requested, *, last_only=False):

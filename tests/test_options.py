@@ -60,6 +60,19 @@ class OptionsRoutesTest(unittest.TestCase):
                     return await client.request(method, path, **kwargs)
         return asyncio.run(run())
 
+    def test_watchlist_last_prices_strict(self):
+        quotes = {"quotes": {"quote": [
+            {"symbol": "HPE", "last": 41.46},
+            {"symbol": "RKLB", "last": None, "close": 47.35},
+        ]}}
+        with patch.dict(os.environ, {"TRADIER_API_TOKEN": "fixture"}), patch.object(
+            Tradier, "get", new_callable=AsyncMock, return_value=quotes
+        ):
+            response = self.request("GET", "/options/api/watchlist/last-prices", params={
+                "symbols": "HPE,RKLB", "last_only": "true",
+            })
+        self.assertEqual(response.json(), {"prices": {"HPE": 41.46}})
+
     def test_watchlist_last_prices_batches_only_requested_tickers(self):
         quotes = {"quotes": {"quote": [
             {"symbol": "HPE", "last": 41.46},
