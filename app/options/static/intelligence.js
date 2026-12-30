@@ -216,7 +216,6 @@ function mountIntelligence({
       if (confirmed && !r.kinds.includes("Confirmation")) return false;
       return signals.size === Number(confirmed) || signals.has(primarySignal(r));
     }
-    let selectedTicker;
     function render() {
       if (!data) return;
       const seen = reviewed();
@@ -238,12 +237,12 @@ function mountIntelligence({
       print.disabled = !shown.length;
       list.replaceChildren();
       answer.replaceChildren();
-      const grid = document.createElement("div");
+      const grid = node("div", list);
       grid.className = "intel-tiles";
       if (shown.length) {
         node("p", grid, "Brighter tiles indicate higher review priority. Select a ticker for its summary, charts and evidence.");
       }
-      if (!shown.some(r => r.ticker === selectedTicker)) selectedTicker = shown[0]?.ticker;
+      let selected;
       for (const r of shown) {
         const row = node("article", list);
         const line = bar(row);
@@ -317,21 +316,21 @@ function mountIntelligence({
         });
         onExpand(charts, (d, body) => stockCharts(body, d.financial));
         const tile = button(grid, "", () => {
-          if (selectedTicker !== r.ticker) {
-            grid.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
-            list.querySelector(".intel-selected")?.classList.remove("intel-selected");
-            selectedTicker = r.ticker;
+          const open = selected !== tile;
+          selected?.setAttribute("aria-pressed", "false");
+          list.querySelector(".intel-selected")?.classList.remove("intel-selected");
+          selected = open ? tile : null;
+          if (open) {
             tile.setAttribute("aria-pressed", "true");
             row.classList.add("intel-selected");
             detail.open = false;
+            row.scrollIntoView({block:"nearest"});
           }
-          row.scrollIntoView({block:"nearest"});
         });
         tile.className = "intel-tile";
         tile.dataset.signal = signal;
         tile.style.setProperty("--brightness", (15 + r.score * 0.15) + "%");
-        row.classList.toggle("intel-selected", r.ticker === selectedTicker);
-        tile.setAttribute("aria-pressed", String(r.ticker === selectedTicker));
+        tile.setAttribute("aria-pressed", "false");
         node("strong", tile, r.ticker + (done(r) ? " ✓" : ""));
         node("span", tile, r.score + " · " + signal);
         node("small", tile, r.held ? "Holding" : "Watchlist");
@@ -375,7 +374,6 @@ function mountIntelligence({
           }
         };
       }
-      list.append(grid);
     }
     function preview() {
       const w = window.open("", "_blank");
