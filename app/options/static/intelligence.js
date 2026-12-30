@@ -169,7 +169,7 @@ function mountIntelligence({
       node("strong", line, label + " · ");
       line.append(meaning);
     }
-    node("p", guide, "Select any combination to match at least one selected signal. All clears the filter. The dots show each color at score 50. Filters check every signal, while each tile shows one label in this order — Conflict, Risk, Opportunity, Change. A purple tile can therefore appear under Risk or Opportunity.");
+    node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
     node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. A check mark means you reviewed the current evidence in this browser.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
@@ -210,6 +210,12 @@ function mountIntelligence({
         if (id === version) refresh.disabled = false;
       }
     }
+    const primarySignal = (r) => ["Conflict", "Risk", "Opportunity", "Change"].find((k) => r.kinds.includes(k));
+    function matchesSignal(r) {
+      const confirmed = signals.has("Confirmation");
+      if (confirmed && !r.kinds.includes("Confirmation")) return false;
+      return signals.size === Number(confirmed) || signals.has(primarySignal(r));
+    }
     function render() {
       if (!data) return;
       const seen = reviewed();
@@ -217,7 +223,7 @@ function mountIntelligence({
       const filtered = data.rows.filter(
         (r) =>
           (scope.value === "Holdings" ? r.held : scope.value === "Non-holdings" ? !r.held : true) &&
-          (!signals.size || r.kinds.some(k => signals.has(k))) &&
+          matchesSignal(r) &&
           (period.value !== "0" || !done(r)),
       );
       shown = filtered.slice(0, +count.value);
@@ -240,7 +246,7 @@ function mountIntelligence({
       for (const r of shown) {
         const row = node("article", list);
         const line = bar(row);
-        const signal = ["Conflict", "Risk", "Opportunity", "Change"].find((k) => r.kinds.includes(k));
+        const signal = primarySignal(r);
         const badge = node("strong", line, r.score + " · " + signal);
         badge.dataset.signal = signal;
         const toggle = button(line, r.ticker, () => {
