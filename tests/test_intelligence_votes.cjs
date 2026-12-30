@@ -1,0 +1,23 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const js = fs.readFileSync('app/options/static/intelligence.js','utf8');
+test('legacy reviews stay neutral, votes persist, switch and clear', () => {
+  let saved = JSON.stringify({S:['old']});
+  const ctx = {localStorage:{getItem:()=>saved,setItem:(_,v)=>saved=v}};
+  vm.runInNewContext(js.slice(js.indexOf('const savedKey'),js.indexOf('let initial;')),ctx);
+  const row = {ticker:'S',evidence:[{id:'old'}]};
+  const vote = () => ctx.currentVote(ctx.reviewed().S,row.evidence);
+  assert.equal(vote(),undefined);
+  ctx.saveVote(row,'like');
+  assert.equal(vote(),'like');
+  ctx.saveVote(row,'dislike');
+  assert.equal(vote(),'dislike');
+  row.evidence.push({id:'new'});
+  assert.equal(vote(),null);
+  ctx.saveVote(row,'dislike');
+  assert.equal(vote(),'dislike');
+  ctx.saveVote(row,'dislike');
+  assert.equal(ctx.reviewed().S,undefined);
+});

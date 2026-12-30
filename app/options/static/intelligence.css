@@ -196,3 +196,7 @@
   .intel .intel-bar { position:relative }
   .intel .peak-filter-menu { max-width:100%; box-sizing:border-box }
 }
+
+.intel .intel-votes { margin:0 0 0 auto; gap:6px }
+.intel-votes button[aria-pressed=true] { background:#176044; color:white; outline:2px solid #46d99a }
+.intel-votes button:last-child[aria-pressed=true] { background:#802431; outline-color:#ff727d }

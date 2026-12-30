@@ -102,6 +102,25 @@ function mountIntelligence({
       return {};
     }
   }
+  // Older reviews stored evidence IDs without a preference.
+  function reviewIds(entry) {
+    return Array.isArray(entry) ? entry : entry?.ids || [];
+  }
+  function currentVote(entry, evidence) {
+    return evidence.every(e => reviewIds(entry).includes(e.id)) ? entry?.vote : null;
+  }
+  function saveVote(row, vote) {
+    const store = reviewed();
+    const previous = store[row.ticker];
+    if (currentVote(previous, row.evidence) === vote) {
+      delete store[row.ticker];
+    } else {
+      const ids = [...new Set([...reviewIds(previous), ...row.evidence.map(e => e.id)])].slice(-1500);
+      store[row.ticker] = {ids, vote};
+    }
+    localStorage.setItem(savedKey, JSON.stringify(store));
+    return store[row.ticker];
+  }
   let initial;
   function read(days) {
     return request("/intelligence?days=" + days);
@@ -257,7 +276,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. A check mark means you reviewed the current evidence in this browser.");
+    node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. 👍 Like and 👎 Dislike mark the current evidence as reviewed in this browser. Tap the same button again to clear it. New evidence clears the displayed thumb.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -321,7 +340,7 @@ function mountIntelligence({
     function render() {
       if (!data) return;
       const seen = reviewed();
-      const done = (r) => r.evidence.every((e) => seen[r.ticker]?.includes(e.id));
+      const done = (r) => r.evidence.every((e) => reviewIds(seen[r.ticker]).includes(e.id));
       const symbols = scopeSymbols();
       const filtered = data.rows.filter(
         (r) =>
@@ -374,21 +393,31 @@ function mountIntelligence({
             (r.kinds.includes("Confirmation") ? " · Confirmation" : ""),
         );
         scoreCard(row, line, r);
-        const mark = button(line, done(r) ? "Reviewed ✓" : "Mark reviewed", () => {
-          const store = reviewed();
-          if (done(r)) delete store[r.ticker];
-          else
-            store[r.ticker] = [
-              ...new Set([...(store[r.ticker] || []), ...r.evidence.map((e) => e.id)]),
-            ].slice(-1500);
-          try {
-            localStorage.setItem(savedKey, JSON.stringify(store));
-            render();
-          } catch {
-            status.textContent = "Browser storage unavailable. Review was not saved.";
-          }
-        });
-        mark.style.marginLeft = "auto";
+        const votes = bar(line);
+        votes.classList.add("intel-votes");
+        votes.setAttribute("role", "group");
+        votes.setAttribute("aria-label", "Rate " + r.ticker);
+        const choices = [["like", "👍", "Like"], ["dislike", "👎", "Dislike"]];
+        function showVote(entry) {
+          const vote = currentVote(entry, r.evidence);
+          tileTitle.textContent = r.ticker;
+          choices.forEach(([value, icon], i) => {
+            votes.children[i].setAttribute("aria-pressed", String(value === vote));
+            if (value === vote) tileTitle.textContent += " " + icon;
+          });
+        }
+        for (const [value, icon, label] of choices) {
+          button(votes, icon + " " + label, () => {
+            try {
+              seen[r.ticker] = saveVote(r, value);
+            } catch {
+              status.textContent = "Browser storage unavailable. Review was not saved.";
+              return;
+            }
+            if (period.value === "0") render();
+            else showVote(seen[r.ticker]);
+          });
+        }
         const lead = r.evidence.find((e) => signals.has(e.kind)) || r.evidence[0];
         node("p", row, lead.text);
         if (signal === "Conflict")
@@ -444,7 +473,8 @@ function mountIntelligence({
         tile.dataset.signal = signal;
         tile.style.setProperty("--brightness", (15 + r.score * 0.15) + "%");
         tile.setAttribute("aria-pressed", "false");
-        node("strong", tile, r.ticker + (done(r) ? " ✓" : ""));
+        const tileTitle = node("strong", tile, r.ticker);
+        showVote(seen[r.ticker]);
         node("span", tile, r.score + " · " + signal);
         const ownership = r.held ? "Holding" : "Watchlist";
         const quote = node("small", tile, ownership + " · —");
