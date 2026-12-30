@@ -240,7 +240,7 @@ function mountIntelligence({
       const grid = node("div", list);
       grid.className = "intel-tiles";
       if (shown.length) {
-        node("p", grid, "Brighter tiles indicate higher review priority. Select a ticker to see its evidence.");
+        node("p", grid, "Brighter tiles indicate higher review priority. Select a ticker for its summary, charts and evidence.");
       }
       let selected;
       for (const r of shown) {
@@ -284,7 +284,37 @@ function mountIntelligence({
             row,
             r.evidence.find((e) => e.kind === (lead.kind === "Risk" ? "Opportunity" : "Risk")).text,
           );
-        const detail = section(row, "Evidence, charts & saved research");
+        const executive = section(row, "Executive summary");
+        const charts = section(row, "Quarterly charts");
+        const detail = section(row, "Evidence & saved research");
+        let dataRequest;
+        function loadData() {
+          return dataRequest ??= stockData(r.ticker).catch(error => {
+            dataRequest = null;
+            throw error;
+          });
+        }
+        function onExpand(panel, populate) {
+          const body = node("div", panel);
+          panel.ontoggle = async () => {
+            if (!panel.open || panel.dataset.loaded) return;
+            panel.dataset.loaded = "1";
+            body.textContent = "Loading…";
+            try {
+              const data = await loadData();
+              body.replaceChildren();
+              populate(data, body);
+            } catch (error) {
+              body.textContent = error.message;
+              delete panel.dataset.loaded;
+            }
+          };
+        }
+        onExpand(executive, (d, body) => {
+          if (d.summary) savedReport(body, r.ticker);
+          else node("p", body, "No saved executive summary for this ticker.");
+        });
+        onExpand(charts, (d, body) => stockCharts(body, d.financial));
         const tile = button(grid, "", () => {
           const open = selected !== tile;
           selected?.setAttribute("aria-pressed", "false");
@@ -293,7 +323,7 @@ function mountIntelligence({
           if (open) {
             tile.setAttribute("aria-pressed", "true");
             row.classList.add("intel-selected");
-            detail.open = true;
+            detail.open = false;
             row.scrollIntoView({block:"nearest"});
           }
         });
@@ -320,7 +350,7 @@ function mountIntelligence({
             link(p, "Source", e.url);
           }
           try {
-            const d = await stockData(r.ticker);
+            const d = await loadData();
             function report(label, filing) {
               const box = section(research, label);
               box.ontoggle = () => {
@@ -330,7 +360,7 @@ function mountIntelligence({
                 }
               };
             }
-            if (d.summary) report("View executive summary");
+
             const filings = new Set();
             for (const f of d.filings.filter((f) => f.analyzed)) {
               report("View " + f.form + " analysis · " + f.filed, f);
@@ -338,7 +368,7 @@ function mountIntelligence({
             }
             for (const e of r.evidence)
               if (e.family === "Analysis" && !filings.has(e.accession)) report(e.text.slice(0, 50), e);
-            stockCharts(section(research, "Quarterly charts", true), d.financial);
+
           } catch (e) {
             node("p", research, e.message);
           }
