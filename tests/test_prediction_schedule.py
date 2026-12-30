@@ -33,6 +33,10 @@ class PredictionScheduleTests(unittest.TestCase):
     def test_checkpoints_pin_volume_for_each_provider(self):
         schedule.save(schedule.Schedule(minimum_volume=45000))
         p, k = pm.begin_checkpoint(), ki.begin()
+        snapshot = schedule.info()
+        for name, cp in [("polymarket", p), ("kalshi", k)]:
+            self.assertEqual(snapshot["providers"][name]["checkpoint"],
+                             {key: cp[key] for key in ("stamp", "pages", "retrieved")})
         schedule.save(schedule.Schedule(minimum_volume=60000))
         self.assertEqual(pm.begin_checkpoint()["stamp"], p["stamp"])
         self.assertEqual(ki.begin()["stamp"], k["stamp"])

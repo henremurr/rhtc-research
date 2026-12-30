@@ -80,17 +80,18 @@ def info():
     for name,module,checkpoint_table in [("polymarket",pm,"scan_checkpoint"),("kalshi",ki,"checkpoint")]:
         with closing(module.connect()) as db:
             row=db.execute("SELECT stamp,count FROM scans ORDER BY stamp DESC LIMIT 1").fetchone()
-            cp=db.execute(f"SELECT stamp FROM {checkpoint_table} WHERE id=1").fetchone()
+            cp=db.execute(f"SELECT stamp,pages,retrieved FROM {checkpoint_table} WHERE id=1").fetchone()
             active_floor=ps.recorded_scan_floor(db,row["stamp"]) if row else None
             pending_floor=ps.recorded_scan_floor(db,cp["stamp"]) if cp else None
         last=datetime.fromisoformat(row["stamp"]) if row else None
         running=module.lock.locked() or name in pm.manual_scans
         providers[name]={"last_scan":row["stamp"] if row else None,"count":row["count"] if row else None,
+            "checkpoint":dict(cp) if cp else None,
             "last_volume":active_floor,"pending_volume":pending_floor,
             "running":running,"next_due":next_time(last,interval(name,p),scan_enabled(name,p),bool(cp)),
             "status":module.read_status()}
     last=last_attempt("research")
-    return {"policy":p.model_dump(),"providers":providers,"research":{"running":pm.enrichment_lock.locked() or pm.manual_research_running,
+    return {"checked_at":datetime.now(timezone.utc).isoformat(),"policy":p.model_dump(),"providers":providers,"research":{"running":pm.enrichment_lock.locked() or pm.manual_research_running,
         "last_attempt":last.isoformat() if last else None,"next_due":next_time(last,timedelta(minutes=p.research_minutes),p.research_enabled),
         "status":pm.read_research_status(),"usage":pm.daily_usage()}}
 
