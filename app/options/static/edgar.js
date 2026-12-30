@@ -707,6 +707,54 @@ function explainQuarterChart(periods,key){
  return notes.join(" ");
 }
 
+function chartDataControl(heading,card,periods,key){
+ const button=node("button",heading,"Data");
+ button.type="button";
+ button.setAttribute("aria-label","Data for "+metricNames[key]);
+ button.setAttribute("aria-expanded","false");
+ const panel=node("div",card);
+ panel.className="quarter-data";
+ panel.hidden=true;
+ button.onclick=()=>{
+  panel.hidden=!panel.hidden;
+  button.setAttribute("aria-expanded",String(!panel.hidden));
+  if(panel.hidden||panel.firstChild)return;
+  const inputs={
+   gross_margin:["gross_profit","revenue"],
+   operating_margin:["operating_income","revenue"],
+   fcf:["cash_flow","capex"],
+   rd:["revenue","rd_share","operating_margin"]
+  };
+  const names={...metricNames,gross_profit:"Gross profit",operating_income:"Operating income",rd_share:"R&D / revenue"};
+  const table=node("table",panel);
+  table.setAttribute("aria-label",metricNames[key]+" quarterly data");
+  const headers=node("tr",node("thead",table));
+  for(const title of ["Date","Line item","Value"])node("th",headers,title).scope="col";
+  for(const {end,values} of [...periods].reverse()){
+   const body=node("tbody",table);
+   const items=[key,...(inputs[key]||[])];
+   for(const item of items){
+    const row=node("tr",body);
+    if(item===key){
+     const date=node("th",row,end);
+     date.scope="rowgroup";
+     date.rowSpan=items.length;
+    }
+    node("th",row,names[item]).scope="row";
+    const v=values[item];
+    let text="Not reported";
+    if(item==="rd_share")text=rdShare(values).replace(" of revenue","");
+    else if(Number.isFinite(v)){
+     if(item.endsWith("margin"))text=fmt(v,item);
+     else text=v.toLocaleString("en-US",{style:item==="shares"?"decimal":"currency",currency:"USD",
+       minimumFractionDigits:item==="eps"?2:0,maximumFractionDigits:item==="eps"?4:2});
+    }
+    node("td",row,text);
+   }
+  }
+ };
+}
+
 function stockCharts(parent,f,printing=false){
  const periods=(f?.periods||[]).slice(0,6).sort((a,b)=>a.end.localeCompare(b.end));
  const metrics=Object.entries(metricNames).filter(([k])=>periods.some(p=>Number.isFinite(p.values[k])));
@@ -726,6 +774,7 @@ function stockCharts(parent,f,printing=false){
    toggle.setAttribute("aria-expanded","false");
    const explanation=node("p",card,explainQuarterChart(periods,key));
    explanation.hidden=true;
+   chartDataControl(heading,card,periods,key);
    toggle.onclick=()=>{
     explanation.hidden=!explanation.hidden;
     toggle.setAttribute("aria-expanded",String(!explanation.hidden));

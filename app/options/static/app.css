@@ -3099,3 +3099,12 @@ body.news-mode .income-timeline { display: none; }
     grid-template-columns: minmax(0,1fr) minmax(0,1.1fr) repeat(3,minmax(0,1fr)) minmax(110px,1fr) minmax(0,2fr) auto;
   }
 }
+.stock-edgar-grid article h3 {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.stock-edgar-grid h3 button:last-child {margin-left:auto}
+.stock-edgar-grid .quarter-data {overflow-x:auto;margin:8px 0}
+.stock-edgar-grid .quarter-data table {width:100%;border-collapse:collapse}
+.stock-edgar-grid .quarter-data :is(th,td) {padding:5px 4px;font:13px/1.3 system-ui;letter-spacing:normal;text-transform:none;text-align:left;vertical-align:top;color:inherit;white-space:normal}
+.stock-edgar-grid .quarter-data :is(td,thead th:last-child) {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stock-edgar-grid .quarter-data th[scope=rowgroup] {white-space:nowrap}
+.stock-edgar-grid .quarter-data tbody {border-top:1px solid #364657}
+.stock-edgar-grid .quarter-data thead th {color:#a7ddff;font-weight:600}
