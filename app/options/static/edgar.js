@@ -260,18 +260,18 @@ function drawQuarterLine(plot, periods, key=financeMetric) {
   }
   add("path",{d:"M68 16V182H344",stroke:"#85929f",fill:"none"});
   const start=Date.parse(points[0].end), span=Date.parse(points.at(-1).end)-start;
-  let path="",command="M";
   const coords=points.map(p=>{
     const x=span?78+260*(Date.parse(p.end)-start)/span:208;
     const v=p.values[key];
-    if(Number.isFinite(v)){
-      path+=command+x+" "+y(v);
-      command="L";
-    }else command="M";
     add("text",{transform:"translate("+x+" 198) rotate(-47)","text-anchor":"end"},p.end);
     return {x,v,end:p.end};
   });
-  add("path",{d:path,stroke:"#dfbf66","stroke-width":3,"stroke-linejoin":"round",fill:"none"});
+  for(let i=1;i<coords.length;i++){
+    const a=coords[i-1], b=coords[i];
+    if(!Number.isFinite(a.v)||!Number.isFinite(b.v))continue;
+    const stroke=b.v>a.v?"#43ca89":b.v<a.v?"#ed6168":"#dfbf66";
+    add("line",{x1:a.x,y1:y(a.v),x2:b.x,y2:y(b.v),stroke,"stroke-width":3});
+  }
   const cursor=add("line",{y1:12,y2:186,stroke:"#dfbf66","stroke-dasharray":"3 4"});
   for(const {x,v,end} of coords){
     if(Number.isFinite(v))add("circle",{cx:x,cy:y(v),r:4.5,fill:"#efce78",stroke:"#191f26","stroke-width":1.5});
