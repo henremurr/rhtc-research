@@ -47,8 +47,8 @@ async function excludeMarket(m,button){
     button.disabled=false;
   }
 }
-const heatCanvas = el('heat-map'), heatProgress = el('heat-progress');
-let heatMode = false, heatTiles = [], heatRects = [], heatFocus = -1, selectedListRequest;
+const heatGrid = el('heat-map'), heatProgress = el('heat-progress');
+let heatMode = false, heatTiles = [], selectedListRequest;
 let heatFilters = '';
 const selectedTiles = new Set(), excludedHeatTiles = new Set(), selectedMarkets = new Map();
 const generateSelected = el('generate-selected'), selectedSection = el('heat-selected');
@@ -56,7 +56,7 @@ const tileKey = tile => JSON.stringify(tile.slice(0, 2));
 
 function updateSelectionControls() {
   el('heat-selection-status').textContent = selectedTiles.size.toLocaleString() + ' contracts selected';
-  generateSelected.disabled = heatCanvas.hidden || !selectedTiles.size;
+  generateSelected.disabled = heatGrid.hidden || !selectedTiles.size;
   generateSelected.textContent = 'List selected contracts (' + selectedTiles.size.toLocaleString() + ')';
 }
 
@@ -70,93 +70,54 @@ function clearSelectedList() {
   el('heat-selected-rows').replaceChildren();
 }
 
-function layOutHeatTiles(tiles, width, height) {
-  const positive = tiles.map(tile => Number.isFinite(tile[3]) && tile[3] > 0 ? tile[3] : 0);
-  const maxWeight = positive.reduce((max, value) => Math.max(max, value), 0);
-  const weights = positive.map(value => maxWeight ? value / maxWeight : 1);
-  const prefix = [0];
-  for (const weight of weights) prefix.push(prefix.at(-1) + (weight || 0.000001));
-  const rectangles = [];
-  function split(start, end, x, y, w, h) {
-    if (end - start === 1) {
-      rectangles[start] = {x, y, w, h};
-      return;
-    }
-    if (end <= start) return;
-    const goal = (prefix[start] + prefix[end]) / 2;
-    let low = start + 1, high = end - 1;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (prefix[mid] < goal) low = mid + 1;
-      else high = mid;
-    }
-    const ratio = (prefix[low] - prefix[start]) / (prefix[end] - prefix[start]);
-    if (w >= h) {
-      split(start, low, x, y, w * ratio, h);
-      split(low, end, x + w * ratio, y, w * (1 - ratio), h);
-    } else {
-      split(start, low, x, y, w, h * ratio);
-      split(low, end, x, y + h * ratio, w, h * (1 - ratio));
-    }
-  }
-  split(0, tiles.length, 0, 0, width, height);
-  return rectangles;
-}
-
 function drawHeatMap() {
-  if (!heatMode || heatCanvas.hidden) return;
-  const width = heatCanvas.clientWidth, height = heatCanvas.clientHeight;
-  const scale = window.devicePixelRatio || 1;
-  heatCanvas.width = Math.round(width * scale);
-  heatCanvas.height = Math.round(height * scale);
-  const context = heatCanvas.getContext('2d');
-  context.scale(scale, scale);
-  heatRects = layOutHeatTiles(heatTiles, width, height);
-  for (const [index, {x, y, w, h}] of heatRects.entries()) {
-    const yes = heatTiles[index][2];
+  const cards = heatTiles.map((tile,index) => {
+    const [provider,id,yes,volume,variants] = tile;
+    const label = tile[5];
+    const button = document.createElement('button');
+    button.type = 'button';
     const valid = Number.isFinite(yes) && yes >= 0 && yes <= 1;
-    const rgb = valid ? [28, 33, 39].map((start, i) => Math.round(start + ([120, 96, 44][i] - start) * yes)) : [43, 46, 53];
-    context.fillStyle = 'rgb(' + rgb.join(',') + ')';
-    const gap = Math.min(w, h, 2) / 4;
-    context.fillRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap);
-    const selected = selectedTiles.has(tileKey(heatTiles[index]));
-    if (selected) {
-      context.strokeStyle = '#ffdb73';
-      context.lineWidth = Math.min(2, w / 3, h / 3);
-      context.strokeRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap);
+    const rgb = valid ? [28,33,39].map((v,i) => Math.round(v+([120,96,44][i]-v)*yes)) : [43,46,53];
+    button.style.backgroundColor = 'rgb('+rgb.join(',')+')';
+    function add(tag,text) {
+      const part = document.createElement(tag);
+      part.textContent = text;
+      button.append(part);
+      return part;
     }
-    if (w >= 14 && h >= 14) {
-      const cx = x + w / 2, cy = y + h / 2;
-      context.beginPath();
-      if (selected) {
-        context.moveTo(cx - 4, cy);
-        context.lineTo(cx - 1, cy + 3);
-        context.lineTo(cx + 4, cy - 3);
-      } else {
-        context.rect(cx - 4, cy - 4, 8, 8);
-      }
-      context.lineWidth = 1;
-      context.strokeStyle = '#eee2bb';
-      context.stroke();
+    const venue = provider === 'kalshi' ? 'Kalshi' : 'Polymarket';
+    const heading = add('small','');
+    if (label.holdings?.length) add('b','Holding · '+label.holdings.join(', '));
+    if (label.watchlist?.length) add('b','Watchlist · '+label.watchlist.join(', '));
+    add('span',label.title || id);
+    const odds = Object.entries(label.outcomes || {}).filter(([,p])=>Number.isFinite(p))
+      .map(([name,p])=>name+' '+pct(p)).join(' · ');
+    add('strong',odds || (valid ? 'Yes '+pct(yes) : 'Odds unavailable'));
+    add('small','24h volume '+(Number.isFinite(volume) ? volume.toLocaleString()+' '+(label.unit || '') : 'unavailable'));
+    if (variants?.length) add('small','+ '+variants.length+' related thresholds');
+    const key = tileKey(tile);
+    function sync() {
+      const selected = selectedTiles.has(key);
+      heading.textContent = (selected?'✓ Selected · ':'')+venue+(label.end?' · Ends '+label.end.slice(0,10):'');
+      button.setAttribute('aria-pressed',String(selected));
     }
-  }
-  const focused = heatRects[heatFocus];
-  if (focused && document.activeElement === heatCanvas) {
-    context.strokeStyle = '#fff';
-    context.lineWidth = 2;
-    context.strokeRect(focused.x, focused.y, focused.w, focused.h);
-  }
+    sync();
+    button.onclick = () => {
+      if (!selectedTiles.delete(key)) selectedTiles.add(key);
+      sync();
+      updateSelectionControls();
+    };
+    button.onkeydown = event => {
+      const step = {ArrowUp:-1,ArrowLeft:-1,ArrowDown:1,ArrowRight:1}[event.key];
+      if (!step) return;
+      event.preventDefault();
+      cards[(index+step+cards.length)%cards.length].focus();
+    };
+    return button;
+  });
+  heatGrid.replaceChildren(...cards);
+  heatGrid.scrollTop = 0;
 }
-
-function toggleHeatTile(index) {
-  const tile = heatTiles[index];
-  if (!tile || heatCanvas.hidden) return;
-  const key = tileKey(tile);
-  if (!selectedTiles.delete(key)) selectedTiles.add(key);
-  updateSelectionControls();
-  drawHeatMap();
-}
-
 
 const briefingScenarios = [
   {
@@ -370,28 +331,6 @@ generateSelected.onclick = async () => {
   updateSelectedListStatus();
 };
 
-heatCanvas.onclick = event => {
-  const rect = heatCanvas.getBoundingClientRect();
-  const x = event.clientX - rect.left, y = event.clientY - rect.top;
-  heatFocus = heatRects.findIndex(tile => x >= tile.x && x < tile.x + tile.w && y >= tile.y && y < tile.y + tile.h);
-  toggleHeatTile(heatFocus);
-};
-heatCanvas.onkeydown = event => {
-  if (!heatTiles.length) return;
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault();
-    heatFocus = Math.max(0, heatFocus);
-    toggleHeatTile(heatFocus);
-  } else if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) {
-    event.preventDefault();
-    const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
-    heatFocus = heatFocus < 0 ? 0 : (heatFocus + step + heatTiles.length) % heatTiles.length;
-    drawHeatMap();
-  }
-};
-heatCanvas.onfocus = heatCanvas.onblur = drawHeatMap;
-window.addEventListener('resize', drawHeatMap);
-
 async function loadHeatMap(consecutiveFailures = 0) {
   const request = ++serial;
   activeRequest?.abort();
@@ -399,7 +338,7 @@ async function loadHeatMap(consecutiveFailures = 0) {
   activeRequest = controller;
   const timeout = setTimeout(() => controller.abort(), 25000);
   const params = new URLSearchParams({provider:el('provider').value, topic:el('topic').value, exposure:el('exposure').value});
-  heatCanvas.hidden = true;
+  heatGrid.hidden = true;
   updateSelectionControls();
   heatProgress.hidden = false;
   el('status').textContent = 'Loading heat map…';
@@ -418,13 +357,13 @@ async function loadHeatMap(consecutiveFailures = 0) {
     const filters = params.toString();
     if (filters !== heatFilters) selectedTiles.clear();
     heatFilters = filters;
-    heatTiles = data.tiles.filter(tile => !excludedHeatTiles.has(tileKey(tile)));
+    heatTiles = data.tiles.map((tile,i)=>[...tile.slice(0,4),tile[4],data.labels[i]]).filter(tile => !excludedHeatTiles.has(tileKey(tile)));
     const visibleSelections = new Set(heatTiles.filter(tile => selectedTiles.has(tileKey(tile))).map(tileKey));
     for (const key of selectedTiles) if (!visibleSelections.has(key)) selectedTiles.delete(key);
-    heatFocus = -1;
+
     el('status').textContent = heatTiles.length ? heatTiles.length.toLocaleString() + ' tiles · ' + data.duplicates_removed.toLocaleString() + ' duplicates grouped' +
         (data.classification_pending ? ' · Classification is still rebuilding' : '') : 'No contracts match the current filters.';
-    heatCanvas.hidden = !heatTiles.length;
+    heatGrid.hidden = !heatTiles.length;
     updateSelectionControls();
     drawHeatMap();
   } catch (error) {
@@ -454,7 +393,7 @@ el('heat-map-toggle').onclick = () => {
   el('rows').hidden = heatMode;
   generateSelected.hidden = !heatMode;
   clearSelectedList();
-  heatCanvas.hidden = true;
+  heatGrid.hidden = true;
   el('search').disabled = el('sort').disabled = el('deduplicate').disabled = heatMode;
   document.querySelector('.pagination').hidden = heatMode;
   load();

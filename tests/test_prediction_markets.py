@@ -202,6 +202,9 @@ class PredictionMarketTests(unittest.TestCase):
             result = pm.heat_map_markets(provider="polymarket")
             self.assertEqual(result["duplicates_removed"], 0)
             self.assertEqual(len(result["tiles"]), 503)
+            labels = {row[1]: label for row, label in zip(result["tiles"], result["labels"])}
+            self.assertEqual(labels["high"]["title"], base["question"])
+            self.assertEqual(labels["later"]["end"], "2027-02-01T00:00:00Z")
             tiles = {row[1]: row[2:] for row in result["tiles"]}
             self.assertEqual(tiles["high"], (0.6, 250_040.0))
             self.assertEqual(tiles["later"], (0.6, 250_020.0))

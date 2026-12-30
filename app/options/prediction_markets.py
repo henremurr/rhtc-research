@@ -5,7 +5,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
-import random
 import logging
 import sqlite3
 import re
@@ -1313,7 +1312,7 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
         where=" WHERE "+" AND ".join(clauses) if clauses else ""
         if heat_map:
             tiles = db.execute(
-                base + "SELECT provider,id,prob_yes,volume_sort,relevance,search_text FROM flags"
+                base + "SELECT provider,id,prob_yes,volume_sort,relevance,search_text,tickers,held,watched FROM flags"
                 + where, args
             ).fetchall()
             by_title = {}
@@ -1323,8 +1322,9 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                           if len(group) > 1 for row in group}
             grouped = {}
             variant_details = {}
+            labels = {}
             for name, schema, stamp in sources:
-                ids = [mid for venue, mid in duplicates if venue == name]
+                ids = [tile["id"] for tile in tiles if tile["provider"] == name]
                 for start in range(0, len(ids), 400):
                     batch = ids[start:start + 400]
                     placeholders = ",".join("?" for _ in batch)
@@ -1337,6 +1337,10 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                     for row in rows:
                         row["provider"] = name
                         key = (name, row["id"])
+                        labels[key] = dict(title=row["title"].replace("*", ""), end=row.get("end_date"),
+                                           unit=row.get("volume_unit"), outcomes=row.get("probabilities"))
+                        if key not in duplicates:
+                            continue
                         variant_details[key] = (row["title"].replace("*", ""), row.get("end_date"))
                         grouped.setdefault(presentation_key(row), []).append(duplicates[key])
             hidden = set()
@@ -1358,13 +1362,17 @@ def catalog_page(topic,exposure,offset,limit,sort="relevance",provider="polymark
                         for row in sorted(others, key=lambda item: item["volume_sort"] or 0, reverse=True)
                     ]
             compact_tiles = []
-            for row in tiles:
+            tile_labels = []
+            for row in sorted(tiles, key=lambda r: (-r["held"], -r["watched"], -(r["volume_sort"] or 0),
+                                                    r["provider"], r["id"])):
                 key = (row["provider"], row["id"])
                 if key not in hidden:
                     compact_tiles.append(tuple(row)[:4] + ((variants[key],) if key in variants else ()))
-            random.shuffle(compact_tiles)
+                    matches = json.loads(row["tickers"])
+                    tile_labels.append(dict(labels[key], holdings=[s for s in matches if s in held],
+                                            watchlist=[s for s in matches if s in symbols and s not in held]))
             return {
-                "tiles": compact_tiles,
+                "tiles": compact_tiles, "labels": tile_labels,
                 "duplicates_removed": len(hidden),
                 "classification_pending": rebuilding,
             }
@@ -1864,7 +1872,7 @@ def heat_map_markets(topic: str = "All", exposure: str = "All",
     args = (topic, exposure, provider)
     if request is None:
         return _prepare_heat_map(*args)
-    key = _page_key(("heat-map-v5", *args))
+    key = _page_key(("heat-map-v6", *args))
     cached = _page_read(key)
     if cached:
         observed, result = cached
