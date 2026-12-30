@@ -71,7 +71,55 @@ function mountIntelligence({
   }
   function briefing(root, daysDefault) {
     const controls = bar(root);
-    const scope = menu(controls, "Scope", ["All", "Holdings", "Watchlist", "Non-holdings"]);
+    const scope = document.getElementById("peak-filter").cloneNode(true);
+    const apply = scope.querySelector("#peak-filter-apply");
+    const add = scope.querySelector("#screener-add-filter");
+    const caption = scope.querySelector("summary");
+    scope.removeAttribute("id");
+    scope.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+    scope.open = false;
+    controls.append(scope);
+    let applied = ["All Peaks"];
+    caption.textContent = "All watchlist";
+    const inputs = () => [...scope.querySelectorAll("input")];
+    function populate(values) {
+      const list = screenerFilter.querySelector(".peak-filter-choices").cloneNode(true);
+      list.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+      scope.querySelector(".peak-filter-choices").replaceWith(list);
+      for (const input of inputs()) input.checked = values.includes(input.value);
+    }
+    scope.ontoggle = () => {
+      if (scope.open) populate(applied);
+    };
+    scope.onchange = event => enforceTickerSelection(event);
+    add.onclick = () => openAddWatchlistAccount(null, value => {
+      populate([value]);
+      apply.focus();
+    });
+    apply.onclick = () => {
+      const selected = inputs().filter(input => input.checked);
+      applied = selected.length ? selected.map(input => input.value) : ["Holdings"];
+      const labels = inputs().filter(input => applied.includes(input.value))
+        .map(input => input.parentElement.textContent.trim());
+      caption.textContent = labels.length === 1 ? labels[0] : labels.length + " ticker filters selected";
+      caption.title = labels.join(", ");
+      scope.open = false;
+      caption.focus();
+      render();
+    };
+    function scopeSymbols() {
+      if (applied.includes("All Peaks") || applied.includes("Holdings")) return null;
+      const preset = state.savedFilters.find(f => applied.includes("preset:" + f.name));
+      const accounts = applied.filter(v => v.startsWith("account:")).map(v => v.slice(8));
+      return new Set(state.watchlist.filter(item => {
+        if (preset) return (!preset.ticker || preset.ticker === item.symbol) &&
+          (!preset.peak || preset.peak === item.peak) &&
+          matchesScreenerAccount(item, preset.account) &&
+          (!preset.holdings_only || Number(item.quantity) > 0);
+        return applied.includes(item.peak) ||
+          (accounts.length && Number(item.quantity) > 0 && matchesScreenerAccounts(item, accounts));
+      }).map(item => item.symbol));
+    }
     const picker = section(controls, "Signal · All");
     picker.className = "intel-signals";
     const summary = picker.querySelector("summary");
@@ -222,9 +270,10 @@ function mountIntelligence({
       if (!data) return;
       const seen = reviewed();
       const done = (r) => r.evidence.every((e) => seen[r.ticker]?.includes(e.id));
+      const symbols = scopeSymbols();
       const filtered = data.rows.filter(
         (r) =>
-          (scope.value === "Holdings" ? r.held : scope.value === "Non-holdings" ? !r.held : true) &&
+          (symbols ? symbols.has(r.ticker) : applied[0] !== "Holdings" || r.held) &&
           matchesSignal(r) &&
           (period.value !== "0" || !done(r)),
       );
@@ -396,7 +445,7 @@ function mountIntelligence({
       node(
         "p",
         b,
-        [scope.selectedOptions[0].text, [...signals].join(", ") || "All signals", period.selectedOptions[0].text, count.selectedOptions[0].text].join(" · ") +
+        [caption.title || caption.textContent, [...signals].join(", ") || "All signals", period.selectedOptions[0].text, count.selectedOptions[0].text].join(" · ") +
           " · " +
           status.textContent,
       );
@@ -460,7 +509,7 @@ function mountIntelligence({
         ai.disabled = !data || !shown.length;
       }
     }
-    for (const s of [scope, count]) s.onchange = render;
+    count.onchange = render;
     period.onchange = () => load();
     if (root === dashboardBrief) {
       initial = read(7);

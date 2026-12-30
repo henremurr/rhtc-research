@@ -181,3 +181,18 @@
 .intel .intel-results + details {margin:0}
 .intel .intel-results > article > details > summary,
 .intel .intel-results + details > summary {padding:5px 0}
+.intel details.peak-filter-control { margin:0; border:0 }
+.intel .peak-filter-control > summary {
+  padding:7px 10px;
+  max-width: min(18rem, 78vw);
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:6px;
+  font-weight:400;
+}
+.intel .peak-filter-choices label { flex-wrap:nowrap }
+@media (max-width: 640px) {
+  .intel .peak-filter-control { position:static }
+  .intel .intel-bar { position:relative }
+  .intel .peak-filter-menu { max-width:100%; box-sizing:border-box }
+}

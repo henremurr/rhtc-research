@@ -6058,7 +6058,9 @@ const filterBuilder=$('#screener-filter-builder');
 const filterCreateAccount=$('#screener-filter-create-account');
 const filterCriteria=$('#screener-filter-criteria');
 const saveAccount=accountForm.querySelector('[type="submit"]');
-function openAddWatchlistAccount(origin){
+let onTickerFilterCreated;
+function openAddWatchlistAccount(origin, onCreated){
+  onTickerFilterCreated=onCreated;
   accountOrigin=origin;
   accountForm.reset();
   filterBuilder.hidden=Boolean(origin);
@@ -6118,6 +6120,8 @@ accountForm.addEventListener('submit',async event=>{
     if(origin){
       origin.value=origin.id==='new-account'?data.account:'account:'+data.account;
       origin.dispatchEvent(new Event('change'));
+    }else if(onTickerFilterCreated){
+      onTickerFilterCreated(addAccount?"account:"+data.account:"preset:"+data.name);
     }else if(screenerFilter.open){
       const value=addAccount?'account:'+data.account:'preset:'+data.name;
       const choice=screenerFilterChoices().find(input=>input.value===value);
@@ -6157,13 +6161,14 @@ screenerFilter.addEventListener('toggle',()=>{
     for(const input of screenerFilterChoices())input.checked=appliedTickerFilters.includes(input.value);
   }
 });
-screenerFilter.addEventListener('change',({target})=>{
+function enforceTickerSelection({target,currentTarget}){
   if(!target.checked)return;
   const broad=value=>value==='All Peaks'||value==='Holdings'||value.startsWith('preset:');
-  for(const input of screenerFilterChoices()){
+  for(const input of currentTarget.querySelectorAll("input")){
     if(input!==target&&(broad(target.value)||broad(input.value)))input.checked=false;
   }
-});
+}
+screenerFilter.addEventListener('change',enforceTickerSelection);
 $('#peak-filter-apply').addEventListener('click',()=>{
   applyTickerFilters(screenerFilterChoices().filter(input=>input.checked).map(input=>input.value));
   screenerFilter.open=false;
