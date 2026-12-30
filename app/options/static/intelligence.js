@@ -142,6 +142,7 @@ function mountIntelligence({
     status.setAttribute("role", "status");
     const answer = node("div", root);
     const list = node("div", root);
+    list.className = "intel-results";
     const views = bar(controls);
     views.classList.add("intel-views");
     views.setAttribute("role", "group");
@@ -284,8 +285,8 @@ function mountIntelligence({
             row,
             r.evidence.find((e) => e.kind === (lead.kind === "Risk" ? "Opportunity" : "Risk")).text,
           );
-        const executive = section(row, "Executive summary");
         const charts = section(row, "Quarterly charts");
+        const executive = section(row, "Executive summary");
         const detail = section(row, "Evidence & saved research");
         let dataRequest;
         function loadData() {

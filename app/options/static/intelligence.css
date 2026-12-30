@@ -175,3 +175,9 @@
 }
 .intel .intel-signals label {min-height:42px;cursor:pointer}
 .intel-signals input {width:18px;height:18px}
+
+.intel .intel-results > article {padding-bottom:0}
+.intel .intel-results > article > details,
+.intel .intel-results + details {margin:0}
+.intel .intel-results > article > details > summary,
+.intel .intel-results + details > summary {padding:5px 0}
