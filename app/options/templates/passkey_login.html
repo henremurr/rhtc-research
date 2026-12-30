@@ -77,7 +77,9 @@ async function run(purpose) {
     } else {
       const connectPath = base + '/api/youtube/connect';
       const next = new URLSearchParams(location.search).get('next');
-      location.replace(next === connectPath ? connectPath : base + '/');
+      const markets = base + '/prediction-markets';
+      const allowed = [connectPath, markets, markets + '#heat-map', markets + '#research-briefing'];
+      location.replace(allowed.includes(next) ? next : base + '/');
     }
   } catch (error) {
     status.textContent = error.name === 'NotAllowedError' ? 'Passkey prompt was cancelled or timed out. Try again.' : error.message;

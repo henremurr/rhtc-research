@@ -1,5 +1,17 @@
 
 'use strict';
+let signingIn = false;
+async function marketFetch(url, options) {
+  const response = await fetch(url, options);
+  if (response.status !== 401 || options?.signal?.aborted) return response;
+  if (!signingIn) {
+    signingIn = true;
+    const view = heatMode ? '#heat-map' : location.hash === '#research-briefing' ? '#research-briefing' : '';
+    location.replace('/options/login?next=' + encodeURIComponent('/options/prediction-markets' + view));
+  }
+  throw Error('Please sign in again to view prediction markets.');
+}
+
 const footer=document.querySelector('.float');
 function resizeFooter(){document.documentElement.style.setProperty('--footer-height',footer.getBoundingClientRect().height+'px');}
 if(window.ResizeObserver)new ResizeObserver(resizeFooter).observe(footer);
@@ -15,7 +27,7 @@ async function excludeMarket(m,button){
   if(!window.confirm('Permanently delete this contract and contracts matching at least 80% of its meaningful title words from both providers? Future matches will also be excluded.\n\n'+m.title))return;
   button.disabled=true;
   try{
-    const response=await fetch('/options/api/prediction-markets/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:m.title,confirm:true})});
+    const response=await marketFetch('/options/api/prediction-markets/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:m.title,confirm:true})});
     if(!response.ok)throw Error('Exclusion request failed ('+response.status+')');
     await response.json();
     confirmedExclusions.push(titleWords(m.title));
@@ -287,7 +299,7 @@ generateSelected.onclick = async () => {
       params.set('provider', tile[0]);
       params.set('id', tile[1]);
       try {
-        const response = await fetch('/options/api/prediction-markets/heat-map/contract?' + params,
+        const response = await marketFetch('/options/api/prediction-markets/heat-map/contract?' + params,
           {signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)])});
         if (!response.ok) throw Error('Contract details unavailable');
         const market = await response.json();
@@ -343,7 +355,7 @@ async function loadHeatMap(consecutiveFailures = 0) {
   heatProgress.hidden = false;
   el('status').textContent = 'Loading heat map…';
   try {
-    const response = await fetch('/options/api/prediction-markets/heat-map?' + params, {cache:'no-store', signal:controller.signal});
+    const response = await marketFetch('/options/api/prediction-markets/heat-map?' + params, {cache:'no-store', signal:controller.signal});
     if (!response.ok) throw Error('Unable to load the heat map (' + response.status + ').');
     const data = await response.json();
     if (request !== serial) return;
@@ -419,7 +431,7 @@ if(resultsKey!==lastResultsKey){
   el('prev').disabled=true;
   el('next').disabled=true;
 }
-const r=await fetch('/options/api/prediction-markets?'+params,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Unable to retrieve market research ('+r.status+')');const data=await r.json();if(request!==serial)return;const selectedProviders=el('provider').value==='all'?['polymarket','kalshi']:[el('provider').value];el('refresh').disabled=refreshPosting||selectedProviders.every(provider=>data.scanning_providers?.includes(provider));if(data.dedup_pending||data.catalog_pending){el('status').textContent=data.dedup_pending?'Grouping equivalent contracts in background…':'Preparing research results in background…';setTimeout(()=>{if(request===serial&&!document.hidden)load()},3000);return;}if(data.index_pending&&resultsKey===lastResultsKey&&el('rows').childElementCount){el('status').textContent='Catalog indexing in progress; showing previously loaded results.';return;}lastResultsKey=resultsKey;total=data.count;el('rows').replaceChildren(...data.markets.filter(m=>!locallyExcluded(m.title)).map(render));if(data.index_pending){el('status').textContent='Catalog indexing in progress. '+total.toLocaleString()+' contracts retained; results will be available after indexing.';el('prev').disabled=true;el('next').disabled=true;setTimeout(()=>{if(request===serial&&!document.hidden)load()},10000);return;}
+const r=await marketFetch('/options/api/prediction-markets?'+params,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Unable to retrieve market research ('+r.status+')');const data=await r.json();if(request!==serial)return;const selectedProviders=el('provider').value==='all'?['polymarket','kalshi']:[el('provider').value];el('refresh').disabled=refreshPosting||selectedProviders.every(provider=>data.scanning_providers?.includes(provider));if(data.dedup_pending||data.catalog_pending){el('status').textContent=data.dedup_pending?'Grouping equivalent contracts in background…':'Preparing research results in background…';setTimeout(()=>{if(request===serial&&!document.hidden)load()},3000);return;}if(data.index_pending&&resultsKey===lastResultsKey&&el('rows').childElementCount){el('status').textContent='Catalog indexing in progress; showing previously loaded results.';return;}lastResultsKey=resultsKey;total=data.count;el('rows').replaceChildren(...data.markets.filter(m=>!locallyExcluded(m.title)).map(render));if(data.index_pending){el('status').textContent='Catalog indexing in progress. '+total.toLocaleString()+' contracts retained; results will be available after indexing.';el('prev').disabled=true;el('next').disabled=true;setTimeout(()=>{if(request===serial&&!document.hidden)load()},10000);return;}
 if(data.classification_pending){setTimeout(()=>{if(request===serial&&!document.hidden)load()},10000);}if(data.scan&&total===0&&!data.classification_pending){
   const empty=document.createElement('p');
   empty.textContent=data.direct_search?'No contracts directly match the search and current filters.':'No markets match the current filters.';
@@ -452,7 +464,7 @@ el('refresh').onclick=async()=>{
   el('refresh').disabled=true;
   try {
     const provider=el('provider').value;
-    const response=await fetch('/options/api/prediction-markets/refresh?'+new URLSearchParams({provider}),{method:'POST'});
+    const response=await marketFetch('/options/api/prediction-markets/refresh?'+new URLSearchParams({provider}),{method:'POST'});
     const data=await response.json().catch(()=>({}));
     const alreadyRunning=data.status==='running'||(response.status===409&&data.detail==='Requested scans already running');
     if(!response.ok&&!alreadyRunning)throw Error(data.detail||'Refresh unavailable ('+response.status+')');
@@ -467,13 +479,14 @@ el('refresh').onclick=async()=>{
     el('refresh').disabled=false;
   }
 };
-load();
+if (location.hash === '#heat-map') el('heat-map-toggle').click();
+else load();
 setInterval(()=>{if(!document.hidden&&!activeRequest&&!heatMode)load()},60000);
 
 // Scheduling settings are read separately from catalog data, avoiding stale hardcoded limits.
 async function loadScheduleSummary(){
   try {
-    const r=await fetch('/options/api/prediction-schedule',{cache:'no-store'});
+    const r=await marketFetch('/options/api/prediction-schedule',{cache:'no-store'});
     if(!r.ok)return;
     const d=await r.json();
     el('minimum-volume').textContent='Configured minimum 24h volume: '+d.policy.minimum_volume.toLocaleString()+' (applies to new scans)';
@@ -551,7 +564,7 @@ async function loadBriefing(){
   button.disabled=true;
   el('brief-status').textContent='Loading saved reviews…';
   try{
-    const response=await fetch('/options/api/prediction-markets/briefing',{cache:'no-store',signal:AbortSignal.timeout(25000)});
+    const response=await marketFetch('/options/api/prediction-markets/briefing',{cache:'no-store',signal:AbortSignal.timeout(25000)});
     if(!response.ok)throw Error();
     savedBriefing=await response.json();
     showBriefing();
