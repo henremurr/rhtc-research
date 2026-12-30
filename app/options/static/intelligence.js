@@ -110,6 +110,19 @@ function mountIntelligence({
     status.setAttribute("role", "status");
     const answer = node("div", root);
     const list = node("div", root);
+    const views = bar(controls);
+    views.classList.add("intel-views");
+    views.setAttribute("role", "group");
+    views.setAttribute("aria-label", "Briefing view");
+    controls.prepend(views);
+    const listButton = button(views, "List", () => setView(false));
+    const mapButton = button(views, "Heat map", () => setView(true));
+    function setView(map) {
+      list.classList.toggle("intel-map", map);
+      listButton.setAttribute("aria-pressed", String(!map));
+      mapButton.setAttribute("aria-pressed", String(map));
+    }
+    setView(false);
     const guide = section(root, "How priorities work");
     node(
       "p",
@@ -159,6 +172,12 @@ function mountIntelligence({
       print.disabled = !shown.length;
       list.replaceChildren();
       answer.replaceChildren();
+      const grid = node("div", list);
+      grid.className = "intel-tiles";
+      if (shown.length) {
+        node("p", grid, "Brighter tiles indicate higher review priority. Select a ticker to see its evidence.");
+      }
+      let selected;
       for (const r of shown) {
         const row = node("article", list);
         const line = bar(row);
@@ -201,6 +220,25 @@ function mountIntelligence({
             r.evidence.find((e) => e.kind === (lead.kind === "Risk" ? "Opportunity" : "Risk")).text,
           );
         const detail = section(row, "Evidence, charts & saved research");
+        const tile = button(grid, "", () => {
+          const open = selected !== tile;
+          selected?.setAttribute("aria-pressed", "false");
+          list.querySelector(".intel-selected")?.classList.remove("intel-selected");
+          selected = open ? tile : null;
+          if (open) {
+            tile.setAttribute("aria-pressed", "true");
+            row.classList.add("intel-selected");
+            detail.open = true;
+            row.scrollIntoView({block:"nearest"});
+          }
+        });
+        tile.className = "intel-tile";
+        tile.dataset.signal = signal;
+        tile.style.setProperty("--brightness", (15 + r.score * 0.15) + "%");
+        tile.setAttribute("aria-pressed", "false");
+        node("strong", tile, r.ticker + (done(r) ? " ✓" : ""));
+        node("span", tile, r.score + " · " + signal);
+        node("small", tile, r.held ? "Holding" : "Watchlist");
         detail.ontoggle = async () => {
           if (!detail.open || detail.dataset.loaded) return;
           detail.dataset.loaded = "1";
