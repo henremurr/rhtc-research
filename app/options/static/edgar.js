@@ -631,8 +631,52 @@ async function stockData(symbol,start=0){
  };
 }
 
+const metricMeaning={
+ revenue:"Revenue is what the company earned from sales before expenses.",
+ gross_margin:"Gross margin shows how much of each sales dollar remains after the direct costs of goods or services.",
+ operating_margin:"Operating margin shows how much of each sales dollar remains after running the business, before interest and taxes.",
+ net_income:"Net income is the profit or loss after all expenses and taxes.",
+ eps:"Diluted EPS is profit or loss per share, allowing for potential extra shares from options and similar rights.",
+ cash_flow:"Operating cash flow shows how much cash the core business generated or used.",
+ capex:"Capex is money spent on long-lasting assets such as buildings and equipment.",
+ fcf:"Free cash flow is cash from operations left after spending on long-lasting assets. A negative figure means that spending exceeded operating cash flow.",
+ cash:"Cash shows how much money the company had on hand at the end of the period.",
+ debt:"Long-term debt shows how much the company reported owing on longer-term borrowing.",
+ shares:"Shares outstanding are shares held by investors. More shares can reduce each existing share’s slice of ownership.",
+ rd:"R&D is spending on developing or improving products and technology.",
+ interest:"Interest expense is the cost of borrowing money."
+};
+
+function explainQuarterChart(periods,key){
+ const reported=periods.filter(p=>Number.isFinite(p.values[key]));
+ const first=reported[0], last=reported.at(-1), previous=reported.at(-2);
+ const value=p=>p.values[key];
+ const dollars=key!=="shares"&&!key.endsWith("margin");
+ const amount=p=>(value(p)<0?"−":"")+(dollars?"$":"")+fmt(Math.abs(value(p)),key);
+ const describe=p=>amount(p)+" on "+p.end;
+ const notes=[metricMeaning[key]];
+ if(!previous){
+  notes.push("Only one value is available ("+describe(last)+"), so there’s no trend to compare.");
+ }else{
+  const from=value(previous), to=value(last);
+  const move=to>from?"rose":to<from?"fell":"held steady";
+  const profit=["net_income","eps","operating_margin"].includes(key);
+  const change=profit&&from<0&&to>0?"The company went from a loss to a profit":
+    profit&&from>0&&to<0?"The company went from a profit to a loss":
+    profit&&from<0&&to<0&&to!==from?(to>from?"The loss narrowed":"The loss grew"):
+    metricNames[key]+" "+move;
+  notes.push(change+", from "+describe(previous)+" to "+describe(last)+".");
+  if(first!==previous){
+   const relation=to>value(first)?"above":to<value(first)?"below":"equal to";
+   notes.push("That’s "+relation+" the first reported value of "+describe(first)+".");
+  }
+ }
+ if(last!==periods.at(-1))notes.push("No figure is available for the latest period ending "+periods.at(-1).end+".");
+ return notes.join(" ");
+}
+
 function stockCharts(parent,f,printing=false){
- const periods=(f?.periods||[]).slice(0,6).reverse();
+ const periods=(f?.periods||[]).slice(0,6).sort((a,b)=>a.end.localeCompare(b.end));
  const metrics=Object.entries(metricNames).filter(([k])=>periods.some(p=>Number.isFinite(p.values[k])));
  if(!metrics.length){node("p",parent,"No quarterly figures stored for this ticker.");return}
  node("p",parent,"Updated "+new Date(f.checked).toLocaleString()+" · USD except shares and margins. Gaps indicate missing data.");
@@ -641,7 +685,20 @@ function stockCharts(parent,f,printing=false){
  grid.className="stock-edgar-grid";
  for(const [key,label] of metrics){
   const card=node("article",grid);
-  node("h3",card,label);
+  const heading=node("h3",card);
+  if(printing)heading.textContent=label;
+  else{
+   const toggle=node("button",heading,label);
+   toggle.type="button";
+   toggle.title="Explain this chart";
+   toggle.setAttribute("aria-expanded","false");
+   const explanation=node("p",card,explainQuarterChart(periods,key));
+   explanation.hidden=true;
+   toggle.onclick=()=>{
+    explanation.hidden=!explanation.hidden;
+    toggle.setAttribute("aria-expanded",String(!explanation.hidden));
+   };
+  }
   drawQuarterLine(node("div",card),periods,key);
   if(printing){
    card.querySelectorAll("rect[role=button]").forEach(hit=>hit.remove());

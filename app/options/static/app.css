@@ -2602,6 +2602,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 }
 #recorded-forecast, #screener-forecast,
 #stock-edgar-btn,
+:root .stock-edgar-grid h3 button,
 #level-displayed-calls-btn,
 #open-news-sources,
 :root button.news-search-submit.edgar-working,
@@ -2613,6 +2614,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 }
 #recorded-forecast:enabled:hover, #screener-forecast:enabled:hover,
 #stock-edgar-btn:enabled:hover,
+:root .stock-edgar-grid h3 button:enabled:hover,
 #level-displayed-calls-btn:enabled:hover,
 #open-news-sources:hover,
 :root button.news-search-submit.edgar-working:hover,
@@ -3083,6 +3085,10 @@ body.news-mode .income-timeline { display: none; }
 .stock-edgar-grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); margin:12px 0 }
 .stock-edgar-grid article { background:#192431; color:#e3e9f0; border:1px solid #364657; border-radius:10px; padding:12px; min-width:0; break-inside:avoid }
 .stock-edgar-grid article h3 { margin:0; font-size:16px; color:#e3e9f0 }
+.stock-edgar-grid article h3 button {font:inherit;border:1px solid;border-radius:6px;padding:8px 12px;cursor:pointer;white-space:normal}
+.stock-edgar-grid h3 button::after {content:" ▸"}
+.stock-edgar-grid h3 button[aria-expanded=true]::after {content:" ▾"}
+.stock-edgar-grid article > p {margin:10px 12px;line-height:1.5}
 #ticker-print-report .stock-edgar-grid svg text { fill:#344255 }
 #ticker-print-report .stock-edgar-grid svg [stroke="#dfbf66"] { stroke:#957124 }
 #ticker-print-report .stock-edgar-grid svg line:not([stroke-dasharray]) { stroke:#cbd2d9 }
