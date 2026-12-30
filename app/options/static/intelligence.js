@@ -50,6 +50,43 @@ function mountIntelligence({
       values.forEach((v) => node("td", row, v));
     }
   }
+  function scoreCard(row, line, r) {
+    const panel = node("div", row);
+    panel.hidden = true;
+    const control = button(line, "Score card", () => {
+      panel.hidden = !panel.hidden;
+      control.setAttribute("aria-expanded", String(!panel.hidden));
+      if (panel.childElementCount) return;
+
+      const categories = [
+        ["Financials", "Quarterly financials", 40],
+        ["SEC", "SEC filings", 42],
+        ["Analysis", "Filing analysis", 22],
+        ["Summary", "Executive summary", 22],
+        ["News", "News", 14],
+        ["Federal", "Federal obligations", 18],
+        ["Recency", "Recency", 10],
+        ["Exposure", "Holding exposure", 15],
+        ["Conflict", "Conflicting signals", 10],
+      ];
+      const bands = [["A", 90], ["B", 80], ["C", 70], ["D", 60], ["F", 0]];
+      const grade = bands.find(([, floor]) => r.score >= floor)[0];
+      node("strong", panel, r.ticker + " · Review priority " + r.score + "/100 · Grade " + grade);
+      node("p", panel, "A means review first. A high priority can reflect serious risk, promising developments or both. The grade does not predict returns.");
+      const rows = categories.map(([key, label, max]) => [label, "0–" + max, String(r.points[key] ?? 0)]);
+      const raw = Object.values(r.points).reduce((sum, value) => sum + value, 0);
+      const maximum = categories.reduce((sum, [, , max]) => sum + max, 0);
+      rows.push(["Total before cap", "0–" + maximum, String(raw)]);
+      if (raw > r.score) rows.push(["100-point cap", "—", "−" + (raw - r.score)]);
+      rows.push(["Review priority", "0–100", r.score + " · " + grade]);
+      table(panel, ["Category", "Range", r.ticker], rows);
+      node("p", panel, bands.map(([letter, floor], i) =>
+        letter + " " + floor + "–" + (i ? bands[i - 1][1] - 1 : 100)).join(" · "));
+      node("small", panel, "Only the strongest item in each evidence category counts. Zero means no points were added for this period.");
+    });
+    control.classList.add("intel-ticker");
+    control.setAttribute("aria-expanded", "false");
+  }
   const dashboard = document.getElementById("portfolio-intelligence");
   if (!dashboard) return;
   const planner = section(dashboard, "Portfolio rebalancing · Gain & income");
@@ -312,6 +349,7 @@ function mountIntelligence({
             r.latest +
             (r.kinds.includes("Confirmation") ? " · Confirmation" : ""),
         );
+        scoreCard(row, line, r);
         const mark = button(line, done(r) ? "Reviewed ✓" : "Mark reviewed", () => {
           const store = reviewed();
           if (done(r)) delete store[r.ticker];
