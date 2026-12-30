@@ -4820,7 +4820,7 @@ function toggleNewsMapGroup(name){
 
 let classRenderVersion=0;
 function classifyNewsTickers(names,context,limit){
-  const cap=Math.min(10,Math.floor(limit));
+  const cap=Math.floor(limit);
   if(!(cap>0))return [];
   const industries=new Map();
   for(const name of [...new Set(names)].sort()){
@@ -5101,6 +5101,7 @@ function renderNewsTopicMap(items){
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
   panel.hidden=!counts.size&&newsMapGrouping!=='ticker';
   map.classList.toggle('ticker-grid',newsMapGrouping==='ticker');
+  $('#news-discover').hidden=newsMapGrouping!=='ticker'||!counts.has('No ticker matched');
   $('#news-unmatched-tickers').hidden=true;
   $('#news-class-control').hidden=newsMapGrouping!=='ticker';
   map.onclick=null;
@@ -6628,3 +6629,52 @@ function openIndustryAccount(symbols){
   };
   dialog.showModal();
 }
+
+$('#news-discover').onclick=async()=>{
+  const dialog=$('#discovery-dialog'),status=$('#discovery-status'),results=$('#discovery-results');
+  const apply=$('#discovery-apply'),controller=new AbortController();
+  const stories=new Map(topicMapStories.filter(s=>!s.tickers?.length).map(s=>[s.url,s]));
+  const urls=[...stories.keys()],matches=[];
+  results.replaceChildren();
+  apply.disabled=true;
+  $('#discovery-close').onclick=()=>dialog.close();
+  dialog.onclose=()=>controller.abort();
+  dialog.showModal();
+  try{
+    for(let i=0;i<urls.length;i+=400){
+      status.textContent='Checking company names · '+i+' of '+urls.length+' stories';
+      const response=await fetch('/options/api/news/discover',{method:'POST',signal:controller.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(urls.slice(i,i+400))});
+      if(!response.ok)throw Error(response.status===429?'SEC daily request limit reached.':'Company lookup unavailable. Try again later.');
+      matches.push(...await response.json());
+    }
+    if(controller.signal.aborted)return;
+    matches.sort((a,b)=>a.ticker.localeCompare(b.ticker));
+    status.textContent=matches.length+' possible matches across '+urls.length+' unmatched stories.';
+    const selected=new Set();
+    for(const match of matches){
+      const label=document.createElement('label'),check=document.createElement('input');
+      label.style.cssText='display:block;padding:10px 0;border-bottom:1px solid #445364';
+      check.type='checkbox';
+      check.onchange=()=>{
+        if(check.checked)selected.add(match);else selected.delete(match);
+        apply.disabled=!selected.size;
+      };
+      label.append(check,' '+match.ticker+' · '+match.company+' · matched “'+match.reason+'”',
+        document.createElement('br'),stories.get(match.url).title);
+      results.append(label);
+    }
+    apply.onclick=()=>{
+      for(const match of selected){
+        const story=stories.get(match.url);
+        (story.tickers??=[]).push(match.ticker);
+      }
+      dialog.close();
+      selectedNewsGroups.clear();
+      topicMapMode='map';
+      renderNewsTopicMap(topicMapStories);
+    };
+  }catch(error){
+    if(!controller.signal.aborted)status.textContent=error.message;
+  }
+};

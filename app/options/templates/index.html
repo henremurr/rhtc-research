@@ -32,7 +32,7 @@
 .news-topic-map-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
 #news-class-control{margin-left:auto}
 #news-class-status{font-size:13px;color:var(--muted);margin:8px 0}
-#news-class-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:6px;margin-bottom:10px}
+#news-class-map{max-height:50vh;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:6px;margin-bottom:10px}
 #news-class-map button{font-size:15px;white-space:normal}
 #news-class-map span{font-size:13px}
 .news-map-grouping{display:flex;align-items:center;gap:6px;margin-left:auto}
@@ -66,7 +66,7 @@
 #news-ticker-order-label{margin-left:auto}
 #news-unmatched-tickers{margin:0}
 #news-unmatched-tickers[aria-pressed="true"]{background:#176044;border-color:#74d6a5;color:#fff7df}
-#news-unmatched-tickers[hidden]{display:none}
+#news-discover[hidden],#news-unmatched-tickers[hidden]{display:none}
 .news-topic-row{display:flex;gap:5px;flex-shrink:0;min-height:110px}
 .news-topic-map-tile{box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;flex-basis:0;min-width:min(100%,175px);padding:30px 10px 14px;border:1px solid #796238;border-radius:4px;background:hsl(42 45% var(--topic-light));color:#fff7df;text-align:center}
 .news-topic-map-tile span{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
@@ -300,7 +300,7 @@
               <button class="news-search-submit" id="fact-check-news" type="button" title="Fact-check saved stories in the selected groups" disabled>Fact Check</button>
               <button class="news-search-submit" id="stop-fact-check-news" type="button" hidden>Stop after current story</button>
               <label id="news-class-control" hidden>Industry sub-classes
-                <select id="news-class-count" class="news-search-submit"><option value="0">Off</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
+                <select id="news-class-count" class="news-search-submit"><option value="0">Off</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>15</option><option>20</option><option>25</option><option>50</option><option value="Infinity">All</option></select>
               </label>
               <span id="news-topic-selection" role="status"></span>
               <div class="news-map-grouping" role="group" aria-label="Heat map grouping">
@@ -311,6 +311,7 @@
             <p id="news-ticker-map-note" hidden>Blue indicates holdings · gold indicates other watchlist tickers · grey indicates tickers outside the universal watchlist · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
             <div id="news-ticker-grid-controls" hidden>
               <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
+              <button class="news-search-submit" id="news-discover" type="button" hidden>Analyze unmatched stories</button>
               <div class="review-limit-control" id="news-ticker-account-control"><span>Accounts</span><details id="news-ticker-accounts"><summary class="news-search-submit" id="news-ticker-account-label">All tickers</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="Ticker accounts"><button class="news-search-submit" id="clear-news-ticker-accounts" type="button">All tickers</button><div id="news-ticker-account-items"></div></fieldset></details></div>
               <label class="review-limit-control" id="news-ticker-order-label"><span>Order by</span><select id="news-ticker-order"><option value="ticker">Ticker (A–Z)</option><option value="count">Story count (highest first)</option></select></label>
             </div>
@@ -506,6 +507,14 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
+<dialog id="discovery-dialog" class="modal watchlist-edit-dialog" style="width:min(720px,95vw);overflow:auto" aria-labelledby="discovery-title">
+  <h2 id="discovery-title">Possible ticker matches</h2>
+  <p>Review company names and parent companies against the headlines. Selected matches apply to this view until news reloads. Your watchlist and holdings stay unchanged.</p>
+  <p id="discovery-status" role="status"></p>
+  <div id="discovery-results" style="max-height:48vh;overflow:auto"></div>
+  <button type="button" id="discovery-apply" disabled>Apply selected</button>
+  <button type="button" id="discovery-close">Close</button>
+</dialog>
 <dialog id="industry-dialog" class="modal watchlist-edit-dialog" aria-labelledby="industry-title">
   <form id="industry-form">
     <h2 id="industry-title">Add displayed tickers</h2>
@@ -558,7 +567,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=industry-account-1"></script>
+<script src="/options/static/app.js?v=industry-discovery-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

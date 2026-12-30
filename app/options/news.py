@@ -3426,12 +3426,14 @@ async def get_news(
     with closing(connect_db()) as connection:
         corporate_rows = [dict(r) for r in connection.execute("SELECT w.symbol,w.company,w.domain,w.newsroom,m.symbol IS NOT NULL AS manual_newsroom FROM watchlist_newsrooms w LEFT JOIN manual_newsrooms m USING(symbol)")]
         corporate_domains = {r["domain"] for r in corporate_rows if r["domain"]}
+    from .discovery import directory
+    issuers = directory()
     match_tickers = news_ticker_matcher(symbols or set(), corporate_rows)
     for row in rows:
         row["fact_check"] = json.loads(row["fact_check"]) if row["fact_check"] else None
         domain = corporate_source_domain(row["source"], corporate_rows, corporate_domains)
         row["source_type"] = "Official Government Award" if row["source"]=="usaspending.gov" else ("Official Corporate News" if domain in corporate_domains else "")
-        row["tickers"] = match_tickers(row, domain)
+        row["tickers"] = sorted(set(match_tickers(row, domain)).union(issuers.match(row)))
         row["language"] = detect_news_language(row.get("title", ""), row.get("snippet", ""))
     return {
         "items": rows,
@@ -5339,3 +5341,27 @@ router.include_router(cross_source.router)
 
 from . import strategic_signals
 router.include_router(strategic_signals.router)
+
+@router.post("/discover")
+async def discover_news(urls: list[str]):
+    from . import discovery, edgar
+    if not 1 <= len(urls) <= 400:
+        raise HTTPException(400, "Select up to 400 stories per batch.")
+    issuers = discovery.directory()
+    if not issuers.rows:
+        try:
+            async with edgar.client() as http:
+                response = await edgar.Budget().get(http, edgar.INDEX, "ticker index")
+            discovery.save_index(response.json())
+            issuers = discovery.directory()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(503, "SEC company directory unavailable. Try again later.") from exc
+    with closing(connect_db()) as connection:
+        params = ",".join("?" for _ in urls)
+        stories = connection.execute(
+            f"SELECT url,title,snippet,source FROM news_items WHERE url IN ({params})", urls
+        ).fetchall()
+    return [dict(url=row["url"], ticker=ticker, company=issuers.rows.get(ticker, ticker), reason=reason)
+            for row in stories for ticker, reason in issuers.match(row, review=True).items()]

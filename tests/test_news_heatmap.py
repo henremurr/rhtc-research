@@ -31,3 +31,15 @@ class NewsTickerHeatmapTests(unittest.TestCase):
 
 # Run database cleanup regression with the existing news heatmap CI suite.
 from test_residual_assignments import ResidualAssignmentsTest
+
+
+def test_directory_discovery():
+    from app.options.discovery import Directory
+    directory = Directory({"XYZ": "Example Systems Inc", "ABC": "Another Company Ltd"})
+    story = dict(title="Waymo and Example Systems", snippet="NYSE:ABC", source="example.org")
+    assert set(directory.match(story)) == {"GOOGL", "ABC"}
+    assert set(directory.match(story, review=True)) == {"GOOGL", "ABC", "XYZ"}
+    story.update(title="Example Systems Inc", snippet="XYZ AI NET $UNKNOWN")
+    assert set(directory.match(story)) == {"XYZ"}
+    story.update(source="usaspending.gov")
+    assert not directory.match(story, review=True)

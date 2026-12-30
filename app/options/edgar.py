@@ -217,6 +217,11 @@ async def run(trigger):
         try:
             async with client() as http:
                 raw=(await budget.get(http,INDEX,"ticker index")).json()
+                from .discovery import save_index
+                try:
+                    save_index(raw)
+                except OSError:
+                    pass  # A cache write must not interrupt filings.
                 mapping={x["ticker"].upper():int(x["cik_str"]) for x in raw.values()}
                 if trigger=="test":
                     result["index_tickers"]=len(mapping)

@@ -202,4 +202,7 @@ test('industry groups keep company classifications intact and ignore story vocab
   assert.equal(ctx.classifyNewsTickers(names,context,1)[0].members.length,4);
   assert.equal(ctx.classifyNewsTickers(names,{},10).length,1);
   assert.equal(ctx.classifyNewsTickers([],{},5).length,0);
+  const many=Object.fromEntries(Array.from({length:22},(_,i)=>["T"+i,{industry:"Industry "+i}]));
+  assert.equal(ctx.classifyNewsTickers(Object.keys(many),many,15).length,15);
+  assert.equal(ctx.classifyNewsTickers(Object.keys(many),many,Infinity).length,22);
 });
