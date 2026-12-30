@@ -31,6 +31,15 @@ def test_industry_holdings(monkeypatch, tmp_path):
         assert [tuple(row) for row in db.execute("SELECT symbol,peak,quantity,share_price FROM symbols ORDER BY position")] == [
             ("AEM", "AI/I", 35, None), ("AEM", "AI/I", 100, 48.75), ("MP", "Other", 100, 20)]
         db.executemany("INSERT INTO symbols(symbol,peak) VALUES (?, 'Other')", [(f'T{i}',) for i in range(297)])
+    tickers = "BAH BKSY CACI KBR LDOS PL PSN SAIC SPIR".split()
+    quotes = {ticker: 25.0 for ticker in tickers}
+    monkeypatch.setattr(api, "tradier_prices", AsyncMock(return_value=quotes))
+    assert submit("Professional Services", True, tickers)["added"] == quotes
+    rows = api.WatchlistUpdate(rows=api.read_watchlist()).rows
+    assert len(api.validate_watchlist(rows)) == 309
+    assert all(row["quantity"] == 100 and row["share_price"] == 25 for row in rows[-9:])
+    assert submit("Professional Services", False, tickers)["added"] == {}
+    monkeypatch.setattr(api, "MAX_WATCHLIST_ENTRIES", 310)
     with pytest.raises(api.HTTPException, match="spaces remain"):
-        submit("Overflow", True, ["MP"])
+        submit("Overflow", True, tickers)
     assert not api.is_watchlist_account("Overflow")

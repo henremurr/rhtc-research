@@ -214,6 +214,7 @@ VALID_PEAKS = {"AI/I", "EFM/I", "DS/I", "Other"}
 from app.options.account_policy import account_status, ANALYSIS_POLICY
 from app.options.strategic_equity import AS_OF as STRATEGIC_EQUITY_AS_OF, strategic_equity
 
+MAX_WATCHLIST_ENTRIES = 3000  # Each ticker/account pair occupies one row.
 VALID_ACCOUNTS = {"", "Fidelity Brokerage", "Fidelity IRA", "Schwab PRCA", "Vanguard 401k", "Vanguard IRA-M"}
 SYMBOL_PATTERN = re.compile(r"^[A-Z][A-Z0-9.-]{0,9}$")
 
@@ -581,8 +582,8 @@ def is_watchlist_account(account: str) -> bool:
 
 
 def validate_watchlist(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if len(rows) > 300:
-        raise HTTPException(400, "The watchlist can contain at most 300 symbols.")
+    if len(rows) > MAX_WATCHLIST_ENTRIES:
+        raise HTTPException(400, f"The watchlist can contain at most {MAX_WATCHLIST_ENTRIES:,} entries.")
     cleaned: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     valid_accounts = VALID_ACCOUNTS
@@ -1700,7 +1701,7 @@ async def dashboard_logout(request: Request):
 
 
 class WatchlistUpdate(BaseModel):
-    rows: list[dict[str, Any]] = Field(default_factory=list, max_length=300)
+    rows: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_WATCHLIST_ENTRIES)
 
 
 class DashboardMenuUpdate(BaseModel):
@@ -2149,8 +2150,8 @@ async def add_industry_holdings(data: IndustryHoldings):
         peaks = {row["symbol"]: row["peak"] for row in rows}
         existing = {row["symbol"] for row in rows if row["account"] == name}
         added = [s for s in symbols if s not in existing and s in prices]
-        if len(rows) + len(added) > 300:
-            raise HTTPException(409, f"Only {300-len(rows)} watchlist spaces remain for {len(added)} entries. Nothing was added.")
+        if len(rows) + len(added) > MAX_WATCHLIST_ENTRIES:
+            raise HTTPException(409, f"Only {max(0, MAX_WATCHLIST_ENTRIES - len(rows))} watchlist spaces remain for {len(added)} entries. Nothing was added.")
         if added:
             if data.create:
                 name = save_account(connection, name)
@@ -2217,8 +2218,8 @@ async def add_quoted_watchlist_ticker(data: QuotedWatchlistTicker):
         connection.execute("BEGIN IMMEDIATE")
         if connection.execute("SELECT 1 FROM symbols WHERE symbol = ?", (symbol,)).fetchone():
             raise HTTPException(409, f"{symbol} is already on the watchlist.")
-        if connection.execute("SELECT COUNT(*) FROM symbols").fetchone()[0] >= 300:
-            raise HTTPException(400, "The watchlist can contain at most 300 entries.")
+        if connection.execute("SELECT COUNT(*) FROM symbols").fetchone()[0] >= MAX_WATCHLIST_ENTRIES:
+            raise HTTPException(400, f"The watchlist can contain at most {MAX_WATCHLIST_ENTRIES:,} entries.")
         connection.execute(
             "INSERT INTO symbols(position, symbol, peak, share_price) "
             "SELECT COALESCE(MAX(position), -1) + 1, ?, ?, ? FROM symbols",
