@@ -337,10 +337,14 @@ function mountIntelligence({
         const signal = primarySignal(r);
         const badge = node("strong", line, r.score + " · " + signal);
         badge.dataset.signal = signal;
-        const toggle = button(line, r.ticker, () => {
-          detail.open = !detail.open;
+        const stock = button(line, r.ticker, () => {
+          root.closest("dialog[open]")?.close();
+          return viewChain(r.ticker, undefined, {showReports: true});
         });
-        toggle.classList.add("intel-ticker");
+        stock.classList.add("intel-ticker");
+        stock.title = "Open stock analysis for " + r.ticker + ". A missing report may use AI credits.";
+        stock.setAttribute("aria-label", r.ticker + " stock analysis");
+        stock.setAttribute("aria-haspopup", "dialog");
         node(
           "span",
           line,
