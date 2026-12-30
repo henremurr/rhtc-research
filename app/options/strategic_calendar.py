@@ -110,9 +110,21 @@ def calendar(today, rows, earnings, positions, rules, saved=(), health=None):
             continue
         covered = set(exposure(event["category"], event.get("ticker", ""))["watchlist"])
         status = event.get("status", "tentative")
+        meeting_start = event.get("meeting_start_date")
+        if event.get("feed") in {"Federal Reserve FOMC", "FOMC snapshot"} and meeting_start and status != "cancelled":
+            # Display the opening session independently; the decision date and
+            # its existing identity/outcome/reaction records stay unchanged.
+            opening = "FOMC strategy meeting begins" if event["title"] == "FOMC strategy meeting" else "FOMC meeting begins"
+            add(opening, meeting_start, "Macro", event["source"],
+                status="tentative" if status == "tentative" else "scheduled",
+                verified_at=event.get("verified_at"), feed=event.get("feed"),
+                meeting_start_date=meeting_start, meeting_end_date=event["date"],
+                event_type="fomc_opening")
         add(event["title"], event["date"], event["category"], event["source"],
             status=status, ticker=event.get("ticker",""),
             verified_at=event.get("verified_at"), feed=event.get("feed"), source_uid=event.get("uid"),
+            **({"meeting_start_date": meeting_start, "projections": event.get("projections")}
+               if meeting_start else {}),
             **{field: event.get(field) for field in OUTCOME_FIELDS},
             probability=event.get("probability"), reaction_date=event.get("reaction_date"),
             scenarios=event.get("scenarios"), reaction=event.get("reaction"),
@@ -185,9 +197,27 @@ def records(state):
     from .strategic_calendar_feeds import fed_seed
     from .strategic_calendar_public_feeds import nyse_snapshot
     items = state.get("events", []) if isinstance(state, dict) else state
-    live_fomc = any(e.get("feed") == "Federal Reserve FOMC" for e in items)
+    snapshots = fed_seed()
+    # A cached prior year must not suppress the next year's published schedule.
+    # The November 12 revision supersedes any earlier cached 2027 dates.
+    items = [e for e in items if not (
+        e.get("feed") == "Federal Reserve FOMC" and e.get("date", "").startswith("2027-")
+        and (e.get("verified_at") or "")[:10] < "2026-11-12"
+    )]
+    live_fomc = [e for e in items if e.get("feed") == "Federal Reserve FOMC"]
+    snapshot_by_day = {e["date"]: e for e in snapshots}
+    # Backfill ranges in persisted records from the matching official snapshot
+    # until the live feed next refreshes using the new parser.
+    items = [
+        {**{k: snapshot_by_day[e["date"]][k] for k in ("meeting_start_date", "projections")}, **e}
+        if e.get("feed") == "Federal Reserve FOMC" and e.get("date") in snapshot_by_day
+        else e for e in items
+    ]
+    if live_fomc:
+        has_2027 = any(e.get("date", "").startswith("2027-") for e in live_fomc)
+        snapshots = [] if has_2027 else [e for e in snapshots if e["date"].startswith("2027-")]
     live_nyse = any(e.get("feed") == "NYSE" for e in items)
-    return [*([] if live_fomc else fed_seed()), *([] if live_nyse else nyse_snapshot()), *items]
+    return [*snapshots, *([] if live_nyse else nyse_snapshot()), *items]
 
 
 @dataclass(frozen=True)
@@ -512,3 +542,4 @@ async def refresh_verified_reactions(connect, provider, namespace, today, stamp,
                 updated += 1
                 break
     return updated
+

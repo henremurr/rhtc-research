@@ -477,6 +477,14 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       if (event.verified_at) source.append(' · Verified ' + (stamp(event.verified_at) || event.verified_at));
       if (event.release_time_et) source.append(' · Release: ' + event.release_time_et);
       if (source.textContent) body.append(source);
+      if (event.meeting_start_date) {
+        const end = event.meeting_end_date || event.date;
+        body.append(node('p', 'Meeting: ' + shortDay.format(parse(event.meeting_start_date)) +
+          ' – ' + longDay.format(parse(end))));
+        if (event.projections) body.append(node('p', 'Economic projections (dot plot) scheduled.'));
+        if (event.title === 'FOMC policy decision') body.append(node('p', 'Policy announcement: 2 p.m. ET / 11 a.m. PT; press conference: 2:30 p.m. ET / 11:30 a.m. PT.'));
+        if (event.title.startsWith('FOMC strategy meeting')) body.append(node('p', 'Monetary policy strategy discussion; no rate decision scheduled.'));
+      }
       const actions = node('div', '', 'review-actions');
       actions.append(link('Ask Three Peaks', askUrl(event.title + ' (' + event.date + ')',
         {ticker: event.ticker, scope: name, period: false, day: event.date})));
@@ -625,3 +633,4 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     },
   };
 };
+
