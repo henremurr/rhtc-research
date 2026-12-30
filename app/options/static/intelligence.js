@@ -72,14 +72,46 @@ function mountIntelligence({
   function briefing(root, daysDefault) {
     const controls = bar(root);
     const scope = menu(controls, "Scope", ["All", "Holdings", "Watchlist", "Non-holdings"]);
-    const kind = menu(controls, "Signal", [
-      "All",
-      "Risk",
-      "Opportunity",
-      "Change",
-      "Conflict",
-      "Confirmation",
-    ]);
+    const picker = section(controls, "Signal · All");
+    picker.className = "intel-signals";
+    const summary = picker.querySelector("summary");
+    const choices = node("div", picker);
+    const signals = new Set();
+    function swatch(parent, name) {
+      if (name === "All" || name === "Confirmation") return;
+      const dot = node("span", parent);
+      dot.className = "intel-swatch";
+      dot.dataset.signal = name;
+      dot.setAttribute("aria-hidden", "true");
+    }
+    const checks = ["All", "Risk", "Opportunity", "Change", "Conflict", "Confirmation"].map(name => {
+      const label = node("label", choices);
+      const check = node("input", label);
+      check.type = "checkbox";
+      check.value = name;
+      check.checked = name === "All";
+      swatch(label, name);
+      label.append(name);
+      check.onchange = () => {
+        if (name === "All") signals.clear();
+        else if (check.checked) signals.add(name);
+        else signals.delete(name);
+        for (const box of checks) box.checked = box.value === "All" ? !signals.size : signals.has(box.value);
+        summary.textContent = "Signal · " + (signals.size > 1 ? signals.size + " selected" : [...signals][0] || "All");
+        render();
+      };
+      return check;
+    });
+    document.addEventListener("pointerdown", event => {
+      if (!picker.contains(event.target)) picker.open = false;
+    });
+    picker.onkeydown = event => {
+      if (event.key === "Escape" && picker.open) {
+        event.preventDefault();
+        picker.open = false;
+        summary.focus();
+      }
+    };
     const period = menu(
       controls,
       "Period",
@@ -122,21 +154,22 @@ function mountIntelligence({
       listButton.setAttribute("aria-pressed", String(!map));
       mapButton.setAttribute("aria-pressed", String(map));
     }
-    setView(false);
+    setView(true);
     const guide = section(root, "How priorities work");
     node("p", guide, "Read the highest scores first. Brighter tiles have higher scores. The number measures review priority out of 100, not the likelihood of a gain or loss.");
     for (const [label, meaning] of [
-      ["🔴 Risk", "A warning such as falling revenue, rising debt, dilution, a flagged filing or a negative saved assessment."],
-      ["🟢 Opportunity", "An improvement such as rising margins, a return to profit or a positive saved assessment. Check whether the price already reflects it."],
-      ["🟡 Change", "An event with no assigned direction. News, federal obligations and most filings count here. A large change can still deserve attention."],
-      ["🟣 Conflict", "Both risk and opportunity appear in the selected period. For example, revenue rose while margins fell. Check both signals."],
+      ["Risk", "A warning such as falling revenue, rising debt, dilution, a flagged filing or a negative saved assessment."],
+      ["Opportunity", "An improvement such as rising margins, a return to profit or a positive saved assessment. Check whether the price already reflects it."],
+      ["Change", "An event with no assigned direction. News, federal obligations and most filings count here. A large change can still deserve attention."],
+      ["Conflict", "Both risk and opportunity appear in the selected period. For example, revenue rose while margins fell. Check both signals."],
       ["Confirmation", "At least two evidence categories indicate risk or at least two indicate opportunity. They may use the same source. This is a filter and list label with no separate color or bonus."],
     ]) {
       const line = node("p", guide);
+      swatch(line, label);
       node("strong", line, label + " · ");
       line.append(meaning);
     }
-    node("p", guide, "All includes every match. Filters check every signal, while each tile shows one label in this order — Conflict, Risk, Opportunity, Change. A purple tile can therefore appear under Risk or Opportunity.");
+    node("p", guide, "Select any combination to match at least one selected signal. All clears the filter. The dots show each color at score 50. Filters check every signal, while each tile shows one label in this order — Conflict, Risk, Opportunity, Change. A purple tile can therefore appear under Risk or Opportunity.");
     node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. A check mark means you reviewed the current evidence in this browser.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
@@ -184,7 +217,7 @@ function mountIntelligence({
       const filtered = data.rows.filter(
         (r) =>
           (scope.value === "Holdings" ? r.held : scope.value === "Non-holdings" ? !r.held : true) &&
-          (kind.value === "All" || r.kinds.includes(kind.value)) &&
+          (!signals.size || r.kinds.some(k => signals.has(k))) &&
           (period.value !== "0" || !done(r)),
       );
       shown = filtered.slice(0, +count.value);
@@ -237,7 +270,7 @@ function mountIntelligence({
           }
         });
         mark.style.marginLeft = "auto";
-        const lead = r.evidence.find((e) => e.kind === kind.value) || r.evidence[0];
+        const lead = r.evidence.find((e) => signals.has(e.kind)) || r.evidence[0];
         node("p", row, lead.text);
         if (signal === "Conflict")
           node(
@@ -325,7 +358,7 @@ function mountIntelligence({
       node(
         "p",
         b,
-        [scope, kind, period, count].map((s) => s.selectedOptions[0].text).join(" · ") +
+        [scope.selectedOptions[0].text, [...signals].join(", ") || "All signals", period.selectedOptions[0].text, count.selectedOptions[0].text].join(" · ") +
           " · " +
           status.textContent,
       );
@@ -389,7 +422,7 @@ function mountIntelligence({
         ai.disabled = !data || !shown.length;
       }
     }
-    for (const s of [scope, kind, count]) s.onchange = render;
+    for (const s of [scope, count]) s.onchange = render;
     period.onchange = () => load();
     if (root === dashboardBrief) {
       initial = read(7);

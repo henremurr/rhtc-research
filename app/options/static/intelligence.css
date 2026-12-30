@@ -53,6 +53,7 @@
 }
 .intel [data-signal] {
   border-left: 5px solid #dbad48;
+  border-color: #dbad48;
   padding-left: 10px;
 }
 .intel [data-signal="Risk"] {
@@ -124,9 +125,11 @@
   padding:4px;
 }
 .intel-tiles > p { grid-column:1/-1 }
-.intel .intel-tile {
+.intel .intel-tile, .intel .intel-swatch {
   --hue:42;
-  background:hsl(var(--hue) 60% var(--brightness));
+  background:hsl(var(--hue) 60% var(--brightness,22.5%));
+}
+.intel .intel-tile {
   color:white;
   border-width:1px; border-style:solid;
   border-radius:7px;
@@ -137,7 +140,38 @@
   cursor:pointer;
 }
 .intel .intel-tile strong {font-size:18px}
-.intel-tile[data-signal="Risk"] {--hue:354}
-.intel-tile[data-signal="Opportunity"] {--hue:156}
-.intel-tile[data-signal="Conflict"] {--hue:268}
+.intel [data-signal="Risk"] {--hue:354}
+.intel [data-signal="Opportunity"] {--hue:156}
+.intel [data-signal="Conflict"] {--hue:268}
 .intel .intel-tile[aria-pressed=true] {outline:2px solid #e5c877;outline-offset:1px}
+.intel .intel-swatch {
+  display:inline-block;
+  vertical-align:middle;
+  width:1em;
+  height:1em;
+  padding:0;
+  margin-right:.35em;
+  border-width:1px;
+  border-style:solid;
+  border-radius:50%;
+}
+.intel details.intel-signals {position:relative;margin:0;border:0}
+.intel .intel-signals summary {
+  padding:8px 12px;
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:6px;
+}
+.intel-signals > div {
+  position:absolute;
+  z-index:10;
+  background:var(--bg);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:6px 12px;
+  width:max-content;
+  box-shadow:0 6px 18px #0005;
+}
+.intel .intel-signals label {min-height:42px;cursor:pointer}
+.intel-signals input {width:18px;height:18px}
