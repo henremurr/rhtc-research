@@ -220,6 +220,25 @@ const metricNames={revenue:"Revenue",gross_margin:"Gross margin",operating_margi
 const fmt=(x,k)=>x==null?"—":k.endsWith("margin")?x.toFixed(1)+"%":k==="eps"?x.toFixed(2):Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(x);
 let financeView="List", financeMetric="revenue";
 
+function rdShare({rd,revenue}){
+  return Number.isFinite(rd)&&Number.isFinite(revenue)&&revenue>0
+    ? (100*rd/revenue).toFixed(1)+"% of revenue" : "Revenue share unavailable";
+}
+
+function rdTrend(a,b){
+  const neutral=detail=>({rating:"Neutral",stroke:"#dfbf66",detail});
+  if(![a.rd,b.rd,a.revenue,b.revenue].every(Number.isFinite)||a.rd<=0||b.rd<0||a.revenue<=0||b.revenue<=0)
+    return neutral("There is too little comparable data to measure R&D growth against sales.");
+  if(b.rd<=a.rd)return neutral("Flat or lower R&D spending alone does not show whether the business is improving.");
+  if(b.rd*a.revenue<=a.rd*b.revenue)
+    return {rating:"Positive",stroke:"#43ca89",detail:"Sales grew at least as fast as R&D spending."};
+  if(![a.operating_margin,b.operating_margin].every(Number.isFinite))
+    return neutral("R&D took a larger share of sales, but operating margin data is incomplete.");
+  if(b.operating_margin<a.operating_margin)
+    return {rating:"Negative",stroke:"#ed6168",detail:"R&D took a larger share of sales while operating margin fell."};
+  return neutral("R&D took a larger share of sales while operating margin held steady or improved.");
+}
+
 function drawQuarterLine(plot, periods, key=financeMetric) {
   plot.replaceChildren();
   const points=[...periods].sort((a,b)=>a.end.localeCompare(b.end));
@@ -271,13 +290,13 @@ function drawQuarterLine(plot, periods, key=financeMetric) {
     const a=coords[i-1], b=coords[i];
     if(!Number.isFinite(a.v)||!Number.isFinite(b.v))continue;
     const favorable=reverseColors ? b.v<a.v : b.v>a.v;
-    const stroke=b.v===a.v ? "#dfbf66" : favorable ? "#43ca89" : "#ed6168";
+    const stroke=key==="rd" ? rdTrend(points[i-1].values,points[i].values).stroke : b.v===a.v ? "#dfbf66" : favorable ? "#43ca89" : "#ed6168";
     add("line",{x1:a.x,y1:y(a.v),x2:b.x,y2:y(b.v),stroke,"stroke-width":3});
   }
   const cursor=add("line",{y1:12,y2:186,stroke:"#dfbf66","stroke-dasharray":"3 4"});
-  for(const {x,v,end} of coords){
+  for(const [index,{x,v,end}] of coords.entries()){
     if(Number.isFinite(v))add("circle",{cx:x,cy:y(v),r:4.5,fill:"#efce78",stroke:"#191f26","stroke-width":1.5});
-    const title=end+" · "+label(v);
+    const title=end+" · "+label(v)+(key==="rd"&&Number.isFinite(v)?" · "+rdShare(points[index].values):"");
     const hit=add("rect",{x:x-21,y:0,width:42,height:215,fill:"transparent",role:"button",tabindex:0,"aria-label":title,cursor:"pointer"});
     const show=()=>{
       readout.textContent=title;
@@ -318,9 +337,11 @@ function assessMetric(key,periods){
   const value=last.values[key],change=value-previous.values[key];
   const [,rise,fall,preferred]=metricGuide[key];
   const score=Math.sign(change)*preferred;
-  const rating=score>0?"Positive":score<0?"Negative":"Neutral";
+  const trend=key==="rd"?rdTrend(previous.values,last.values):null;
+  const rating=trend?trend.rating:score>0?"Positive":score<0?"Negative":"Neutral";
   const move=change===0?"Unchanged":change>0?"Up":"Down";
   let detail=change===0?"The latest two reported values were equal.":change>0?rise:fall;
+  if(trend)detail=trend.detail+" "+rdShare(last.values)+".";
   if(value<0&&["operating_margin","gross_margin","eps","net_income","cash_flow","fcf"].includes(key))
     detail+=" The latest value remains below zero.";
   if(points.length>2){
@@ -657,6 +678,15 @@ function explainQuarterChart(periods,key){
  const amount=p=>(value(p)<0?"−":"")+(dollars?"$":"")+fmt(Math.abs(value(p)),key);
  const describe=p=>amount(p)+" on "+p.end;
  const notes=[metricMeaning[key]];
+ if(key==="rd"){
+  const share=rdShare(last.values);
+  notes.push(share.endsWith("of revenue")?"R&D accounted for "+share+" on "+last.end+".":"The share of revenue is unavailable for "+last.end+".");
+  if(previous&&periods.indexOf(last)===periods.indexOf(previous)+1){
+   const trend=rdTrend(previous.values,last.values);
+   const color={Positive:"Green",Negative:"Red",Neutral:"Gold"}[trend.rating];
+   notes.push(color+" segment — "+trend.detail);
+  }
+ }
  if(!previous){
   notes.push("Only one value is available ("+describe(last)+"), so there’s no trend to compare.");
  }else{
