@@ -2095,18 +2095,74 @@ class WatchlistAccountCreate(BaseModel):
 @app.post("/api/watchlist/accounts")
 async def add_watchlist_account(data: WatchlistAccountCreate):
     require_watchlist_storage()
-    name = " ".join(data.name.split())
+    name = new_account_name(data.name)
+    with closing(connect_watchlist_db()) as connection, connection:
+        account = save_account(connection, name)
+        custom_accounts = custom_watchlist_accounts(connection)
+    return {"account": account, "custom_accounts": custom_accounts}
+
+
+def new_account_name(raw):
+    name = " ".join(raw.split())
     name_key = name.casefold()
     reserved = {"all", "all accounts", "no account", "fidelity", "schwab", "vanguard", ":add-account"}
     if not name or name_key in reserved or name_key in {account.casefold() for account in VALID_ACCOUNTS}:
         raise HTTPException(400, "Enter a new account name distinct from the built-in accounts and filters.")
     if any(ord(char) < 32 or ord(char) == 127 for char in name):
         raise HTTPException(400, "Account names cannot contain control characters.")
+    return name
+
+
+def save_account(connection, name):
+    key = name.casefold()
+    connection.execute("INSERT OR IGNORE INTO watchlist_accounts(name_key, name) VALUES (?, ?)", (key, name))
+    return connection.execute("SELECT name FROM watchlist_accounts WHERE name_key = ?", (key,)).fetchone()["name"]
+
+
+class IndustryHoldings(WatchlistAccountCreate):
+    symbols: list[str]
+    create: bool = False
+
+
+@app.post("/api/watchlist/industry-holdings")
+async def add_industry_holdings(data: IndustryHoldings):
+    require_watchlist_storage()
+    name = new_account_name(data.name) if data.create else data.name
+    if not name or (not data.create and not is_watchlist_account(name)):
+        raise HTTPException(400, "Choose an existing account or create a new one.")
+    if not 1 <= len(data.symbols) <= 300:
+        raise HTTPException(400, "Choose between 1 and 300 tickers.")
+    symbols = list(dict.fromkeys(s.strip().upper() for s in data.symbols))
+    valid = [s for s in symbols if SYMBOL_PATTERN.fullmatch(s) and s not in {"CASH", "SPAXX", "SWEEP"}]
+    token = os.getenv("TRADIER_API_TOKEN")
+    if not token:
+        raise HTTPException(503, "Last trades are unavailable. No holdings were added.")
+    prices = {}
+    for i in range(0, len(valid), 50):
+        prices.update(await tradier_prices(token, valid[i:i + 50], last_only=True))
+
     with closing(connect_watchlist_db()) as connection, connection:
-        connection.execute("INSERT OR IGNORE INTO watchlist_accounts(name_key, name) VALUES (?, ?)", (name_key, name))
-        saved = connection.execute("SELECT name FROM watchlist_accounts WHERE name_key = ?", (name_key,)).fetchone()
-        custom_accounts = custom_watchlist_accounts(connection)
-    return {"account": saved["name"], "custom_accounts": custom_accounts}
+        connection.execute("BEGIN IMMEDIATE")
+        if data.create and connection.execute("SELECT 1 FROM watchlist_accounts WHERE name_key=?", (name.casefold(),)).fetchone():
+            raise HTTPException(409, "That account already exists. Select it from the account list.")
+        rows = connection.execute("SELECT position, symbol, peak, account FROM symbols ORDER BY position").fetchall()
+        peaks = {row["symbol"]: row["peak"] for row in rows}
+        existing = {row["symbol"] for row in rows if row["account"] == name}
+        added = [s for s in symbols if s not in existing and s in prices]
+        if len(rows) + len(added) > 300:
+            raise HTTPException(409, f"Only {300-len(rows)} watchlist spaces remain for {len(added)} entries. Nothing was added.")
+        if added:
+            if data.create:
+                name = save_account(connection, name)
+            start = rows[-1]["position"] + 1 if rows else 0
+            connection.executemany(
+                "INSERT INTO symbols(position,symbol,peak,account,quantity,share_price) VALUES (?,?,?,?,100,?)",
+                [(start+i, s, peaks.get(s, "Other"), name, prices[s]) for i, s in enumerate(added)],
+            )
+            connection.execute("UPDATE app_state SET value='0' WHERE key='legacy_import_open'")
+    return {"account": name, "added": {s: prices[s] for s in added},
+            "existing": [s for s in symbols if s in existing],
+            "unavailable": [s for s in symbols if s not in existing and s not in prices]}
 
 
 class ScreenerFilterCreate(BaseModel):
@@ -4052,6 +4108,10 @@ async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=55
         peaks = {row["symbol"]: row["peak"] for row in read_watchlist()}
         return {"prices": {symbol: demo_row(symbol, peaks.get(symbol, "Other"))["price"] for symbol in requested}}
 
+    return {"prices": await tradier_prices(token, requested)}
+
+
+async def tradier_prices(token, requested, *, last_only=False):
     provider = Tradier(token)
     try:
         payload = await provider.get("/markets/quotes", {"symbols": ",".join(requested)})
@@ -4066,10 +4126,12 @@ async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=55
     for quote in quotes:
         symbol = quote.get("symbol")
         if symbol in requested and quote.get("type") != "error":
-            price = parse_number(quote.get("last")) or parse_number(quote.get("close"))
+            price = parse_number(quote.get("last"))
+            if not price and not last_only:
+                price = parse_number(quote.get("close"))
             if math.isfinite(price) and price > 0:
                 prices[symbol] = price
-    return {"prices": prices}
+    return prices
 
 
 FIXED_52_WEEK_PRICES = dict.fromkeys(("SPAXX", "SWEEP"), Decimal("1.00"))

@@ -322,6 +322,9 @@
               <div id="news-class-map"></div>
             </div>
             <div id="news-topic-map"></div>
+            <div style="text-align:right;margin-top:8px" id="industry-account-actions" hidden>
+              <button class="refresh-btn" type="button" id="industry-account" aria-haspopup="dialog">Account</button>
+            </div>
           </section>
           <h2 id="news-list-scope" hidden></h2>
           <div id="news-items" aria-labelledby="news-list-scope" class="news-items"><p class="loading">Loading recent news…</p></div>
@@ -503,6 +506,22 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
+<dialog id="industry-dialog" class="modal watchlist-edit-dialog" aria-labelledby="industry-title">
+  <form id="industry-form">
+    <h2 id="industry-title">Add displayed tickers</h2>
+    <p id="industry-symbols" style="max-height:20vh;overflow:auto"></p>
+    <p>Record 100 shares each at the last trade price, which may be delayed. Existing entries and tickers without a last price are skipped. This changes dashboard holdings only. No orders are placed.</p>
+    <label for="industry-destination">Account</label>
+    <select id="industry-destination" required></select>
+    <div id="industry-create" hidden>
+      <label for="industry-name">New account name</label>
+      <input id="industry-name" maxlength="100" autocomplete="off">
+    </div>
+    <p role="status" id="industry-result" style="white-space:pre-line;overflow-wrap:anywhere"></p>
+    <button class="refresh-btn" type="submit">Submit</button>
+    <button class="refresh-btn" type="button">Cancel</button>
+  </form>
+</dialog>
 <dialog id="watchlist-account-dialog" class="modal watchlist-edit-dialog" aria-labelledby="watchlist-account-title">
   <form id="watchlist-account-form">
     <h2 id="watchlist-account-title">Add account</h2>
@@ -539,7 +558,7 @@
     </div>
   </form>
 </dialog>
-<script src="/options/static/app.js?v=brief-earnings-1"></script>
+<script src="/options/static/app.js?v=industry-account-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

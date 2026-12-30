@@ -4845,6 +4845,7 @@ function classifyNewsTickers(names,context,limit){
 }
 
 async function renderNewsClasses(counts,map){
+  $('#industry-account-actions').hidden=true;
   const version=++classRenderVersion;
   const panel=$('#news-classes'),grid=$('#news-class-map'),status=$('#news-class-status');
   const limit=Number($('#news-class-count').value);
@@ -4904,6 +4905,8 @@ async function renderNewsClasses(counts,map){
   function drawMembers(){
     sync();
     const visible=new Set(groups.filter(g=>g.members.some(name=>selectedNewsGroups.has(name))).flatMap(g=>g.members));
+    $('#industry-account-actions').hidden=!visible.size;
+    $('#industry-account').onclick=()=>openIndustryAccount([...visible].sort());
     renderTickerMap(new Map([...counts].filter(([name])=>visible.has(name)||name==='No ticker matched')),map);
   }
   drawMembers();
@@ -6567,3 +6570,61 @@ window.addEventListener('pageshow',event=>{if(event.persisted)void refreshYouTub
     }
   });
 })();
+
+
+function openIndustryAccount(symbols){
+  const dialog=$('#industry-dialog'), form=$('#industry-form');
+  const destination=$('#industry-destination'), name=$('#industry-name'), result=$('#industry-result');
+  const submit=form.querySelector('[type="submit"]'), cancel=form.querySelector('[type="button"]');
+  form.reset();
+  destination.innerHTML=accountOptions('');
+  destination.options[0].text='Choose account';
+  destination.add(new Option('Create new account…', ':add-account'),1);
+  destination.onchange=()=>{
+    const create=destination.value===':add-account';
+    $('#industry-create').hidden=!create;
+    name.required=create;
+    if(create)name.focus();
+  };
+  destination.onchange();
+  $('#industry-symbols').textContent=symbols.length+' displayed · '+symbols.join(', ');
+  result.textContent='';
+  cancel.textContent='Cancel';
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(cancel.disabled)event.preventDefault()};
+  submit.disabled=destination.disabled=name.disabled=false;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(submit.disabled)return;
+    const create=destination.value===':add-account';
+    const account=create?name.value.trim():destination.value;
+    if(!account){result.textContent='Enter an account name.';return}
+    submit.disabled=cancel.disabled=destination.disabled=name.disabled=true;
+    result.textContent='Checking last trade prices…';
+    try{
+      const response=await fetch('/options/api/watchlist/industry-holdings',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:account,create,symbols})
+      });
+      const data=await response.json();
+      if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Unable to add holdings.');
+      const added=Object.entries(data.added);
+      result.textContent=[
+        added.length?'Added '+added.length+' to '+data.account+' · 100 shares each':'No entries added.',
+        ...added.map(([symbol,price])=>symbol+' · $'+price),
+        data.existing.length?'Already in account · '+data.existing.join(', '):'',
+        data.unavailable.length?'No usable last trade · '+data.unavailable.join(', '):''
+      ].filter(Boolean).join('\n');
+      cancel.textContent='Done';
+      if(added.length){
+        await initializeWatchlist();
+        renderNewsTopicMap(topicMapStories);
+        loadRows({reuse:false});
+      }
+    }catch(error){
+      result.textContent=error.message;
+      submit.disabled=destination.disabled=name.disabled=false;
+    }finally{cancel.disabled=false}
+  };
+  dialog.showModal();
+}
