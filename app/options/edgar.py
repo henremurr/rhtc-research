@@ -1160,7 +1160,7 @@ def calendar_health(c):
 
 
 @router.get("/intelligence")
-def intelligence(days: int = Query(7, ge=1, le=30)):
+def intelligence(days: int = Query(7, ge=1, le=360)):
     from .intelligence_briefing import build
     with closing(db()) as c:
         return build(c, now(), days)

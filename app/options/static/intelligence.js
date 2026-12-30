@@ -120,6 +120,7 @@ function mountIntelligence({
         [1, "24 hours"],
         [7, "7 days"],
         [30, "30 days"],
+        ...[60, 90, 120, 240, 360].map(days => [days, days + " days"]),
       ],
       daysDefault,
     );
