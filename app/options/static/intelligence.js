@@ -124,11 +124,37 @@ function mountIntelligence({
     }
     setView(false);
     const guide = section(root, "How priorities work");
-    node(
-      "p",
-      guide,
-      "Current universal watchlist including holdings. Each evidence category contributes its strongest signal once, plus recency, relative holding cost and mixed signals. Scores cap at 100 and measure review priority. Confirmation means aligned assessments across categories that may share sources. Conflict means both risk and opportunity signals. News matches may be indirect. SEC and award dates use whole UTC days. Review history covers 30 days on this browser. AI uses up to 10 visible tickers on request and may incur a charge.",
-    );
+    node("p", guide, "Read the highest scores first. Brighter tiles have higher scores. The number measures review priority out of 100, not the likelihood of a gain or loss.");
+    for (const [label, meaning] of [
+      ["🔴 Risk", "A warning such as falling revenue, rising debt, dilution, a flagged filing or a negative saved assessment."],
+      ["🟢 Opportunity", "An improvement such as rising margins, a return to profit or a positive saved assessment. Check whether the price already reflects it."],
+      ["🟡 Change", "An event with no assigned direction. News, federal obligations and most filings count here. A large change can still deserve attention."],
+      ["🟣 Conflict", "Both risk and opportunity appear in the selected period. For example, revenue rose while margins fell. Check both signals."],
+      ["Confirmation", "At least two evidence categories indicate risk or at least two indicate opportunity. They may use the same source. This is a filter and list label with no separate color or bonus."],
+    ]) {
+      const line = node("p", guide);
+      node("strong", line, label + " · ");
+      line.append(meaning);
+    }
+    node("p", guide, "All includes every match. Filters check every signal, while each tile shows one label in this order — Conflict, Risk, Opportunity, Change. A purple tile can therefore appear under Risk or Opportunity.");
+    node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. A check mark means you reviewed the current evidence in this browser.");
+    const scoring = section(guide, "How the points add up");
+    node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
+    for (const [label, rule] of [
+      ["Quarterly financials", "28–40 points for moves of at least 10% in revenue, 20% in cash or long-term debt, 5% in shares, or 5 percentage points in gross or operating margin. The threshold earns 28, twice the threshold earns 36 and 2.5 times earns 40. A switch between profit and loss earns 38. Fewer shares count as Change."],
+      ["SEC filings", "42 for an 8-K reporting bankruptcy or receivership, an accelerated obligation, a listing notice or unreliable financial statements. Otherwise a 10-K earns 25, a 10-Q earns 22, an 8-K earns 18, a 6-K earns 14 and other forms earn 6."],
+      ["Saved research", "Filing analysis and executive summary count separately. Each earns 22 for a positive or negative takeaway, or 10 for neutral or unclassified."],
+      ["News", "14 for a relevance score of 4 or higher, otherwise 5 for included stories. Matches can be indirect."],
+      ["Federal obligations", "18 for an increase or decrease of at least $1 million, or 8 for smaller nonzero amounts. Obligations do not establish revenue."],
+      ["Recency", "The latest evidence earns 10 for today or yesterday, 6 for 2–7 days ago, or 2 for older evidence. SEC filing and award dates use whole UTC days."],
+      ["Exposure", "Holdings earn 5 plus up to 10 based on recorded cost relative to your largest holding by cost. Half that cost earns 10 total. Unknown cost earns 5."],
+      ["Conflict", "Add 10 when both directions appear. The final score stops at 100."],
+    ]) {
+      const line = node("p", scoring);
+      node("strong", line, label + " · ");
+      line.append(rule);
+    }
+    node("p", guide, "Select a ticker to see its point breakdown. Since last review checks up to 30 days in this browser. The optional AI briefing uses up to 10 visible tickers and may incur a charge.");
     let data,
       shown = [],
       version = 0,
