@@ -2703,6 +2703,15 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
 :root[data-theme="dark"] .covered-call-comparison tbody tr:first-child > :is(th, td) { background: #373024; }
 .covered-call-comparison tbody tr:first-child th span { color: var(--gold-dark); }
 :root[data-theme="dark"] .covered-call-comparison tbody tr:first-child th span { color: var(--gold); }
+:root .covered-call-comparison tbody tr:has([data-pin-comparison][aria-disabled="true"]) > :is(th, td) {
+  background: var(--call-alternative-background);
+  color: var(--call-alternative-ink);
+  border-block-color: var(--call-alternative-border);
+}
+:root .covered-call-comparison tbody tr:has([data-pin-comparison][aria-disabled="true"]) th span {
+  color: var(--call-alternative-ink);
+}
+
 
 .expiration-timeline {
   margin-block: 10px 16px;
