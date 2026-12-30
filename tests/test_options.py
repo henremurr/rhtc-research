@@ -60,6 +60,28 @@ class OptionsRoutesTest(unittest.TestCase):
                     return await client.request(method, path, **kwargs)
         return asyncio.run(run())
 
+    def test_price_history_ranges(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        url = "/options/api/price-history"
+        bars = [{"time": f"{today}T10:00:00", "close": 21},
+                {"time": f"{today - timedelta(days=1)}T15:55:00", "close": 17},
+                {"time": f"{today}T09:55:00", "close": 20},
+                {"time": f"{today}T10:05:00", "close": None}]
+        with patch.dict(os.environ, {"TRADIER_API_TOKEN": "fixture"}), patch.object(
+            Tradier, "get", new_callable=AsyncMock, return_value={"series": {"data": bars}}
+        ) as provider:
+            def fetch(period):
+                return self.request("GET", url, params={"symbol": "S", "period": period})
+            self.assertEqual(fetch("1D").json()["points"], [[f"{today} 09:55", 20], [f"{today} 10:00", 21]])
+            self.assertEqual(provider.await_args.args[0], "/markets/timesales")
+            provider.return_value = {"history": {"day": {"date": "1999-01-05", "close": 8}}}
+            self.assertEqual(fetch("ALL").json()["points"], [["1999-01-05", 8]])
+            self.assertEqual(provider.await_args.args[1]["interval"], "monthly")
+            self.assertEqual(fetch("1M").json()["points"], [])
+            self.assertEqual(fetch("bad").status_code, 422)
+
     def test_watchlist_last_prices_strict(self):
         quotes = {"quotes": {"quote": [
             {"symbol": "HPE", "last": 41.46},

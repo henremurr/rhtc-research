@@ -4102,6 +4102,58 @@ async def rebalance_snapshot(scan: rebalance.Scan, response: Response):
     return await rebalance.snapshot(scan)
 
 
+@app.get("/api/price-history")
+async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "5Y", "ALL"]):
+    from calendar import monthrange
+
+    symbol = symbol.strip().upper()
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise HTTPException(400, "Invalid ticker.")
+    token = os.getenv("TRADIER_API_TOKEN")
+    if not token:
+        raise HTTPException(503, "Price history requires a market data connection.")
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    months = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12, "5Y": 60}.get(period, 0)
+    year, month = divmod(today.year * 12 + today.month - 1 - months, 12)
+    start = date(year, month + 1, min(today.day, monthrange(year, month + 1)[1]))
+    if period in ("1D", "1W"):
+        start = today - timedelta(days=7)
+    elif period == "YTD":
+        start = today.replace(month=1, day=1)
+    elif period == "ALL":
+        start = date(1900, 1, 1)
+    interval = {"1D": "5min", "5Y": "weekly", "ALL": "monthly"}.get(period, "daily")
+    params = dict(symbol=symbol, interval=interval, start=start.isoformat(), end=today.isoformat())
+    intraday = period == "1D"
+    if intraday:
+        params.update(start=f"{start} 09:30", end=f"{today} 16:00", session_filter="open")
+    provider = Tradier(token)
+    try:
+        payload = await provider.get("/markets/timesales" if intraday else "/markets/history", params)
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Price history is temporarily unavailable.")
+    finally:
+        await provider.close()
+    series = payload.get("series" if intraday else "history") if isinstance(payload, dict) else None
+    rows = series.get("data" if intraday else "day") if isinstance(series, dict) else None
+    if isinstance(rows, dict):
+        rows = [rows]
+    prices = {}
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            when = datetime.fromisoformat(row["time" if intraday else "date"])
+            close = float(row["close"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if start <= when.date() <= today and math.isfinite(close) and close > 0:
+            key = when.strftime("%Y-%m-%d %H:%M") if intraday else when.date().isoformat()
+            prices[key] = close
+    points = sorted(prices.items())
+    if intraday and points:
+        points = [point for point in points if point[0][:10] == points[-1][0][:10]]
+    return {"interval": interval, "points": points}
+
+
 @app.get("/api/watchlist/last-prices")
 async def watchlist_last_prices(symbols: str = Query(min_length=1, max_length=550), last_only: bool = False):
     requested = list(dict.fromkeys(symbol.strip().upper() for symbol in symbols.split(",")))
