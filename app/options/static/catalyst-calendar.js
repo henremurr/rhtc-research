@@ -3,7 +3,7 @@
 window.createCatalystCalendar = (host, {node, button, link, stamp, request, path, askUrl, catalystDetails, refresh}) => {
   const get = selector => host.querySelector(selector);
   const all = selector => [...host.querySelectorAll(selector)];
-  const categories = {'Macro': 'macro', 'AI/I': 'ai', 'EFM/I': 'energy', 'DS/I': 'defense',
+  const categories = {'Manual': 'manual', 'Macro': 'macro', 'AI/I': 'ai', 'EFM/I': 'energy', 'DS/I': 'defense',
     'Holding': 'holding', 'Watchlist only': 'watchlist'};
   const dimensions = {category: 'Category', account: 'Account', holdings: 'Holdings',
     watchlist: 'Watchlist', status: 'Event status', priority: 'Priority'};
@@ -191,7 +191,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       return;
     }
     saveNavigation();
-    const rows = scopedEvents();
+    const rows = [...(base.manual_events || []).map(event => ({event, name: scope})), ...scopedEvents()];
     const events = rows.map(row => row.event);
     setChoices('account', scope === 'All Accounts' ? accounts.filter(name => name !== scope) : [scope]);
     setChoices('category', Object.keys(categories));
@@ -386,6 +386,44 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     return control;
   }
 
+  const editor = get('[data-manual-event]');
+  const form = editor.querySelector('form');
+  const message = editor.querySelector('[role=status]');
+  get('[data-create-event]').onclick = () => {
+    form.reset();
+    form.elements.day.value = selected ? iso(selected) : '';
+    message.textContent = '';
+    editor.showModal();
+  };
+  editor.querySelector('[data-cancel]').onclick = () => editor.close();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const save = form.querySelector('[type=submit]');
+    if (save.disabled) return;
+    const text = form.elements.text.value.trim();
+    if (!text) {
+      message.textContent = 'Enter event text.';
+      return;
+    }
+    save.disabled = true;
+    message.textContent = 'Saving…';
+    try {
+      const event = await request(path + '/catalysts/manual', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({day: form.elements.day.value, text})});
+      editor.close();
+      selected = parse(event.date);
+      if (base) base.manual_events = [event, ...(base.manual_events || [])];
+      draw();
+      feedback.textContent = 'Saved for ' + longDay.format(selected) + '.' +
+        (Object.values(filters).some(set => set.size) ? ' Active filters may hide this event.' : '');
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+
   function openEvent(variants) {
     const body = get('[data-event-details]');
     const title = get('#catalyst-event-title');
@@ -396,6 +434,25 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       title.textContent = eventTitle(event);
       body.replaceChildren(node('p', [longDay.format(parse(event.date)), displayCategory(event), event.status, event.priority, event.ticker]
         .filter(Boolean).join(' · ')));
+      if (event.category === 'Manual') {
+        const error = node('p');
+        const remove = button('Delete event', async () => {
+          if (!window.confirm('Delete this event from all calendar views?')) return;
+          remove.disabled = true;
+          try {
+            await request(path + '/catalysts/manual/' + event.id, {method: 'DELETE'});
+            dialog.close();
+            base.manual_events = base.manual_events.filter(item => item.id !== event.id);
+            draw();
+            feedback.textContent = 'Event deleted.';
+          } catch (err) {
+            error.textContent = err.message;
+            remove.disabled = false;
+          }
+        });
+        body.append(remove, error);
+        return;
+      }
       const mark = event.reaction_mark;
       if (mark && reactionLabels[mark.direction]) {
         body.append(reactionDetails(event, name));

@@ -195,3 +195,8 @@
   max-width: calc(100% - 12px);
   min-height: 44px;
 }
+
+.catalyst-manual { --catalyst-color: #65bcff; }
+.catalyst-dialog[data-manual-event] > form, [data-manual-event] label { display: grid; gap: 10px; justify-content: stretch; }
+[data-manual-event] textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+#catalyst-event-title { overflow-wrap: anywhere; white-space: pre-wrap; }

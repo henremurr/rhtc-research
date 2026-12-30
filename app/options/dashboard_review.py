@@ -343,12 +343,51 @@ def financing(account, today, positions, buying_power):
     return result
 
 
+MANUAL_PREFIX = "manual-calendar:"
+
+
+class ManualEvent(BaseModel):
+    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/catalysts/manual")
+def create_manual_event(entry: ManualEvent):
+    from . import api
+
+    try:
+        day = date.fromisoformat(entry.day)
+    except ValueError:
+        raise HTTPException(422, "Choose a valid calendar date.")
+    title = entry.text.strip()
+    if day.year < 1900 or not title:
+        raise HTTPException(422, "Enter event text and choose a date from 1900 onward.")
+    event = {"id": uuid4().hex, "date": day.isoformat(), "title": title,
+             "category": "Manual", "status": "User entered"}
+    with closing(api.connect_watchlist_db()) as db, db:
+        db.execute("INSERT INTO app_state(key,value) VALUES (?,?)",
+                   (MANUAL_PREFIX + event["id"], json.dumps(event)))
+    return event
+
+
+@router.delete("/catalysts/manual/{event_id}")
+def delete_manual_event(event_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]):
+    from . import api
+
+    with closing(api.connect_watchlist_db()) as db, db:
+        db.execute("DELETE FROM app_state WHERE key=?", (MANUAL_PREFIX + event_id,))
+    return {"deleted": event_id}
+
+
 def review_calendar(db, today, scope, earnings, positions, rules):
     from . import calendar_reaction_marks, strategic_calendar, govinfo, edgar
 
     state = load(db, strategic_calendar.KEY, {})
     result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
         [*strategic_calendar.records(state), *govinfo.calendar_records(today, db), *edgar.calendar_records(today, db)], state.get("feeds", {}) if isinstance(state, dict) else {})
+    # Keep personal notes out of automated research and tracking proposals.
+    result["manual_events"] = [json.loads(row[0]) for row in db.execute(
+        "SELECT value FROM app_state WHERE key LIKE ? ORDER BY key", (MANUAL_PREFIX + "%",))]
     result["sources"].append(govinfo.calendar_health(db))
     result["sources"].append(edgar.calendar_health(db))
     calendar_reaction_marks.enrich(result, load(db, calendar_reaction_marks.KEY, {}), today)

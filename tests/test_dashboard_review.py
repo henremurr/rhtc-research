@@ -41,6 +41,18 @@ class DashboardReviewTests(unittest.TestCase):
             db.execute("INSERT INTO ticker_earnings(symbol,next_json,updated_at) VALUES (?,?,?)",
                        ("OKLO", json.dumps({"date": self.earnings}), datetime.now(timezone.utc).isoformat()))
 
+    def test_manual_calendar_event(self):
+        url = PATH + "/catalysts/manual"
+        for day, text in [("2026-02-29", "Invalid"), ("2026-12-30", "  ")]:
+            self.assertEqual(self.client.post(url, json={"day": day, "text": text}).status_code, 422)
+        data = {"day": "2028-02-29", "text": "  Review <NET>  "}
+        saved = self.client.post(url, json=data).json()
+        self.assertEqual(saved["date"], data["day"])
+        self.assertEqual(saved["title"], "Review <NET>")
+        self.assertEqual(self.get_review("Fidelity IRA")["catalysts"]["manual_events"], [saved])
+        self.assertEqual(self.client.delete(url + "/" + saved["id"]).status_code, 200)
+        self.assertEqual(self.get_review()["catalysts"]["manual_events"], [])
+
     def get_review(self, account="Fidelity Brokerage"):
         response = self.client.get(PATH, params={"account": account})
         self.assertEqual(response.status_code, 200, response.text)

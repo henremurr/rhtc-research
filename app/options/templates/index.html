@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=blue-pinned-row-1">
-  <link rel="stylesheet" href="/options/static/dashboard-review.css?v=ask-expand-1">
-  <script src="/options/static/catalyst-calendar.js?v=13" defer></script>
+  <link rel="stylesheet" href="/options/static/dashboard-review.css?v=manual-1">
+  <script src="/options/static/catalyst-calendar.js?v=14" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
   <style>
 .brief-positive::marker{color:#16834d}.brief-negative::marker{color:#c52d38}.brief-neutral::marker{color:#17202b}body[data-theme="dark"] .brief-positive::marker{color:#63d994}body[data-theme="dark"] .brief-negative::marker{color:#ff6674}body[data-theme="dark"] .brief-neutral::marker{color:#fff}
@@ -160,6 +160,7 @@
                 <button type="button" data-year="1" aria-label="Next year">»</button>
                 <select aria-label="Calendar month" data-month></select>
                 <label>Year <input type="number" min="1900" max="9999" inputmode="numeric" data-calendar-year></label>
+                <button type="button" data-create-event aria-haspopup="dialog">+ Create calendar event</button>
               </div>
             </div>
             <details class="catalyst-filters">
@@ -186,6 +187,16 @@
               <form method="dialog"><button type="submit">Close</button></form>
               <h3 id="catalyst-event-title"></h3>
               <div data-event-details></div>
+            </dialog>
+            <dialog class="catalyst-dialog" data-manual-event aria-labelledby="manual-event-title">
+              <form>
+                <h3 id="manual-event-title">Create calendar event</h3>
+                <label>Date <input type="date" name="day" min="1900-01-01" max="9999-12-31" required></label>
+                <label>Event text <textarea name="text" rows="5" maxlength="2000" required placeholder="Type or paste your event"></textarea></label>
+                <span class="review-status">Visible across all review accounts.</span>
+                <span role="status"></span>
+                <div class="review-actions"><button type="submit">Save event</button><button type="button" data-cancel>Cancel</button></div>
+              </form>
             </dialog>
           </details>
           <details class="review-fold review-panel"><summary>Decisions and Triggers · <span id="review-decision-account">All Accounts</span></summary><p id="review-positions-status" class="review-status" role="status"></p><div id="review-decisions"></div></details>
