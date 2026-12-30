@@ -43,13 +43,23 @@ ECONOMIC_RELEASE = re.compile(
 def fed_seed():
     # Published schedule snapshot, not a live synchronization.
     result = []
-    for day in ("2026-12-09","2027-01-27","2027-03-17","2027-04-28","2027-06-09",
-                "2027-07-28","2027-09-15","2027-10-27","2027-11-17"):
+    for start, day, projections in (
+        ("2026-12-08", "2026-12-09", True),
+        ("2027-01-26", "2027-01-27", False),
+        ("2027-03-16", "2027-03-17", True),
+        ("2027-04-27", "2027-04-28", False),
+        ("2027-06-08", "2027-06-09", True),
+        ("2027-07-27", "2027-07-28", False),
+        ("2027-09-14", "2027-09-15", True),
+        ("2027-10-26", "2027-10-27", False),
+        ("2027-11-16", "2027-11-17", True),
+    ):
         strategy = day == "2027-10-27"
         result.append(dict(title="FOMC strategy meeting" if strategy else "FOMC policy decision",
                            date=day, category="Macro", source=FED if day.startswith("2026") else FED_REVISION,
                            status="tentative" if day.startswith("2027") else "scheduled",
-                           verified_at="2026-12-06", feed="FOMC snapshot"))
+                           verified_at="2026-12-30", feed="FOMC snapshot",
+                           meeting_start_date=start, projections=projections))
     return result
 
 def parse_ics(body, name, stamp):
@@ -130,12 +140,17 @@ def parse_fomc(body, stamp):
         for m in re.finditer(pattern, section, re.I):
             month = monthmap[(m.group(2) or m.group(1)).lower()]
             day = date(year, month, int(m.group(4)))
+            start_month = monthmap[m.group(1).lower()]
+            start = date(year - (start_month > month), start_month, int(m.group(3)))
+            if not 0 < (day - start).days <= 3:
+                raise ValueError("Invalid FOMC meeting date range")
             strategy = bool(m.group(6))
             found.append(dict(title="FOMC strategy meeting" if strategy else "FOMC policy decision",
                               date=day.isoformat(), category="Macro", source=FED,
                               status="tentative" if day > now else "scheduled",
                               verified_at=stamp, feed="Federal Reserve FOMC",
-                              uid=f"fomc:{year}:{month}", projections=bool(m.group(5))))
+                              uid=f"fomc:{year}:{month}", projections=bool(m.group(5)) and not strategy,
+                              meeting_start_date=start.isoformat()))
         if len(found) < 7 or len({e["uid"] for e in found}) != len(found):
             raise ValueError("Incomplete or ambiguous FOMC year")
         events.extend(found)
@@ -614,3 +629,4 @@ async def scheduler():
             except Exception as exc:
                 logger.warning("Calendar job %s failed: %s", job.__name__, type(exc).__name__)
         await asyncio.sleep(3600)
+
