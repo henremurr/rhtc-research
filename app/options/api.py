@@ -1840,7 +1840,7 @@ async def get_pinned_call_quotes():
 
 
 @app.put("/api/pinned-calls/{symbol}")
-async def put_pinned_call(symbol: str, pin: PinnedCall):
+async def put_pinned_call(symbol: str, pin: PinnedCall, only_if_absent: bool = False):
     require_watchlist_storage()
     symbol = symbol.upper()
     if not SYMBOL_PATTERN.fullmatch(symbol) or pin.expiry < datetime.now(ZoneInfo("America/New_York")).date():
@@ -1858,8 +1858,11 @@ async def put_pinned_call(symbol: str, pin: PinnedCall):
         raise HTTPException(422, "The strike must meet the recorded share cost.")
     saved = pin.model_dump(mode="json")
     with closing(connect_watchlist_db()) as connection, connection:
-        connection.execute("INSERT OR REPLACE INTO app_state(key, value) VALUES (?, ?)",
-                           (f"pinned_call:{symbol}", json.dumps(saved)))
+        conflict = "IGNORE" if only_if_absent else "REPLACE"
+        cursor = connection.execute(f"INSERT OR {conflict} INTO app_state(key, value) VALUES (?, ?)",
+                                    (f"pinned_call:{symbol}", json.dumps(saved)))
+        if not cursor.rowcount:
+            raise HTTPException(409, "This ticker already has a pin.")
     return saved
 
 

@@ -6678,3 +6678,64 @@ $('#news-discover').onclick=async()=>{
     if(!controller.signal.aborted)status.textContent=error.message;
   }
 };
+
+// Rank the same midpoint income shown in the screener, using free lots per account.
+function bestDailyPin(rows,holdings){
+  const calls=rows.flatMap(row=>[row,...(row.alternative_calls||[])]).filter(call=>
+    !call.error && call.expiry && [call.price,call.bid,call.ask,call.strike,call.dte].every(Number.isFinite));
+  if(!calls.length)return null;
+  let best=null;
+  for(const holding of holdings){
+    const quantity=coveredCallAvailability(holding).available;
+    const recorded=recordedCallRows({symbol:holding.symbol},[holding]);
+    for(const {call} of eligibleHoldingCalls(calls,holding,calls[0],0,0)){
+      if(recorded.some(r=>r.expiry===call.expiry&&r.strike===call.strike))continue;
+      const daily=incomePerDte(call,incomeForRow(call,quantity));
+      if(daily>0&&(!best||daily>best.daily)){
+        best={daily,pin:{account:holding.account,expiry:call.expiry,strike:call.strike}};
+      }
+    }
+  }
+  return best?.pin??null;
+}
+
+$('#pin-best-btn').onclick=async function(){
+  if(this.disabled||state.mode==='history')return;
+  const status=$('#pin-best-status');
+  const targets=new Map();
+  for(const row of displayedScreenerRows){
+    if(targets.has(row.symbol)||row.symbol==='CASH')continue;
+    const holdings=state.watchlist.filter(h=>h.symbol===row.symbol&&h.account&&h.share_price>0&&
+      matchesScreenerAccounts(h,row.screenerAccounts??state.accounts)&&coveredCallAvailability(h).available>0);
+    targets.set(row.symbol,holdings);
+  }
+  let saved=0,skipped=0;
+  const failed=[];
+  this.disabled=true;
+  try{
+    for(const [symbol,holdings] of targets){
+      status.textContent='Checking '+symbol+' · '+(saved+skipped+failed.length+1)+' of '+targets.size;
+      if(!holdings.length||pinnedCalls.has(symbol)){skipped++;continue;}
+      try{
+        const key=encodeURIComponent(symbol);
+        const chain=await fetch('/options/api/chain/'+key+'?all_calls=true',{cache:'no-store'});
+        if(!chain.ok)throw Error();
+        const data=await chain.json();
+        if(data.source==='demo'||data.rows.every(r=>r.error))throw Error();
+        const pin=bestDailyPin(data.rows,holdings);
+        if(!pin||pinnedCalls.has(symbol)){skipped++;continue;}
+        const response=await fetch('/options/api/pinned-calls/'+key+'?only_if_absent=true',{
+          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
+        });
+        if(response.status===409){skipped++;continue;}
+        if(!response.ok)throw Error();
+        pinnedCalls.set(symbol,await response.json());
+        updatedPins.add(symbol);
+        saved++;
+      }catch{failed.push(symbol);}
+    }
+    if(saved)await refreshPinnedQuotes();
+    status.textContent='Pinned '+saved+' · Skipped '+skipped+' (existing pin or no eligible call or shares)'+
+      (failed.length?' · Failed '+failed.join(', '):'');
+  }finally{this.disabled=false;}
+};
