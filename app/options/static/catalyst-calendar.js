@@ -206,6 +206,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     get('[data-list-controls]').hidden = view !== 'list';
     const byDay = new Map();
     for (const {event, name} of rows) {
+      if (removed.has(event.id)) continue;
       if (!includes('category', [displayCategory(event)])
           || !includes('holdings', holdings(event)) || !includes('watchlist', watchlist(event))
           || !includes('status', [event.status]) || !includes('priority', [event.priority])) continue;
@@ -424,7 +425,35 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     }
   };
 
+  const removed = new Set();
+  const remove = get('[data-remove-event]');
+  const removeError = get('[data-remove-error]');
+
   function openEvent(variants) {
+    removeError.textContent = '';
+    remove.disabled = false;
+    const item = variants[0].event;
+    remove.onclick = async () => {
+      const manual = item.category === 'Manual';
+      const prompt = manual ? 'Delete this manual event from all calendar views?'
+        : 'Remove this occurrence from all calendar views? The underlying record and future dates will stay unchanged.';
+      if (!window.confirm(prompt)) return;
+      remove.disabled = true;
+      try {
+        if (manual) await request(path + '/catalysts/manual/' + item.id, {method: 'DELETE'});
+        else await request(path + '/catalysts/' + item.id + '/dismiss', {method: 'POST'});
+        removed.add(item.id);
+        if (dialog.open && dialog.dataset.eventId === item.id) dialog.close();
+        draw();
+        feedback.textContent = 'Event removed from the calendar.';
+      } catch (error) {
+        if (dialog.dataset.eventId === item.id) {
+          removeError.textContent = error.message;
+          remove.disabled = false;
+        }
+      }
+    };
+    dialog.dataset.eventId = item.id;
     const body = get('[data-event-details]');
     const title = get('#catalyst-event-title');
     const toggle = document.createElement('select');
@@ -434,25 +463,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       title.textContent = eventTitle(event);
       body.replaceChildren(node('p', [longDay.format(parse(event.date)), displayCategory(event), event.status, event.priority, event.ticker]
         .filter(Boolean).join(' · ')));
-      if (event.category === 'Manual') {
-        const error = node('p');
-        const remove = button('Delete event', async () => {
-          if (!window.confirm('Delete this event from all calendar views?')) return;
-          remove.disabled = true;
-          try {
-            await request(path + '/catalysts/manual/' + event.id, {method: 'DELETE'});
-            dialog.close();
-            base.manual_events = base.manual_events.filter(item => item.id !== event.id);
-            draw();
-            feedback.textContent = 'Event deleted.';
-          } catch (err) {
-            error.textContent = err.message;
-            remove.disabled = false;
-          }
-        });
-        body.append(remove, error);
-        return;
-      }
+      if (event.category === 'Manual') return;
       const mark = event.reaction_mark;
       if (mark && reactionLabels[mark.direction]) {
         body.append(reactionDetails(event, name));

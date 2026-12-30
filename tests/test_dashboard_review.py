@@ -41,6 +41,19 @@ class DashboardReviewTests(unittest.TestCase):
             db.execute("INSERT INTO ticker_earnings(symbol,next_json,updated_at) VALUES (?,?,?)",
                        ("OKLO", json.dumps({"date": self.earnings}), datetime.now(timezone.utc).isoformat()))
 
+    def test_remove_generated_event(self):
+        def events():
+            return self.get_review()["catalysts"]["events"]
+
+        original = events()
+        event = next(e for e in original if e["title"] == "OKLO earnings")
+        url = PATH + "/catalysts/" + event["id"] + "/dismiss"
+        for _ in range(2):
+            self.assertEqual(self.client.post(url).status_code, 200)
+        self.assertEqual([e["id"] for e in events()], [e["id"] for e in original if e != event])
+        with closing(api.connect_watchlist_db()) as db:
+            self.assertIn(self.earnings, db.execute("SELECT next_json FROM ticker_earnings WHERE symbol='OKLO'").fetchone()[0])
+
     def test_manual_calendar_event(self):
         url = PATH + "/catalysts/manual"
         for day, text in [("2026-02-29", "Invalid"), ("2026-12-30", "  ")]:

@@ -344,6 +344,18 @@ def financing(account, today, positions, buying_power):
 
 
 MANUAL_PREFIX = "manual-calendar:"
+DISMISSED_EVENT_PREFIX = "dismissed-calendar:"
+
+
+@router.post("/catalysts/{event_id}/dismiss")
+def dismiss_calendar_event(event_id: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")]):
+    from . import api
+
+    # Generated IDs include the date, so future occurrences are unaffected.
+    with closing(api.connect_watchlist_db()) as db, db:
+        db.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES (?,?)",
+                   (DISMISSED_EVENT_PREFIX + event_id, "true"))
+    return {"dismissed": event_id}
 
 
 class ManualEvent(BaseModel):
@@ -385,6 +397,9 @@ def review_calendar(db, today, scope, earnings, positions, rules):
     state = load(db, strategic_calendar.KEY, {})
     result = strategic_calendar.calendar(today, scope, earnings, positions, rules,
         [*strategic_calendar.records(state), *govinfo.calendar_records(today, db), *edgar.calendar_records(today, db)], state.get("feeds", {}) if isinstance(state, dict) else {})
+    dismissed = {row[0].removeprefix(DISMISSED_EVENT_PREFIX) for row in db.execute(
+        "SELECT key FROM app_state WHERE key LIKE ?", (DISMISSED_EVENT_PREFIX + "%",))}
+    result["events"] = [event for event in result["events"] if event["id"] not in dismissed]
     # Keep personal notes out of automated research and tracking proposals.
     result["manual_events"] = [json.loads(row[0]) for row in db.execute(
         "SELECT value FROM app_state WHERE key LIKE ? ORDER BY key", (MANUAL_PREFIX + "%",))]
