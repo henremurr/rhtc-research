@@ -1432,7 +1432,30 @@ def priority(row):
     return (row["relevance"] if row["relevance"] is not None else 0,
             bool(row["holdings"]),row["quality"]=="higher liquidity",row["liquidity"] or 0)
 
-def research_context():
+def build_briefing(rows, watchlist, sources):
+    held = {w["symbol"].upper() for w in watchlist if (number(w.get("quantity")) or 0) > 0}
+    for row in map_portfolio(rows, watchlist):
+        row["direct"] = sorted({h["symbol"] for h in row["holdings"]})
+        row["possible"] = sorted((held & set(row["research"].get("tickers", []))) - set(row["direct"]))
+    rows.sort(key=lambda r: (bool(r["direct"]), bool(r["possible"]), *priority(r)), reverse=True)
+    fields = ("provider", "id", "title", "research", "probabilities", "changes_pp", "end_date",
+              "quality", "direct", "possible", "watchlist_matches", "resolution_source")
+    events = []
+    for group in group_events(rows):
+        lead = group[0]
+        events.append({**{key: lead.get(key) for key in fields}, "related": len(group)-1})
+    return {"events": events, "sources": {key: scan["stamp"] for key, scan in sources.items()}}
+
+
+@router.get("/briefing")
+def saved_research_briefing():
+    result = research_context(briefing=True)
+    if "events" not in result:
+        raise HTTPException(503, "Saved research unavailable")
+    return result
+
+
+def research_context(*, briefing=False):
     """Compact, fresh, provider-attributed evidence for existing report generators."""
     try:
         from app.options import kalshi_ingestion
@@ -1449,19 +1472,21 @@ def research_context():
                 if not scan:
                     continue
                 age = datetime.now(timezone.utc)-datetime.fromisoformat(scan["stamp"])
-                if not timedelta(0) <= age <= timedelta(hours=12):
+                if not briefing and not timedelta(0) <= age <= timedelta(hours=12):
                     continue
                 if provider == "kalshi":
                     rows = [r for r in attach_research(classify_kalshi(rows)) if r["research"] is not None]
-                sources[provider] = scan
                 reviewed += len(rows)
                 excluded=prediction_exclusions.predicate()
-                selected = [r for r in rows if (r["research"] or {}).get("relevance",0)>=5 and not excluded(r["title"])]
+                selected = [r for r in rows if (briefing or (r["research"] or {}).get("relevance",0)>=5) and not excluded(r["title"])]
                 for row in selected:
                     row.update(provider=provider, snapshot_as_of=scan["stamp"])
                 eligible.extend(history(scan, selected))
+                sources[provider] = scan
             except Exception:
                 log.exception("Research context provider unavailable: %s", provider)
+        if briefing:
+            return build_briefing(eligible, read_watchlist(), sources)
         if not sources:
             return {"status":"No fresh completed prediction scan","selected":[]}
         ordered = sorted(map_portfolio(eligible, read_watchlist()), key=priority, reverse=True)

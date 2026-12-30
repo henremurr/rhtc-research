@@ -562,3 +562,17 @@ class PredictionMarketTests(unittest.TestCase):
         from app.options import prediction_markets as pm
         self.assertTrue(pm.is_research_noise("ACC basketball school with the lowest admissions rate in Fall 2026: Boston College"))
         self.assertFalse(pm.is_research_noise("Will nuclear power expand?"))
+
+
+def test_saved_briefing_ranks_and_groups():
+    from app.options import prediction_markets as pm
+    def market(mid, title, score, symbols):
+        return dict(id=mid, provider="kalshi", title=title, description="Published result",
+                    end_date="2030-02-01", quality="unknown", liquidity=1, probabilities={"Yes": .4},
+                    research=dict(relevance=score, tickers=symbols))
+    rows = [market("1", "Other event", 10, []), market("2", "Possible event", 8, ["NVDA"]),
+            market("3", "Will $NVDA rise?", 6, ["NVDA"]), market("4", "Will $NVDA rise?", 5, [])]
+    events = pm.build_briefing(rows, [dict(symbol="NVDA", quantity=100)], {})["events"]
+    assert [r["id"] for r in events] == ["3", "2", "1"]
+    assert events[0]["related"] == 1 and events[0]["direct"] == ["NVDA"]
+    assert events[1]["possible"] == ["NVDA"] and not events[1]["direct"]

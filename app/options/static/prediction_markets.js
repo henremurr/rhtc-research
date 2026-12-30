@@ -480,3 +480,88 @@ async function loadScheduleSummary(){
   }catch(_){}
 }
 loadScheduleSummary();
+
+const briefing = el('research-briefing');
+let savedBriefing;
+function showBriefing() {
+  if (!savedBriefing) return;
+  const {events,sources} = savedBriefing;
+  const view = el('brief-view').value;
+  const visible = events.filter(m => {
+    if (locallyExcluded(m.title)) return false;
+    if (view === 'held') return m.direct.length || m.possible.length;
+    if (view === 'catalyst') return Date.parse(m.end_date) >= Date.now();
+    return view === 'all' || m.research[view]?.trim();
+  });
+  if (view === 'catalyst') visible.sort((a,b)=>Date.parse(a.end_date)-Date.parse(b.end_date));
+  const scans = ['polymarket','kalshi'].map(key=>{
+    const date = sources[key];
+    const stale = Date.now()-Date.parse(date)>43200000;
+    return (key==='kalshi'?'Kalshi':'Polymarket')+' '+(date?new Date(date).toLocaleString()+(stale?' (over 12h old)':''):'unavailable');
+  });
+  const held = new Set(visible.flatMap(m=>[...m.direct,...m.possible]));
+  el('brief-status').textContent = (visible.length?visible.length+' ranked events · '+held.size+' potentially affected holdings':
+    events.length?'No saved findings match this view.':'No saved reviews for these scans. Check AI research on the scheduler.')+
+    ' · Latest completed scans · '+scans.join(' · ');
+  const cards = visible.map((m,index)=>{
+    const card=document.createElement('article'), r=m.research;
+    function add(tag,text,cls=''){
+      const item=document.createElement(tag);
+      item.className=cls;
+      item.textContent=text;
+      card.append(item);
+      return item;
+    }
+    add('small','#'+(index+1)+' · Relevance '+r.relevance+'/10 · '+(m.provider==='kalshi'?'Kalshi':'Polymarket')+
+      (m.end_date?' · '+(Date.parse(m.end_date)<Date.now()?'Ended ':'Ends ')+m.end_date.slice(0,10):'')+
+      (m.related?' · '+m.related+' equivalent contracts grouped':''));
+    add('h3',m.title.replaceAll('*',''));
+    if(m.direct.length)add('p','Holdings mentioned · '+m.direct.join(', '),'exposure');
+    if(m.possible.length)add('p','Possible holding links (AI) · '+m.possible.join(', '),'exposure');
+    const odds=Object.entries(m.probabilities||{}).map(([name,p])=>{
+      const move=m.changes_pp?.['1']?.[name];
+      return name+' '+pct(p)+(Number.isFinite(move)?' ('+(move>0?'+':'')+move+' pp in 24h)':'');
+    });
+    add('p',odds.join(' · ')||'Odds unavailable');
+    line(card,'Potential companies',[...(r.companies||[]),...(r.tickers||[])].join(', '));
+    const sections=[['opportunity','Opportunity','upside'],['risk','Risk','downside'],['confirmation','Watch for','']];
+    const first=view==='catalyst'?'confirmation':view;
+    sections.sort((a,b)=>Number(b[0]===first)-Number(a[0]===first));
+    for(const [key,title,cls] of sections){
+      if(!r[key])continue;
+      const p=add('p','',cls),strong=document.createElement('strong');
+      strong.textContent=title+' · ';
+      p.append(strong,r[key]);
+    }
+    const details=add('details',''), summary=document.createElement('summary');
+    summary.textContent='Contract details';
+    details.append(summary);
+    line(details,'Market ID',m.id);
+    line(details,'Liquidity assessment',m.quality);
+    line(details,'Resolution clarity',r.resolution_clarity);
+    line(details,'Resolution source',m.resolution_source);
+    line(details,'Watchlist matches',m.watchlist_matches);
+    return card;
+  });
+  el('brief-events').replaceChildren(...cards);
+}
+async function loadBriefing(){
+  const button=el('brief-refresh');
+  if(button.disabled)return;
+  button.disabled=true;
+  el('brief-status').textContent='Loading saved reviews…';
+  try{
+    const response=await fetch('/options/api/prediction-markets/briefing',{cache:'no-store',signal:AbortSignal.timeout(25000)});
+    if(!response.ok)throw Error();
+    savedBriefing=await response.json();
+    showBriefing();
+  }catch{
+    savedBriefing=null;
+    el('brief-events').replaceChildren();
+    el('brief-status').textContent='Saved reviews unavailable. Try Reload saved research.';
+  }finally{button.disabled=false;}
+}
+briefing.ontoggle=()=>{if(briefing.open)loadBriefing();};
+el('brief-refresh').onclick=loadBriefing;
+el('brief-view').onchange=showBriefing;
+if(location.hash==='#research-briefing')briefing.open=true;
