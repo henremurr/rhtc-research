@@ -266,10 +266,12 @@ function drawQuarterLine(plot, periods, key=financeMetric) {
     add("text",{transform:"translate("+x+" 198) rotate(-47)","text-anchor":"end"},p.end);
     return {x,v,end:p.end};
   });
+  const reverseColors=["debt","interest","shares"].includes(key);
   for(let i=1;i<coords.length;i++){
     const a=coords[i-1], b=coords[i];
     if(!Number.isFinite(a.v)||!Number.isFinite(b.v))continue;
-    const stroke=b.v>a.v?"#43ca89":b.v<a.v?"#ed6168":"#dfbf66";
+    const favorable=reverseColors ? b.v<a.v : b.v>a.v;
+    const stroke=b.v===a.v ? "#dfbf66" : favorable ? "#43ca89" : "#ed6168";
     add("line",{x1:a.x,y1:y(a.v),x2:b.x,y2:y(b.v),stroke,"stroke-width":3});
   }
   const cursor=add("line",{y1:12,y2:186,stroke:"#dfbf66","stroke-dasharray":"3 4"});
