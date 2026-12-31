@@ -4123,6 +4123,11 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
     elif period == "ALL":
         start = date(1900, 1, 1)
     interval = {"1D": "5min", "5Y": "weekly", "ALL": "monthly"}.get(period, "daily")
+    visible_start = start
+    if interval == "daily":
+        start -= timedelta(days=45)
+    elif interval == "weekly":
+        start -= timedelta(weeks=22)
     params = dict(symbol=symbol, interval=interval, start=start.isoformat(), end=today.isoformat())
     intraday = period == "1D"
     if intraday:
@@ -4150,8 +4155,12 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
             prices[key] = close
     points = sorted(prices.items())
     if intraday and points:
-        points = [point for point in points if point[0][:10] == points[-1][0][:10]]
-    return {"interval": interval, "points": points}
+        visible_start = date.fromisoformat(points[-1][0][:10])
+    # Seed the first visible moving average without extending the chart range.
+    cutoff = visible_start.isoformat()
+    split = next((i for i, (stamp, _) in enumerate(points) if stamp >= cutoff), len(points))
+    return {"interval": interval, "points": points[split:],
+            "prior": [price for _, price in points[max(0, split - 19):split]]}
 
 
 @app.get("/api/watchlist/last-prices")

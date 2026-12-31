@@ -1,5 +1,7 @@
 function setupPriceChart(panel) {
   const svg = panel.querySelector('svg');
+  const toggle = panel.querySelector('[data-bands]');
+  toggle.onchange = draw;
   const ranges = panel.querySelector('[data-price-ranges]');
   const summary = panel.querySelector('[data-price-summary]');
   const readout = panel.querySelector('[data-price-readout]');
@@ -22,9 +24,23 @@ function setupPriceChart(panel) {
     const {points, interval} = series;
     const prices = points.map(p => p[1]);
     const end = points.length - 1;
-    const low = Math.min(...prices), high = Math.max(...prices);
-    const color = prices[end] > prices[0] ? '#30bd83' : prices[end] < prices[0] ? '#f46470' : '#d9b755';
-    const left = usd(high).length * 8 + 10, right = width - 9;
+    let low = Math.min(...prices), high = Math.max(...prices);
+    const bands = [];
+    if (toggle.checked) {
+      const history = [...(series.prior || []), ...prices];
+      for (let i = 0; i <= end; i++) {
+        const stop = history.length - end + i;
+        if (stop < 20) continue;
+        const sample = history.slice(stop - 20, stop);
+        const mean = sample.reduce((sum, p) => sum + p, 0) / 20;
+        const spread = 2 * Math.sqrt(sample.reduce((sum, p) => sum + (p - mean) ** 2, 0) / 20);
+        bands[i] = [mean - spread, mean, mean + spread];
+        low = Math.min(low, mean - spread);
+        high = Math.max(high, mean + spread);
+      }
+    }
+    const movementColor = i => i > 0 && prices[i] < prices[i-1] ? '#f46470' : '#30bd83';
+    const left = Math.max(usd(low).length, usd(high).length) * 8 + 10, right = width - 9;
     const x = i => end ? left + (right-left)*i/end : (left+right)/2;
     const y = p => high === low ? 91 : 169 - 156*(p-low)/(high-low);
     const label = (x,y,text,anchor) => shape('text', {x,y,fill:'currentColor','font-size':12,'text-anchor':anchor}, text);
@@ -38,16 +54,39 @@ function setupPriceChart(panel) {
       label(x(end*i/(ticks||1)),192,interval === '5min' ? stamp.slice(11) : stamp,
         !ticks ? 'middle' : !i ? 'start' : i===ticks ? 'end' : 'middle');
     }
-    shape('polyline',{points:prices.map((p,i)=>x(i)+','+y(p)).join(' '),fill:'none',stroke:color,
-      'stroke-width':2.5,'stroke-linejoin':'round'});
+    if (bands.length) {
+      for (const k of [0, 1, 2]) {
+        const coords = [];
+        bands.forEach((band, i) => coords.push(x(i) + ',' + y(band[k])));
+        const stroke = k === 1 ? '#e1b755' : '#64b5f6';
+        if (coords.length === 1) shape('circle', {cx:x(end), cy:y(bands[end][k]), r:2, fill:stroke});
+        else shape('polyline', {points:coords.join(' '), fill:'none', stroke,
+          'stroke-width':1.5, 'stroke-dasharray':k === 1 ? '5 4' : 'none'});
+      }
+    }
+    const paths = new Map();
+    for (let i = 1; i <= end; i++) {
+      const color = movementColor(i);
+      const segment = `M${x(i-1)},${y(prices[i-1])}L${x(i)},${y(prices[i])}`;
+      paths.set(color, (paths.get(color) || '') + segment);
+    }
+    for (const [stroke, d] of paths) {
+      shape('path', {d, fill:'none', stroke, 'stroke-width':2.5, 'stroke-linecap':'round'});
+    }
     const cursor = shape('line',{y1:10,y2:174,stroke:'currentColor','stroke-dasharray':'3 4',opacity:0.45});
-    const dot = shape('circle',{r:4,fill:color});
+    const dot = shape('circle',{r:4});
     function inspect(i) {
+      dot.setAttribute('fill', movementColor(i));
       for (const key of ['x1','x2']) cursor.setAttribute(key,x(i));
       dot.setAttribute('cx',x(i));
       dot.setAttribute('cy',y(prices[i]));
       readout.textContent = points[i][0] + (interval==='5min' ? ' ET' : '') + ' · ' + usd(prices[i]) +
         ' · ' + interval + ' · Tradier · Prices may be delayed';
+      if (toggle.checked) {
+        readout.textContent += bands[i]
+          ? ' · Lower ' + usd(bands[i][0]) + ' · SMA ' + usd(bands[i][1]) + ' · Upper ' + usd(bands[i][2])
+          : ' · Bollinger Bands need 20 prices';
+      }
     }
     svg.onpointerdown = svg.onpointermove = e => {
       const ratio = (e.clientX-svg.getBoundingClientRect().left-left)/(right-left);
