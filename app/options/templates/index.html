@@ -563,6 +563,11 @@
     <select class="news-search-submit" id="unmatched-target" aria-label="Assign selected stories to Peak"></select>
     <button class="news-search-submit" id="unmatched-save" type="button">Save assignments</button>
     <button class="news-search-submit" id="unmatched-analyze" type="button">Analyze selected</button>
+    <select class="news-search-submit" id="unmatched-relevance" aria-label="New relevance for selected stories" style="width:auto">
+      <option value="">Choose relevance</option>
+      <option>High</option><option>Medium</option><option>Low</option><option>Automatic</option>
+    </select>
+    <button class="news-search-submit" id="unmatched-change" type="button">Change relevance</button>
     <button class="news-search-submit" id="unmatched-delete" style="color:#e06a6a" type="button">Permanently delete selected</button>
     <button class="news-search-submit" id="unmatched-close" type="button">Close</button>
   </div>
@@ -632,7 +637,7 @@
   </form>
 </dialog>
 <script src="/options/static/price-chart.js?v=1"></script>
-<script src="/options/static/app.js?v=unmatched-peaks-1"></script>
+<script src="/options/static/app.js?v=bulk-relevance-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

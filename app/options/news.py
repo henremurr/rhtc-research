@@ -3544,6 +3544,34 @@ async def scan_news_relevance(data: NewsReprocessInput | None = None) -> dict[st
     }
 
 
+class BulkNewsRelevanceInput(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=50000)
+    relevance: Literal["High", "Medium", "Low", "Automatic"]
+
+
+@router.patch("/relevance/bulk")
+def update_bulk_news_relevance(data: BulkNewsRelevanceInput):
+    urls = set(data.urls)
+    override = NEWS_RANK_SCORES.get(data.relevance)
+    symbols = news_watchlist_symbols() if override is None else set()
+    with closing(connect_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        keys = (json.dumps(sorted(urls)),)
+        result = db.execute(
+            "UPDATE news_items SET relevance_override=?, relevance_score=COALESCE(?, relevance_score) "
+            "WHERE url IN (SELECT value FROM json_each(?))", (override, override, *keys)
+        )
+        if result.rowcount != len(urls):
+            raise HTTPException(409, "The selection changed. Refresh the feed and select stories again.")
+        if override is None:
+            rows = db.execute(
+                "SELECT url,title,snippet,story_content FROM news_items WHERE url IN (SELECT value FROM json_each(?))",
+                keys,
+            )
+            assign_news_relevance(db, [dict(row) for row in rows], symbols)
+    return {"updated": len(urls)}
+
+
 @router.patch("/relevance")
 async def update_news_relevance(data: NewsRelevanceInput) -> dict[str, Any]:
     """Save a manual rank or restore automatic ranking for one story."""

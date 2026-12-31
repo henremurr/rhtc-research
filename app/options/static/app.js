@@ -6683,6 +6683,10 @@ async function reviewUnmatched(assign){
   const rows=$('#unmatched-rows'),count=$('#unmatched-count'),close=$('#unmatched-close');
   const save=$('#unmatched-save'),analyze=$('#unmatched-analyze'),remove=$('#unmatched-delete');
   const all=$('#unmatched-all'),none=$('#unmatched-none');
+  const rank=$('#unmatched-relevance'),change=$('#unmatched-change');
+  rank.value='';
+  rank.hidden=change.hidden=assign;
+  rank.onchange=sync;
   const stories=unmatchedStories(),selected=new Set();
   const labels=new Map([['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I'],['Other','Outside the Peaks']]);
   target.replaceChildren(new Option('Automatic','auto'),...[...labels].map(([key,label])=>new Option(label,key)));
@@ -6694,7 +6698,7 @@ async function reviewUnmatched(assign){
   $('#unmatched-title').textContent=assign?'Assign Peaks':'Analyze or delete unmatched stories';
   $('#unmatched-help').textContent=assign?
     'Automatic checks stories marked Other or blank for Peak keywords. Arrows show proposed changes. Choose a specific Peak to override the selected stories.':
-    'Select stories to look for ticker matches or permanently delete them from the saved feed. Published stories are protected.';
+    'Select stories to find ticker matches, change relevance or permanently delete them. Automatic restores calculated rankings. Published stories cannot be deleted.';
   target.hidden=save.hidden=!assign;
   analyze.hidden=remove.hidden=assign;
   let visible=[],suggestions={},busy=assign;
@@ -6702,7 +6706,8 @@ async function reviewUnmatched(assign){
     count.textContent=selected.size+' of '+visible.length+' selected';
     all.disabled=busy||selected.size===visible.length;
     none.disabled=save.disabled=analyze.disabled=remove.disabled=busy||!selected.size;
-    filter.disabled=target.disabled=busy;
+    filter.disabled=target.disabled=rank.disabled=busy;
+    change.disabled=busy||!selected.size||!rank.value;
   }
   function draw(){
     visible=entries.filter(s=>!filter.value||current(s)===filter.value);
@@ -6710,6 +6715,7 @@ async function reviewUnmatched(assign){
       const label=document.createElement('label'),box=document.createElement('input');
       label.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #445364';
       box.type='checkbox';
+      box.style.cssText='flex:0 0 18px;width:18px;height:18px';
       box.checked=selected.has(story.url);
       box.onchange=()=>{
         if(box.checked)selected.add(story.url);else selected.delete(story.url);
@@ -6717,7 +6723,9 @@ async function reviewUnmatched(assign){
       };
       const next=target.value==='auto'?suggestions[story.url]:target.value;
       const change=assign&&next&&next!==current(story)?' → '+labels.get(next):'';
-      label.append(box,(labels.get(current(story))||current(story))+change+' · '+story.title);
+      const score=story.relevance_score;
+      const relevance=score==null?'Unranked':score>=4?'High':score>=2?'Medium':'Low';
+      label.append(box,(labels.get(current(story))||current(story))+change+' · '+relevance+' · '+story.title);
       return label;
     }));
     rows.scrollTop=0;
@@ -6741,6 +6749,30 @@ async function reviewUnmatched(assign){
     dialog.close();
     discoverStories(new Map([...selected].map(url=>[url,stories.get(url)])));
   };
+  change.onclick=async()=>{
+    if(busy||!selected.size||!rank.value||!valid())return;
+    const urls=[...selected],relevance=rank.value;
+    busy=true;
+    rows.inert=true;
+    sync();
+    count.textContent='Updating '+urls.length+'…';
+    try{
+      const response=await fetch('/options/api/news/relevance/bulk',{
+        method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({urls,relevance})
+      });
+      const data=await response.json();
+      if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not update relevance.');
+      if(close.onclick===closeHandler)dialog.close();
+      await loadNews({quiet:true});
+      toast('Relevance set to '+relevance+' for '+data.updated+' '+(data.updated===1?'story':'stories')+'.');
+    }catch(error){
+      if(close.onclick!==closeHandler||!dialog.open){toast(error.message);return}
+      busy=false;
+      rows.inert=false;
+      sync();
+      count.textContent=error.message;
+    }
+  };
   remove.onclick=()=>{
     if(!valid())return;
     dialog.close();
@@ -6758,6 +6790,7 @@ async function reviewUnmatched(assign){
       toast('Peak assignments changed: '+Object.keys(changes).length);
     }catch(error){toast(error.message)}
   };
+  rows.inert=false;
   rows.replaceChildren();
   sync();
   dialog.showModal();

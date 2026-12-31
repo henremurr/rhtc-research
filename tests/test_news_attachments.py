@@ -151,3 +151,23 @@ def test_unmatched_peak_preview_and_save(client):
     assert client.post(path, json={"urls": urls[:1], "peak": "Other", "save": True}).is_success
     with closing(news.connect_db()) as db:
         assert dict(db.execute("SELECT url,peak FROM news_items")) == dict(zip(urls, ["Other", "DS/I", "Other"]))
+
+
+def test_bulk_relevance_selection(client):
+    urls = [client.post("/api/news/add-content", json={
+        "content": f"Energy grid investment announcement {i}", "relevance": "High"
+    }).json()["item"]["url"] for i in range(3)]
+    def scores():
+        with closing(news.connect_db()) as db:
+            return [tuple(db.execute("SELECT relevance_score,relevance_override FROM news_items WHERE url=?",
+                                     (url,)).fetchone()) for url in urls]
+    path = "/api/news/relevance/bulk"
+    for rank, value in [("Medium", 2), ("Low", 0)]:
+        response = client.patch(path, json={"urls": urls[:2]+urls[:1], "relevance": rank})
+        assert response.json() == {"updated": 2}
+        assert scores() == [(value, value), (value, value), (4, 4)]
+    assert client.patch(path, json={"urls": urls+["missing"], "relevance": "High"}).status_code == 409
+    assert scores() == [(0, 0), (0, 0), (4, 4)]
+    assert client.patch(path, json={"urls": urls[:1], "relevance": "Automatic"}).is_success
+    score = news.rank_news_relevance("Energy grid investment announcement 0", "Energy grid investment announcement 0", set())
+    assert scores() == [(score, None), (0, 0), (4, 4)]
