@@ -121,7 +121,7 @@ function mountIntelligence({
     localStorage.setItem(savedKey, JSON.stringify(store));
     return store[row.ticker];
   }
-  let initial;
+  let initial; // Seven-day signals for the portfolio planner only.
   function read(days) {
     return request("/intelligence?days=" + days);
   }
@@ -250,7 +250,7 @@ function mountIntelligence({
         [50, "Top 50"],
         [99999, "All"],
       ],
-      daysDefault === 7 ? 3 : 10,
+      root === dashboardBrief ? 99999 : 10,
     );
     const refresh = button(controls, "Refresh", () => load());
     const ai = button(controls, "Generate executive briefing", generate);
@@ -324,7 +324,7 @@ function mountIntelligence({
       }
     }
 
-    async function load(promise) {
+    async function load() {
       quotes.clear();
       const id = ++version;
       status.textContent = "Checking saved evidence…";
@@ -333,7 +333,7 @@ function mountIntelligence({
       data = null;
       ai.disabled = print.disabled = refresh.disabled = true;
       try {
-        const result = await (promise || read(+period.value || 30));
+        const result = await read(+period.value || 30);
         if (id !== version) return;
         data = result;
         render();
@@ -645,14 +645,13 @@ function mountIntelligence({
     count.onchange = render;
     period.onchange = () => load();
     if (root === dashboardBrief) {
-      initial = read(7);
-      load(initial);
+      load();
     } else
       root.ontoggle = () => {
         if (root.open) load();
       };
   }
-  briefing(dashboardBrief, 7);
+  briefing(dashboardBrief, 360);
   briefing(edgarBrief, 30);
   node(
     "p",
@@ -674,7 +673,7 @@ function mountIntelligence({
       const { rows } = await res.json();
       const accounts = [...new Set(rows.filter((r) => r.quantity > 0).map((r) => r.account || ""))];
       if (!accounts.length) throw Error("Record holdings to compare alternatives.");
-      const signals = new Map((await initial.catch(() => ({ rows: [] }))).rows.map((r) => [r.ticker, r]));
+      const signals = new Map((await (initial ??= read(7)).catch(() => ({ rows: [] }))).rows.map((r) => [r.ticker, r]));
       const account = menu(
         setup,
         "Account",
