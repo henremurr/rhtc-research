@@ -27,3 +27,24 @@ test('legacy reviews stay neutral, votes persist, switch and clear', () => {
   ctx.saveVote(row,'dislike');
   assert.equal(ctx.reviewed().S,undefined);
 });
+
+test('tile share counts respect account selection and retain watchlist labels', () => {
+  const ctx = {
+    applied: ['All Peaks'],
+    state: {savedFilters: [], watchlist: [
+      {symbol:'S', account:'A', quantity:'1000'},
+      {symbol:'S', account:'B', quantity:1},
+      {symbol:'W', quantity:0},
+    ]},
+    matchesScreenerAccounts: (item, accounts) => accounts.includes(item.account),
+  };
+  vm.runInNewContext(js.slice(js.indexOf('function scopeShares'),js.indexOf('const picker = section(controls, "Signal')),ctx);
+  const label = symbol => ctx.tileOwnership(ctx.scopeShares().shares.get(symbol), symbol==='S');
+  assert.equal(label('S'), '1,001 shares');
+  assert.equal(label('W'), 'Watchlist');
+  ctx.applied = ['account:B'];
+  assert.equal(label('S'), '1 share');
+  assert.equal(ctx.scopeShares().shares.has('W'), false);
+  ctx.applied = ['account:A','account:B'];
+  assert.equal(label('S'), '1,001 shares');
+});

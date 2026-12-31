@@ -163,18 +163,30 @@ function mountIntelligence({
       caption.focus();
       render();
     };
-    function scopeSymbols() {
-      if (applied.includes("All Peaks") || applied.includes("Holdings")) return null;
+    function scopeShares() {
+      const unrestricted = applied.includes("All Peaks") || applied.includes("Holdings");
       const preset = state.savedFilters.find(f => applied.includes("preset:" + f.name));
       const accounts = applied.filter(v => v.startsWith("account:")).map(v => v.slice(8));
-      return new Set(state.watchlist.filter(item => {
+      const shares = new Map();
+      function matches(item) {
+        if (unrestricted) return true;
         if (preset) return (!preset.ticker || preset.ticker === item.symbol) &&
           (!preset.peak || preset.peak === item.peak) &&
           matchesScreenerAccount(item, preset.account) &&
           (!preset.holdings_only || Number(item.quantity) > 0);
         return applied.includes(item.peak) ||
           (accounts.length && Number(item.quantity) > 0 && matchesScreenerAccounts(item, accounts));
-      }).map(item => item.symbol));
+      }
+      for (const item of state.watchlist) {
+        if (!matches(item)) continue;
+        const qty = Number(item.quantity);
+        shares.set(item.symbol, (shares.get(item.symbol) || 0) + (Number.isFinite(qty) && qty > 0 ? qty : 0));
+      }
+      return {unrestricted, shares};
+    }
+    function tileOwnership(qty, held) {
+      if (!qty) return qty == null && held ? "— shares" : "Watchlist";
+      return qty.toLocaleString("en-US", {maximumFractionDigits: 8}) + (qty === 1 ? " share" : " shares");
     }
     const picker = section(controls, "Signal · All");
     picker.className = "intel-signals";
@@ -276,7 +288,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Holding means you own shares. Watchlist on a tile means no recorded shares. Like, Neutral (sideways thumb) and Dislike mark the current evidence as reviewed in this browser. Tap the same button again to clear it. New evidence clears the displayed thumb.");
+    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Like, Neutral (sideways thumb) and Dislike mark the current evidence as reviewed in this browser. Tap the same button again to clear it. New evidence clears the displayed thumb.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -341,10 +353,10 @@ function mountIntelligence({
       if (!data) return;
       const seen = reviewed();
       const done = (r) => r.evidence.every((e) => reviewIds(seen[r.ticker]).includes(e.id));
-      const symbols = scopeSymbols();
+      const {unrestricted, shares} = scopeShares();
       const filtered = data.rows.filter(
         (r) =>
-          (symbols ? symbols.has(r.ticker) : applied[0] !== "Holdings" || r.held) &&
+          (unrestricted ? applied[0] !== "Holdings" || r.held : shares.has(r.ticker)) &&
           matchesSignal(r) &&
           (period.value !== "0" || !done(r)),
       );
@@ -488,7 +500,7 @@ function mountIntelligence({
         const tileTitle = node("strong", tile, r.ticker);
         showVote(seen[r.ticker]);
         node("span", tile, r.score + " · " + signal);
-        const ownership = r.held ? "Holding" : "Watchlist";
+        const ownership = tileOwnership(shares.get(r.ticker), r.held);
         const quote = node("small", tile, ownership + " · —");
         quote.title = "Last trade price unavailable";
         quotes.get(r.ticker)?.then(prices => {
