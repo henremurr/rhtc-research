@@ -6672,7 +6672,8 @@ $('#news-discover').onclick=async()=>{
   const stories=new Map(topicMapStories.filter(s=>!s.tickers?.length).map(s=>[s.url,s]));
   const urls=[...stories.keys()],matches=[];
   results.replaceChildren();
-  apply.disabled=true;
+  const selectAll=$('#discovery-select-all'),deselectAll=$('#discovery-deselect-all');
+  apply.disabled=selectAll.disabled=deselectAll.disabled=true;
   $('#discovery-close').onclick=()=>dialog.close();
   dialog.onclose=()=>controller.abort();
   dialog.showModal();
@@ -6686,20 +6687,36 @@ $('#news-discover').onclick=async()=>{
     }
     if(controller.signal.aborted)return;
     matches.sort((a,b)=>a.ticker.localeCompare(b.ticker));
-    status.textContent=matches.length+' possible matches across '+urls.length+' unmatched stories.';
-    const selected=new Set();
+    const selected=new Set(),checks=[];
+    function syncSelection(){
+      status.textContent=matches.length+' possible matches across '+urls.length+' unmatched stories. '+selected.size+' selected.';
+      apply.disabled=deselectAll.disabled=!selected.size;
+      selectAll.disabled=selected.size===matches.length;
+    }
+    function setAll(checked){
+      selected.clear();
+      checks.forEach((check,index)=>{
+        check.checked=checked;
+        if(checked)selected.add(matches[index]);
+      });
+      syncSelection();
+    }
+    selectAll.onclick=()=>setAll(true);
+    deselectAll.onclick=()=>setAll(false);
     for(const match of matches){
       const label=document.createElement('label'),check=document.createElement('input');
       label.style.cssText='display:block;padding:10px 0;border-bottom:1px solid #445364';
       check.type='checkbox';
       check.onchange=()=>{
         if(check.checked)selected.add(match);else selected.delete(match);
-        apply.disabled=!selected.size;
+        syncSelection();
       };
+      checks.push(check);
       label.append(check,' '+match.ticker+' · '+match.company+' · matched “'+match.reason+'”',
         document.createElement('br'),stories.get(match.url).title);
       results.append(label);
     }
+    syncSelection();
     apply.onclick=()=>{
       for(const match of selected){
         const story=stories.get(match.url);

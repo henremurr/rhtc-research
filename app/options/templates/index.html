@@ -551,7 +551,11 @@
 <dialog id="discovery-dialog" class="modal watchlist-edit-dialog" style="width:min(720px,95vw);overflow:auto" aria-labelledby="discovery-title">
   <h2 id="discovery-title">Possible ticker matches</h2>
   <p>Review company names and parent companies against the headlines. Selected matches apply to this view until news reloads. Your watchlist and holdings stay unchanged.</p>
-  <p id="discovery-status" role="status"></p>
+  <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+    <p id="discovery-status" role="status" style="margin:0;flex:1 1 260px"></p>
+    <button type="button" class="news-search-submit" id="discovery-select-all" disabled>Select all</button>
+    <button type="button" class="news-search-submit" id="discovery-deselect-all" disabled>Deselect all</button>
+  </div>
   <div id="discovery-results" style="max-height:48vh;overflow:auto"></div>
   <button type="button" id="discovery-apply" disabled>Apply selected</button>
   <button type="button" id="discovery-close">Close</button>
@@ -609,7 +613,7 @@
   </form>
 </dialog>
 <script src="/options/static/price-chart.js?v=1"></script>
-<script src="/options/static/app.js?v=industry-selection-1"></script>
+<script src="/options/static/app.js?v=match-selection-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
