@@ -1,3 +1,115 @@
+function investmentDecision(series, financial, signal) {
+  const prices = series.points.map(p => p[1]);
+  const last = prices.at(-1);
+  const recent = prices.at(-1 - Math.ceil((prices.length - 1) / 4));
+  const weak = last < prices[0] && last < recent;
+  const strong = last > prices[0] && last > recent;
+  const sample = [...(series.prior || []), ...prices].slice(-20);
+  const mean = sample.length === 20 ? sample.reduce((s,p) => s + p, 0) / 20 : null;
+  const periods = [...(financial?.periods || [])].sort((a,b) => b.end.localeCompare(a.end));
+  const a = periods[0]?.values || {}, b = periods[1]?.values || {};
+  const days = (Date.parse(periods[0]?.end) - Date.parse(periods[1]?.end)) / 86400000;
+  const comparable = days >= 70 && days <= 110 &&
+    [a.revenue,b.revenue,a.operating_margin,b.operating_margin].every(Number.isFinite);
+  const improving = comparable && a.revenue > b.revenue && a.operating_margin > b.operating_margin;
+  const declining = comparable && a.revenue < b.revenue && a.operating_margin < b.operating_margin;
+  const missing = ['fcf','debt'].filter(k => !Number.isFinite(a[k]))
+    .map(k => k === 'fcf' ? 'free cash flow' : 'debt');
+  const concerns = [];
+  if (!comparable) concerns.push('Check the latest filings before relying on this view.');
+  if (missing.length) concerns.push('Missing ' + missing.join(' and ') + ' limits the financial assessment.');
+  if (a.fcf < 0) concerns.push('The business used more cash than it generated after capital spending.');
+  if (Number.isFinite(a.eps) && a.eps < 0) concerns.push('The latest quarter showed a loss per share.');
+  else if (comparable && b.eps < 0 && a.eps > 0) concerns.push('One profitable quarter after a loss leaves the recovery unproven.');
+  if (comparable && b.shares > 0 && a.shares > b.shares * 1.01)
+    concerns.push('A higher share count spreads profits across more shares.');
+  if (signal === 'Conflict' || signal === 'Risk') concerns.push('The briefing flags ' +
+    (signal === 'Conflict' ? 'conflicting evidence.' : 'risk.'));
+  const business = !comparable ? 'Too little comparable quarterly data to judge the business trend.' :
+    (improving ? 'Revenue and operating margin both improved' : declining ?
+      'Revenue and operating margin both declined' : 'Revenue and operating margin gave no clear direction') +
+    ' in the quarter ending ' + periods[0].end + ' versus the prior quarter.';
+  const trend = prices.length < 3 ? 'Too few prices to confirm momentum.' :
+    weak ? 'Selling pressure continued into the last quarter of this range.' :
+    strong ? 'Gains continued into the last quarter of this range.' :
+    'The full range and recent prices show no consistent direction.';
+  const add = improving && strong && !concerns.length && a.operating_margin > 0 && a.fcf > 0 && (mean === null || last >= mean);
+  return {last, weak, add, reduce: declining && weak, business, trend, concerns,
+    low: Math.min(...prices), trigger: mean > last ? mean : Math.max(...prices)};
+}
+
+function showDecision(box, ticker, series, context, rows, abortSignal) {
+  const d = investmentDecision(series, context.financial, context.signal);
+  const range = series.period === 'ALL' ? 'All time' : series.period;
+  const money = n => n.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:Math.abs(n)<1?4:2});
+  const stance = !context.ready ? 'Checking financials…' : series.points.length < 3 ? 'Insufficient price history' :
+    d.add ? (rows.length ? 'Consider adding' : 'Consider an entry') :
+    !rows.length ? 'Wait before buying' : d.reduce ? 'Review for a trim' :
+    d.weak || d.concerns.length ? 'Cautious hold · wait to add' : 'Hold and monitor';
+  function line(title, text) {
+    const p = document.createElement('p');
+    p.style.margin = '5px 0';
+    const label = document.createElement('strong');
+    label.textContent = title + ' · ';
+    p.append(label, text);
+    box.append(p);
+  }
+  box.replaceChildren();
+  box.hidden = false;
+  line('Investment decision summary · ' + ticker + ' · ' + range, stance);
+  if (context.ready) line(d.concerns.length || series.points.length < 3 || !context.financial ? 'Low confidence' : 'Moderate confidence',
+    [d.business, d.trend, ...d.concerns].join(' '));
+  if (d.trigger > d.low) line('What would change the view',
+    'A move above ' + money(d.trigger) + ' would strengthen the buying case. Below the range low of ' +
+    money(d.low) + ', ' + (rows.length ? 'reassess how much to keep.' : 'reassess downside before entering.'));
+  const eligible = [];
+  for (const h of rows) {
+    const qty = Number(h.quantity), basis = Number(h.share_price);
+    const coverage = coveredCallAvailability(h);
+    const canWrite = h.account && !coverage.unknown && coverage.available > 0;
+    const downside = d.low < d.last ? d.low : d.last * .95;
+    line(h.account || 'Position', qty + ' shares · ' + (basis > 0 ?
+      money((d.last-basis)*qty) + ' unrealized before fees and premiums. ' : 'Cost unavailable. ') +
+      'At ' + money(downside) + ' your shares would lose ' + money((d.last-downside)*qty) + ' from here. ' +
+      (canWrite ? coverage.available + ' covered call(s) available.' : 'No confirmed capacity for another covered call.') +
+      (coverage.reserved || coverage.unknown ? ' Check open calls before trimming.' : ''));
+    if (canWrite && basis > 0) eligible.push(h);
+  }
+  if (!eligible.length || !context.ready) return;
+  line('Covered calls', 'Only sell if you would accept assignment. Premium cushions a decline but caps your upside at the strike plus premium.');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Check call bids';
+  box.append(button);
+  button.onclick = async () => {
+    button.disabled = true;
+    button.textContent = 'Checking bids…';
+    try {
+      const response = await fetch('/options/api/chain/' + encodeURIComponent(ticker) + '?all_calls=true', {signal:abortSignal});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (data.source === 'demo') throw Error();
+      const calls = data.rows.flatMap(r => [r,...(r.alternative_calls || [])])
+        .filter(c => !c.error && c.dte > 0 && c.bid > 0 && c.ask >= c.bid && c.strike > d.last)
+        .sort((a,b) => a.dte-b.dte || a.strike-b.strike);
+      if (!button.isConnected) return;
+      for (const h of eligible) {
+        const basis = Number(h.share_price);
+        const c = calls.find(c => c.strike >= basis);
+        line(h.account + ' · nearest expiry above price and at or above cost', c ?
+          c.expiry + ' · ' + money(c.strike) + ' strike · ' + money(c.bid*100) +
+          ' bid premium for one contract. If assigned, gross gain including premium would be ' +
+          money((c.strike + c.bid - basis)*100) + ' before costs. Verify delayed quotes and contract terms.' :
+          'No qualifying bid found.');
+      }
+      button.remove();
+    } catch {
+      button.disabled = false;
+      button.textContent = 'Quotes unavailable · Retry';
+    }
+  };
+}
+
 function setupPriceChart(panel) {
   const svg = panel.querySelector('svg');
   const toggle = panel.querySelector('[data-bands]');
@@ -18,7 +130,11 @@ function setupPriceChart(panel) {
     return el;
   }
 
-  let positions;
+  let positions, context;
+  const decision = document.createElement('section');
+  decision.hidden = true;
+  decision.style.cssText = 'border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px';
+  panel.prepend(decision);
   function investorNotes(prices, band) {
     const box = analysis.querySelector('[data-investor]');
     box.replaceChildren();
@@ -225,6 +341,7 @@ function setupPriceChart(panel) {
       b.style.border = active ? '1px solid #60bfff' : '1px solid var(--line)';
     }
     series = null;
+    decision.hidden = true;
     analysis.hidden = true;
     analysis.querySelector("p").textContent = "";
     svg.onpointerdown = svg.onpointermove = null;
@@ -243,6 +360,7 @@ function setupPriceChart(panel) {
         return;
       }
       series = {...data, period};
+      if (context) showDecision(decision, ticker, series, context, positions(), signal);
       const first = data.points[0], last = data.points.at(-1);
       const change = (last[1]/first[1]-1)*100;
       summary.textContent = ticker + ' · ' + usd(last[1]) + (data.points.length > 1 ?
@@ -265,7 +383,14 @@ function setupPriceChart(panel) {
     ranges.append(b);
   }
   new ResizeObserver(draw).observe(svg);
-  return (symbol, getPositions) => {
+  return (symbol, getPositions, briefing) => {
+    context = briefing;
+    if (briefing) briefing.loadData().catch(() => null).then(data => {
+      if (context !== briefing) return;
+      briefing.ready = true;
+      briefing.financial = data?.financial;
+      if (series) showDecision(decision, ticker, series, context, positions(), controller.signal);
+    });
     positions = getPositions;
     ticker = symbol;
     load('ALL');
@@ -276,11 +401,17 @@ function setupPriceChart(panel) {
   const modal = document.getElementById('price-chart');
   const inline = modal.cloneNode(true);
   inline.id = 'briefing-price-chart';
+  const notes = inline.querySelector('[data-investor]');
+  const details = document.createElement('details');
+  const heading = document.createElement('summary');
+  heading.textContent = 'Position details and trade scenarios';
+  notes.before(details);
+  details.append(heading, notes);
   const showModal = setupPriceChart(modal);
   const showInline = setupPriceChart(inline);
   document.addEventListener('rhtc:holding-opened', ({detail}) => showModal(detail.symbol, () => quoteHoldingRows(detail.symbol, detail.accounts || [])));
-  window.showBriefingPriceChart = (symbol, before, positions) => {
+  window.showBriefingPriceChart = (symbol, before, positions, briefing) => {
     before.before(inline);
-    showInline(symbol, positions);
+    showInline(symbol, positions, briefing);
   };
 })();

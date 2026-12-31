@@ -497,7 +497,7 @@ function mountIntelligence({
             tile.setAttribute("aria-pressed", "true");
             row.classList.add("intel-selected");
             detail.open = false;
-            window.showBriefingPriceChart(r.ticker, charts, positions);
+            window.showBriefingPriceChart(r.ticker, charts, positions, {loadData, signal});
             row.scrollIntoView({block:"nearest"});
           }
         });
