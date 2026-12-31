@@ -443,11 +443,13 @@ function mountIntelligence({
           control.prepend(symbol, " ");
         }
         const lead = r.evidence.find((e) => signals.has(e.kind)) || r.evidence[0];
-        node("p", row, lead.text);
+        const preview = node("div", row);
+        preview.className = "intel-preview";
+        node("p", preview, lead.text);
         if (signal === "Conflict")
           node(
             "p",
-            row,
+            preview,
             r.evidence.find((e) => e.kind === (lead.kind === "Risk" ? "Opportunity" : "Risk")).text,
           );
         const charts = section(row, "Quarterly charts");
@@ -490,6 +492,7 @@ function mountIntelligence({
             tile.setAttribute("aria-pressed", "true");
             row.classList.add("intel-selected");
             detail.open = false;
+            window.showBriefingPriceChart(r.ticker, charts);
             row.scrollIntoView({block:"nearest"});
           }
         });

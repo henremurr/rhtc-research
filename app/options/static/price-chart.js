@@ -1,9 +1,8 @@
-(() => {
-  const panel = document.getElementById('price-chart');
+function setupPriceChart(panel) {
   const svg = panel.querySelector('svg');
-  const ranges = panel.querySelector('#price-ranges');
-  const summary = panel.querySelector('#price-summary');
-  const readout = panel.querySelector('#price-readout');
+  const ranges = panel.querySelector('[data-price-ranges]');
+  const summary = panel.querySelector('[data-price-summary]');
+  const readout = panel.querySelector('[data-price-readout]');
   const usd = n => '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:n < 1 ? 4 : 2});
   let ticker, controller, series;
   panel.style.paddingBlock = '10px';
@@ -107,8 +106,21 @@
     ranges.append(b);
   }
   new ResizeObserver(draw).observe(svg);
-  document.addEventListener('rhtc:holding-opened', ({detail}) => {
-    ticker = detail.symbol;
-    load('1M');
-  });
+  return symbol => {
+    ticker = symbol;
+    load('ALL');
+  };
+}
+
+(() => {
+  const modal = document.getElementById('price-chart');
+  const inline = modal.cloneNode(true);
+  inline.id = 'briefing-price-chart';
+  const showModal = setupPriceChart(modal);
+  const showInline = setupPriceChart(inline);
+  document.addEventListener('rhtc:holding-opened', ({detail}) => showModal(detail.symbol));
+  window.showBriefingPriceChart = (symbol, before) => {
+    before.before(inline);
+    showInline(symbol);
+  };
 })();
