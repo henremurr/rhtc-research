@@ -553,7 +553,10 @@
   <h2 id="unmatched-title"></h2>
   <p id="unmatched-help"></p>
   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-    <select id="unmatched-filter" class="news-search-submit" aria-label="Filter unmatched stories by Peak"></select>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;width:100%">
+      <select id="unmatched-filter" class="news-search-submit" aria-label="Filter unmatched stories by Peak"></select>
+      <select id="unmatched-rank-filter" class="news-search-submit" aria-label="Filter unmatched stories by relevance"></select>
+    </div>
     <button type="button" class="news-search-submit" id="unmatched-all">Select all</button>
     <button type="button" class="news-search-submit" id="unmatched-none">Deselect all</button>
     <span id="unmatched-count" role="status"></span>
@@ -637,7 +640,7 @@
   </form>
 </dialog>
 <script src="/options/static/price-chart.js?v=1"></script>
-<script src="/options/static/app.js?v=bulk-relevance-1"></script>
+<script src="/options/static/app.js?v=filter-relevance-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

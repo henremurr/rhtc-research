@@ -6692,6 +6692,16 @@ async function reviewUnmatched(assign){
   target.replaceChildren(new Option('Automatic','auto'),...[...labels].map(([key,label])=>new Option(label,key)));
   labels.set('Cross-Peak','Cross-Peak');
   const current=s=>s.peak||'Other';
+  const rankFilter=$('#unmatched-rank-filter');
+  const relevanceOf=({relevance_score:score})=>score==null?'Unranked':score>=4?'High':score>=2?'Medium':'Low';
+  function updateRanks(){
+    const withinPeak=entries.filter(s=>!filter.value||current(s)===filter.value);
+    const prior=rankFilter.value;
+    rankFilter.replaceChildren(new Option('All relevance · '+withinPeak.length,''),
+      ...['High','Medium','Low','Unranked'].map(level=>
+        new Option(level+' · '+withinPeak.filter(s=>relevanceOf(s)===level).length,level)));
+    rankFilter.value=prior;
+  }
   const entries=[...stories.values()];
   filter.replaceChildren(new Option('All Peaks · '+entries.length,''),
     ...[...labels].map(([key,label])=>new Option(label+' · '+entries.filter(s=>current(s)===key).length,key)));
@@ -6706,11 +6716,12 @@ async function reviewUnmatched(assign){
     count.textContent=selected.size+' of '+visible.length+' selected';
     all.disabled=busy||selected.size===visible.length;
     none.disabled=save.disabled=analyze.disabled=remove.disabled=busy||!selected.size;
-    filter.disabled=target.disabled=rank.disabled=busy;
+    filter.disabled=rankFilter.disabled=target.disabled=rank.disabled=busy;
     change.disabled=busy||!selected.size||!rank.value;
   }
   function draw(){
-    visible=entries.filter(s=>!filter.value||current(s)===filter.value);
+    visible=entries.filter(s=>(!filter.value||current(s)===filter.value)&&
+      (!rankFilter.value||relevanceOf(s)===rankFilter.value));
     rows.replaceChildren(...visible.map(story=>{
       const label=document.createElement('label'),box=document.createElement('input');
       label.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #445364';
@@ -6723,15 +6734,17 @@ async function reviewUnmatched(assign){
       };
       const next=target.value==='auto'?suggestions[story.url]:target.value;
       const change=assign&&next&&next!==current(story)?' → '+labels.get(next):'';
-      const score=story.relevance_score;
-      const relevance=score==null?'Unranked':score>=4?'High':score>=2?'Medium':'Low';
+      const relevance=relevanceOf(story);
       label.append(box,(labels.get(current(story))||current(story))+change+' · '+relevance+' · '+story.title);
       return label;
     }));
     rows.scrollTop=0;
     sync();
   }
-  filter.onchange=()=>{selected.clear();draw()};
+  rankFilter.value='';
+  updateRanks();
+  filter.onchange=()=>{selected.clear();updateRanks();draw()};
+  rankFilter.onchange=()=>{selected.clear();draw()};
   target.onchange=draw;
   all.onclick=()=>{visible.forEach(s=>selected.add(s.url));draw()};
   none.onclick=()=>{selected.clear();draw()};
