@@ -135,3 +135,19 @@ def test_invalid_paste_topic_rolls_back(client):
     assert result.status_code == 400
     with closing(news.connect_db()) as db:
         assert not db.execute("SELECT 1 FROM news_items").fetchone()
+
+
+def test_unmatched_peak_preview_and_save(client):
+    urls = []
+    for title, peak in [("Semiconductor production rises", "Other"), ("Nuclear project update", "DS/I"),
+                        ("Local theater opens downtown", "Other")]:
+        result = client.post("/api/news/add-content", json={"content": title, "peak": peak})
+        urls.append(result.json()["item"]["url"])
+    path = "/api/news/unmatched-peaks"
+    assert client.post(path, json={"urls": urls}).json()["assignments"] == {urls[0]: "AI/I"}
+    with closing(news.connect_db()) as db:
+        assert db.execute("SELECT peak FROM news_items WHERE url=?", (urls[0],)).fetchone()[0] == "Other"
+    assert client.post(path, json={"urls": urls, "save": True}).json()["assignments"] == {urls[0]: "AI/I"}
+    assert client.post(path, json={"urls": urls[:1], "peak": "Other", "save": True}).is_success
+    with closing(news.connect_db()) as db:
+        assert dict(db.execute("SELECT url,peak FROM news_items")) == dict(zip(urls, ["Other", "DS/I", "Other"]))

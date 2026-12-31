@@ -5129,7 +5129,7 @@ function renderNewsTopicMap(items){
   const panel=$('#news-topic-map-panel'),map=$('#news-topic-map');
   panel.hidden=!counts.size&&newsMapGrouping!=='ticker';
   map.classList.toggle('ticker-grid',newsMapGrouping==='ticker');
-  $('#news-discover').hidden=newsMapGrouping!=='ticker'||!counts.has('No ticker matched');
+  $('#news-assign-peaks').hidden=$('#news-discover').hidden=newsMapGrouping!=='ticker'||!counts.has('No ticker matched');
   $('#news-unmatched-tickers').hidden=true;
   $('#news-class-control').hidden=newsMapGrouping!=='ticker';
   map.onclick=null;
@@ -6666,10 +6666,117 @@ function openIndustryAccount(symbols){
   dialog.showModal();
 }
 
-$('#news-discover').onclick=async()=>{
+function unmatchedStories(){
+  return new Map(topicMapStories.filter(s=>s.url&&!s.tickers?.length).map(s=>[s.url,s]));
+}
+
+async function assignStoryPeaks(urls,peak,save){
+  const response=await fetch('/options/api/news/unmatched-peaks',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({urls,peak,save})
+  });
+  if(!response.ok)throw Error('Unable to assign Peaks. Refresh the feed and try again.');
+  return (await response.json()).assignments;
+}
+
+async function reviewUnmatched(assign){
+  const dialog=$('#unmatched-dialog'),filter=$('#unmatched-filter'),target=$('#unmatched-target');
+  const rows=$('#unmatched-rows'),count=$('#unmatched-count'),close=$('#unmatched-close');
+  const save=$('#unmatched-save'),analyze=$('#unmatched-analyze'),remove=$('#unmatched-delete');
+  const all=$('#unmatched-all'),none=$('#unmatched-none');
+  const stories=unmatchedStories(),selected=new Set();
+  const labels=new Map([['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I'],['Other','Outside the Peaks']]);
+  target.replaceChildren(new Option('Automatic','auto'),...[...labels].map(([key,label])=>new Option(label,key)));
+  labels.set('Cross-Peak','Cross-Peak');
+  const current=s=>s.peak||'Other';
+  const entries=[...stories.values()];
+  filter.replaceChildren(new Option('All Peaks · '+entries.length,''),
+    ...[...labels].map(([key,label])=>new Option(label+' · '+entries.filter(s=>current(s)===key).length,key)));
+  $('#unmatched-title').textContent=assign?'Assign Peaks':'Analyze or delete unmatched stories';
+  $('#unmatched-help').textContent=assign?
+    'Automatic checks stories marked Other or blank for Peak keywords. Arrows show proposed changes. Choose a specific Peak to override the selected stories.':
+    'Select stories to look for ticker matches or permanently delete them from the saved feed. Published stories are protected.';
+  target.hidden=save.hidden=!assign;
+  analyze.hidden=remove.hidden=assign;
+  let visible=[],suggestions={},busy=assign;
+  function sync(){
+    count.textContent=selected.size+' of '+visible.length+' selected';
+    all.disabled=busy||selected.size===visible.length;
+    none.disabled=save.disabled=analyze.disabled=remove.disabled=busy||!selected.size;
+    filter.disabled=target.disabled=busy;
+  }
+  function draw(){
+    visible=entries.filter(s=>!filter.value||current(s)===filter.value);
+    rows.replaceChildren(...visible.map(story=>{
+      const label=document.createElement('label'),box=document.createElement('input');
+      label.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #445364';
+      box.type='checkbox';
+      box.checked=selected.has(story.url);
+      box.onchange=()=>{
+        if(box.checked)selected.add(story.url);else selected.delete(story.url);
+        sync();
+      };
+      const next=target.value==='auto'?suggestions[story.url]:target.value;
+      const change=assign&&next&&next!==current(story)?' → '+labels.get(next):'';
+      label.append(box,(labels.get(current(story))||current(story))+change+' · '+story.title);
+      return label;
+    }));
+    rows.scrollTop=0;
+    sync();
+  }
+  filter.onchange=()=>{selected.clear();draw()};
+  target.onchange=draw;
+  all.onclick=()=>{visible.forEach(s=>selected.add(s.url));draw()};
+  none.onclick=()=>{selected.clear();draw()};
+  const closeHandler=()=>dialog.close();
+  close.onclick=closeHandler;
+  const valid=()=>{
+    const latest=unmatchedStories();
+    if([...selected].every(url=>latest.get(url)===stories.get(url)))return true;
+    dialog.close();
+    toast('News changed. Review the current unmatched stories again.');
+    return false;
+  };
+  analyze.onclick=()=>{
+    if(!valid())return;
+    dialog.close();
+    discoverStories(new Map([...selected].map(url=>[url,stories.get(url)])));
+  };
+  remove.onclick=()=>{
+    if(!valid())return;
+    dialog.close();
+    cleanupNewsStories('selected','selected unmatched',[...selected]);
+  };
+  save.onclick=async()=>{
+    if(!valid())return;
+    const urls=[...selected],peak=target.value;
+    dialog.close();
+    try{
+      const changes=await assignStoryPeaks(urls,peak,true);
+      for(const [url,value] of Object.entries(changes))stories.get(url).peak=value;
+      if($('#news-peak').value==='All')renderNewsTopicMap(topicMapStories);
+      else await loadNews({quiet:true});
+      toast('Peak assignments changed: '+Object.keys(changes).length);
+    }catch(error){toast(error.message)}
+  };
+  rows.replaceChildren();
+  sync();
+  dialog.showModal();
+  if(assign){
+    count.textContent='Checking Peaks…';
+    try{suggestions=await assignStoryPeaks([...stories.keys()],'auto',false)}
+    catch(error){if(dialog.open&&close.onclick===closeHandler){dialog.close();toast(error.message)}return}
+    if(!dialog.open||close.onclick!==closeHandler)return;
+    busy=false;
+  }
+  draw();
+}
+
+$('#news-assign-peaks').onclick=()=>reviewUnmatched(true);
+$('#news-discover').onclick=()=>reviewUnmatched(false);
+
+async function discoverStories(stories){
   const dialog=$('#discovery-dialog'),status=$('#discovery-status'),results=$('#discovery-results');
   const apply=$('#discovery-apply'),controller=new AbortController();
-  const stories=new Map(topicMapStories.filter(s=>!s.tickers?.length).map(s=>[s.url,s]));
   const urls=[...stories.keys()],matches=[];
   results.replaceChildren();
   const selectAll=$('#discovery-select-all'),deselectAll=$('#discovery-deselect-all');

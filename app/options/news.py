@@ -3571,6 +3571,44 @@ async def update_news_relevance(data: NewsRelevanceInput) -> dict[str, Any]:
     return {"status": "updated", "relevance_score": score}
 
 
+class UnmatchedPeakRequest(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=50000)
+    peak: Literal["AI/I", "EFM/I", "DS/I", "Other", "auto"] = "auto"
+    save: bool = False
+
+
+@router.post("/unmatched-peaks")
+def unmatched_peaks(data: UnmatchedPeakRequest):
+    """Preview or save a classification for the supplied feed selection."""
+    assignments = {}
+    with closing(connect_db()) as db, db:
+        if data.save:
+            db.execute("BEGIN IMMEDIATE")
+        rows = db.execute(
+            """SELECT url,peak,title,snippet,story_content FROM news_items
+               WHERE url IN (SELECT value FROM json_each(?))""", (json.dumps(data.urls),)
+        )
+        for row in rows:
+            peak = data.peak
+            if peak == "auto":
+                if row["peak"] in NEWS_PEAKS - {"Other"}:
+                    continue
+                text = " ".join(row[k] or "" for k in ("snippet", "story_content"))
+                peak = classify_peak(row["title"], text)
+                if peak == "Cross-Peak":
+                    peak = classify_peak(row["title"], "")
+                    if peak == "Cross-Peak":
+                        continue
+                    if peak == "Other":
+                        continue
+            if peak != row["peak"]:
+                assignments[row["url"]] = peak
+        if data.save:
+            db.executemany("UPDATE news_items SET peak=? WHERE url=?",
+                           ((peak, url) for url, peak in assignments.items()))
+    return {"assignments": assignments}
+
+
 @router.patch("/peak")
 async def update_news_peak(data: NewsPeakInput) -> dict[str, Any]:
     """Change the assigned RHTC peak for one stored story."""

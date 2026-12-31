@@ -66,7 +66,7 @@
 #news-ticker-order-label{margin-left:auto}
 #news-unmatched-tickers{margin:0}
 #news-unmatched-tickers[aria-pressed="true"]{background:#176044;border-color:#74d6a5;color:#fff7df}
-#news-discover[hidden],#news-unmatched-tickers[hidden]{display:none}
+#news-assign-peaks[hidden],#news-discover[hidden],#news-unmatched-tickers[hidden]{display:none}
 .news-topic-row{display:flex;gap:5px;flex-shrink:0;min-height:110px}
 .news-topic-map-tile{box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;flex-basis:0;min-width:min(100%,175px);padding:30px 10px 14px;border:1px solid #796238;border-radius:4px;background:hsl(42 45% var(--topic-light));color:#fff7df;text-align:center}
 .news-topic-map-tile span{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
@@ -326,7 +326,8 @@
             <p id="news-ticker-map-note" hidden>Blue indicates holdings · gold indicates other watchlist tickers · grey indicates tickers outside the universal watchlist · color intensity indicates story count. Stories may appear under multiple tickers; selected stories are counted only once.</p>
             <div id="news-ticker-grid-controls" hidden>
               <button class="news-search-submit" id="news-unmatched-tickers" type="button" aria-pressed="false" hidden>No ticker matched</button>
-              <button class="news-search-submit" id="news-discover" type="button" hidden>Analyze unmatched stories</button>
+              <button class="news-search-submit" id="news-assign-peaks" type="button" hidden>Assign Peaks</button>
+              <button class="news-search-submit" id="news-discover" type="button" hidden>Analyze or delete unmatched stories</button>
               <div class="review-limit-control" id="news-ticker-account-control"><span>Accounts</span><details id="news-ticker-accounts"><summary class="news-search-submit" id="news-ticker-account-label">All tickers</summary><fieldset class="news-relevance-options news-source-filter-options" aria-label="Ticker accounts"><button class="news-search-submit" id="clear-news-ticker-accounts" type="button">All tickers</button><div id="news-ticker-account-items"></div></fieldset></details></div>
               <label class="review-limit-control" id="news-ticker-order-label"><span>Order by</span><select id="news-ticker-order"><option value="ticker">Ticker (A–Z)</option><option value="count">Story count (highest first)</option></select></label>
             </div>
@@ -548,6 +549,24 @@
   </header>
   <div id="ask-workspace-frames"></div>
 </dialog>
+<dialog id="unmatched-dialog" class="modal watchlist-edit-dialog" style="width:min(850px,95vw);max-height:90dvh;overflow:auto" aria-labelledby="unmatched-title">
+  <h2 id="unmatched-title"></h2>
+  <p id="unmatched-help"></p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+    <select id="unmatched-filter" class="news-search-submit" aria-label="Filter unmatched stories by Peak"></select>
+    <button type="button" class="news-search-submit" id="unmatched-all">Select all</button>
+    <button type="button" class="news-search-submit" id="unmatched-none">Deselect all</button>
+    <span id="unmatched-count" role="status"></span>
+  </div>
+  <div id="unmatched-rows" style="overflow:auto;max-height:40vh;margin:12px 0"></div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+    <select class="news-search-submit" id="unmatched-target" aria-label="Assign selected stories to Peak"></select>
+    <button class="news-search-submit" id="unmatched-save" type="button">Save assignments</button>
+    <button class="news-search-submit" id="unmatched-analyze" type="button">Analyze selected</button>
+    <button class="news-search-submit" id="unmatched-delete" style="color:#e06a6a" type="button">Permanently delete selected</button>
+    <button class="news-search-submit" id="unmatched-close" type="button">Close</button>
+  </div>
+</dialog>
 <dialog id="discovery-dialog" class="modal watchlist-edit-dialog" style="width:min(720px,95vw);overflow:auto" aria-labelledby="discovery-title">
   <h2 id="discovery-title">Possible ticker matches</h2>
   <p>Review company names and parent companies against the headlines. Selected matches apply to this view until news reloads. Your watchlist and holdings stay unchanged.</p>
@@ -613,7 +632,7 @@
   </form>
 </dialog>
 <script src="/options/static/price-chart.js?v=1"></script>
-<script src="/options/static/app.js?v=match-selection-1"></script>
+<script src="/options/static/app.js?v=unmatched-peaks-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}
