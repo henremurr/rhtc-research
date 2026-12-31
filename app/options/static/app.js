@@ -3051,7 +3051,7 @@ async function viewChain(symbol,accountOverride,{showReports=false,showEarnings=
     earnings.closest('.stock-details-section').open=true;
   }
   $('#detail-title').textContent=symbol+' stock quote and covered-call screen';
-  document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, account: accounts.length===1?accounts[0]:'all'}}));
+  document.dispatchEvent(new CustomEvent('rhtc:holding-opened', {detail: {symbol, accounts, account: accounts.length===1?accounts[0]:'all'}}));
   $('#detail-subtitle').textContent='Loading stock quote…';
   $('#detail-company-overview').innerHTML='<div class="loading">Loading company overview…</div>';
   $('#detail-stock-earnings').replaceChildren();

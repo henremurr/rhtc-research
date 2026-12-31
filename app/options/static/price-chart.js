@@ -18,12 +18,89 @@ function setupPriceChart(panel) {
     return el;
   }
 
+  let positions;
+  function investorNotes(prices, band) {
+    const box = analysis.querySelector('[data-investor]');
+    box.replaceChildren();
+    function note(label, text) {
+      const row = document.createElement('p');
+      row.style.margin = '5px 0 0';
+      const title = document.createElement('strong');
+      title.textContent = label + ' · ';
+      row.append(title, text);
+      box.append(row);
+    }
+    const rows = positions();
+    const last = prices.at(-1);
+    const steps = Math.ceil((prices.length - 1) / 4);
+    const recent = prices.slice(-steps - 1);
+    const floor = Math.min(...recent), ceiling = Math.max(...recent);
+    const falling = last < recent[0], rising = last > recent[0];
+    const shares = rows.reduce((sum, h) => sum + Number(h.quantity), 0);
+    const count = n => n.toLocaleString('en-US', {maximumFractionDigits:8});
+    const cash = n => (n < 0 ? '−' : '') + usd(Math.abs(n));
+    const coverage = rows.map(h => coveredCallAvailability(h));
+    const committed = coverage.some(c => c.unknown || c.reserved > 0);
+    for (const h of rows) {
+      const qty = Number(h.quantity), basis = Number(h.share_price);
+      const gain = (last - basis) * qty;
+      const result = basis > 0
+        ? '. Average cost ' + usd(basis) + ' per share. Unrealized stock ' + (gain < 0 ? 'loss ' : 'gain ') +
+          cash(gain) + ' (' + ((last / basis - 1) * 100).toFixed(2) + '%) before fees and option premiums.'
+        : '. Cost unavailable, so gain or loss is unknown.';
+      note(h.account || 'No account', count(qty) + (qty === 1 ? ' share' : ' shares') +
+        ' worth ' + usd(last * qty) + ' at the chart price' + result);
+    }
+    if (!shares) note('Position', 'No shares recorded in this selection.');
+    if (steps && floor !== ceiling) {
+      const context = 'Over the last quarter of this range, ';
+      const trend = falling ? 'the price has fallen' :
+        rising ? 'the price has risen' : 'the price returned to its starting level';
+      const scenario = last > floor ? 'A return to the recent low of ' + usd(floor) +
+        ' would reduce your stock value by ' + usd((last - floor) * shares) + '.' :
+        'The price is at its recent low. Another 5% decline would reduce your stock value by ' + usd(last * shares * .05) + '.';
+      note(shares ? 'Hold' : 'Outlook', context + trend + '. ' + (shares ? scenario :
+        'Recent closes span ' + usd(floor) + ' to ' + usd(ceiling) + '.'));
+      const trigger = band && last < band[1] ? 'a move back above the average at ' + usd(band[1]) :
+        'a close above the recent high of ' + usd(ceiling);
+      note(shares ? 'Add shares' : 'Buy', falling || last === floor ?
+        'Buying now risks further declines. Watch for ' + trigger + ' as evidence of a recovery.' :
+        'A pullback that holds above ' + usd(floor) + ' would offer a lower entry. A break below it would weaken the case for buying.');
+      note(shares ? 'Sell or trim' : 'Exit plan', 'A close below ' + usd(floor) +
+        ' would set a new low for that recent stretch. ' + (shares ?
+          'Trimming reduces downside and gives up part of any rebound.' :
+          'Consider how much downside you could tolerate before entering.') +
+        (committed ? ' Check existing calls before selling shares that cover them.' : ''));
+    } else {
+      note('Hold, buy or sell', 'No directional signal from the latest observations. Avoid inferring a breakout from these prices alone.');
+    }
+    if (!shares) {
+      note('Covered calls', 'One standard contract requires 100 shares in one account, about ' + usd(last * 100) + ' at this price. Assignment caps upside at the strike.');
+      return;
+    }
+    rows.forEach((h, i) => {
+      const {available, reserved, unknown} = coverage[i];
+      const label = 'Covered calls · ' + (h.account || 'No account');
+      if (unknown || !h.account) return note(label, 'Verify the account and recorded call quantities before writing calls.');
+      const capacity = (reserved ? count(reserved) + ' shares already committed. ' : '') +
+        available + ' additional standard ' + (available === 1 ? 'contract' : 'contracts') + ' covered by recorded shares.';
+      if (!available) return note(label, capacity + ' Each new call requires 100 free shares in this account.');
+      const basis = Number(h.share_price);
+      const risk = basis > last ? ' At a strike near ' + usd(last) + ', assignment would leave about ' +
+        usd((basis - last) * 100) + ' in stock losses per contract before premiums.' : '';
+      note(label, capacity + ' ' + (rising ? 'Assignment could cut short the recent rally.' :
+        'Premium offers limited downside protection and the strike caps rebound gains.') + risk +
+        ' Compare the strike plus premium per share with your intended exit price.');
+    });
+  }
+
   function describe(prices, low, high, band) {
     const {period, interval} = series;
     const unit = {daily:'day', weekly:'week', monthly:'month', '5min':'5-minute interval'}[interval] || 'period';
     const range = period === 'ALL' ? 'All time' : period;
     analysis.hidden = false;
     analysis.querySelector('strong').textContent = 'Technical analysis · ' + ticker + ' · ' + range;
+    investorNotes(prices, band);
     const body = analysis.querySelector('p');
     const first = prices[0], last = prices.at(-1);
     if (prices.length < 2) {
@@ -188,7 +265,8 @@ function setupPriceChart(panel) {
     ranges.append(b);
   }
   new ResizeObserver(draw).observe(svg);
-  return symbol => {
+  return (symbol, getPositions) => {
+    positions = getPositions;
     ticker = symbol;
     load('ALL');
   };
@@ -200,9 +278,9 @@ function setupPriceChart(panel) {
   inline.id = 'briefing-price-chart';
   const showModal = setupPriceChart(modal);
   const showInline = setupPriceChart(inline);
-  document.addEventListener('rhtc:holding-opened', ({detail}) => showModal(detail.symbol));
-  window.showBriefingPriceChart = (symbol, before) => {
+  document.addEventListener('rhtc:holding-opened', ({detail}) => showModal(detail.symbol, () => quoteHoldingRows(detail.symbol, detail.accounts || [])));
+  window.showBriefingPriceChart = (symbol, before, positions) => {
     before.before(inline);
-    showInline(symbol);
+    showInline(symbol, positions);
   };
 })();

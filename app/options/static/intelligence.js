@@ -182,7 +182,7 @@ function mountIntelligence({
         const qty = Number(item.quantity);
         shares.set(item.symbol, (shares.get(item.symbol) || 0) + (Number.isFinite(qty) && qty > 0 ? qty : 0));
       }
-      return {unrestricted, shares};
+      return {unrestricted, shares, matches};
     }
     function tileOwnership(qty, held) {
       if (!qty) return qty == null && held ? "— shares" : "Watchlist";
@@ -353,7 +353,7 @@ function mountIntelligence({
       if (!data) return;
       const seen = reviewed();
       const done = (r) => r.evidence.every((e) => reviewIds(seen[r.ticker]).includes(e.id));
-      const {unrestricted, shares} = scopeShares();
+      const {unrestricted, shares, matches} = scopeShares();
       const filtered = data.rows.filter(
         (r) =>
           (unrestricted ? applied[0] !== "Holdings" || r.held : shares.has(r.ticker)) &&
@@ -396,10 +396,15 @@ function mountIntelligence({
         stock.title = "Open stock quote and covered call screener for " + r.ticker;
         stock.setAttribute("aria-label", r.ticker + " stock quote and covered call screener");
         stock.setAttribute("aria-haspopup", "dialog");
+        const positions = () => state.watchlist.filter(item =>
+          item.symbol === r.ticker && Number(item.quantity) > 0 && matches(item));
+        const holdings = positions();
+        const cost = holdings.length && holdings.every(h => Number(h.share_price) > 0)
+          ? holdings.reduce((sum, h) => sum + Number(h.quantity) * Number(h.share_price), 0) : null;
         node(
           "span",
           line,
-          (r.held ? "Holding" + (r.cost != null ? " · cost " + money(r.cost) : "") : "Watchlist") +
+          tileOwnership(shares.get(r.ticker), r.held) + (cost != null ? " · cost " + money(cost) : "") +
             " · " +
             r.latest +
             (r.kinds.includes("Confirmation") ? " · Confirmation" : ""),
@@ -492,7 +497,7 @@ function mountIntelligence({
             tile.setAttribute("aria-pressed", "true");
             row.classList.add("intel-selected");
             detail.open = false;
-            window.showBriefingPriceChart(r.ticker, charts);
+            window.showBriefingPriceChart(r.ticker, charts, positions);
             row.scrollIntoView({block:"nearest"});
           }
         });
