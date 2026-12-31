@@ -5455,6 +5455,9 @@ function storyAttachmentLinks(files){
 function openPasteNewsModal(){
   const form=$('#paste-news-form');
   form.reset();
+  const topics=new Set(newsTopicChoices.map(({topic})=>topic));
+  $('#pasted-news-topic').replaceChildren(new Option('Automatic',''),
+    ...[...topics].sort((a,b)=>a.localeCompare(b)).map(topic=>new Option(topic,topic)));
   $('#paste-news-status').textContent='';
   const backdrop=$('#paste-news-modal');
   openFullscreenModal(backdrop,backdrop.querySelector('.paste-news-modal'));
@@ -5479,6 +5482,9 @@ async function submitPastedNews(event){
   try{
     const fields={
       content,
+      peak:$('#pasted-news-peak').value,
+      topic:$('#pasted-news-topic').value,
+      relevance:$('#pasted-news-rank').value,
       title:$('#pasted-news-title').value.trim(),
       source:$('#pasted-news-source').value.trim(),
       published_at:$('#pasted-news-date').value,

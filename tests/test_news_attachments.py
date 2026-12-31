@@ -108,3 +108,30 @@ def test_fact_check_pause(client, monkeypatch):
     assert result.status_code == 429
     assert result.headers["X-Fact-Check-Deferred"] == "budget"
     assert result.json()["detail"] == "Daily search limit reached."
+
+
+@pytest.mark.parametrize("upload", [False, True])
+def test_story_selection_overrides(client, upload):
+    with closing(news.connect_db()) as db:
+        db.execute("INSERT INTO news_custom_topics(topic_key,topic) VALUES('grid upgrades','Grid upgrades')")
+        db.commit()
+    fields = {"peak": "DS/I", "topic": "Grid upgrades", "relevance": "Low"}
+    story = "Artificial intelligence data center investment announcement"
+    if upload:
+        result = client.post("/api/news/add-attachments", data=fields, files={"files": ("story.txt", story)})
+    else:
+        result = client.post("/api/news/add-content", json={**fields, "content": story})
+    assert result.is_success, result.text
+    with closing(news.connect_db()) as db:
+        row = db.execute(
+            "SELECT peak,topic,topic_override,relevance_score,relevance_override FROM news_items WHERE url=?",
+            (result.json()["item"]["url"],),
+        ).fetchone()
+        assert tuple(row) == ("DS/I", "Grid upgrades", "Grid upgrades", 0, 0)
+
+
+def test_invalid_paste_topic_rolls_back(client):
+    result = client.post("/api/news/add-content", json={"content": "A story about the power grid", "topic": "Unknown"})
+    assert result.status_code == 400
+    with closing(news.connect_db()) as db:
+        assert not db.execute("SELECT 1 FROM news_items").fetchone()

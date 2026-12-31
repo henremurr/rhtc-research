@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/options/static/app.css?v=blue-pinned-row-1">
+  <link rel="stylesheet" href="/options/static/app.css?v=paste-classification-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=manual-1">
   <script src="/options/static/catalyst-calendar.js?v=15" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
@@ -367,6 +367,24 @@
       </div>
       <div id="story-upload-message" role="alert"></div>
       <div id="story-files" aria-live="polite"></div>
+      <div class="paste-news-fields paste-news-classification">
+        <label>Peak
+          <select id="pasted-news-peak">
+            <option value="">Automatic</option>
+            <option>AI/I</option><option>EFM/I</option><option>DS/I</option>
+            <option>Cross-Peak</option><option>Other</option>
+          </select>
+        </label>
+        <label>Topic
+          <select id="pasted-news-topic"><option value="">Automatic</option></select>
+        </label>
+        <label>Rank
+          <select id="pasted-news-rank">
+            <option value="">Automatic</option>
+            <option>High</option><option>Medium</option><option>Low</option>
+          </select>
+        </label>
+      </div>
       <label class="paste-news-content-label">Story content
         <textarea id="pasted-news-content" maxlength="50000" rows="12" placeholder="Paste story text or an image here…"></textarea>
       </label>
@@ -591,7 +609,7 @@
   </form>
 </dialog>
 <script src="/options/static/price-chart.js?v=1"></script>
-<script src="/options/static/app.js?v=level-invest-1"></script>
+<script src="/options/static/app.js?v=paste-classification-1"></script>
 <style>
 #trade-preview{padding:0;border:0;width:92vw;height:88vh;max-width:none;max-height:none;background:#222;color:white}
 #trade-preview[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;z-index:10000}

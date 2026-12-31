@@ -149,6 +149,9 @@ class NewsUrlInput(BaseModel):
 
 
 class NewsContentInput(BaseModel):
+    peak: Literal["", "AI/I", "EFM/I", "DS/I", "Cross-Peak", "Other"] = ""
+    topic: str = Field(default="", max_length=120)
+    relevance: Literal["", "High", "Medium", "Low"] = ""
     content: str = Field(min_length=20, max_length=50000)
     title: str = Field(default="", max_length=500)
     source: str = Field(default="", max_length=200)
@@ -156,6 +159,7 @@ class NewsContentInput(BaseModel):
     url: str = Field(default="", max_length=2000)
 
 
+NEWS_RANK_SCORES = {"High": 4, "Medium": 2, "Low": 0}
 NEWS_PEAKS = {"AI/I", "EFM/I", "DS/I", "Cross-Peak", "Other"}
 NEWS_ARTWORK_THEMES = {
     "ai_infrastructure", "energy_fuels_infrastructure", "defense_space_infrastructure",
@@ -3546,7 +3550,7 @@ async def update_news_relevance(data: NewsRelevanceInput) -> dict[str, Any]:
     url = canonical_news_url(data.url)
     if not url:
         raise HTTPException(400, "A valid story URL is required.")
-    override = {"High": 4, "Medium": 2, "Low": 0}.get(data.relevance)
+    override = NEWS_RANK_SCORES.get(data.relevance)
     with closing(connect_db()) as connection:
         score = override
         if score is None:
@@ -3799,7 +3803,7 @@ async def upload_news_story(request: Request):
             attachments.append((name, attachment_type(name, body), hashlib.sha256(body).hexdigest(), body))
         if not attachments:
             raise HTTPException(422, "Choose at least one attachment.")
-        fields = {key: form.get(key, "") for key in ("content", "title", "source", "published_at", "url")}
+        fields = {key: form.get(key, "") for key in ("content", "title", "source", "published_at", "url", "peak", "topic", "relevance")}
         if not all(isinstance(v, str) for v in fields.values()):
             raise HTTPException(422, "Invalid story fields.")
         content = fields["content"].strip()
@@ -3829,6 +3833,8 @@ async def add_news_content(data: NewsContentInput) -> dict[str, Any]:
 def save_news_story(data, attachments):
     seen_at = now_pacific().isoformat()
     item = pasted_story_record(data, seen_at)
+    if data.peak:
+        item["peak"] = data.peak
     if attachments and not data.url.strip():
         identity = item["url"] + "".join(a[2] for a in attachments)
         item["url"] = "https://manual.rhtc.invalid/story/" + hashlib.sha256(identity.encode()).hexdigest()[:32]
@@ -3857,6 +3863,21 @@ def save_news_story(data, attachments):
                  last_seen_at=excluded.last_seen_at""",
             item,
         )
+        if data.topic:
+            if not connection.execute(
+                "SELECT 1 FROM news_items WHERE topic=? UNION ALL SELECT 1 FROM news_custom_topics WHERE topic=? LIMIT 1",
+                (data.topic, data.topic),
+            ).fetchone():
+                raise HTTPException(400, "Choose an existing news topic.")
+            connection.execute(
+                "UPDATE news_items SET topic=?, topic_override=?, topic_override_at=? WHERE url=?",
+                (data.topic, data.topic, datetime.now(timezone.utc).isoformat(), item["url"]),
+            )
+        if data.relevance:
+            connection.execute(
+                "UPDATE news_items SET relevance_override=? WHERE url=?",
+                (NEWS_RANK_SCORES[data.relevance], item["url"]),
+            )
         connection.executemany(
             "INSERT OR IGNORE INTO news_attachments(url,name,mime,digest,body) VALUES(?,?,?,?,?)",
             ((item["url"], *attachment) for attachment in attachments),
