@@ -119,7 +119,7 @@ function setupPriceChart(panel) {
   const analysis = panel.querySelector('[data-analysis]');
   const readout = panel.querySelector('[data-price-readout]');
   const usd = n => '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:n < 1 ? 4 : 2});
-  let ticker, controller, series;
+  let ticker, controller, series, selectedIndex;
   panel.style.paddingBlock = '10px';
 
   function shape(tag, attrs, text = '') {
@@ -273,6 +273,14 @@ function setupPriceChart(panel) {
       }
     }
     describe(prices, priceLow, priceHigh, bands[end]);
+    const holdings = positions();
+    const shares = holdings.reduce((sum,h) => sum + Number(h.quantity), 0);
+    const cost = shares > 0 && holdings.every(h => Number.isFinite(+h.share_price) && +h.share_price > 0)
+      ? holdings.reduce((sum,h) => sum + h.quantity * h.share_price, 0) / shares : null;
+    if (cost !== null) {
+      low = Math.min(low, cost);
+      high = Math.max(high, cost);
+    }
     const movementColor = i => i > 0 && prices[i] < prices[i-1] ? '#f46470' : '#30bd83';
     const left = Math.max(usd(low).length, usd(high).length) * 8 + 10, right = width - 9;
     const x = i => end ? left + (right-left)*i/end : (left+right)/2;
@@ -298,6 +306,14 @@ function setupPriceChart(panel) {
           'stroke-width':1.5, 'stroke-dasharray':k === 1 ? '5 4' : 'none'});
       }
     }
+    const legend = document.createElement('span');
+    if (cost !== null) {
+      const color = prices[end] >= cost ? '#30bd83' : '#f46470';
+      shape('line', {x1:left, x2:right, y1:y(cost), y2:y(cost), stroke:color,
+        'stroke-width':2, 'stroke-dasharray':'9 5', 'data-cost':cost});
+      legend.style.color = color;
+      legend.textContent = ' · ' + (holdings.length > 1 ? 'Weighted average cost ' : 'Cost ') + usd(cost);
+    }
     const paths = new Map();
     for (let i = 1; i <= end; i++) {
       const color = movementColor(i);
@@ -310,6 +326,13 @@ function setupPriceChart(panel) {
     const cursor = shape('line',{y1:10,y2:174,stroke:'currentColor','stroke-dasharray':'3 4',opacity:0.45});
     const dot = shape('circle',{r:4});
     function inspect(i) {
+      const base = selectedIndex ?? 0;
+      const change = (prices[end] / prices[base] - 1) * 100;
+      summary.textContent = ticker + ' · ' + usd(prices[end]) + (end ?
+        ' · ' + (change > 0 ? '+' : '') + change.toFixed(2) + '% since ' + points[base][0] +
+        (interval === '5min' ? ' ET' : '') : ' · One price available');
+      if (cost !== null) summary.append(legend);
+      svg.setAttribute('aria-label', summary.textContent);
       dot.setAttribute('fill', movementColor(i));
       for (const key of ['x1','x2']) cursor.setAttribute(key,x(i));
       dot.setAttribute('cx',x(i));
@@ -324,9 +347,10 @@ function setupPriceChart(panel) {
     }
     svg.onpointerdown = svg.onpointermove = e => {
       const ratio = (e.clientX-svg.getBoundingClientRect().left-left)/(right-left);
-      inspect(Math.round(Math.min(1,Math.max(0,ratio))*end));
+      selectedIndex = Math.round(Math.min(1,Math.max(0,ratio))*end);
+      inspect(selectedIndex);
     };
-    inspect(end);
+    inspect(selectedIndex ?? end);
   }
 
   async function load(period) {
@@ -361,11 +385,7 @@ function setupPriceChart(panel) {
       }
       series = {...data, period};
       if (context) showDecision(decision, ticker, series, context, positions(), signal);
-      const first = data.points[0], last = data.points.at(-1);
-      const change = (last[1]/first[1]-1)*100;
-      summary.textContent = ticker + ' · ' + usd(last[1]) + (data.points.length > 1 ?
-        ' · ' + (change>0?'+':'') + change.toFixed(2) + '% since ' + first[0] + (period==='1D'?' ET':'') : ' · One price available');
-      svg.setAttribute('aria-label',summary.textContent);
+      selectedIndex = null;
       svg.setAttribute('height',205);
       draw();
     } catch {
