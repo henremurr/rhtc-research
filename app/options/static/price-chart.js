@@ -4,6 +4,7 @@ function setupPriceChart(panel) {
   toggle.onchange = draw;
   const ranges = panel.querySelector('[data-price-ranges]');
   const summary = panel.querySelector('[data-price-summary]');
+  const analysis = panel.querySelector('[data-analysis]');
   const readout = panel.querySelector('[data-price-readout]');
   const usd = n => '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:n < 1 ? 4 : 2});
   let ticker, controller, series;
@@ -17,6 +18,44 @@ function setupPriceChart(panel) {
     return el;
   }
 
+  function describe(prices, low, high, band) {
+    const {period, interval} = series;
+    const unit = {daily:'day', weekly:'week', monthly:'month', '5min':'5-minute interval'}[interval] || 'period';
+    const range = period === 'ALL' ? 'All time' : period;
+    analysis.hidden = false;
+    analysis.querySelector('strong').textContent = 'Technical analysis · ' + ticker + ' · ' + range;
+    const body = analysis.querySelector('p');
+    const first = prices[0], last = prices.at(-1);
+    if (prices.length < 2) {
+      body.textContent = 'Only one price is available for this range. A trend requires at least two.';
+      return;
+    }
+    const move = from => last === from ? 'was unchanged' :
+      (last > from ? 'rose ' : 'fell ') + Math.abs((last / from - 1) * 100).toFixed(2) + '%';
+    const notes = ['The price ' + move(first) + ' over the selected range.'];
+    if (high === low) notes[0] = 'Every recorded price was ' + usd(last) + '.';
+    else {
+      if (prices.length >= 3) {
+        const steps = Math.ceil((prices.length - 1) / 4);
+        const recent = prices.at(-1 - steps);
+        const reversal = (last - recent) * (last - first) < 0;
+        notes.push('It ' + move(recent) + ' over the last ' + steps + ' ' + unit +
+          (steps === 1 ? '' : 's') + (reversal ? ', moving against the overall trend.' : '.'));
+      }
+      const position = last === high ? 'at the high' : last === low ? 'at the low' :
+        (100 * (1 - last / high)).toFixed(2) + '% below the high';
+      notes.push('Closing prices ranged from ' + usd(low) + ' to ' + usd(high) + ', with the latest ' + position + '.');
+    }
+    if (band) {
+      const [lower, mean, upper] = band;
+      const side = Math.abs(last - mean) < 1e-9 ? 'at' : last > mean ? 'above' : 'below';
+      const zone = last < lower ? 'below the lower Bollinger Band' :
+        last > upper ? 'above the upper Bollinger Band' : 'within the Bollinger Bands';
+      notes.push('The latest price is ' + side + ' the 20-period average of ' + usd(mean) + ' and ' + zone + '.');
+    }
+    body.textContent = notes.join(' ');
+  }
+
   function draw() {
     const width = svg.clientWidth;
     if (!series || !width) return;
@@ -25,6 +64,7 @@ function setupPriceChart(panel) {
     const prices = points.map(p => p[1]);
     const end = points.length - 1;
     let low = Math.min(...prices), high = Math.max(...prices);
+    const priceLow = low, priceHigh = high;
     const bands = [];
     if (toggle.checked) {
       const history = [...(series.prior || []), ...prices];
@@ -39,6 +79,7 @@ function setupPriceChart(panel) {
         high = Math.max(high, mean + spread);
       }
     }
+    describe(prices, priceLow, priceHigh, bands[end]);
     const movementColor = i => i > 0 && prices[i] < prices[i-1] ? '#f46470' : '#30bd83';
     const left = Math.max(usd(low).length, usd(high).length) * 8 + 10, right = width - 9;
     const x = i => end ? left + (right-left)*i/end : (left+right)/2;
@@ -107,6 +148,8 @@ function setupPriceChart(panel) {
       b.style.border = active ? '1px solid #60bfff' : '1px solid var(--line)';
     }
     series = null;
+    analysis.hidden = true;
+    analysis.querySelector("p").textContent = "";
     svg.onpointerdown = svg.onpointermove = null;
     svg.replaceChildren();
     svg.setAttribute('height',0);
@@ -122,7 +165,7 @@ function setupPriceChart(panel) {
         summary.textContent = 'No prices available for this range. Try another range.';
         return;
       }
-      series = data;
+      series = {...data, period};
       const first = data.points[0], last = data.points.at(-1);
       const change = (last[1]/first[1]-1)*100;
       summary.textContent = ticker + ' · ' + usd(last[1]) + (data.points.length > 1 ?
