@@ -6692,8 +6692,9 @@ async function reviewUnmatched(assign){
   let stories=unmatchedStories();
   const selected=new Set();
   const labels=new Map([['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I'],['Other','Outside the Peaks']]);
-  target.replaceChildren(new Option('Automatic','auto'),...[...labels].map(([key,label])=>new Option(label,key)));
   labels.set('Cross-Peak','Cross-Peak');
+  target.replaceChildren(assign?new Option('Automatic','auto'):new Option('Choose peak',''),
+    ...[...labels].map(([key,label])=>new Option(label,key)));
   const current=s=>s.peak||'Other';
   const rankFilter=$('#unmatched-rank-filter');
   const relevanceOf=({relevance_score:score})=>score==null?'Unranked':score>=4?'High':score>=2?'Medium':'Low';
@@ -6717,14 +6718,15 @@ async function reviewUnmatched(assign){
   $('#unmatched-title').textContent=assign?'Assign Peaks':'Analyze or delete unmatched stories';
   $('#unmatched-help').textContent=assign?
     'Automatic checks stories marked Other or blank for Peak keywords. Arrows show proposed changes. Choose a specific Peak to override the selected stories.':
-    'Select stories to find ticker matches, change relevance or permanently delete them. Automatic restores calculated rankings. Published stories cannot be deleted.';
-  target.hidden=save.hidden=!assign;
+    'Select stories to find ticker matches, change peak or relevance, or permanently delete them. Automatic restores calculated rankings. Published stories cannot be deleted.';
+  save.textContent=assign?'Save assignments':'Change peak';
   analyze.hidden=remove.hidden=assign;
   let visible=[],suggestions={},busy=assign;
   function sync(){
     count.textContent=selected.size+' of '+visible.length+' selected';
     all.disabled=busy||selected.size===visible.length;
-    none.disabled=save.disabled=analyze.disabled=remove.disabled=busy||!selected.size;
+    save.disabled=busy||!selected.size||!target.value;
+    none.disabled=analyze.disabled=remove.disabled=busy||!selected.size;
     filter.disabled=rankFilter.disabled=target.disabled=rank.disabled=busy;
     change.disabled=busy||!selected.size||!rank.value;
   }
@@ -6754,7 +6756,7 @@ async function reviewUnmatched(assign){
   updateRanks();
   filter.onchange=()=>{selected.clear();updateRanks();draw()};
   rankFilter.onchange=()=>{selected.clear();draw()};
-  target.onchange=draw;
+  target.onchange=assign?draw:sync;
   all.onclick=()=>{visible.forEach(s=>selected.add(s.url));draw()};
   none.onclick=()=>{selected.clear();draw()};
   const closeHandler=()=>dialog.close();
@@ -6772,6 +6774,7 @@ async function reviewUnmatched(assign){
     entries=[...stories.values()];
     selected.clear();
     rank.value='';
+    if(!assign)target.value='';
     updatePeaks();
     updateRanks();
     lock(false);
@@ -6822,7 +6825,7 @@ async function reviewUnmatched(assign){
     else if(active())lock(false);
   };
   save.onclick=async()=>{
-    if(!valid())return;
+    if(busy||!selected.size||!target.value||!valid())return;
     const urls=[...selected],peak=target.value;
     lock(true);
     try{

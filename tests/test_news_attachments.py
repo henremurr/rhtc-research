@@ -152,6 +152,11 @@ def test_unmatched_peak_preview_and_save(client):
     with closing(news.connect_db()) as db:
         assert dict(db.execute("SELECT url,peak FROM news_items")) == dict(zip(urls, ["Other", "DS/I", "Other"]))
 
+    result = client.post(path, json={"urls": urls[:2], "peak": "Cross-Peak", "save": True})
+    assert result.json()["assignments"] == dict.fromkeys(urls[:2], "Cross-Peak")
+    with closing(news.connect_db()) as db:
+        assert dict(db.execute("SELECT url,peak FROM news_items")) == dict(zip(urls, ["Cross-Peak", "Cross-Peak", "Other"]))
+
 
 def test_bulk_relevance_selection(client):
     urls = [client.post("/api/news/add-content", json={

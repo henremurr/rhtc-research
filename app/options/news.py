@@ -3601,7 +3601,7 @@ async def update_news_relevance(data: NewsRelevanceInput) -> dict[str, Any]:
 
 class UnmatchedPeakRequest(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=50000)
-    peak: Literal["AI/I", "EFM/I", "DS/I", "Other", "auto"] = "auto"
+    peak: Literal["AI/I", "EFM/I", "DS/I", "Other", "Cross-Peak", "auto"] = "auto"
     save: bool = False
 
 
