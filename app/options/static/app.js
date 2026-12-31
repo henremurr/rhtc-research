@@ -5592,7 +5592,9 @@ async function cleanupNewsStories(selection,label,urls){
     if(!window.confirm(`Permanently remove ${eligible} ${label} ${eligible===1?'story':'stories'} from the saved News Feed${scope}?${criteria}${protectedMessage}${rediscovery}`))return;
     const result=await request({selection,urls,preview_token});
     await loadNews({quiet:true});
-    toast(`Removed ${result.deleted} ${label} ${result.deleted===1?'story':'stories'}.`);
+    const message=`Removed ${result.deleted} ${label} ${result.deleted===1?'story':'stories'}.`;
+    toast(message);
+    return message;
   }catch(error){
     toast(error.message||'Could not clean up the News Feed.');
   }finally{
@@ -6687,7 +6689,8 @@ async function reviewUnmatched(assign){
   rank.value='';
   rank.hidden=change.hidden=assign;
   rank.onchange=sync;
-  const stories=unmatchedStories(),selected=new Set();
+  let stories=unmatchedStories();
+  const selected=new Set();
   const labels=new Map([['AI/I','AI/I'],['EFM/I','EFM/I'],['DS/I','DS/I'],['Other','Outside the Peaks']]);
   target.replaceChildren(new Option('Automatic','auto'),...[...labels].map(([key,label])=>new Option(label,key)));
   labels.set('Cross-Peak','Cross-Peak');
@@ -6702,9 +6705,15 @@ async function reviewUnmatched(assign){
         new Option(level+' · '+withinPeak.filter(s=>relevanceOf(s)===level).length,level)));
     rankFilter.value=prior;
   }
-  const entries=[...stories.values()];
+  let entries=[...stories.values()];
+  function updatePeaks(){
+    const prior=filter.value;
   filter.replaceChildren(new Option('All Peaks · '+entries.length,''),
     ...[...labels].map(([key,label])=>new Option(label+' · '+entries.filter(s=>current(s)===key).length,key)));
+    filter.value=prior;
+  }
+  filter.value='';
+  updatePeaks();
   $('#unmatched-title').textContent=assign?'Assign Peaks':'Analyze or delete unmatched stories';
   $('#unmatched-help').textContent=assign?
     'Automatic checks stories marked Other or blank for Peak keywords. Arrows show proposed changes. Choose a specific Peak to override the selected stories.':
@@ -6750,17 +6759,37 @@ async function reviewUnmatched(assign){
   none.onclick=()=>{selected.clear();draw()};
   const closeHandler=()=>dialog.close();
   close.onclick=closeHandler;
+  dialog.oncancel=event=>event.preventDefault();
+  const active=()=>dialog.open&&close.onclick===closeHandler;
+  function lock(value){
+    busy=rows.inert=value;
+    sync();
+  }
+  function refresh(message){
+    if(!active())return;
+    const top=rows.scrollTop,outer=dialog.scrollTop;
+    stories=unmatchedStories();
+    entries=[...stories.values()];
+    selected.clear();
+    rank.value='';
+    updatePeaks();
+    updateRanks();
+    lock(false);
+    draw();
+    rows.scrollTop=top;
+    dialog.scrollTop=outer;
+    count.textContent+=' · '+message;
+  }
   const valid=()=>{
     const latest=unmatchedStories();
     if([...selected].every(url=>latest.get(url)===stories.get(url)))return true;
-    dialog.close();
-    toast('News changed. Review the current unmatched stories again.');
+    refresh('News changed. Review the updated list.');
     return false;
   };
   analyze.onclick=()=>{
     if(!valid())return;
-    dialog.close();
-    discoverStories(new Map([...selected].map(url=>[url,stories.get(url)])));
+    discoverStories(new Map([...selected].map(url=>[url,stories.get(url)])),
+      ()=>refresh('Ticker matches applied.'));
   };
   change.onclick=async()=>{
     if(busy||!selected.size||!rank.value||!valid())return;
@@ -6775,9 +6804,8 @@ async function reviewUnmatched(assign){
       });
       const data=await response.json();
       if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not update relevance.');
-      if(close.onclick===closeHandler)dialog.close();
       await loadNews({quiet:true});
-      toast('Relevance set to '+relevance+' for '+data.updated+' '+(data.updated===1?'story':'stories')+'.');
+      refresh('Relevance set to '+relevance+' for '+data.updated+' '+(data.updated===1?'story':'stories')+'.');
     }catch(error){
       if(close.onclick!==closeHandler||!dialog.open){toast(error.message);return}
       busy=false;
@@ -6786,41 +6814,49 @@ async function reviewUnmatched(assign){
       count.textContent=error.message;
     }
   };
-  remove.onclick=()=>{
+  remove.onclick=async()=>{
     if(!valid())return;
-    dialog.close();
-    cleanupNewsStories('selected','selected unmatched',[...selected]);
+    lock(true);
+    const message=await cleanupNewsStories('selected','selected unmatched',[...selected]);
+    if(message)refresh(message);
+    else if(active())lock(false);
   };
   save.onclick=async()=>{
     if(!valid())return;
     const urls=[...selected],peak=target.value;
-    dialog.close();
+    lock(true);
     try{
       const changes=await assignStoryPeaks(urls,peak,true);
       for(const [url,value] of Object.entries(changes))stories.get(url).peak=value;
       if($('#news-peak').value==='All')renderNewsTopicMap(topicMapStories);
       else await loadNews({quiet:true});
-      toast('Peak assignments changed: '+Object.keys(changes).length);
-    }catch(error){toast(error.message)}
+      for(const url of urls)delete suggestions[url];
+      refresh('Peak assignments changed: '+Object.keys(changes).length);
+    }catch(error){
+      if(active()){lock(false);count.textContent=error.message}
+    }
   };
   rows.inert=false;
   rows.replaceChildren();
   sync();
   dialog.showModal();
-  if(assign){
+  if(assign&&entries.length){
     count.textContent='Checking Peaks…';
     try{suggestions=await assignStoryPeaks([...stories.keys()],'auto',false)}
-    catch(error){if(dialog.open&&close.onclick===closeHandler){dialog.close();toast(error.message)}return}
+    catch(error){
+      if(active())count.textContent=error.message;
+      return;
+    }
     if(!dialog.open||close.onclick!==closeHandler)return;
-    busy=false;
   }
+  busy=false;
   draw();
 }
 
 $('#news-assign-peaks').onclick=()=>reviewUnmatched(true);
 $('#news-discover').onclick=()=>reviewUnmatched(false);
 
-async function discoverStories(stories){
+async function discoverStories(stories,onApplied){
   const dialog=$('#discovery-dialog'),status=$('#discovery-status'),results=$('#discovery-results');
   const apply=$('#discovery-apply'),controller=new AbortController();
   const urls=[...stories.keys()],matches=[];
@@ -6880,6 +6916,7 @@ async function discoverStories(stories){
       selectedNewsGroups.clear();
       topicMapMode='map';
       renderNewsTopicMap(topicMapStories);
+      onApplied();
     };
   }catch(error){
     if(!controller.signal.aborted)status.textContent=error.message;
