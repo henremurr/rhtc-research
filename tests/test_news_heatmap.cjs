@@ -206,3 +206,17 @@ test('industry groups keep company classifications intact and ignore story vocab
   assert.equal(ctx.classifyNewsTickers(Object.keys(many),many,15).length,15);
   assert.equal(ctx.classifyNewsTickers(Object.keys(many),many,Infinity).length,22);
 });
+
+test('industry browsing leaves tickers unselected and ticker picks retain only industries sharing stories',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('let topicMapStories=[];'),source.indexOf('async function renderNewsClasses')),ctx);
+  vm.runInContext(`newsMapGrouping='ticker';
+    topicMapStories=[{tickers:['A','B']},{tickers:['C']}];
+    const groups=classifyNewsTickers(['A','B','C'],{A:{industry:'Tech'},B:{industry:'Power'},C:{industry:'Media'}},10);
+    groups.forEach(g=>toggleNewsIndustry(g.label));`,ctx);
+  assert.equal(vm.runInContext('selectedNewsGroups.size',ctx),0);
+  vm.runInContext("selectedNewsGroups.add('A');narrowNewsIndustries(groups)",ctx);
+  assert.deepEqual(Array.from(vm.runInContext('selectedNewsIndustries',ctx)).sort(),['Power','Tech']);
+  vm.runInContext("toggleNewsIndustry('Media')",ctx);
+  assert.equal(vm.runInContext('selectedNewsGroups.size',ctx),0);
+});

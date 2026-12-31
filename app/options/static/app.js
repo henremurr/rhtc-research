@@ -4750,6 +4750,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshNew
 let topicMapStories=[];
 let topicMapMode='map';
 const selectedNewsGroups=new Set();
+const selectedNewsIndustries=new Set();
 let newsMapGrouping='topic';
 let newsTickerOrder='ticker';
 const selectedNewsTickerAccounts=new Set();
@@ -4779,6 +4780,7 @@ function updateNewsTickerAccountOptions(){
 }
 function applyNewsTickerAccountFilter(){
   syncNewsTickerAccountLabel();
+  selectedNewsIndustries.clear();
   selectedNewsGroups.clear();
   topicMapMode='map';
   renderNewsTopicMap(topicMapStories);
@@ -4794,6 +4796,7 @@ function newsGroupNames(story,grouping=newsMapGrouping,allowed=null){
 function setNewsMapGrouping(grouping){
   if(grouping===newsMapGrouping)return;
   newsMapGrouping=grouping;
+  selectedNewsIndustries.clear();
   selectedNewsGroups.clear();
   topicMapMode='map';
   $('#group-news-topic').setAttribute('aria-pressed',String(grouping==='topic'));
@@ -4848,6 +4851,23 @@ function classifyNewsTickers(names,context,limit){
   return groups;
 }
 
+function toggleNewsIndustry(label){
+  if(selectedNewsIndustries.has(label))selectedNewsIndustries.delete(label);
+  else selectedNewsIndustries.add(label);
+  selectedNewsGroups.clear();
+}
+
+function narrowNewsIndustries(groups){
+  if(!selectedNewsGroups.size)return;
+  const related=new Set();
+  for(const story of storiesInSelectedNewsGroups()){
+    for(const ticker of newsGroupNames(story,'ticker'))related.add(ticker);
+  }
+  for(const group of groups){
+    if(!group.members.some(name=>related.has(name)))selectedNewsIndustries.delete(group.label);
+  }
+}
+
 async function renderNewsClasses(counts,map){
   $('#industry-account-actions').hidden=true;
   const version=++classRenderVersion;
@@ -4879,13 +4899,9 @@ async function renderNewsClasses(counts,map){
     details.append(summary,breakdown);
     status.append(details);
   }
-  function sync(){
-    for(const [i,button] of [...grid.children].entries()){
-      const members=groups[i].members;
-      const n=members.filter(name=>selectedNewsGroups.has(name)).length;
-      button.setAttribute('aria-pressed',n===members.length?'true':n?'mixed':'false');
-    }
-  }
+  const labels=new Set(groups.map(group=>group.label));
+  for(const label of selectedNewsIndustries)if(!labels.has(label))selectedNewsIndustries.delete(label);
+  narrowNewsIndustries(groups);
   for(const {label,members} of groups){
     const button=document.createElement('button');
     button.type='button';
@@ -4897,8 +4913,7 @@ async function renderNewsClasses(counts,map){
     count.textContent=members.length+(members.length===1?' ticker':' tickers');
     button.append(title,count);
     button.addEventListener('click',()=>{
-      const clear=members.every(name=>selectedNewsGroups.has(name));
-      for(const name of members)clear?selectedNewsGroups.delete(name):selectedNewsGroups.add(name);
+      toggleNewsIndustry(label);
       topicMapMode='map';
       drawMembers();
       updateTopicMapSelection();
@@ -4907,14 +4922,23 @@ async function renderNewsClasses(counts,map){
     grid.append(button);
   }
   function drawMembers(){
-    sync();
-    const visible=new Set(groups.filter(g=>g.members.some(name=>selectedNewsGroups.has(name))).flatMap(g=>g.members));
+    for(const [i,button] of [...grid.children].entries()){
+      button.setAttribute('aria-pressed',String(selectedNewsIndustries.has(groups[i].label)));
+    }
+    const visible=new Set(groups.filter(g=>selectedNewsIndustries.has(g.label)).flatMap(g=>g.members));
     $('#industry-account-actions').hidden=!visible.size;
     $('#industry-account').onclick=()=>openIndustryAccount([...visible].sort());
     renderTickerMap(new Map([...counts].filter(([name])=>visible.has(name)||name==='No ticker matched')),map);
   }
   drawMembers();
-  map.onclick=sync;
+  map.onclick=event=>{
+    const before=selectedNewsIndustries.size;
+    narrowNewsIndustries(groups);
+    if(before===selectedNewsIndustries.size)return;
+    const focused=event.target.closest('button')?.querySelector('strong')?.textContent;
+    drawMembers();
+    [...map.children].find(tile=>tile.querySelector('strong')?.textContent===focused)?.focus({preventScroll:true});
+  };
 }
 
 function renderTickerMap(counts,map){
@@ -5062,8 +5086,8 @@ function updateTopicMapSelection(){
   $('#list-selected-news').disabled=!count;
   $('#list-selected-news').setAttribute('aria-pressed',String(topicMapMode==='selected'));
   $('#list-all-news').hidden=Boolean(count);
-  $('#clear-selected-news').hidden=!count;
-  $('#clear-selected-news').textContent='Clear '+newsMapGrouping+' selection';
+  $('#clear-selected-news').hidden=!count&&!selectedNewsIndustries.size;
+  $('#clear-selected-news').textContent=count?'Clear '+newsMapGrouping+' selection':'Clear industry selection';
   $('#delete-selected-news').disabled=!count||newsCleanupRunning;
   updateNewsFactCheckControls();
   $('#news-topic-selection').textContent=count?`${count} ${newsMapGrouping}${count===1?'':'s'} selected`:'';
@@ -5149,6 +5173,7 @@ document.addEventListener('rhtc:watchlist-changed',()=>{
   if(newsMapGrouping==='ticker')renderNewsTopicMap(topicMapStories);
 });
 $('#news-class-count').addEventListener('change',()=>{
+  selectedNewsIndustries.clear();
   selectedNewsGroups.clear();
   topicMapMode='map';
   renderNewsTopicMap(topicMapStories);
@@ -5180,6 +5205,7 @@ $('#list-all-news').addEventListener('click',()=>{
 });
 
 $('#clear-selected-news').addEventListener('click',()=>{
+  selectedNewsIndustries.clear();
   selectedNewsGroups.clear();
   topicMapMode='map';
   renderNewsTopicMap(topicMapStories);
@@ -6680,6 +6706,7 @@ $('#news-discover').onclick=async()=>{
         (story.tickers??=[]).push(match.ticker);
       }
       dialog.close();
+      selectedNewsIndustries.clear();
       selectedNewsGroups.clear();
       topicMapMode='map';
       renderNewsTopicMap(topicMapStories);
