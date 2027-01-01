@@ -2147,9 +2147,13 @@ body:not(.news-mode) .dashboard-navigation :is(.news-status, #scan-news) { displ
   min-width:0;white-space:normal;overflow-wrap:anywhere
 }
 @media (min-width:761px){
-  #symbols-modal .symbol-manager-toolbar{gap:6px}
+  #symbols-modal .symbol-manager-toolbar{gap:6px;flex-wrap:nowrap;overflow-x:auto;padding-block:3px}
+  #symbols-modal .symbol-manager-filter:not(.symbol-order-control){flex:1 1 210px;min-width:135px;max-width:250px}
+  #symbols-modal #symbol-peak-filter{width:100%;min-width:0}
+  #symbols-modal .symbol-order-control{flex:none}
+  #symbols-modal #symbol-filter{min-width:0}
   #symbols-modal .symbol-manager-filter{gap:4px}
-  #symbols-modal .symbol-manager-toolbar .searchbox{flex:0 1 105px;min-width:58px}
+  #symbols-modal .symbol-manager-toolbar .searchbox{flex:0 0 110px;min-width:0;padding-inline:4px;gap:2px}
   #symbols-modal .symbol-manager-summary{flex:0 0 auto;gap:4px}
   #symbols-modal .symbol-total-value{gap:4px;padding:5px}
   #symbols-modal .buffett-screen-controls button{flex-shrink:0;white-space:nowrap}
@@ -3121,3 +3125,21 @@ body.news-mode .income-timeline { display: none; }
 .stock-edgar-grid .quarter-data th[scope=rowgroup] {white-space:nowrap}
 .stock-edgar-grid .quarter-data tbody {border-top:1px solid #364657}
 .stock-edgar-grid .quarter-data thead th {color:#a7ddff;font-weight:600}
+
+@media (min-width:761px) and (max-width:1179px){
+  #symbols-modal .symbol-manager-filter > span{display:none}
+  #symbols-modal .symbol-manager-filter:not(.symbol-order-control){min-width:100px}
+  #symbols-modal .symbol-total-value{padding-inline:3px;gap:3px}
+  #symbols-modal .symbol-total-value span{font-family:var(--sans)}
+}
+.symbol-total-value .total-short{display:none}
+@media (min-width:761px) and (max-width:999px){
+  #symbols-modal .total-full{display:none}
+  #symbols-modal .total-short{display:inline}
+  #symbols-modal .symbol-manager-toolbar{gap:3px}
+  #symbols-modal .symbol-manager-toolbar .searchbox{flex-basis:80px}
+  #symbols-modal .searchbox > span{display:none}
+  #symbols-modal .symbol-order-control select{width:70px;min-width:0}
+  #symbols-modal .symbol-total-value{padding-inline:1px;border:none}
+  #symbols-modal .symbol-total-value b{font-family:var(--sans);font-variant-numeric:tabular-nums}
+}
