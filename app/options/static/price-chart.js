@@ -196,23 +196,40 @@ function setupPriceChart(panel) {
     const {rows, hits, lead, mixed, direction, strength} = series.scan;
     const {rsi,macd,signal,spread,cross} = series.scan.indicators;
     const readings = document.createElement('div');
-    readings.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0';
-    function reading(name,value) {
+    readings.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px 18px;margin:8px 0';
+    function reading(name,value,meaning) {
       const item = document.createElement('span');
       const label = document.createElement('strong');
       label.textContent = name + ' · ';
       item.append(label,value);
+      const note = document.createElement('small');
+      note.style.display = 'block';
+      note.textContent = meaning;
+      item.append(note);
       readings.append(item);
     }
     reading('RSI (14)',rsi === null ? 'Needs 15 closes' : rsi.toFixed(1) +
-      (rsi >= 70 ? ' overbought' : rsi <= 30 ? ' oversold' : rsi > 50 ? ' positive' : rsi < 50 ? ' negative' : ' neutral'));
+      (rsi >= 70 ? ' overbought' : rsi <= 30 ? ' oversold' : rsi > 50 ? ' positive' : rsi < 50 ? ' negative' : ' neutral'),
+      rsi === null ? 'Compares recent gains and losses.' :
+      rsi >= 70 ? 'Strong gains may leave the price vulnerable to a pullback.' :
+      rsi <= 30 ? 'Heavy losses may set up a rebound.' :
+      rsi > 50 ? 'Recent gains outweigh losses.' : rsi < 50 ? 'Recent losses outweigh gains.' : 'Gains and losses are balanced.');
     reading('MACD (12, 26, 9)',signal === undefined ? 'Needs 34 closes' :
-      macd.toFixed(3) + (macd > signal ? ' above' : macd < signal ? ' below' : ' at') + ' signal ' + signal.toFixed(3));
+      macd.toFixed(3) + (macd > signal ? ' above' : macd < signal ? ' below' : ' at') + ' signal ' + signal.toFixed(3),
+      signal === undefined ? 'Tracks shifts in price momentum.' :
+      macd > signal ? 'Momentum favors buyers.' : macd < signal ? 'Momentum favors sellers.' : 'Momentum has no clear direction.');
     reading('20/50 SMA',spread === null ? 'Needs 50 closes' : cross === 1 ? 'Crossed above' :
-      cross === -1 ? 'Crossed below' : spread > 0 ? '20 above 50' : spread < 0 ? '20 below 50' : 'Equal');
+      cross === -1 ? 'Crossed below' : spread > 0 ? '20 above 50' : spread < 0 ? '20 below 50' : 'Equal',
+      spread === null ? 'Compares average prices over 20 and 50 periods.' :
+      cross === 1 ? 'The shorter average just moved above the longer one, a bullish shift.' :
+      cross === -1 ? 'The shorter average just fell below the longer one, a bearish shift.' :
+      spread > 0 ? 'Recent prices are higher than the longer-term average.' :
+      spread < 0 ? 'Recent prices are lower than the longer-term average.' : 'Both periods have the same average price.');
     const volume = h => h.volumeRatio == null ? 'Unavailable' : h.volumeRatio.toFixed(2) +
       '× average' + (h.volumeRatio >= 1.5 ? ' (confirmed)' : ' (unconfirmed)');
-    if (lead && !mixed) reading('Breakout volume',volume(lead));
+    if (lead && !mixed) reading('Breakout volume',volume(lead),
+      lead.volumeRatio == null ? 'Too little data to check trading activity.' :
+      lead.volumeRatio >= 1.5 ? 'Heavy trading supports the breakout.' : 'Trading volume falls short of confirmation.');
     const levels = h => {
       const target = h.trigger + h.direction * h.range;
       return 'Trigger ' + usd(h.trigger) + ' · Invalidation ' + usd(h.stop) +
