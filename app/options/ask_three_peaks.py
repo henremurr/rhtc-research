@@ -299,6 +299,18 @@ def collect_evidence(question, history, dashboard_context=None):
                     url=f"/options/api/{route}/reports/{quote(symbol, safe='')}")
             if missing:
                 gaps.append(f"No saved {kind} found for {', '.join(sorted(missing))}.")
+        for ticker in sorted(selected)[:5]:
+            for day, interval, direction, raw in db.execute(
+                "SELECT day,interval,direction,report FROM breakout_reports WHERE symbol=? ORDER BY day DESC LIMIT 10",
+                (ticker,),
+            ):
+                if dashboard_context and not evidence_in_period(day, dashboard_context):
+                    continue
+                report = json.loads(raw)
+                add("Breakout research", f"{ticker} · failed {direction} breakout ({interval})",
+                    {"summary": report["summary"], "sources": report["citations"][:3], "limitations": report["gaps"]},
+                    date=day, url="/options/", limit=1800)
+                break
         scoped_symbols = {row["symbol"] for row in watchlist}
         earnings_symbols = (selected or held) & scoped_symbols
         for row in [dict(r) for r in db.execute("SELECT * FROM ticker_earnings ORDER BY updated_at DESC")

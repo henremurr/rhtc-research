@@ -177,6 +177,65 @@ async function showBriefingCompany(box, symbol, signal) {
   }
 }
 
+function openBreakoutResearch(query) {
+  const dialog = document.createElement('dialog');
+  dialog.style.cssText = 'background:var(--panel,#18212c);color:inherit;border:1px solid var(--line);border-radius:10px;width:min(680px,85vw);max-height:80vh;overflow:auto;overflow-wrap:anywhere;line-height:1.5';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = 'Close';
+  close.style.float = 'right';
+  close.onclick = () => dialog.close();
+  const title = document.createElement('strong');
+  title.textContent = query.symbol + ' · Failed ' + query.direction + ' breakout · ' + query.day + ' (' + query.interval + ')';
+  const body = document.createElement('div');
+  body.setAttribute('aria-live','polite');
+  const refresh = document.createElement('button');
+  refresh.type = 'button';
+  refresh.textContent = 'Refresh research';
+  dialog.append(close,title,body,refresh);
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  function line(text,url) {
+    const p = document.createElement('p');
+    p.style.whiteSpace = 'pre-line';
+    if (/^https?:\/\//i.test(url)) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.color = 'inherit';
+      a.textContent = text;
+      p.append(a);
+    } else p.textContent = text;
+    body.append(p);
+  }
+  async function load(force) {
+    refresh.disabled = true;
+    body.textContent = 'Checking saved research and searching the web…';
+    try {
+      const res = await fetch('/options/api/breakout-research', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({...query,refresh:force})});
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      body.replaceChildren();
+      if (data.created_at) line('Saved ' + new Date(data.created_at).toLocaleString());
+      for (const gap of data.gaps) line(gap);
+      line(data.summary);
+      if (data.citations.length) line('Web sources');
+      for (const c of data.citations) line(c.title,c.url);
+      line('Saved evidence · ' + data.saved.length);
+      for (const r of data.saved) line([r.date.slice(0,10),r.kind,r.source,r.title,r.text].filter(Boolean).join(' · '),r.url);
+    } catch {
+      body.textContent = 'Research unavailable. Please try again.';
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+  refresh.onclick = () => load(true);
+  load(false);
+}
+
 function setupPriceChart(panel) {
   const svg = panel.querySelector('svg');
   const toggle = panel.querySelector('[data-bands]');
@@ -206,6 +265,13 @@ function setupPriceChart(panel) {
     const returns = document.createElement('small');
     returns.textContent = 'Change from breakout at ' + usd(breakout) + ' · At failure ' + change(close) +
       ' · Latest ' + change(series.points.at(-1)[1]);
+    const research = document.createElement('button');
+    research.type = 'button';
+    research.textContent = 'Research';
+    research.style.cssText = 'margin-left:10px;min-height:36px;padding:5px 12px;cursor:pointer';
+    research.onclick = () => openBreakoutResearch({symbol:ticker, day:date.slice(0,10), interval:series.interval,
+      direction:hit.direction > 0 ? 'bullish' : 'bearish', close, stop:hit.stop});
+    label.after(research);
     container.append(note, returns);
   }
 
