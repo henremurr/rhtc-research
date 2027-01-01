@@ -134,6 +134,40 @@ function showDecision(box, ticker, series, context, rows, abortSignal) {
   };
 }
 
+async function showBriefingCompany(box, symbol, signal) {
+  const heading = document.createElement('summary');
+  heading.textContent = 'About the company · ' + symbol;
+  const body = document.createElement('div');
+  body.style.cssText = 'margin-top:6px;overflow-wrap:anywhere';
+  body.setAttribute('role', 'status');
+  body.textContent = 'Loading company profile…';
+  box.replaceChildren(heading, body);
+  try {
+    const response = await fetch('/options/api/company-profile/' + encodeURIComponent(symbol), {signal});
+    if (!response.ok) throw Error();
+    const info = await response.json();
+    if (signal.aborted) return;
+    if (info.name && info.name !== symbol) heading.textContent += ' · ' + info.name;
+    const location = [info.city, info.state, info.country].filter(Boolean).join(', ');
+    body.textContent = [info.industry, location].filter(Boolean).join(' · ');
+    if (/^https?:\/\//i.test(info.website)) {
+      const link = document.createElement('a');
+      link.href = info.website;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.color = 'inherit';
+      link.textContent = 'Official website ↗';
+      body.append(body.textContent ? ' · ' : '', link);
+    }
+    const description = document.createElement('p');
+    description.style.margin = '5px 0 0';
+    description.textContent = info.description?.trim() || 'No business description is available for ' + symbol + '.';
+    body.append(description);
+  } catch {
+    if (!signal.aborted) body.textContent = 'Company profile unavailable for ' + symbol + '.';
+  }
+}
+
 function setupPriceChart(panel) {
   const svg = panel.querySelector('svg');
   const toggle = panel.querySelector('[data-bands]');
@@ -510,8 +544,16 @@ function setupPriceChart(panel) {
   const showModal = setupPriceChart(modal);
   const showInline = setupPriceChart(inline);
   document.addEventListener('rhtc:holding-opened', ({detail}) => showModal(detail.symbol, () => quoteHoldingRows(detail.symbol, detail.accounts || [])));
+  const about = document.createElement('details');
+  about.open = true;
+  about.style.cssText = 'border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px';
+  inline.prepend(about);
+  let profileRequest;
   window.showBriefingPriceChart = (symbol, before, positions, briefing) => {
     before.before(inline);
+    profileRequest?.abort();
+    profileRequest = new AbortController();
+    void showBriefingCompany(about, symbol, profileRequest.signal);
     showInline(symbol, positions, briefing);
   };
 })();
