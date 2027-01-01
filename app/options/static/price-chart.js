@@ -294,8 +294,8 @@ function setupPriceChart(panel) {
   let positions, context;
   const decision = document.createElement('section');
   decision.hidden = true;
-  decision.style.cssText = 'border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px';
-  panel.prepend(decision);
+  decision.style.cssText = 'border-top:1px solid var(--line);padding-top:10px;margin-top:10px';
+  analysis.before(decision);
   function investorNotes(prices, band) {
     const box = analysis.querySelector('[data-investor]');
     box.replaceChildren();
