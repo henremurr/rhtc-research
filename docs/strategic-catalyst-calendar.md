@@ -33,3 +33,7 @@ The calendar worker uses the application's persistent SQLite data directory. `RH
 
 Railway deploys the production branch. After merging, check the Railway deployment record for the merge SHA and a successful deployment. Run or inspect **Production dashboard smoke** in GitHub Actions to verify the production health response, sign-in page, and rejection of unauthenticated dashboard review and refresh requests.
 
+
+## Manual entries and removal
+
+Choose **Create calendar event** and supply the date and text. Manual events appear alongside generated occurrences. Open the details and confirm **Remove** to delete a manual entry across views. For generated entries the server stores a dismissal by occurrence ID. Removing one occurrence leaves other dates and the source record intact. Changing a view or filter does not undo a removal.

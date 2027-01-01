@@ -6,3 +6,7 @@ Save the independent automatic enablement and interval for each provider (1–48
 Settings and the last research attempt persist on the existing Railway data volume. A new catalog scan pins its minimum for the full scan, including resumptions. Changing settings never deletes historical data; existing completed catalog results remain visible until replaced. Provider-reported volume units differ. Pausing prevents future automatic discovery/research, not work already running or separately controlled shadow quotes and maintenance. No new paid services or orders are introduced.
 
 The status cards show last completed catalog, count, pinned floor, next eligible attempt and AI request usage. Existing passkey authentication protects read/write endpoints; mutations require the scheduler action header. To revert application code, deploy the prior stable build; the scheduler settings database is additive and does not change historical records.
+
+## Check progress
+
+While visible, the scheduler refreshes status every 15 seconds. Compare the page count and last update across refreshes. A stalled-update warning calls for inspection. Avoid restarting a scan solely because the previous completed catalog is still visible. Compare the active floor with the completed floor before investigating a change in counts. On the markets page, expand **AI Research Briefing** for ranked saved results. Check the research timestamp and the provider resolution rules independently of discovery progress.

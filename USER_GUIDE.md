@@ -1,9 +1,13 @@
 # RHTC Three Peaks Research Platform — User Guide
 
-**For:** RHTC internal research users<br>
-**Stable release:** v2026.12.12<br>
-**Last checked against source:** December 12, 2026, through PR #602<br>
-**Documentation update:** December 12, 2026<br>
+**For:** RHTC internal research users
+
+**Stable release:** v2027.01.01
+
+**Last checked against source:** January 1, 2027, application revision ad54929
+
+**Documentation update:** January 1, 2027
+
 **Application:** Covered Call Screener / Income Engine and RHTC News Feed
 
 ## Table of contents
@@ -48,9 +52,27 @@ The header shows the watchlist universe size, calls to review, median bid yield,
 
 ## Stable release baseline
 
-**v2026.12.12** is the December 12 stable production baseline. It includes the reconciled Income Timeline and Trade Sheet, multi-account income reports, covered-call selection and navigation, and server-verified Forward Intelligence Score adjustments.
+**v2027.01.01** is the January 1, 2027 stable release. Start in the briefing to review holdings, open a ticker to compare calls, then check saved research and reports before acting.
 
-The source baseline is `stable/v2026.12.12`. The November baselines remain available at `stable/v2026.11.22` and `stable/v2026.11.15`. Infrastructure Audit identifies the approved baseline and the running Railway commit. Application data is stored separately on the persistent Railway volume.
+### Read the Three Peaks Intelligence Briefing
+
+1. Start with **Heat map**, **360 days** and **Show All**. Choose accounts or a saved filter, then narrow the signals. Tiles show shares for the selected accounts and the last available price, which may be delayed. Use **List** for a row view.
+2. Select a tile. **Score card** explains review priority. A high score can reflect risk, opportunity or conflicting evidence. Like, Neutral and Dislike capture your assessment. Select the same thumb again to clear it.
+3. Read **Investment decision summary** above Price history. It compares the overall move and the final quarter of the selected range with recent quarterly revenue and operating margin. Improving results and rising prices can support adding. Weakening results and falling prices prompt a trim review for holders. Missing cash flow, debt or comparable results reduce confidence. These rules do not forecast returns.
+4. Start at **All time** or choose 1D through 5Y or YTD. Move the chart selector to measure the change from that observation to the latest price. Changing the range recalculates the commentary. Moving the selector changes the comparison only. Flat or rising segments are green and falling segments red.
+5. The dashed cost line uses total recorded share cost divided by total shares across selected holdings. Green means the latest price is at or above cost. Red means below. Missing purchase prices suppress the line. Optional Bollinger Bands show a 20-observation mean and two standard deviations on each side.
+6. Expand **Position details and trade scenarios** for account exposure. **Check call bids** looks for the nearest qualifying expiry above the chart price and at or above recorded cost. The example uses one standard contract. Check the spread, expiry, open calls, fees and assignment risk before trading. The blue ticker opens the full quote and alternatives.
+7. Use **Quarterly charts** and **Data** to check the reporting dates and figures. Missing values are unknown. Review the evidence date before relying on a saved executive summary. The portfolio rebalancing panel models scenarios for review.
+
+### Review filings and public records
+
+In SEC EDGAR, filter by account, Peak and analysis state. Review the filing scope before using **Analyze all**. Compare tickers and inspect the underlying filings before drawing conclusions. News Source Manager also provides government publications, lobbying disclosures and federal obligations. Cross-source evidence helps identify related records. Experimental early warnings require independent verification. A lobbying filing or an obligation alone does not establish future revenue.
+
+### Maintain the catalyst calendar
+
+In Three Peaks review, open **Strategic Catalyst Calendar**, choose **Create calendar event**, enter a date and text, and save. Open the event to remove it. Confirming removal deletes a manual event across views. For a generated item it dismisses the selected occurrence while retaining the source record.
+
+The source baseline is `stable/v2027.01.01`. The prior baseline is `stable/v2026.12.12`. The November baselines remain available at `stable/v2026.11.22` and `stable/v2026.11.15`. Infrastructure Audit identifies the approved baseline and the running Railway commit. Application data is stored separately on the persistent Railway volume.
 
 ## Sign in and navigate
 
@@ -67,6 +89,8 @@ On phones, the page is designed to scroll as a single page. Full-screen controls
 | Log out | Ends the signed-in session |
 
 ## Manage watchlist data
+
+Watchlist Manager supports up to 3,000 ticker and account pairs. Filter, order or search the list and review premium, position cost and current value in the toolbar. Narrow screens abbreviate the totals. Verify any prefilled price and quantity against your records before saving.
 
 Open **Watchlist Manager** from the Income Engine toolbar. The manager edits the shared server-side RHTC list, so a saved change is available to other signed-in browsers using the same deployment.
 
@@ -111,10 +135,10 @@ The screener estimates covered-call candidates for symbols in the watchlist.
 | **Refresh quotes** | Reloads the watchlist screen and updates the displayed quote timestamp. The regular button also requests an updated research note. |
 | **Auto reload** | Refreshes the screen every 30 seconds, 1, 3, 5, 10, or 30 minutes. **Off** disables automatic refresh. The choice is remembered in this browser. |
 | **Search ticker** | Filters the screener by ticker text. |
-| **Peak / watchlist filter** | Defaults to holdings across all accounts. Select one or more account or peak filters. A holding that matches multiple selected filters appears once. |
+| **Peak / watchlist filter** | Check the active account before screening. Use the filter to create accounts or save a reusable selection. Select one or more account or peak filters. A holding that matches multiple selected filters appears once. |
 | **Stock / 5** and **Call / 5** | Choose **Missing** to focus on rows without a stock or call rating; **All** includes rated and unrated rows. |
 | **Rows** | Limits the number of rows rendered: 10, 30, 60, 90, or All. |
-| **Invest** | Sets the approximate maximum dollars allocated per 100-share call position. The suggested quantity is the whole-number count of 100-share units under Invest divided by the stock price. |
+| **Invest** and **Level** | Level sizes displayed pinned calls by truncating Invest divided by (last price × 100). For example, $10,000 at $42.77 gives two contracts. Standard accounts remain limited by covered shares. Custom accounts can model quantities beyond holdings. |
 | **Order by** | Sorts by estimated income, combined RHTC score, stock score, call score, bid yield, expiration timing, open interest, implied volatility, or ticker. |
 
 Use the **DTE dropdown** between **Previous** and **Next** to jump to any of the 11 existing expiration windows, from **0–7 DTE** through **70+ DTE**. Previous and Next step through the same ranges, and selecting a range refreshes the displayed results. **Loading watchlist…** pulses gold while quotes load and stays steady gold with Reduce Motion enabled. The screener chooses the nearest listed expiration on or after today and the closest out-of-the-money call above the share price for each symbol in the selected window.
@@ -148,6 +172,8 @@ Use the selected calls in the Options screener to build both reports. Saved cont
 When a saved contract has premium but lacks quantity or a usable quote, the premium remains visible and dependent amounts show a dash. Calls without a usable expiration month appear under **Expiration unavailable**. Open **Trade Sheet** for the report preview, then use its PDF controls. If your session expires while preparing the PDF, sign in and use the retry action in the preview.
 
 ## Analyze stocks and calls
+
+**Pin best I/DTE** uses midpoint income per day for displayed eligible covered tickers and preserves existing pins. In the stock screen, load alternatives, select up to 24 and compare. **Premium / DTE** uses total bid premium divided by days to expiration. The pinned row appears blue. Pinning a candidate saves a selection without placing an order. Review the borrowing assumption, roll costs and existing commitments. **Assume 100** models a hypothetical lot.
 
 Select a ticker to open its quote and option details.
 
@@ -183,6 +209,11 @@ Use the ticker’s deep-analysis action where available to open a longer watchli
 Research ratings and impact statements are analytical judgments, not price targets or personalized investment advice. Review the source links and quote freshness yourself.
 
 ## Use the news feed
+
+- Use **SCAN** to retrieve stories and **Refresh saved news** to reload stored results. With **Paste or upload story**, choose Peak, Topic and Rank or leave each automatic. Check OCR text and figures before relying on them.
+- Industry selections show available tickers. Selecting a ticker clears groups without shared stories. In the ticker view use **Assign Peaks** for unmatched items and review the classifications.
+- In **Analyze or delete unmatched stories**, filter by Peak and relevance before selecting rows. Apply **Change peak** or **Change relevance** to the selection. Automatic restores calculated relevance. Review potential ticker matches before applying them. Applied matches last until news reloads. Use **Close** when finished. Permanent deletion removes saved stories and excludes protected published items.
+- If fact checks pause, inspect the budget and failure reasons before retrying selected items.
 
 Choose the News icon. The page contains saved stories and provides controls to search for new material.
 
@@ -285,6 +316,8 @@ Multiple groups can remain expanded at once. Changing an entry's displayed name 
 **Cross-device persistence:** the browser saves menu layout locally for immediate use and also sends it to the application's server. On load, a signed-in device requests the shared layout, allowing a consistent arrangement across iPhone, iPad, and desktop browsers using the same deployment. If the shared save fails or a device is offline, changes may remain local. Confirm the same deployment and reload the dashboard if layouts differ.
 
 ## Import brokerage CSV files
+
+Save reusable column mappings for custom CSV formats. Check account identity and preview potential Fidelity duplicates across formats before confirming. Cash Activity supports notes and account, tax year and notes filters. Track expenses and review CPA reports separately from transaction imports.
 
 Open **Reporting → Import CSV files**. The importer loads brokerage-exported transaction histories into the application's persistent transaction database; it does **not** connect to a brokerage or submit orders.
 
@@ -413,10 +446,12 @@ All reporting results are derived from imported CSV records and application calc
 
 ### Release discipline
 
-See [Stable release baseline](#stable-release-baseline) for the current source reference. The [technical release record](https://github.com/henremurr/rhtc-research/blob/stable/v2026.12.12/docs/stable-release-2026-12-12.md) describes release validation and recovery evidence.
+See [Stable release baseline](#stable-release-baseline) for the current source reference. The [technical release record](https://github.com/henremurr/rhtc-research/blob/stable/v2027.01.01/docs/stable-release-2027-01-01.md) describes release validation and recovery evidence.
 
 
 ## Prediction Market Intelligence
+
+Use **Schedule & market size** to check provider intervals, the minimum 24-hour volume, recent progress and AI request usage. Compare the last update with the page count to distinguish slow work from a stalled scan. A changed minimum applies to new scans. Inspect the ranked **AI Research Briefing** alongside contract deadlines, Yes prices, portfolio matches and resolution criteria.
 
 ### Dual-provider extension — Kalshi (PR #294)
 
@@ -424,7 +459,7 @@ PR #294 is deployed; subsequent PRs #295–297 added health refresh, throughput 
 
 - Choose All providers, Polymarket or Kalshi on the Prediction Market Intelligence screen. Refresh markets requests the selected provider(s). Text filtering examines only contract titles and descriptions. Provider attribution remains visible. Volume and liquidity sorts group providers rather than compare incompatible units directly.
 - Kalshi uses its public read-only market-data API, without trading credentials. Only active binary markets are ingested; unavailable or invalid quotes do not produce probabilities. A two-sided quote midpoint is an indicative probability, not an independent forecast.
-- Kalshi uses its own persistent SQLite database, durable cursor checkpoints and completed snapshots. The scheduler checks every 15 minutes and refreshes approximately every six hours. Completed history is retained for 35 days. A failed or empty scan cannot replace the previous complete snapshot.
+- Kalshi uses its own persistent SQLite database, durable cursor checkpoints and completed snapshots. The scheduler checks every 15 minutes and runs discovery when the provider interval permits. Completed history is retained for 35 days. A failed or empty scan cannot replace the previous complete snapshot.
 - Historical probability changes are measured in percentage points over 1, 7 and 30 days; observations outside the 12-hour lookback tolerance are not substituted. Both providers share the existing semantic research budget and portfolio mapping.
 - The provisional Kalshi higher-liquidity gate requires a valid two-sided quote, spread at most five percentage points, at least 100 contracts on each side, 1,000 contracts of daily volume and open interest, USD 10,000 reported liquidity, a provider update within one hour and settlement rules. Missing inputs fail the gate. These thresholds require live calibration.
 - Candidate cross-provider comparisons require matching normalized titles and complete rules, identical deadlines, unambiguous pairs and observation times within one hour. Differences up to five percentage points indicate agreement; ten or more indicate divergence. No averaging or automatic score uplift is permitted. Differently worded equivalent events may not be recognized.
@@ -513,9 +548,9 @@ Open **Dashboard menu → Other Reports → Prediction Market Intelligence** (lo
 
 ### Automated discovery, persistence and cost controls
 
-The current implementation is designed to scan active, non-closed markets approximately every six hours using cursor pagination. Each retrieved page and its cursor are stored atomically in SQLite on persistent storage. Interrupted scans resume from a saved checkpoint where the provider cursor remains valid. Completed snapshots retain a rolling 35-day history. Historical 1-, 7- and 30-day comparisons require sufficiently close saved observations; unavailable comparisons are not fabricated.
+The current implementation is designed to scan active, non-closed markets at the configured interval using cursor pagination. Each retrieved page and its cursor are stored atomically in SQLite on persistent storage. Interrupted scans resume from a saved checkpoint where the provider cursor remains valid. Completed snapshots retain a rolling 35-day history. Historical 1-, 7- and 30-day comparisons require sufficiently close saved observations; unavailable comparisons are not fabricated.
 
-When enabled, a separate semantic research worker prioritizes economically relevant markets and reserves processing capacity for unclassified markets. The recovery release pauses semantic research by default. Use **Infrastructure Audit** to check the running deployment’s worker state. Unchanged questions and resolution rules reuse cached analysis. Discovery is comprehensive by design, but semantic coverage is progressive and not guaranteed to be complete at any given time. AI usage is tracked by UTC day, with defaults of 100 requests and a 1,000,000-token threshold per day. The default semantic batch size is 16 markets, with smaller batches on transient failure; successful records persist and failed records may be retried or deferred. A final request can exceed the token threshold. The persistent request ledger separates in-flight, completed, explicitly rejected and unresolved requests, preventing double-counting. Historical unresolved aggregate usage cannot be reconstructed from counts alone. Estimated dollar costs require configured model pricing and are unavailable when usage is unknown. Research prioritizes direct holdings exposure, liquidity and probability movement while reserving capacity for unclassified markets. Database maintenance runs at startup and approximately daily; persistent volume headroom warnings and discovery safeguards protect against excessive storage growth.
+When enabled, a separate semantic research worker prioritizes economically relevant markets and reserves processing capacity for unclassified markets. Check AI research enablement separately from discovery. Use **Infrastructure Audit** to check the running deployment’s worker state. Unchanged questions and resolution rules reuse cached analysis. Discovery is comprehensive by design, but semantic coverage is progressive and not guaranteed to be complete at any given time. AI usage is tracked by UTC day, under the configured request and token limits. The default semantic batch size is 16 markets, with smaller batches on transient failure; successful records persist and failed records may be retried or deferred. A final request can exceed the token threshold. The persistent request ledger separates in-flight, completed, explicitly rejected and unresolved requests, preventing double-counting. Historical unresolved aggregate usage cannot be reconstructed from counts alone. Estimated dollar costs require configured model pricing and are unavailable when usage is unknown. Research prioritizes direct holdings exposure, liquidity and probability movement while reserving capacity for unclassified markets. Database maintenance runs at startup and approximately daily; persistent volume headroom warnings and discovery safeguards protect against excessive storage growth.
 
 Indexed catalog retrieval supports database-side pagination for non-text dashboard filters after incremental indexing completes. During incomplete indexing, or when full-text search is requested, the existing full-catalog retrieval remains available. Report evidence retrieval selects cached research candidates and validates snapshot fingerprints. Historical probability queries use targeted indexed reads for small selections. Storage and latency improvements require measurement against production workloads.
 
@@ -536,12 +571,12 @@ PR #276 adds execution fixtures for News Summary, The Long Game, Stock Analysis,
 
 ### Dual-provider catalog optimization and recovery
 
-- New Kalshi full scans use up to 1,000 records per page; existing 100-record checkpoints retain their original page size. Six-hour full reconciliation remains authoritative.
+- New Kalshi full scans use up to 1,000 records per page; existing 100-record checkpoints retain their original page size. Scheduled full reconciliation remains authoritative.
 - Standard catalog filters and sorts use both provider indexes before hydrating the selected result page. Full text searches and duplicate removal retain the existing fallback. Incomplete indexes must not silently omit records.
 - New Kalshi observations store compressed immutable contract metadata by SHA-256 content hash. Existing inline snapshots remain readable. Historical rules and probabilities are not rewritten.
 - Optional shadow metadata and quote workers are controlled by RHTC_KALSHI_SHADOW_SYNC (default disabled). Metadata windows overlap and advance their watermark only after complete retrieval. Quotes are stored separately and are not substituted into production reports. Enable only after live compatibility and reconciliation checks.
 - Infrastructure Audit compares full snapshot counts and shadow lifecycle/coverage discrepancies without deleting or replacing production records. Storage and indexed page metrics are measured separately from full HTTP latency.
-- The daily AI budget remains 100 requests and a 1,000,000-token threshold. Default batch size is 16. Actual yield and token efficiency are measured when research resumes.
+- Check the active daily request and token limits before running research. Default batch size is 16. Actual yield and token efficiency are measured when research resumes.
 - Production baseline observed November 28: 153,940 Polymarket and 191,447 Kalshi contracts; combined count 345,387 before deduplication. Storage including sidecars: 880.78 and 454.83 MiB respectively. Indexed 100-row storage reads: 6.14 and 61.49 ms respectively. These are pre-optimization observations, not post-release performance claims.
 - The recovery release throttles background index backfill and exposes catalog indexing and paused-research state. During recovery, check live provider ingestion progress, checkpoint status, index completeness, and worker state in Infrastructure Audit. The audit’s 100-row indexed storage sample excludes end-to-end dashboard latency.
 

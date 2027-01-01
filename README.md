@@ -11,7 +11,17 @@ A Railway-ready FastAPI service that:
 
 ## Stable baseline
 
-The December 12, 2026 baseline is [`stable/v2026.12.12`](https://github.com/henremurr/rhtc-research/tree/stable/v2026.12.12). See the [User Guide](USER_GUIDE.md), [technical release record](docs/stable-release-2026-12-12.md), and [weekly review evidence](docs/weekly-review-2026-12-11.md).
+The January 1, 2027 baseline is [`stable/v2027.01.01`](https://github.com/henremurr/rhtc-research/tree/stable/v2027.01.01). See the [User Guide](USER_GUIDE.md), [technical release record](docs/stable-release-2027-01-01.md), and [historical weekly review evidence](docs/weekly-review-2026-12-11.md).
+
+The [previous stable release](docs/stable-release-2026-12-12.md) remains available. Infrastructure Audit shows the baseline and the running commit separately. A stable branch captures code and documentation only. Back up persistent data independently.
+
+### Documentation directory
+
+- **Research** — [News sources](docs/news-source-manager.md), [topic classification](docs/news-topic-ingestion.md), [GovInfo](docs/govinfo.md), [lobbying](docs/lobbying-intelligence.md), [USAspending](docs/usaspending-intelligence.md), [cross-source evidence](docs/cross-source-intelligence.md) and [experimental strategic signals](docs/strategic-signals.md).
+- **Monitoring** — [prediction scheduler](docs/prediction-schedule.md), [catalyst calendar](docs/strategic-catalyst-calendar.md) and [economic outcomes](docs/strategic-calendar-economic-outcomes.md).
+- **Operations** — [application metrics](docs/application-metrics.md), [API governance](docs/api-governance.md), [cost CSV](docs/api-cost-csv.md), [tax expenses](docs/tax-expenses.md), [data model](assets/RHTC_Application_Data_Model.pdf) and [operating calendar](assets/RHTC_Application_Use_Calendar.pdf).
+
+Run `python scripts/build_user_guide_pdf.py` to generate the printable guide from the same Markdown used by the dashboard preview. Validate with `python -m pytest -q tests` and `node --test tests/*.cjs`.
 
 ## Options dashboard
 
