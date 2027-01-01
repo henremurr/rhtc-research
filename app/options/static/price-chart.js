@@ -237,6 +237,7 @@ function openBreakoutResearch(query) {
 }
 
 function setupPriceChart(panel) {
+  const plotHeight = 250, plotBottom = 13 + plotHeight;
   const svg = panel.querySelector('svg');
   const toggle = panel.querySelector('[data-bands]');
   toggle.onchange = draw;
@@ -532,7 +533,7 @@ function setupPriceChart(panel) {
     const movementColor = i => i > 0 && prices[i] < prices[i-1] ? '#f46470' : '#30bd83';
     const left = Math.max(usd(low).length, usd(high).length) * 8 + 10, right = width - 9;
     const x = i => end ? left + (right-left)*i/end : (left+right)/2;
-    const y = p => high === low ? 91 : 169 - 156*(p-low)/(high-low);
+    const y = p => high === low ? 13 + plotHeight/2 : plotBottom - plotHeight*(p-low)/(high-low);
     const label = (x,y,text,anchor) => shape('text', {x,y,fill:'currentColor','font-size':12,'text-anchor':anchor}, text);
     for (const p of new Set([low,(low+high)/2,high])) {
       shape('line',{x1:left,x2:right,y1:y(p),y2:y(p),stroke:'currentColor',opacity:0.18});
@@ -541,7 +542,7 @@ function setupPriceChart(panel) {
     const ticks = Math.min(end, Math.max(1,Math.floor((right-left)/105)));
     for (let i=0;i<=ticks;i++) {
       const stamp = points[Math.round(end*i/(ticks||1))][0];
-      label(x(end*i/(ticks||1)),192,interval === '5min' ? stamp.slice(11) : stamp,
+      label(x(end*i/(ticks||1)),plotBottom + 23,interval === '5min' ? stamp.slice(11) : stamp,
         !ticks ? 'middle' : !i ? 'start' : i===ticks ? 'end' : 'middle');
     }
     if (bands.length) {
@@ -595,7 +596,7 @@ function setupPriceChart(panel) {
         for (const m of [...hits].reverse()) {
           const caption = (m.direction > 0 ? '▲ ' : '▼ ') + m.name + ' · ' + points[m.i][0];
           picker.add(new Option(caption,String(m.i),false,m===active));
-          const cx = x(m.i), cy = Math.max(7, Math.min(173, y(prices[m.i]) + m.direction*9));
+          const cx = x(m.i), cy = Math.max(7, Math.min(plotBottom + 4, y(prices[m.i]) + m.direction*9));
           const marker = shape('path',{d:'M0 -6 L6 5 L-6 5 Z',
             transform:'translate('+cx+' '+cy+') scale(1 '+m.direction+')',
             fill:color(m),stroke:'currentColor','stroke-width':m===active?1.5:.5,
@@ -624,7 +625,7 @@ function setupPriceChart(panel) {
         signalList.append('Technical signals (' + hits.length + ')  ', picker, detail, help);
       }
     }
-    const cursor = shape('line',{'pointer-events':'none',y1:10,y2:174,stroke:'currentColor','stroke-dasharray':'3 4',opacity:0.45});
+    const cursor = shape('line',{'pointer-events':'none',y1:10,y2:plotBottom + 5,stroke:'currentColor','stroke-dasharray':'3 4',opacity:0.45});
     const dot = shape('circle',{r:4,'pointer-events':'none'});
     function inspect(i) {
       const base = selectedIndex ?? 0;
@@ -694,7 +695,7 @@ function setupPriceChart(panel) {
       renderPatterns();
       if (context) showDecision(decision, ticker, series, context, positions(), signal);
       selectedIndex = null;
-      svg.setAttribute('height',205);
+      svg.setAttribute('height',plotBottom + 36);
       draw();
     } catch {
       if (!signal.aborted) summary.textContent = 'Price history unavailable. Select a range to retry.';
