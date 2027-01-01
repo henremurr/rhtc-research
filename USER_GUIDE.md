@@ -64,6 +64,14 @@ The header shows the watchlist universe size, calls to review, median bid yield,
 6. Expand **Position details and trade scenarios** for account exposure. **Check call bids** looks for the nearest qualifying expiry above the chart price and at or above recorded cost. The example uses one standard contract. Check the spread, expiry, open calls, fees and assignment risk before trading. The blue ticker opens the full quote and alternatives.
 7. Use **Quarterly charts** and **Data** to check the reporting dates and figures. Missing values are unknown. Review the evidence date before relying on a saved executive summary. The portfolio rebalancing panel models scenarios for review.
 
+### Technical signals on price charts
+
+Both price charts start with **Technical signals** enabled. Green upward triangles mark potential bullish breakouts and red downward triangles mark bearish breaks. Select a marker or a dated entry to inspect the formation, breakout price, dashed trigger and dotted stop reference. The horizontal cost line spans the whole chart. Pattern lines cover only the selected formation.
+
+The scanner compares 8–45 sampled prices with scaled reference shapes. It looks for flags, pennants, cups with handles, directional and symmetrical triangles, measured moves, scallops, three rising valleys or descending peaks, double and diamond bottoms, rectangle tops and head and shoulders tops. Each match requires a price crossing. Short windows may lack enough observations. Changing the timeframe changes the sampling interval or history and reruns the scan.
+
+These are approximate historical matches without volume confirmation. A stop reference uses a prior point in the formation. The dashboard does not place orders or adjust investment scores from these signals.
+
 ### Review filings and public records
 
 In SEC EDGAR, filter by account, Peak and analysis state. Review the filing scope before using **Analyze all**. Compare tickers and inspect the underlying filings before drawing conclusions. News Source Manager also provides government publications, lobbying disclosures and federal obligations. Cross-source evidence helps identify related records. Experimental early warnings require independent verification. A lobbying filing or an obligation alone does not establish future revenue.

@@ -114,6 +114,9 @@ function setupPriceChart(panel) {
   const svg = panel.querySelector('svg');
   const toggle = panel.querySelector('[data-bands]');
   toggle.onchange = draw;
+  const signals = panel.querySelector('[data-patterns]');
+  const signalList = panel.querySelector('[data-signal-list]');
+  signals.onchange = draw;
   const ranges = panel.querySelector('[data-price-ranges]');
   const summary = panel.querySelector('[data-price-summary]');
   const analysis = panel.querySelector('[data-analysis]');
@@ -323,8 +326,60 @@ function setupPriceChart(panel) {
     for (const [stroke, d] of paths) {
       shape('path', {d, fill:'none', stroke, 'stroke-width':2.5, 'stroke-linecap':'round'});
     }
-    const cursor = shape('line',{y1:10,y2:174,stroke:'currentColor','stroke-dasharray':'3 4',opacity:0.45});
-    const dot = shape('circle',{r:4});
+    signalList.replaceChildren();
+    signalList.hidden = !signals.checked;
+    if (signals.checked) {
+      const hits = series.patterns ??= detectPricePatterns(prices);
+      if (!hits.length) {
+        signalList.textContent = prices.length < 8 ?
+          'Technical signals need at least 8 prices. Try a wider range.' :
+          'No matching breakouts in this range. Some patterns require up to 13 prices.';
+      } else {
+        const picker = document.createElement('select');
+        picker.setAttribute('aria-label','Inspect technical signal');
+        picker.style.cssText = 'max-width:100%;min-height:36px;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px';
+        const detail = document.createElement('div');
+        detail.style.marginBlock = '6px';
+        const active = series.activePattern ?? hits.at(-1);
+        const color = m => m.direction > 0 ? '#30bd83' : '#f46470';
+        const choose = m => {
+          series.activePattern = m;
+          selectedIndex = m.i;
+          draw();
+        };
+        for (const m of [...hits].reverse()) {
+          const caption = (m.direction > 0 ? '▲ ' : '▼ ') + m.name + ' · ' + points[m.i][0];
+          picker.add(new Option(caption,String(m.i),false,m===active));
+          const cx = x(m.i), cy = Math.max(7, Math.min(173, y(prices[m.i]) + m.direction*9));
+          const marker = shape('path',{d:'M0 -6 L6 5 L-6 5 Z',
+            transform:'translate('+cx+' '+cy+') scale(1 '+m.direction+')',
+            fill:color(m),stroke:'currentColor','stroke-width':m===active?1.5:.5,
+            cursor:'pointer','data-signal':m.name});
+          marker.onclick = () => choose(m);
+          const title = document.createElementNS(svg.namespaceURI,'title');
+          title.textContent = caption;
+          marker.append(title);
+        }
+        picker.onchange = () => {
+          choose(hits.find(m => m.i === Number(picker.value)));
+          signalList.querySelector('select').focus({preventScroll:true});
+        };
+        const {start,i,trigger,stop,direction} = active;
+        for (const level of [trigger,stop]) {
+          shape('line',{x1:x(start),x2:x(i),y1:y(level),y2:y(level),
+            stroke:color(active),'stroke-width':1.6,'stroke-dasharray':level===stop?'2 4':'8 4',
+            'pointer-events':'none'});
+        }
+        detail.textContent = (direction>0?'Bullish':'Bearish') + ' · ' + points[start][0] + ' to ' +
+          points[i][0] + ' · Breakout ' + usd(prices[i]) + ' · Trigger ' + usd(trigger) +
+          ' (dashed) · Stop reference ' + usd(stop) + ' (dotted)';
+        const help = document.createElement('small');
+        help.textContent = 'Potential patterns from sampled prices. Historical signals can fail. Stop levels are illustrative.';
+        signalList.append('Technical signals (' + hits.length + ')  ', picker, detail, help);
+      }
+    }
+    const cursor = shape('line',{'pointer-events':'none',y1:10,y2:174,stroke:'currentColor','stroke-dasharray':'3 4',opacity:0.45});
+    const dot = shape('circle',{r:4,'pointer-events':'none'});
     function inspect(i) {
       const base = selectedIndex ?? 0;
       const change = (prices[end] / prices[base] - 1) * 100;
@@ -365,6 +420,7 @@ function setupPriceChart(panel) {
       b.style.border = active ? '1px solid #60bfff' : '1px solid var(--line)';
     }
     series = null;
+    signalList.hidden = true;
     decision.hidden = true;
     analysis.hidden = true;
     analysis.querySelector("p").textContent = "";
