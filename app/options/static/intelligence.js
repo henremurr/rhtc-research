@@ -297,7 +297,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral (sideways thumb) and Bearish mark the current evidence as reviewed in this browser. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed thumb.");
+    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral and Bearish mark the current evidence as reviewed in this browser. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed symbol.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -435,11 +435,10 @@ function mountIntelligence({
           refreshVotes.forEach(update => update());
         });
         const voteButtons = [];
-        const choices = [["like", "👍", "Bullish"], ["neutral", "👍", "Neutral"], ["dislike", "👎", "Bearish"]];
-        function thumb(value, icon, label) {
+        const choices = [["like", "bull", "Bullish"], ["neutral", "neutral", "Neutral"], ["dislike", "grizzly", "Bearish"]];
+        function ratingIcon(icon, label) {
           const el = document.createElement("span");
-          el.textContent = icon;
-          el.dataset.vote = value;
+          el.className = "intel-" + icon;
           el.setAttribute("role", "img");
           el.setAttribute("aria-label", label);
           return el;
@@ -449,7 +448,7 @@ function mountIntelligence({
           tileTitle.textContent = r.ticker;
           choices.forEach(([value, icon, label], i) => {
             voteButtons[i].setAttribute("aria-pressed", String(value === vote));
-            if (value === vote) tileTitle.append(" ", thumb(value, icon, label));
+            if (value === vote) tileTitle.append(" ", ratingIcon(icon, label));
           });
         }
         for (const [value, icon, label] of choices) {
@@ -465,7 +464,7 @@ function mountIntelligence({
           });
           voteButtons.push(control);
           control.dataset.vote = value;
-          const symbol = thumb(value, icon, label);
+          const symbol = ratingIcon(icon, label);
           symbol.setAttribute("aria-hidden", "true");
           control.prepend(symbol, " ");
         }

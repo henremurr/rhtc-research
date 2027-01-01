@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52" width="208" height="208">
+<title>Neutral</title>
+<circle cx="26" cy="26" r="25" fill="#16212e" stroke="#efbd60" stroke-width="2"/>
+<path d="M17 18C18 8 35 8 35 18C35 25 26 24 26 30" fill="none" stroke="#ffca62" stroke-width="6.5" stroke-linecap="round"/>
+<circle cx="26" cy="40" r="3.7" fill="#ffca62"/>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52" width="208" height="208">
+<circle cx="26" cy="26" r="25" fill="#16212e" stroke="#efbd60" stroke-width="2"/>
+<g transform="translate(6 10)">
+<title>Grizzly bear</title>
+<g fill="#532919" stroke="#eda863" stroke-width="2.5">
+<circle cx="7" cy="7" r="5"/><circle cx="33" cy="7" r="5"/>
+</g>
+<path fill="#934522" stroke="#ffca84" stroke-width="1.25" stroke-linejoin="round" d="M20 3Q8 2 5 13L2 20 5 19 4 24 9 23 9 27 16 32H24L31 27 31 23 36 24 35 19 38 20 35 13Q32 2 20 3Z"/>
+<path fill="#d9803c" d="M6 14Q10 3 20 4T34 14L29 11 23 16 24 21H16L17 16 11 11Z"/>
+<path fill="#351b16" d="M7 11L18 15 15 20 10 18ZM33 11L22 15 25 20 30 18Z"/>
+<path fill="#ffdf86" d="M10 14L16 16Q12 18 10 14M30 14L24 16Q28 18 30 14"/>
+<path fill="#ffcf91" d="M12 25Q13 17 20 17T28 25Q28 30 20 31T12 25Z"/>
+<path fill="#2c1714" d="M15 21Q20 19 25 21Q25 24 21 25L25 28 20 27 15 28 19 25Q15 24 15 21"/>
+</g></svg>
