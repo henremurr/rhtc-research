@@ -41,3 +41,11 @@ test('confidence separates missing data, risks and disagreement', () => {
   Object.assign(partial.periods[1].values,{revenue:8,debt:1});
   check(partial,series(55,52,50),'Change',['Bearish','Complete','High']);
 });
+test('opposing or mixed patterns temper a bullish decision', () => {
+  for (const scan of [{direction:-1},{mixed:true,direction:0}]) {
+    const d = decide({...series(50,52,55),scan},financial,'Opportunity');
+    assert.equal(d.outlook,'Neutral');
+    assert.equal(d.confidence,'Low');
+    assert.equal(d.add,false);
+  }
+});

@@ -4125,9 +4125,9 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
     interval = {"1D": "5min", "5Y": "weekly", "ALL": "monthly"}.get(period, "daily")
     visible_start = start
     if interval == "daily":
-        start -= timedelta(days=45)
+        start -= timedelta(days=100)
     elif interval == "weekly":
-        start -= timedelta(weeks=22)
+        start -= timedelta(weeks=54)
     params = dict(symbol=symbol, interval=interval, start=start.isoformat(), end=today.isoformat())
     intraday = period == "1D"
     if intraday:
@@ -4144,6 +4144,7 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
     if isinstance(rows, dict):
         rows = [rows]
     prices = {}
+    volumes = {}
     for row in rows if isinstance(rows, list) else []:
         try:
             when = datetime.fromisoformat(row["time" if intraday else "date"])
@@ -4153,6 +4154,11 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
         if start <= when.date() <= today and math.isfinite(close) and close > 0:
             key = when.strftime("%Y-%m-%d %H:%M") if intraday else when.date().isoformat()
             prices[key] = close
+            try:
+                volume = float(row.get("volume"))
+                volumes[key] = volume if math.isfinite(volume) and volume >= 0 else None
+            except (TypeError, ValueError, OverflowError):
+                volumes[key] = None
     points = sorted(prices.items())
     if intraday and points:
         visible_start = date.fromisoformat(points[-1][0][:10])
@@ -4160,7 +4166,9 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
     cutoff = visible_start.isoformat()
     split = next((i for i, (stamp, _) in enumerate(points) if stamp >= cutoff), len(points))
     return {"interval": interval, "points": points[split:],
-            "prior": [price for _, price in points[max(0, split - 19):split]]}
+            "volumes": [volumes[k] for k, _ in points[split:]],
+            "prior_volumes": [volumes[k] for k, _ in points[max(0, split - 20):split]],
+            "prior": [price for _, price in points[max(0, split - 50):split]]}
 
 
 @app.get("/api/watchlist/last-prices")

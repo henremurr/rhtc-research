@@ -66,11 +66,15 @@ The header shows the watchlist universe size, calls to review, median bid yield,
 
 ### Technical signals on price charts
 
-Both price charts start with **Technical signals** enabled. Green upward triangles mark potential bullish breakouts and red downward triangles mark bearish breaks. Select a marker or a dated entry to inspect the formation, breakout price, dashed trigger and dotted stop reference. The horizontal cost line spans the whole chart. Pattern lines cover only the selected formation.
+Both price charts start with **Signal markers** enabled. Green upward triangles mark potential bullish breakouts and red downward triangles mark bearish breaks. Select a marker or a dated entry to inspect the formation, breakout price, dashed trigger and dotted stop reference. The horizontal cost line spans the whole chart. Pattern lines cover only the selected formation.
 
-The scanner compares 8–45 sampled prices with scaled reference shapes. It looks for flags, pennants, cups with handles, directional and symmetrical triangles, measured moves, scallops, three rising valleys or descending peaks, double and diamond bottoms, rectangle tops and head and shoulders tops. Each match requires a price crossing. Short windows may lack enough observations. Changing the timeframe changes the sampling interval or history and reruns the scan.
+The scanner compares 7–54 sampled prices with scaled reference shapes. It looks for flags, pennants, cups with handles, directional and symmetrical triangles, measured moves, scallops, three rising valleys or descending peaks, double, triple, diamond, rounding and rectangle tops and bottoms, both head and shoulders formations, rising and falling wedges and channel breaks. A forming setup needs a price crossing to confirm. Short windows may lack enough observations. Changing the timeframe changes the sampling interval or history and reruns the scan.
 
-These are approximate historical matches without volume confirmation. A stop reference uses a prior point in the formation. The dashboard does not place orders or adjust investment scores from these signals.
+These are approximate historical matches with a separate volume check when data is available. A stop reference uses a prior point in the formation. The dashboard does not place orders or adjust investment scores from these signals.
+
+**Pattern scanner** lists all 32 patterns. Hiding markers leaves the assessment active. Only confirmed breaks influence the summary for up to ten sampled bars, including the breakout. Reaching the invalidation level ends the signal. Strength starts at ten, drops by one per bar, and halves when the latest price no longer holds beyond the trigger. Seven or more is strong, four to under seven is moderate, and below four is weak. The strongest active signal leads unless both directions are active. Mixed or opposing evidence lowers confidence and makes the outlook neutral. Targets project one formation height from the trigger and are illustrative.
+
+RSI uses Wilder smoothing over 14 changes. MACD compares 12- and 26-bar exponential averages with a 9-bar signal. The 20- and 50-bar simple averages flag a crossover on the latest bar. These readings include available earlier bars. RSI relative to 50, MACD relative to its signal and the order of the simple averages each count once. Two opposing readings or below-average breakout volume flag weak confirmation and block an entry suggestion. Volume confirmation requires 1.5 times the previous 20 bars’ average. Missing volume casts no vote.
 
 ### Review filings and public records
 
