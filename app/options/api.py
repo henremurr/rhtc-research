@@ -4107,7 +4107,7 @@ async def rebalance_snapshot(scan: rebalance.Scan, response: Response):
 
 
 @app.get("/api/price-history")
-async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M", "6M", "9M", "1Y", "5Y", "ALL", "YTD"]):
+async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M", "6M", "9M", "1Y", "2Y", "3Y", "5Y", "7Y", "ALL", "YTD"]):
     from calendar import monthrange
 
     symbol = symbol.strip().upper()
@@ -4117,7 +4117,7 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
     if not token:
         raise HTTPException(503, "Price history requires a market data connection.")
     today = datetime.now(ZoneInfo("America/New_York")).date()
-    months = {"1M": 1, "3M": 3, "6M": 6, "9M": 9, "1Y": 12, "5Y": 60}.get(period, 0)
+    months = {"1M": 1, "3M": 3, "6M": 6, "9M": 9, "1Y": 12, "2Y": 24, "3Y": 36, "5Y": 60, "7Y": 84}.get(period, 0)
     year, month = divmod(today.year * 12 + today.month - 1 - months, 12)
     start = date(year, month + 1, min(today.day, monthrange(year, month + 1)[1]))
     if period in ("1D", "1W"):
@@ -4126,7 +4126,7 @@ async def stock_price_history(symbol: str, period: Literal["1D", "1W", "1M", "3M
         start = today.replace(month=1, day=1)
     elif period == "ALL":
         start = date(1900, 1, 1)
-    interval = {"1D": "5min", "5Y": "weekly", "ALL": "monthly"}.get(period, "daily")
+    interval = {"1D": "5min", "2Y": "weekly", "3Y": "weekly", "5Y": "weekly", "7Y": "weekly", "ALL": "monthly"}.get(period, "daily")
     visible_start = start
     if interval == "daily":
         start -= timedelta(days=100)

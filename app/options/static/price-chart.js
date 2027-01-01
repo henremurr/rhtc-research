@@ -701,7 +701,7 @@ function setupPriceChart(panel) {
     }
   }
 
-  for (const period of ['1D','1W','1M','3M','6M','9M','1Y','5Y','ALL','YTD']) {
+  for (const period of ['1D','1W','1M','3M','6M','9M','1Y','2Y','3Y','5Y','7Y','ALL','YTD']) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = period === 'ALL' ? 'All time' : period;
