@@ -189,6 +189,26 @@ function setupPriceChart(panel) {
   const analysis = panel.querySelector('[data-analysis]');
   const readout = panel.querySelector('[data-price-readout]');
   const usd = n => '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:n < 1 ? 4 : 2});
+  function explainFailure(container, hit) {
+    if (hit.status !== 'Failed') return;
+    const [date, close] = series.points[hit.failureIndex];
+    const breakout = series.points[hit.i][1];
+    const change = price => {
+      const percent = (price / breakout - 1) * 100;
+      return (percent > 0 ? '+' : '') + percent.toFixed(2) + '%';
+    };
+    const side = close === hit.stop ? 'at' : close < hit.stop ? 'below' : 'above';
+    const note = document.createElement('div');
+    const label = document.createElement('strong');
+    label.textContent = hit.direction > 0 ? '🔴 Failed bullish breakout' : '🔴 Failed bearish breakout';
+    note.append(label, ' · On ' + date + ', the price closed at ' + usd(close) + ', ' + side +
+      ' the stop reference of ' + usd(hit.stop) + '. This signal is no longer active.');
+    const returns = document.createElement('small');
+    returns.textContent = 'Change from breakout at ' + usd(breakout) + ' · At failure ' + change(close) +
+      ' · Latest ' + change(series.points.at(-1)[1]);
+    container.append(note, returns);
+  }
+
   const assessment = document.createElement('section');
   assessment.style.cssText = 'border-top:1px solid var(--line);margin-top:10px;padding-top:8px';
   analysis.querySelector('p').after(assessment);
@@ -261,8 +281,9 @@ function setupPriceChart(panel) {
         ' · Needs ' + row.required + ' prices to form' : ' · No match');
       for (const h of [...row.history].reverse()) {
         const entry = document.createElement('div');
-        entry.textContent = h.status + ' · ' + series.points[h.i][0] + ' · ' + levels(h) +
+        entry.textContent = (h.status === 'Failed' ? 'Breakout' : h.status) + ' · ' + series.points[h.i][0] + ' · ' + levels(h) +
           (h.status === 'Forming' ? '' : ' · Volume ' + volume(h));
+        explainFailure(entry, h);
         item.append(entry);
       }
       scanner.append(item);
@@ -530,7 +551,8 @@ function setupPriceChart(panel) {
         }
         detail.textContent = (direction>0?'Bullish':'Bearish') + ' · ' + points[start][0] + ' to ' +
           points[i][0] + ' · Breakout ' + usd(prices[i]) + ' · Trigger ' + usd(trigger) +
-          ' (dashed) · Stop reference ' + usd(stop) + ' (dotted) · ' + active.status;
+          ' (dashed) · Stop reference ' + usd(stop) + ' (dotted)' + (active.status === 'Failed' ? '' : ' · ' + active.status);
+        explainFailure(detail, active);
         const help = document.createElement('small');
         help.textContent = 'Potential patterns from sampled prices. Historical signals can fail. Stop levels are illustrative.';
         signalList.append('Technical signals (' + hits.length + ')  ', picker, detail, help);

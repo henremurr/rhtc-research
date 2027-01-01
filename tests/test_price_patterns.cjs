@@ -42,6 +42,7 @@ test('all 32 setups form, confirm, weaken, fail and expire', () => {
       assert.equal(assessPatterns([...confirmed,prices[pivot]]).hits.at(-1).weight,4.5);
       const failed = assessPatterns([...confirmed,prices[risk],confirmed.at(-1)]);
       assert.equal(failed.hits.find(h => h.name === name).status,'Failed');
+      assert.equal(failed.hits.find(h => h.name === name).failureIndex,confirmed.length);
       const old = assessPatterns([...confirmed,...Array(10).fill(confirmed.at(-1))]);
       assert.equal(old.hits.find(h => h.name === name).status,'Expired');
       assert.equal(old.direction,0);

@@ -117,7 +117,9 @@ function assessPatterns(prices, {prior=[], volumes=[], prior_volumes=[]}={}) {
     const {i, direction, stop, trigger} = hit;
     const age = last - i;
     hit.volumeRatio = breakoutVolume(volumeHistory,prior_volumes.length+i);
-    const failed = prices.slice(i, i + 10).some(p => direction * (p - stop) <= 0);
+    const offset = prices.slice(i, i + 10).findIndex(p => direction * (p - stop) <= 0);
+    const failed = offset >= 0;
+    if (failed) hit.failureIndex = i + offset;
     hit.status = failed ? 'Failed' : age >= 10 ? 'Expired' : 'Confirmed';
     hit.weight = hit.status === 'Confirmed' ?
       (10 - age) * (direction * (prices[last] - trigger) > 0 ? 1 : 0.5) : 0;
