@@ -121,6 +121,15 @@ function mountIntelligence({
     localStorage.setItem(savedKey, JSON.stringify(store));
     return store[row.ticker];
   }
+  function clearShownVotes(rows) {
+    const store = JSON.parse(localStorage.getItem(savedKey) || "{}");
+    for (const {ticker} of rows) {
+      const entry = store[ticker];
+      if (entry?.vote) delete entry.vote;
+    }
+    localStorage.setItem(savedKey, JSON.stringify(store));
+    return store;
+  }
   let initial; // Seven-day signals for the portfolio planner only.
   function read(days) {
     return request("/intelligence?days=" + days);
@@ -288,7 +297,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Like, Neutral (sideways thumb) and Dislike mark the current evidence as reviewed in this browser. Tap the same button again to clear it. New evidence clears the displayed thumb.");
+    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral (sideways thumb) and Bearish mark the current evidence as reviewed in this browser. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed thumb.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -351,7 +360,8 @@ function mountIntelligence({
     }
     function render() {
       if (!data) return;
-      const seen = reviewed();
+      let seen = reviewed();
+      const refreshVotes = [];
       const done = (r) => r.evidence.every((e) => reviewIds(seen[r.ticker]).includes(e.id));
       const {unrestricted, shares, matches} = scopeShares();
       const filtered = data.rows.filter(
@@ -414,7 +424,18 @@ function mountIntelligence({
         votes.classList.add("intel-votes");
         votes.setAttribute("role", "group");
         votes.setAttribute("aria-label", "Rate " + r.ticker);
-        const choices = [["like", "👍", "Like"], ["neutral", "👍", "Neutral"], ["dislike", "👎", "Dislike"]];
+        button(votes, "Clear all", () => {
+          if (!window.confirm("Clear Bullish, Neutral and Bearish symbols from only the cards shown by the current filters?")) return;
+          try {
+            seen = clearShownVotes(shown);
+          } catch {
+            status.textContent = "Unable to clear symbols in browser storage.";
+            return;
+          }
+          refreshVotes.forEach(update => update());
+        });
+        const voteButtons = [];
+        const choices = [["like", "👍", "Bullish"], ["neutral", "👍", "Neutral"], ["dislike", "👎", "Bearish"]];
         function thumb(value, icon, label) {
           const el = document.createElement("span");
           el.textContent = icon;
@@ -427,7 +448,7 @@ function mountIntelligence({
           const vote = currentVote(entry, r.evidence);
           tileTitle.textContent = r.ticker;
           choices.forEach(([value, icon, label], i) => {
-            votes.children[i].setAttribute("aria-pressed", String(value === vote));
+            voteButtons[i].setAttribute("aria-pressed", String(value === vote));
             if (value === vote) tileTitle.append(" ", thumb(value, icon, label));
           });
         }
@@ -442,6 +463,7 @@ function mountIntelligence({
             if (period.value === "0") render();
             else showVote(seen[r.ticker]);
           });
+          voteButtons.push(control);
           control.dataset.vote = value;
           const symbol = thumb(value, icon, label);
           symbol.setAttribute("aria-hidden", "true");
@@ -506,6 +528,7 @@ function mountIntelligence({
         tile.style.setProperty("--brightness", (15 + r.score * 0.15) + "%");
         tile.setAttribute("aria-pressed", "false");
         const tileTitle = node("strong", tile, r.ticker);
+        refreshVotes.push(() => showVote(seen[r.ticker]));
         showVote(seen[r.ticker]);
         node("span", tile, r.score + " · " + signal);
         const ownership = tileOwnership(shares.get(r.ticker), r.held);
