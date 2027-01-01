@@ -15,9 +15,11 @@ function investmentDecision(series, financial, signal) {
   const declining = comparable && a.revenue < b.revenue && a.operating_margin < b.operating_margin;
   const missing = ['fcf','debt'].filter(k => !Number.isFinite(a[k]))
     .map(k => k === 'fcf' ? 'free cash flow' : 'debt');
+  const gaps = [];
+  if (prices.length < 3) gaps.push('Fewer than three prices are available.');
+  if (!comparable) gaps.push('Two comparable quarters of revenue and operating margin are needed.');
+  if (missing.length) gaps.push('The dashboard lacks ' + missing.join(' and ') + ' for the latest quarter.');
   const concerns = [];
-  if (!comparable) concerns.push('Check the latest filings before relying on this view.');
-  if (missing.length) concerns.push('Missing ' + missing.join(' and ') + ' limits the financial assessment.');
   if (a.fcf < 0) concerns.push('The business used more cash than it generated after capital spending.');
   if (Number.isFinite(a.eps) && a.eps < 0) concerns.push('The latest quarter showed a loss per share.');
   else if (comparable && b.eps < 0 && a.eps > 0) concerns.push('One profitable quarter after a loss leaves the recovery unproven.');
@@ -33,8 +35,25 @@ function investmentDecision(series, financial, signal) {
     weak ? 'Selling pressure continued into the last quarter of this range.' :
     strong ? 'Gains continued into the last quarter of this range.' :
     'The full range and recent prices show no consistent direction.';
-  const add = improving && strong && !concerns.length && a.operating_margin > 0 && a.fcf > 0 && (mean === null || last >= mean);
-  return {last, weak, add, reduce: declining && weak, business, trend, concerns,
+  const insufficient = !comparable || prices.length < 3;
+  const quality = insufficient ? 'Insufficient' : missing.length ? 'Partial' : 'Complete';
+  const bullish = improving && strong;
+  const bearish = declining && weak;
+  const outlook = insufficient ? 'Neutral' : bullish ? 'Bullish' : bearish ? 'Bearish' : 'Neutral';
+  const opposed = (improving && weak) || (declining && strong);
+  const aligned = bullish || bearish;
+  const confidence = insufficient || opposed || (!aligned && (missing.length || (!improving && !declining && !strong && !weak)))
+    ? 'Low' : aligned && !gaps.length && !concerns.length ? 'High' : 'Moderate';
+  const explanation = insufficient ? 'There is too little information to establish a direction.' :
+    opposed ? 'Price and business trends point in opposite directions.' :
+    !aligned ? (confidence === 'Low' ? 'The available evidence gives little support for a firm decision.' :
+      'Only one trend gives a clear direction.') :
+    gaps.length ? 'Both trends agree, but missing financial data limits the assessment.' :
+    concerns.length ? 'Both trends agree, but the risks below warrant review.' :
+    'Price and business trends agree across the inputs checked.';
+  const cautious = gaps.length > 0 || concerns.length > 0;
+  const add = bullish && !cautious && a.operating_margin > 0 && a.fcf > 0 && (mean === null || last >= mean);
+  return {outlook, quality, confidence, explanation, gaps, cautious, last, weak, add, reduce: declining && weak, business, trend, concerns,
     low: Math.min(...prices), trigger: mean > last ? mean : Math.max(...prices)};
 }
 
@@ -45,7 +64,7 @@ function showDecision(box, ticker, series, context, rows, abortSignal) {
   const stance = !context.ready ? 'Checking financials…' : series.points.length < 3 ? 'Insufficient price history' :
     d.add ? (rows.length ? 'Consider adding' : 'Consider an entry') :
     !rows.length ? 'Wait before buying' : d.reduce ? 'Review for a trim' :
-    d.weak || d.concerns.length ? 'Cautious hold · wait to add' : 'Hold and monitor';
+    d.weak || d.cautious ? 'Cautious hold · wait to add' : 'Hold and monitor';
   function line(title, text) {
     const p = document.createElement('p');
     p.style.margin = '5px 0';
@@ -57,8 +76,13 @@ function showDecision(box, ticker, series, context, rows, abortSignal) {
   box.replaceChildren();
   box.hidden = false;
   line('Investment decision summary · ' + ticker + ' · ' + range, stance);
-  if (context.ready) line(d.concerns.length || series.points.length < 3 || !context.financial ? 'Low confidence' : 'Moderate confidence',
-    [d.business, d.trend, ...d.concerns].join(' '));
+  if (context.ready) {
+    line('Investment outlook · ' + d.outlook, d.business + ' ' + d.trend);
+    line('Evidence quality · ' + d.quality, d.gaps.join(' ') ||
+      'Price history, comparable quarterly revenue and operating margin, free cash flow and debt are available.');
+    line('Recommendation confidence · ' + d.confidence, d.explanation);
+    if (d.concerns.length) line('Risks to review', d.concerns.join(' '));
+  }
   if (d.trigger > d.low) line('What would change the view',
     'A move above ' + money(d.trigger) + ' would strengthen the buying case. Below the range low of ' +
     money(d.low) + ', ' + (rows.length ? 'reassess how much to keep.' : 'reassess downside before entering.'));

@@ -21,3 +21,23 @@ test('falling prices alone do not trigger a trim review', () => {
   Object.assign(weaker.periods[1].values,{revenue:9,operating_margin:8});
   assert.ok(decide(falling,weaker,'Risk').reduce);
 });
+test('confidence separates missing data, risks and disagreement', () => {
+  const rising = series(50,52,55);
+  function check(data, prices, signal, expected) {
+    const d = decide(prices,data,signal);
+    assert.deepEqual([d.outlook,d.quality,d.confidence],expected);
+    assert.ok(d.explanation);
+  }
+  check(financial,rising,'Opportunity',['Bullish','Complete','High']);
+  check(financial,rising,'Risk',['Bullish','Complete','Moderate']);
+  check(financial,series(55,52,50),'Change',['Neutral','Complete','Low']);
+  check(null,rising,'Change',['Neutral','Insufficient','Low']);
+  check(financial,series(50,52),'Change',['Neutral','Insufficient','Low']);
+  const partial = structuredClone(financial);
+  delete partial.periods[1].values.debt;
+  check(partial,rising,'Change',['Bullish','Partial','Moderate']);
+  Object.assign(partial.periods[1].values,{operating_margin:8});
+  check(partial,series(50,55,52),'Opportunity',['Neutral','Partial','Low']);
+  Object.assign(partial.periods[1].values,{revenue:8,debt:1});
+  check(partial,series(55,52,50),'Change',['Bearish','Complete','High']);
+});
