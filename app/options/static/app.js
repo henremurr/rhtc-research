@@ -6947,6 +6947,16 @@ function bestDailyPin(rows,holdings){
   return best?.pin??null;
 }
 
+function bulkPinRows(data){
+  if(data.source==='demo')throw Error('Demo quotes');
+  if(!Array.isArray(data.rows))throw Error('Invalid option chain');
+  return data.rows.filter(row=>{
+    if(!row.error)return true;
+    if(/^No (listed expiration|standard call found) in .* DTE window$/.test(row.error))return false;
+    throw Error('Option data unavailable');
+  });
+}
+
 $('#pin-best-btn').onclick=async function(){
   if(this.disabled||state.mode==='history')return;
   const status=$('#pin-best-status');
@@ -6967,20 +6977,19 @@ $('#pin-best-btn').onclick=async function(){
       try{
         const key=encodeURIComponent(symbol);
         const chain=await fetch('/options/api/chain/'+key+'?all_calls=true',{cache:'no-store'});
-        if(!chain.ok)throw Error();
-        const data=await chain.json();
-        if(data.source==='demo'||data.rows.every(r=>r.error))throw Error();
-        const pin=bestDailyPin(data.rows,holdings);
+        if(!chain.ok)throw Error('Option chain HTTP '+chain.status);
+        const rows=bulkPinRows(await chain.json());
+        const pin=bestDailyPin(rows,holdings);
         if(!pin||pinnedCalls.has(symbol)){skipped++;continue;}
         const response=await fetch('/options/api/pinned-calls/'+key+'?only_if_absent=true',{
           method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
         });
         if(response.status===409){skipped++;continue;}
-        if(!response.ok)throw Error();
+        if(!response.ok)throw Error('Save HTTP '+response.status);
         pinnedCalls.set(symbol,await response.json());
         updatedPins.add(symbol);
         saved++;
-      }catch{failed.push(symbol);}
+      }catch(error){failed.push(symbol+' ('+error.message+')');}
     }
     if(saved)await refreshPinnedQuotes();
     status.textContent='Pinned '+saved+' · Skipped '+skipped+' (existing pin or no eligible call or shares)'+
