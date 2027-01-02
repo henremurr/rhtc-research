@@ -1,6 +1,8 @@
 .review-workspace { margin: 0 0 14px; color: var(--ink); }
-.review-workspace > .review-workspace-toggle { min-height: 44px; padding: 8px 12px; }
-.review-workspace[open] > .review-workspace-toggle { border-bottom: 1px solid var(--line); }
+.review-workspace > .review-workspace-toggle,
+.portfolio-section > details > summary { align-content: center; font-size: 13px; font-weight: 700; line-height: normal; min-height: 44px; padding: 8px 12px; }
+.review-workspace[open] > .review-workspace-toggle,
+.portfolio-section > details[open] > summary { border-bottom: 1px solid var(--line); }
 .review-toolbar, .review-actions {
   display: flex;
   align-items: center;
@@ -83,6 +85,7 @@
 #review-remove-selected:disabled { cursor: default; }
 .review-rule-entry > .review-actions { margin-block: 6px; }
 
+.calendar-body { padding: 0 12px 10px; }
 #review-catalysts { scroll-margin-block-start: 6rem; }
 #review-catalysts [hidden] { display: none; }
 .catalyst-toolbar { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-block: 8px; }
@@ -140,7 +143,7 @@
 .catalyst-dialog > form { display: flex; justify-content: flex-end; }
 .catalyst-dialog [data-event-details] { display: grid; gap: 8px; }
 @media (max-width: 600px) {
-  #review-catalysts { padding-inline: 6px; }
+  .calendar-body { padding-inline: 6px; }
   .catalyst-cell, .catalyst-weekday { padding: 2px; }
   [data-layout="month"] .catalyst-event, [data-layout="week"] .catalyst-event {
     text-overflow: ellipsis;

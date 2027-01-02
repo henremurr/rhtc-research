@@ -89,8 +89,9 @@ function mountIntelligence({
   }
   const dashboard = document.getElementById("portfolio-intelligence");
   if (!dashboard) return;
-  const planner = section(dashboard, "Portfolio rebalancing · Gain & income");
+  const planner = section(document.getElementById("portfolio-planner"), "Portfolio rebalancing · Gain & income");
   const dashboardBrief = section(dashboard, "Three Peaks Intelligence Briefing", true);
+  for (const card of [planner, dashboardBrief]) card.classList.add("content-card");
   const edgarBrief = section(panel, "Three Peaks Intelligence Briefing");
   edgarBrief.className = "intel";
   panel.querySelector("summary").after(edgarBrief);

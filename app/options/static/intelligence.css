@@ -11,8 +11,10 @@
   font-weight: 650;
   padding: 9px 0;
 }
-.intel > details:first-child > summary {
-  color: var(--blue);
+.portfolio-section { padding: 0; margin: 10px 0 14px; }
+.portfolio-section > details[open] { padding: 0 16px 12px; }
+.portfolio-section > details[open] > summary {
+  margin: 0 -16px 12px;
 }
 .intel details details {
   border-top: 1px solid var(--line);
