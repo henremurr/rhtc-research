@@ -299,6 +299,9 @@ function mountIntelligence({
     const print = button(controls, "Print / PDF", preview);
     const status = node("p", root);
     status.setAttribute("role", "status");
+    const progress = node("div", root);
+    progress.setAttribute("role", "status");
+    let batch = null, chartPeriod = "ALL";
     const answer = node("div", root);
     const list = node("div", root);
     list.className = "intel-results";
@@ -332,6 +335,7 @@ function mountIntelligence({
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
     node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral, Bearish and Interesting mark the current evidence as reviewed in this browser. Choose one or more ratings in the ticker filter. No review shows cards without a current symbol. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed symbol.");
+    node("p", guide, "Auto Assign uses the last selected chart range for all filtered tickers, including those beyond Show. Active breakout direction, investment outlook, RSI versus 50, MACD versus signal and 20 versus 50 SMA each count once. A lead of two earns Bullish or Bearish. Otherwise the rating is Neutral. Missing readings do not vote. Interesting stars and tickers without usable readings stay unchanged.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -391,6 +395,78 @@ function mountIntelligence({
       const confirmed = signals.has("Confirmation");
       if (confirmed && !r.kinds.includes("Confirmation")) return false;
       return signals.size === Number(confirmed) || signals.has(primarySignal(r));
+    }
+    async function autoAssign(rows) {
+      if (batch) {
+        batch.abort();
+        return;
+      }
+      const periodName = chartPeriod;
+      const range = periodName === "ALL" ? "All time" : periodName;
+      const before = reviewed();
+      const targets = rows.filter(r => before[r.ticker]?.vote !== "interesting");
+      if (!targets.length) {
+        progress.textContent = "All matching tickers are marked Interesting.";
+        return;
+      }
+      if (!confirm("Auto Assign " + targets.length + " of " + rows.length + " filtered tickers using " + range +
+          "? This includes matches beyond the Show limit. Existing ratings may change. Interesting stars are protected.")) return;
+      const job = batch = new AbortController();
+      const results = new Map();
+      const updateButtons = () => list.querySelectorAll("[data-auto-assign]").forEach(el => {
+        el.textContent = batch ? "Cancel assignment" : "Auto Assign";
+      });
+      updateButtons();
+      let next = 0, finished = 0;
+      progress.textContent = "Loading financials for " + targets.length + " tickers…";
+      try {
+        const report = await request("?scope=all");
+        const financials = new Map(report.financials.map(f => [f.ticker, f]));
+        async function worker() {
+          while (!job.signal.aborted && next < targets.length) {
+            const row = targets[next++];
+            try {
+              const params = new URLSearchParams({symbol:row.ticker, period:periodName});
+              const response = await fetch("/options/api/price-history?" + params, {signal:job.signal});
+              if (!response.ok) continue;
+              const series = await response.json();
+              if (!series.points?.length) continue;
+              series.scan = assessPatterns(series.points.map(p => p[1]), series);
+              const decision = investmentDecision(series, financials.get(row.ticker), primarySignal(row));
+              const vote = briefingRating(series.scan, decision.outlook);
+              if (vote) results.set(row, vote);
+            } catch {
+              // Leave unavailable tickers unchanged.
+            } finally {
+              progress.textContent = "Auto Assign · " + range + " · " + (++finished) + " of " + targets.length;
+            }
+          }
+        }
+        await Promise.all(Array.from({length:3}, worker));
+        if (job.signal.aborted) return;
+        const store = JSON.parse(localStorage.getItem(savedKey) || "{}");
+        const counts = {like:0, dislike:0, neutral:0};
+        let assigned = 0;
+        for (const [row, vote] of results) {
+          const old = store[row.ticker];
+          if (old?.vote === "interesting" || JSON.stringify(old) !== JSON.stringify(before[row.ticker])) continue;
+          const ids = [...new Set([...reviewIds(old), ...row.evidence.map(e => e.id)])].slice(-1500);
+          store[row.ticker] = {ids, vote};
+          counts[vote]++;
+          assigned++;
+        }
+        if (assigned) localStorage.setItem(savedKey, JSON.stringify(store));
+        progress.textContent = "Auto Assign · " + range + " · Bullish " + counts.like + " · Bearish " + counts.dislike +
+          " · Neutral " + counts.neutral + " · Interesting protected " + (rows.length - targets.length) +
+          " · Skipped (unavailable or edited) " + (targets.length - assigned);
+        if (assigned) render();
+      } catch {
+        progress.textContent = "Auto Assign could not complete. Check financial data and browser storage.";
+      } finally {
+        if (job.signal.aborted) progress.textContent = "Assignment cancelled. No automatic ratings saved.";
+        batch = null;
+        updateButtons();
+      }
     }
     function render() {
       if (!data) return;
@@ -459,6 +535,9 @@ function mountIntelligence({
         votes.classList.add("intel-votes");
         votes.setAttribute("role", "group");
         votes.setAttribute("aria-label", "Rate " + r.ticker);
+        const auto = button(votes, batch ? "Cancel assignment" : "Auto Assign", () => autoAssign(filtered));
+        auto.dataset.autoAssign = "";
+        auto.title = "Rate all filtered tickers using the chart timeframe. Preserve Interesting stars.";
         button(votes, "Clear all", () => {
           if (!window.confirm("Clear Bullish, Neutral, Bearish and Interesting symbols from only the cards shown by the current filters?")) return;
           try {
@@ -553,7 +632,7 @@ function mountIntelligence({
             tile.setAttribute("aria-pressed", "true");
             row.classList.add("intel-selected");
             detail.open = false;
-            window.showBriefingPriceChart(r.ticker, charts, positions, {loadData, signal});
+            window.showBriefingPriceChart(r.ticker, charts, positions, {loadData, signal, onPeriod: value => { chartPeriod = value; }});
             row.scrollIntoView({block:"nearest"});
           }
         });

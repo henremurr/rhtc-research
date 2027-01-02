@@ -49,3 +49,12 @@ test('opposing or mixed patterns temper a bullish decision', () => {
     assert.equal(d.add,false);
   }
 });
+
+test('Auto Assign combines current signals and skips missing readings', () => {
+  const rate = require('node:vm').runInNewContext(source.split('function showDecision')[0] + 'briefingRating');
+  const indicators = {rsi:58.8, macd:32.682, signal:25.433, spread:1};
+  assert.equal(rate({direction:0, indicators}, 'Neutral'), 'like');
+  assert.equal(rate({direction:-1, indicators}, 'Bearish'), 'neutral');
+  assert.equal(rate({direction:-1, indicators:{rsi:52,spread:-1}}, 'Bearish'), 'dislike');
+  assert.equal(rate({direction:0, indicators:{rsi:null,spread:null}}, 'Neutral'), null);
+});

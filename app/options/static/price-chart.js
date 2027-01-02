@@ -65,6 +65,15 @@ function investmentDecision(series, financial, signal) {
     low: Math.min(...prices), trigger: mean > last ? mean : Math.max(...prices)};
 }
 
+function briefingRating(scan, outlook) {
+  const {rsi, macd, signal, spread} = scan.indicators;
+  const readings = [scan.direction || 0, outlook === 'Bullish' ? 1 : outlook === 'Bearish' ? -1 : 0,
+    Number.isFinite(rsi) ? rsi - 50 : null, macd - signal, spread];
+  if (!scan.direction && !readings.slice(2).some(Number.isFinite) && outlook === 'Neutral') return null;
+  const score = readings.filter(Number.isFinite).reduce((sum, value) => sum + Math.sign(value), 0);
+  return score >= 2 ? 'like' : score <= -2 ? 'dislike' : 'neutral';
+}
+
 function showDecision(box, ticker, series, context, rows, abortSignal) {
   const d = investmentDecision(series, context.financial, context.signal);
   const range = series.period === 'ALL' ? 'All time' : series.period;
@@ -656,6 +665,7 @@ function setupPriceChart(panel) {
   }
 
   async function load(period) {
+    context?.onPeriod?.(period);
     controller?.abort();
     controller = new AbortController();
     const {signal} = controller;
