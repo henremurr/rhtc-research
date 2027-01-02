@@ -207,6 +207,8 @@
 .intel-votes button[data-vote=neutral][aria-pressed=true] { background:#634f21; color:white; outline-color:#e5c877 }
 .intel-map .intel-preview,
 .intel-results:not(.intel-map) #briefing-price-chart { display:none }
-.intel-neutral, .intel-grizzly, .intel-bull { display:inline-block; width:1.2em; height:1.2em; vertical-align:-.225em; background:url("./bull.svg") center / contain no-repeat }
+.intel-star, .intel-neutral, .intel-grizzly, .intel-bull { display:inline-block; width:1.2em; height:1.2em; vertical-align:-.225em; background:url("./bull.svg") center / contain no-repeat }
 .intel-grizzly { background-image:url("./grizzly.svg") }
 .intel-neutral { background-image:url("./neutral.svg") }
+.intel-star { background-image:url("./star.svg") }
+.intel-votes button[data-vote=interesting][aria-pressed=true] { background:#634f21; color:white; outline-color:#ffca62 }

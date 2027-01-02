@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52" width="208" height="208">
+<title>Interesting</title>
+<circle cx="26" cy="26" r="25" fill="#16212e" stroke="#efbd60" stroke-width="2"/>
+<path d="M26 7 31.7 19 45 20.7 35.2 30 37.8 43 26 36.5 14.2 43 16.8 30 7 20.7 20.3 19Z" fill="#ffca62"/>
+<path d="M26 26 26 7 31.7 19ZM26 26 45 20.7 35.2 30ZM26 26 37.8 43 26 36.5ZM26 26 14.2 43 16.8 30ZM26 26 7 20.7 20.3 19Z" fill="#df9229"/>
+<path d="M26 7 26 26 20.3 19Z" fill="#ffe6a6"/>
+</svg>
