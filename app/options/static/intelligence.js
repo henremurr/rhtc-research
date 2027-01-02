@@ -126,7 +126,7 @@ function mountIntelligence({
     const store = JSON.parse(localStorage.getItem(savedKey) || "{}");
     for (const {ticker} of rows) {
       const entry = store[ticker];
-      if (entry?.vote) delete entry.vote;
+      if (entry?.vote) { delete entry.vote; delete entry.assignment; }
     }
     localStorage.setItem(savedKey, JSON.stringify(store));
     return store;
@@ -346,7 +346,7 @@ function mountIntelligence({
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
     node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral, Bearish and Interesting mark the current evidence as reviewed in this browser. Choose one or more ratings in the ticker filter. No review shows cards without a current symbol. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed symbol.");
-    node("p", guide, "Auto Assign uses the last selected chart range for all filtered tickers, including those beyond Show. Active breakout direction, investment outlook, RSI versus 50, MACD versus signal and 20 versus 50 SMA each count once. A lead of two earns Bullish or Bearish. Otherwise the rating is Neutral. Missing readings do not vote. Interesting stars and tickers without usable readings stay unchanged.");
+    node("p", guide, "Auto Assign uses the last selected chart range for all filtered tickers, including those beyond Show. Active breakout direction, investment outlook, RSI versus 50, MACD versus signal 20 versus 50 SMA, price versus 20 SMA and direction over the last quarter of the range each count once. A decline over that quarter while at least 30% below the range high subtracts one extra point. A lead of two earns Bullish or Bearish. Otherwise the rating is Neutral. Missing readings do not vote. Interesting stars and tickers without usable readings stay unchanged.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -443,8 +443,8 @@ function mountIntelligence({
               if (!series.points?.length) continue;
               series.scan = assessPatterns(series.points.map(p => p[1]), series);
               const decision = investmentDecision(series, financials.get(row.ticker), primarySignal(row));
-              const vote = briefingRating(series.scan, decision.outlook);
-              if (vote) results.set(row, vote);
+              const rating = briefingRating(series.scan, decision);
+              if (rating) results.set(row, {...rating, range, saved: Date.now()});
             } catch {
               // Leave unavailable tickers unchanged.
             } finally {
@@ -457,12 +457,12 @@ function mountIntelligence({
         const store = JSON.parse(localStorage.getItem(savedKey) || "{}");
         const counts = {like:0, dislike:0, neutral:0};
         let assigned = 0;
-        for (const [row, vote] of results) {
+        for (const [row, assignment] of results) {
           const old = store[row.ticker];
           if (old?.vote === "interesting" || JSON.stringify(old) !== JSON.stringify(before[row.ticker])) continue;
           const ids = [...new Set([...reviewIds(old), ...row.evidence.map(e => e.id)])].slice(-1500);
-          store[row.ticker] = {ids, vote};
-          counts[vote]++;
+          store[row.ticker] = {ids, vote: assignment.vote, assignment};
+          counts[assignment.vote]++;
           assigned++;
         }
         if (assigned) localStorage.setItem(savedKey, JSON.stringify(store));
@@ -565,8 +565,24 @@ function mountIntelligence({
           el.setAttribute("aria-label", label);
           return el;
         }
+        const breakdown = node("details", row);
+        const signed = n => n == null ? "Unavailable" : n > 0 ? "+" + n : String(n);
         function showVote(entry) {
           const vote = currentVote(entry, r.evidence);
+          const saved = vote && entry.assignment;
+          breakdown.replaceChildren();
+          breakdown.hidden = !saved;
+          tileTitle.title = vote ? "Manual or earlier rating without a saved score" : "";
+          if (saved) {
+            const label = ratingChoices.find(([value]) => value === vote)[2];
+            const caption = "Auto Assign · " + label + " · " + signed(saved.score) + " · " +
+              saved.range + " · Saved " + new Date(saved.saved).toLocaleString();
+            tileTitle.title = caption;
+            node("summary", breakdown, caption);
+            for (const [name, points] of Object.entries(saved.parts))
+              node("div", breakdown, name + " · " + signed(points));
+            node("p", breakdown, "Bullish at +2 or higher, Bearish at −2 or lower. A falling price at least 30% below the range high loses one extra point. Run Auto Assign to update this snapshot for the selected timeframe.");
+          }
           tileTitle.textContent = r.ticker;
           ratingChoices.forEach(([value, icon, label], i) => {
             voteButtons[i].setAttribute("aria-pressed", String(value === vote));

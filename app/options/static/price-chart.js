@@ -61,17 +61,30 @@ function investmentDecision(series, financial, signal) {
     'Price and business trends agree across the inputs checked.';
   const cautious = gaps.length > 0 || concerns.length > 0;
   const add = bullish && !cautious && a.operating_margin > 0 && a.fcf > 0 && (mean === null || last >= mean);
-  return {outlook, quality, confidence, explanation, gaps, cautious, last, weak, add, reduce: declining && weak && !conflict, business, trend, concerns,
+  return {mean, recent: prices.length > 1 ? recent : null, high: Math.max(...prices), outlook, quality, confidence, explanation, gaps, cautious, last, weak, add, reduce: declining && weak && !conflict, business, trend, concerns,
     low: Math.min(...prices), trigger: mean > last ? mean : Math.max(...prices)};
 }
 
-function briefingRating(scan, outlook) {
+function briefingRating(scan, {outlook, last, recent, mean, high}) {
   const {rsi, macd, signal, spread} = scan.indicators;
-  const readings = [scan.direction || 0, outlook === 'Bullish' ? 1 : outlook === 'Bearish' ? -1 : 0,
-    Number.isFinite(rsi) ? rsi - 50 : null, macd - signal, spread];
-  if (!scan.direction && !readings.slice(2).some(Number.isFinite) && outlook === 'Neutral') return null;
-  const score = readings.filter(Number.isFinite).reduce((sum, value) => sum + Math.sign(value), 0);
-  return score >= 2 ? 'like' : score <= -2 ? 'dislike' : 'neutral';
+  const compare = (a,b) => Number.isFinite(a) && Number.isFinite(b) ? Math.sign(a-b) : null;
+  const change = recent > 0 ? 100 * (last / recent - 1) : null;
+  const drop = high > 0 ? 100 * (high - last) / high : null;
+  const parts = {
+    'Active breakout': scan.direction || 0,
+    ['Outlook (' + outlook + ')']: outlook === 'Bullish' ? 1 : outlook === 'Bearish' ? -1 : 0,
+    'RSI vs 50': compare(rsi, 50),
+    'MACD vs signal': compare(macd, signal),
+    '20 vs 50 SMA': compare(spread, 0),
+    ['Last quarter of range' + (change == null ? '' : ' (' + change.toFixed(2) + '%)')]: compare(last, recent),
+    'Price vs 20 SMA': compare(last, mean),
+    ['Drawdown' + (drop == null ? '' : ' (' + drop.toFixed(2) + '%)')]:
+      change == null || drop == null ? null : change < 0 && drop >= 30 ? -1 : 0
+  };
+  const values = Object.values(parts);
+  if (!values[0] && !values[1] && !values.slice(2).some(Number.isFinite)) return null;
+  const score = values.filter(Number.isFinite).reduce((sum, value) => sum + value, 0);
+  return {parts, score, vote: score >= 2 ? 'like' : score <= -2 ? 'dislike' : 'neutral'};
 }
 
 function showDecision(box, ticker, series, context, rows, abortSignal) {

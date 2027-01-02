@@ -53,8 +53,19 @@ test('opposing or mixed patterns temper a bullish decision', () => {
 test('Auto Assign combines current signals and skips missing readings', () => {
   const rate = require('node:vm').runInNewContext(source.split('function showDecision')[0] + 'briefingRating');
   const indicators = {rsi:58.8, macd:32.682, signal:25.433, spread:1};
-  assert.equal(rate({direction:0, indicators}, 'Neutral'), 'like');
-  assert.equal(rate({direction:-1, indicators}, 'Bearish'), 'neutral');
-  assert.equal(rate({direction:-1, indicators:{rsi:52,spread:-1}}, 'Bearish'), 'dislike');
-  assert.equal(rate({direction:0, indicators:{rsi:null,spread:null}}, 'Neutral'), null);
+  assert.equal(rate({direction:0, indicators}, {outlook:'Neutral'})?.vote ?? null, 'like');
+  assert.equal(rate({direction:-1, indicators}, {outlook:'Bearish'}).vote, 'neutral');
+  assert.equal(rate({direction:-1, indicators:{rsi:52,spread:-1}}, {outlook:'Bearish'}).vote, 'dislike');
+  assert.equal(rate({direction:0, indicators:{rsi:null,spread:null}}, {outlook:'Neutral'})?.vote ?? null, null);
+});
+
+test('OKLO decline outweighs a lagging bullish SMA crossover', () => {
+  const rate = require('node:vm').runInNewContext(source.split('function showDecision')[0] + 'briefingRating');
+  const scan = {direction:0, indicators:{rsi:40.5, macd:-3.065, signal:4.822, spread:1}};
+  const inputs = {outlook:'Neutral', last:19.24, recent:76.6, high:132.77, mean:61.65};
+  const result = rate(scan, inputs);
+  assert.equal(result.vote, 'dislike');
+  assert.equal(result.score, -4);
+  assert.equal(rate(scan, {...inputs, recent:18}).score, -1);
+  assert.equal(rate(scan, {...inputs, high:25}).score, -3);
 });
