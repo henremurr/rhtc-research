@@ -126,7 +126,7 @@ function mountIntelligence({
     const store = JSON.parse(localStorage.getItem(savedKey) || "{}");
     for (const {ticker} of rows) {
       const entry = store[ticker];
-      if (entry?.vote) { delete entry.vote; delete entry.assignment; }
+      if (entry?.vote && entry.vote !== "interesting") { delete entry.vote; delete entry.assignment; }
     }
     localStorage.setItem(savedKey, JSON.stringify(store));
     return store;
@@ -301,11 +301,18 @@ function mountIntelligence({
     auto.dataset.autoAssign = "";
     auto.title = "Rate all filtered tickers using the chart timeframe. Preserve Interesting stars.";
     const clear = button(controls, "Clear all", () => clearRatings());
-    for (const control of [auto, clear]) control.classList.add("intel-bulk-action");
-    auto.disabled = clear.disabled = true;
+    const account = button(controls, "Account", () => {
+      const symbols = [...new Set(shown.map(row => row.ticker))].sort();
+      openIndustryAccount(symbols, load);
+    });
+    account.title = "Add displayed tickers to an existing or new dashboard account";
+    account.setAttribute("aria-haspopup", "dialog");
+    for (const control of [auto, clear, account]) control.classList.add("intel-bulk-action");
+    auto.disabled = clear.disabled = account.disabled = true;
     function updateActions() {
       auto.textContent = batch ? "Cancel assignment" : "Auto Assign";
       auto.disabled = !batch && (!data || !filtered.length);
+      account.disabled = !data || !shown.length;
       clear.disabled = !!batch || !data || !shown.length;
     }
     const status = node("p", root);
@@ -345,7 +352,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral, Bearish and Interesting mark the current evidence as reviewed in this browser. Choose one or more ratings in the ticker filter. No review shows cards without a current symbol. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed symbol.");
+    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral, Bearish and Interesting mark the current evidence as reviewed in this browser. Choose one or more ratings in the ticker filter. No review shows cards without a current symbol. Tap the same button again to clear it. Clear all removes Bullish, Neutral and Bearish ratings from displayed cards only. It keeps Interesting stars and review history. New evidence clears the displayed symbol.");
     node("p", guide, "Auto Assign uses the last selected chart range for all filtered tickers, including those beyond Show. Active breakout direction, investment outlook, RSI versus 50, MACD versus signal 20 versus 50 SMA, price versus 20 SMA and direction over the last quarter of the range each count once. A decline over that quarter while at least 30% below the range high subtracts one extra point. A lead of two earns Bullish or Bearish. Otherwise the rating is Neutral. Missing readings do not vote. Interesting stars and tickers without usable readings stay unchanged.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
@@ -494,7 +501,7 @@ function mountIntelligence({
       shown = filtered.slice(0, +count.value);
       updateActions();
       clearRatings = () => {
-        if (!window.confirm("Clear Bullish, Neutral, Bearish and Interesting symbols from only the cards shown by the current filters?")) return;
+        if (!window.confirm("Clear Bullish, Neutral and Bearish ratings from displayed cards? Interesting stars will stay.")) return;
         try {
           seen = clearShownVotes(shown);
         } catch {

@@ -6611,7 +6611,7 @@ window.addEventListener('pageshow',event=>{if(event.persisted)void refreshYouTub
 })();
 
 
-function openIndustryAccount(symbols){
+function openIndustryAccount(symbols, onAdded){
   const dialog=$('#industry-dialog'), form=$('#industry-form');
   const destination=$('#industry-destination'), name=$('#industry-name'), result=$('#industry-result');
   const submit=form.querySelector('[type="submit"]'), cancel=form.querySelector('[type="button"]');
@@ -6657,7 +6657,8 @@ function openIndustryAccount(symbols){
       cancel.textContent='Done';
       if(added.length){
         await initializeWatchlist();
-        renderNewsTopicMap(topicMapStories);
+        if(onAdded) await onAdded();
+        else renderNewsTopicMap(topicMapStories);
         loadRows({reuse:false});
       }
     }catch(error){

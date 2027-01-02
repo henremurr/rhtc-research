@@ -49,14 +49,14 @@ test('tile share counts respect account selection and retain watchlist labels', 
   assert.equal(label('S'), '1,001 shares');
 });
 
-test('clear all clears only displayed tickers and retains review IDs', () => {
+test('clear all clears only displayed tickers and keeps Interesting stars and review IDs', () => {
   let saved = JSON.stringify({OLD:['legacy']});
   const ctx = {localStorage:{getItem:()=>saved,setItem:(_,v)=>saved=v}};
   vm.runInNewContext(js.slice(js.indexOf('const savedKey'),js.indexOf('let initial;')),ctx);
-  for (const ticker of ['like','neutral','dislike']) {
+  for (const ticker of ['like','neutral','dislike','interesting']) {
     ctx.saveVote({ticker,evidence:[{id:'seen'}]},ticker);
   }
   ctx.saveVote({ticker:'HIDDEN',evidence:[{id:'other'}]},'like');
-  ctx.clearShownVotes(['like','neutral','dislike'].map(ticker => ({ticker})));
-  assert.deepEqual(JSON.parse(saved), {HIDDEN:{ids:['other'],vote:'like'},OLD:['legacy'],like:{ids:['seen']},neutral:{ids:['seen']},dislike:{ids:['seen']}});
+  ctx.clearShownVotes(['like','neutral','dislike','interesting'].map(ticker => ({ticker})));
+  assert.deepEqual(JSON.parse(saved), {interesting:{ids:['seen'],vote:'interesting'},HIDDEN:{ids:['other'],vote:'like'},OLD:['legacy'],like:{ids:['seen']},neutral:{ids:['seen']},dislike:{ids:['seen']}});
 });
