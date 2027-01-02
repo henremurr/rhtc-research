@@ -147,28 +147,60 @@ function mountIntelligence({
     controls.append(scope);
     let applied = ["All Peaks"];
     caption.textContent = "All watchlist";
-    const inputs = () => [...scope.querySelectorAll("input")];
+    const ratingChoices = [["like", "bull", "Bullish"], ["neutral", "neutral", "Neutral"], ["dislike", "grizzly", "Bearish"], ["interesting", "star", "Interesting"]];
+    let ratings = new Set();
+    const inputs = () => [...scope.querySelectorAll(".intel-ticker-options input")];
+    const ratingInputs = () => [...scope.querySelectorAll(".intel-review-options input")];
     function populate(values) {
       const list = screenerFilter.querySelector(".peak-filter-choices").cloneNode(true);
       list.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+      const tickers = document.createElement("div");
+      tickers.className = "intel-ticker-options";
+      tickers.append(...list.childNodes);
+      const reviews = node("div", list);
+      reviews.className = "intel-review-options";
+      node("strong", reviews, "Review");
+      for (const [value, icon, label] of [...ratingChoices, ["none", "", "No review"]]) {
+        const option = node("label", reviews);
+        const input = node("input", option);
+        input.type = "checkbox";
+        input.value = value;
+        input.checked = ratings.has(value);
+        if (icon) {
+          const mark = node("span", option);
+          mark.className = "intel-" + icon;
+          mark.setAttribute("aria-hidden", "true");
+        }
+        option.append(label);
+      }
+      list.append(tickers);
       scope.querySelector(".peak-filter-choices").replaceWith(list);
       for (const input of inputs()) input.checked = values.includes(input.value);
     }
     scope.ontoggle = () => {
       if (scope.open) populate(applied);
     };
-    scope.onchange = event => enforceTickerSelection(event);
+    scope.onchange = ({target}) => {
+      const currentTarget = target.closest(".intel-ticker-options");
+      if (currentTarget) enforceTickerSelection({target, currentTarget});
+    };
     add.onclick = () => openAddWatchlistAccount(null, value => {
       populate([value]);
       apply.focus();
     });
     apply.onclick = () => {
+      const checked = ratingInputs().filter(input => input.checked);
+      ratings = new Set(checked.map(input => input.value));
       const selected = inputs().filter(input => input.checked);
-      applied = selected.length ? selected.map(input => input.value) : ["Holdings"];
+      applied = selected.length ? selected.map(input => input.value) : [ratings.size ? "All Peaks" : "Holdings"];
       const labels = inputs().filter(input => applied.includes(input.value))
         .map(input => input.parentElement.textContent.trim());
       caption.textContent = labels.length === 1 ? labels[0] : labels.length + " ticker filters selected";
-      caption.title = labels.join(", ");
+      if (ratings.size) {
+        const review = checked.length === 1 ? checked[0].parentElement.textContent.trim() : checked.length + " ratings";
+        caption.textContent = applied.includes("All Peaks") ? review : caption.textContent + " · " + review;
+      }
+      caption.title = [...labels, ...checked.map(input => input.parentElement.textContent.trim())].join(", ");
       scope.open = false;
       caption.focus();
       render();
@@ -299,7 +331,7 @@ function mountIntelligence({
       line.append(meaning);
     }
     node("p", guide, "Select one or more colors to match the displayed labels. Choose Conflict to include mixed signals. Confirmation narrows the selected colors to confirmed tickers, or shows all confirmed tickers when selected alone. All clears the filter. Dots show colors at score 50.");
-    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral, Bearish and Interesting mark the current evidence as reviewed in this browser. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed symbol.");
+    node("p", guide, "Tiles show total shares in the selected scope. Watchlist means no recorded shares in that scope. Bullish, Neutral, Bearish and Interesting mark the current evidence as reviewed in this browser. Choose one or more ratings in the ticker filter. No review shows cards without a current symbol. Tap the same button again to clear it. Clear all removes symbols only from the displayed cards and keeps review history. New evidence clears the displayed symbol.");
     const scoring = section(guide, "How the points add up");
     node("p", scoring, "Only the strongest item in each category counts. For example, a 10-K (25), a high-relevance story (14) and an update today (10) give a non-holding 49 points. Repeated headlines add nothing.");
     for (const [label, rule] of [
@@ -370,6 +402,7 @@ function mountIntelligence({
         (r) =>
           (unrestricted ? applied[0] !== "Holdings" || r.held : shares.has(r.ticker)) &&
           matchesSignal(r) &&
+          (!ratings.size || ratings.has(currentVote(seen[r.ticker], r.evidence) || "none")) &&
           (period.value !== "0" || !done(r)),
       );
       shown = filtered.slice(0, +count.value);
@@ -434,10 +467,10 @@ function mountIntelligence({
             status.textContent = "Unable to clear symbols in browser storage.";
             return;
           }
+          if (ratings.size) return render();
           refreshVotes.forEach(update => update());
         });
         const voteButtons = [];
-        const choices = [["like", "bull", "Bullish"], ["neutral", "neutral", "Neutral"], ["dislike", "grizzly", "Bearish"], ["interesting", "star", "Interesting"]];
         function ratingIcon(icon, label) {
           const el = document.createElement("span");
           el.className = "intel-" + icon;
@@ -448,12 +481,12 @@ function mountIntelligence({
         function showVote(entry) {
           const vote = currentVote(entry, r.evidence);
           tileTitle.textContent = r.ticker;
-          choices.forEach(([value, icon, label], i) => {
+          ratingChoices.forEach(([value, icon, label], i) => {
             voteButtons[i].setAttribute("aria-pressed", String(value === vote));
             if (value === vote) tileTitle.append(" ", ratingIcon(icon, label));
           });
         }
-        for (const [value, icon, label] of choices) {
+        for (const [value, icon, label] of ratingChoices) {
           const control = button(votes, label, () => {
             try {
               seen[r.ticker] = saveVote(r, value);
@@ -461,7 +494,7 @@ function mountIntelligence({
               status.textContent = "Browser storage unavailable. Review was not saved.";
               return;
             }
-            if (period.value === "0") render();
+            if (period.value === "0" || ratings.size) render();
             else showVote(seen[r.ticker]);
           });
           voteButtons.push(control);

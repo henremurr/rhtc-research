@@ -212,3 +212,4 @@
 .intel-neutral { background-image:url("./neutral.svg") }
 .intel-star { background-image:url("./star.svg") }
 .intel-votes button[data-vote=interesting][aria-pressed=true] { background:#634f21; color:white; outline-color:#ffca62 }
+.intel-review-options { border-bottom:1px solid var(--line); margin-bottom:6px; padding-bottom:4px }
