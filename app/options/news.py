@@ -176,7 +176,7 @@ NEWS_TOPIC_STOP_WORDS = {
     "were", "what", "when", "where", "which", "while", "who", "will", "with", "would", "year", "years",
     "2024", "2025", "2026", "2027", "2028", "2029", "2030", "be", "in", "on", "to", "of", "at", "as",
 }
-NEWS_TOPIC_ACRONYMS = {"ai": "AI", "doe": "DOE", "fda": "FDA", "haleu": "HALEU", "nasa": "NASA", "nrc": "NRC", "us": "US"}
+NEWS_TOPIC_ACRONYMS = {"sec": "SEC", "edgar": "EDGAR", "ai": "AI", "doe": "DOE", "fda": "FDA", "haleu": "HALEU", "nasa": "NASA", "nrc": "NRC", "us": "US"}
 MAX_NEWS_TOPICS = 24
 NEWS_TOPIC_CATEGORIES = (
     ("Data Center Power", ("data center power", "data center electricity", "data center grid", "powering data centers")),
@@ -361,6 +361,28 @@ def db_path() -> Path:
     return data_dir / "rhtc_symbols.sqlite3"
 
 
+SEC_NEWS_MATCH = """lower(trim({prefix}source)) IN ('sec.gov','www.sec.gov','data.sec.gov','sec edgar',
+                 'sec edgar — corporate filings','sec','u.s. securities and exchange commission')
+             OR lower({prefix}url) LIKE 'https://www.sec.gov/%'
+             OR lower({prefix}url) LIKE 'https://sec.gov/%'
+             OR lower({prefix}url) LIKE 'https://data.sec.gov/%'"""
+SEC_NEWS_SQL = SEC_NEWS_MATCH.format(prefix="")
+
+
+def _install_sec_news_defaults(connection):
+    # EDGAR and general news ingestion write to the same table. Use the existing
+    # override fields so automatic topic rebuilds and re-ranking retain both values.
+    if connection.execute("SELECT 1 FROM news_meta WHERE key='sec_edgar_defaults_v1'").fetchone():
+        return
+    defaults = """topic='SEC EDGAR', topic_override='SEC EDGAR',
+                  relevance_score=5, relevance_override=5"""
+    connection.execute(f"UPDATE news_items SET {defaults} WHERE " + SEC_NEWS_MATCH.format(prefix=""))
+    connection.execute(f"""CREATE TRIGGER IF NOT EXISTS sec_edgar_defaults AFTER INSERT ON news_items
+        WHEN {SEC_NEWS_MATCH.format(prefix='NEW.')}
+        BEGIN UPDATE news_items SET {defaults} WHERE url=NEW.url; END""")
+    connection.execute("INSERT INTO news_meta(key,value) VALUES('sec_edgar_defaults_v1','1')")
+
+
 def connect_db() -> sqlite3.Connection:
     connection = sqlite3.connect(db_path(), timeout=15)
     connection.row_factory = sqlite3.Row
@@ -522,6 +544,7 @@ def connect_db() -> sqlite3.Connection:
             if canonical and canonical != topic:
                 connection.execute("UPDATE news_items SET topic=? WHERE topic=?", (canonical, topic))
         connection.execute("INSERT OR REPLACE INTO news_meta(key,value) VALUES('topic_normalization_version','2')")
+    _install_sec_news_defaults(connection)
     connection.commit()
     return connection
 
@@ -618,13 +641,19 @@ def assign_news_relevance(
     rows: list[dict[str, Any]] | None = None,
     symbols: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Persist scores for every supplied story, or every saved story when omitted."""
+    """Rank supplied or saved stories, excluding SEC news."""
     symbols = symbols if symbols is not None else news_watchlist_symbols()
     full_scan = rows is None
     if rows is None:
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,snippet,story_content FROM news_items ORDER BY last_seen_at DESC"
+            f"SELECT url,title,snippet,story_content FROM news_items WHERE NOT ({SEC_NEWS_SQL}) ORDER BY last_seen_at DESC"
         )]
+    elif rows:
+        excluded = {row["url"] for row in connection.execute(
+            f"SELECT url FROM news_items WHERE url IN (SELECT value FROM json_each(?)) AND ({SEC_NEWS_SQL})",
+            (json.dumps([row["url"] for row in rows]),),
+        )}
+        rows = [row for row in rows if row["url"] not in excluded]
     scores = [
         (rank_news_relevance(str(row.get("title") or ""), str(row.get("story_content") or row.get("snippet") or ""), symbols), row["url"])
         for row in rows
@@ -635,7 +664,7 @@ def assign_news_relevance(
     if full_scan:
         effective_scores = [
             row["relevance_score"] for row in connection.execute(
-                "SELECT relevance_score FROM news_items WHERE relevance_score IS NOT NULL"
+                f"SELECT relevance_score FROM news_items WHERE relevance_score IS NOT NULL AND NOT ({SEC_NEWS_SQL})"
             )
         ]
     counts = {
@@ -3517,13 +3546,14 @@ async def scan_news_relevance(data: NewsReprocessInput | None = None) -> dict[st
         where = " WHERE url IN (SELECT value FROM json_each(?))" if selected is not None else ""
         params = (json.dumps(sorted(selected)),) if selected is not None else ()
         rows = [dict(row) for row in connection.execute(
-            "SELECT url,title,snippet,story_content,relevance_override FROM news_items" + where, params
+            f"SELECT url,title,snippet,story_content,relevance_override, ({SEC_NEWS_SQL}) AS is_sec FROM news_items" + where, params
         )]
-        targets = [row for row in rows if row["relevance_override"] is None]
+        eligible = [row for row in rows if not row["is_sec"]]
+        targets = [row for row in eligible if row["relevance_override"] is None]
         result = assign_news_relevance(connection, rows=targets, symbols=symbols)
         unranked = connection.execute(
             "SELECT COUNT(*) AS n FROM news_items" + where +
-            (" AND" if where else " WHERE") + " relevance_score IS NULL", params
+            (" AND" if where else " WHERE") + f" relevance_score IS NULL AND NOT ({SEC_NEWS_SQL})", params
         ).fetchone()["n"]
         if unranked:
             raise HTTPException(500, f"Relevance ranking left {unranked} stories without a saved score.")
@@ -3537,7 +3567,7 @@ async def scan_news_relevance(data: NewsReprocessInput | None = None) -> dict[st
     return {
         "status": "complete",
         **result,
-        "manual_preserved": len(rows) - len(targets),
+        "manual_preserved": len(eligible) - len(targets),
         "missing": max(0, len(selected) - len(rows)) if selected is not None else 0,
         "unranked": unranked,
         "scanned_at": scanned_at,
@@ -3558,7 +3588,7 @@ def update_bulk_news_relevance(data: BulkNewsRelevanceInput):
         db.execute("BEGIN IMMEDIATE")
         keys = (json.dumps(sorted(urls)),)
         result = db.execute(
-            "UPDATE news_items SET relevance_override=?, relevance_score=COALESCE(?, relevance_score) "
+            f"UPDATE news_items SET relevance_override=?, relevance_score=COALESCE(?, CASE WHEN ({SEC_NEWS_SQL}) THEN 5 ELSE relevance_score END) "
             "WHERE url IN (SELECT value FROM json_each(?))", (override, override, *keys)
         )
         if result.rowcount != len(urls):
@@ -3583,11 +3613,11 @@ async def update_news_relevance(data: NewsRelevanceInput) -> dict[str, Any]:
         score = override
         if score is None:
             story = connection.execute(
-                "SELECT title,snippet,story_content FROM news_items WHERE url=?", (url,)
+                f"SELECT title,snippet,story_content, ({SEC_NEWS_SQL}) AS is_sec FROM news_items WHERE url=?", (url,)
             ).fetchone()
             if story is None:
                 raise HTTPException(404, "The story is no longer in the stored news feed.")
-            score = rank_news_relevance(
+            score = 5 if story["is_sec"] else rank_news_relevance(
                 story["title"] or "", story["story_content"] or story["snippet"] or "", news_watchlist_symbols()
             )
         result = connection.execute(

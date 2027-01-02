@@ -19,6 +19,31 @@ class NewsTopicIngestionTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_sec_edgar_defaults_for_saved_and_new_filings(self):
+        old = self.insert("old", "Filing", relevance=0, topic="Other", override="Other")
+        other = self.insert("article", "SEC EDGAR news", relevance=0, topic="Other")
+        with closing(news.connect_db()) as db, db:
+            db.execute("UPDATE news_items SET source='sec.gov', relevance_override=0 WHERE url=?", (old,))
+            db.execute("DELETE FROM news_meta WHERE key='sec_edgar_defaults_v1'")
+            db.execute("DROP TRIGGER sec_edgar_defaults")
+        new = "https://www.sec.gov/Archives/edgar/data/123/report.htm"
+        with closing(news.connect_db()) as db, db:
+            db.execute("""INSERT INTO news_items(url,title,source,first_seen_at,last_seen_at)
+                          VALUES(?, 'Form 10-Q', 'sec.gov', '', '')""", (new,))
+            news.assign_ingested_topics(db, [old, new])
+            db.execute("UPDATE news_items SET relevance_override=NULL WHERE url IN (?,?)", (old,new))
+            self.assertEqual(news.assign_news_relevance(db, symbols=set())["ranked"], 1)
+            rows = [dict(row) for row in db.execute("SELECT * FROM news_items")]
+            self.assertEqual(news.assign_news_relevance(db, rows, set())["ranked"], 1)
+        self.assertEqual(asyncio.run(news.scan_news_relevance())["ranked"], 1)
+        for url in (old, new):
+            row = self.row(url)
+            self.assertEqual(row["topic"], "SEC EDGAR")
+            self.assertEqual(row["topic_override"], "SEC EDGAR")
+            self.assertGreaterEqual(row["relevance_score"], 4)
+        self.assertEqual(self.row(other)["topic"], "Other")
+        self.assertLess(self.row(other)["relevance_score"], 4)
+
     def insert(self,slug,title,snippet="",relevance=5,topic="",override=""):
         url="https://example.com/"+slug
         with closing(news.connect_db()) as db,db:
