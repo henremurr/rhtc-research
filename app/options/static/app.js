@@ -688,10 +688,18 @@ async function loadPinnedCalls(){
   }
 }
 
+function visiblePins(row){
+  const accounts=row.screenerAccounts ?? state.accounts;
+  return state.watchlist.filter(h=>h.symbol===row.symbol&&hasPositiveQuantity(h)&&matchesScreenerAccounts(h,accounts))
+    .map(h=>pinnedCalls.get(row.symbol+':'+h.account)).filter(Boolean);
+}
+
 function screenerPinnedRow(row){
-  const saved=pinnedCalls.get(row.symbol);
-  const pin=saved&&belongsToAccountGroup(row.symbol,saved.account)&&matchesScreenerAccounts(saved,row.screenerAccounts ?? state.accounts)?saved:null;
-  const quote=pinnedQuotes.get(row.symbol);
+  return pinRow(row,visiblePins(row)[0]??null);
+}
+
+function pinRow(row,pin){
+  const quote=pin&&pinnedQuotes.get(row.symbol+':'+pin.account);
   const matchingQuote=pin&&quote?.expiry===pin.expiry&&quote.strike===pin.strike&&quote.account===pin.account?quote:null;
   const usable=matchingQuote&&!matchingQuote.error;
   return {...row,...(usable?matchingQuote:pin),
@@ -715,12 +723,11 @@ function recordedCallRows(row,holdings){
 }
 
 function screenerContractRows(row){
-  const pinned=screenerPinnedRow(row);
+  const pins=visiblePins(row);
   const holdings=state.watchlist.filter(holding=>holding.symbol===row.symbol&&matchesScreenerAccounts(holding,row.screenerAccounts ?? state.accounts));
   const recorded=recordedCallRows(row,holdings);
-  const pin=pinned.savedPin;
-  const duplicates=pin&&recorded.some(call=>call.recordedCall.account===pin.account&&call.expiry===pin.expiry&&call.strike===pin.strike);
-  return [...(pin&&!duplicates?[pinned]:[]),...recorded].concat(!pin&&!recorded.length?[pinned]:[]);
+  const unique=pins.filter(pin=>!recorded.some(call=>call.recordedCall.account===pin.account&&call.expiry===pin.expiry&&call.strike===pin.strike));
+  return pins.length||recorded.length ? [...unique.map(pin=>pinRow(row,pin)),...recorded] : [pinRow(row,null)];
 }
 
 function groupScreenerRowsByTicker(rows) {
@@ -1264,10 +1271,7 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
   const comparisonKeys=new Set();
   let comparisonSort=defaultCoveredCallSort;
   const selectedHolding=()=>fields.account.value===''?null:holdings[Number(fields.account.value)];
-  const currentPin=()=>{
-    const pin=pinnedCalls.get(symbol);
-    return pin&&(pin.account===selectedHolding()?.account||holdings.some(row=>row.account===pin.account&&!availableHoldings.includes(row)))?pin:null;
-  };
+  const currentPin=()=>pinnedCalls.get(symbol+':'+selectedHolding()?.account)??null;
   const financing=()=>[fields.apr.disabled?0:Number(fields.apr.value),fields.financed.disabled?0:Number(fields.financed.value)];
   function revealSelectedAlternative(focus=false){
     const button=matrixScroll.querySelector('[data-call-alternative][data-comparison-alternative="false"][aria-pressed="true"]');
@@ -1569,12 +1573,13 @@ function setupHoldingCallPicker(symbol,quote,accounts,view){
       });
       const result=await response.json().catch(()=>null);
       if(!response.ok)throw Error(typeof result?.detail==='string'?result.detail:'Could not update the pinned call.');
-      updatedPins.add(symbol);
+      const key=symbol+':'+pin.account;
+      updatedPins.add(key);
       if(remove){
-        pinnedCalls.delete(symbol);
-        pinnedQuotes.delete(symbol);
+        pinnedCalls.delete(key);
+        pinnedQuotes.delete(key);
       }else{
-        pinnedCalls.set(symbol,result);
+        pinnedCalls.set(key,result);
         void refreshPinnedQuotes();
       }
       renderRows();
@@ -6967,32 +6972,35 @@ $('#pin-best-btn').onclick=async function(){
       matchesScreenerAccounts(h,row.screenerAccounts??state.accounts)&&coveredCallAvailability(h).available>0);
     targets.set(row.symbol,holdings);
   }
-  let saved=0,skipped=0;
+  let saved=0,skipped=0,existing=0,uncovered=0;
   const failed=[];
   this.disabled=true;
   try{
     for(const [symbol,holdings] of targets){
       status.textContent='Checking '+symbol+' · '+(saved+skipped+failed.length+1)+' of '+targets.size;
-      if(!holdings.length||pinnedCalls.has(symbol)){skipped++;continue;}
+      if(holdings.some(h=>pinnedCalls.has(symbol+':'+h.account))){existing++;skipped++;continue;}
+      if(!holdings.length){uncovered++;skipped++;continue;}
       try{
         const key=encodeURIComponent(symbol);
         const chain=await fetch('/options/api/chain/'+key+'?all_calls=true',{cache:'no-store'});
         if(!chain.ok)throw Error('Option chain HTTP '+chain.status);
         const rows=bulkPinRows(await chain.json());
         const pin=bestDailyPin(rows,holdings);
-        if(!pin||pinnedCalls.has(symbol)){skipped++;continue;}
+        if(!pin){skipped++;continue;}
+        const pinKey=symbol+':'+pin.account;
+        if(pinnedCalls.has(pinKey)){existing++;skipped++;continue;}
         const response=await fetch('/options/api/pinned-calls/'+key+'?only_if_absent=true',{
           method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin)
         });
-        if(response.status===409){skipped++;continue;}
+        if(response.status===409){existing++;skipped++;continue;}
         if(!response.ok)throw Error('Save HTTP '+response.status);
-        pinnedCalls.set(symbol,await response.json());
-        updatedPins.add(symbol);
+        pinnedCalls.set(pinKey,await response.json());
+        updatedPins.add(pinKey);
         saved++;
       }catch(error){failed.push(symbol+' ('+error.message+')');}
     }
     if(saved)await refreshPinnedQuotes();
-    status.textContent='Pinned '+saved+' · Skipped '+skipped+' (existing pin or no eligible call or shares)'+
+    status.textContent='New pins '+saved+' · Already pinned '+existing+' · No available shares or cost '+uncovered+' · No eligible call '+(skipped-existing-uncovered)+
       (failed.length?' · Failed '+failed.join(', '):'');
   }finally{this.disabled=false;}
 };

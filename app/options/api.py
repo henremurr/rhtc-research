@@ -1757,7 +1757,12 @@ async def get_pinned_calls():
     require_watchlist_storage()
     with closing(connect_watchlist_db()) as connection:
         rows = connection.execute("SELECT key, value FROM app_state WHERE key GLOB 'pinned_call:*'").fetchall()
-    return {"pins": {row["key"].split(":", 1)[1]: json.loads(row["value"]) for row in rows}}
+    pins = {}
+    for row in rows:
+        symbol = row["key"].split(":", 2)[1]
+        pin = json.loads(row["value"])
+        pins[f"{symbol}:{pin['account']}"] = pin
+    return {"pins": pins}
 
 
 @app.get("/api/pinned-calls/quotes")
@@ -1832,11 +1837,11 @@ async def get_pinned_call_quotes():
 
     try:
         quotes, recorded_quotes = await asyncio.gather(
-            asyncio.gather(*(quote_pin(symbol, pin) for symbol, pin in pins.items())),
+            asyncio.gather(*(quote_pin(key.split(":", 1)[0], pin) for key, pin in pins.items())),
             asyncio.gather(*(quote_pin(symbol, call) for (symbol, _, _), call in recorded.items())),
         )
         return {
-            "quotes": dict(quotes),
+            "quotes": {key: quote for key, (_, quote) in zip(pins, quotes)},
             "recorded_quotes": [{"symbol": symbol, **quote} for symbol, quote in recorded_quotes],
         }
     finally:
@@ -1862,11 +1867,16 @@ async def put_pinned_call(symbol: str, pin: PinnedCall, only_if_absent: bool = F
         raise HTTPException(422, "The strike must meet the recorded share cost.")
     saved = pin.model_dump(mode="json")
     with closing(connect_watchlist_db()) as connection, connection:
+        # Keep existing ticker-only records addressable without overwriting another account.
+        connection.execute("BEGIN IMMEDIATE")
+        legacy = f"pinned_call:{symbol}"
+        old = connection.execute("SELECT value FROM app_state WHERE key = ?", (legacy,)).fetchone()
+        key = legacy if old and json.loads(old["value"])["account"] == pin.account else f"{legacy}:{pin.account}"
         conflict = "IGNORE" if only_if_absent else "REPLACE"
         cursor = connection.execute(f"INSERT OR {conflict} INTO app_state(key, value) VALUES (?, ?)",
-                                    (f"pinned_call:{symbol}", json.dumps(saved)))
+                                    (key, json.dumps(saved)))
         if not cursor.rowcount:
-            raise HTTPException(409, "This ticker already has a pin.")
+            raise HTTPException(409, "This account already has a pin for this ticker.")
     return saved
 
 
@@ -1878,15 +1888,17 @@ async def delete_unrecorded_pinned_calls():
             """DELETE FROM app_state
                WHERE key GLOB 'pinned_call:*' AND NOT EXISTS (
                    SELECT 1 FROM symbols
-                   WHERE symbols.symbol = substr(app_state.key, length('pinned_call:') + 1)
+                   WHERE app_state.key IN ('pinned_call:' || symbols.symbol,
+                                           'pinned_call:' || symbols.symbol || ':' || symbols.account)
+                     AND symbols.account = json_extract(app_state.value, '$.account')
                      AND (CAST(symbols.lt_call AS REAL) > 0 OR EXISTS (
                          SELECT 1 FROM json_each(symbols.additional_calls_json) AS recorded
                          WHERE CAST(json_extract(recorded.value, '$.lt_call') AS REAL) > 0
                      ))
                )
-               RETURNING substr(key, length('pinned_call:') + 1) AS symbol"""
+               RETURNING substr(key, length('pinned_call:') + 1) AS symbol, value"""
         ).fetchall()
-    return {"removed": sorted(row["symbol"] for row in deleted)}
+    return {"removed": sorted(row["symbol"].split(":", 1)[0] + ":" + json.loads(row["value"])["account"] for row in deleted)}
 
 
 @app.delete("/api/pinned-calls/{symbol}")
@@ -1896,10 +1908,10 @@ async def delete_pinned_call(symbol: str, pin: PinnedCall):
         raise HTTPException(422, "Invalid ticker symbol.")
     with closing(connect_watchlist_db()) as connection, connection:
         deleted = connection.execute(
-            """DELETE FROM app_state WHERE key = ? AND json_extract(value, '$.account') = ?
+            """DELETE FROM app_state WHERE key IN (?, ?) AND json_extract(value, '$.account') = ?
                AND json_extract(value, '$.expiry') = ? AND json_extract(value, '$.strike') = ?
                AND COALESCE(json_extract(value, '$.assume_hundred'), 0) = ?""",
-            (f"pinned_call:{symbol.upper()}", pin.account, pin.expiry.isoformat(), pin.strike, pin.assume_hundred),
+            (f"pinned_call:{symbol.upper()}", f"pinned_call:{symbol.upper()}:{pin.account}", pin.account, pin.expiry.isoformat(), pin.strike, pin.assume_hundred),
         )
         if not deleted.rowcount:
             raise HTTPException(409, "The saved pin changed. Refresh the dashboard and try again.")

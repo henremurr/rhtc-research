@@ -27,8 +27,10 @@ def audit(connection):
             calls = json.loads(row["additional_calls_json"])
             if not isinstance(calls, list) or calls or any(row[k] not in (None, "") for k in ("lt_call", "lt_expy", "lt_qty", "lt_premium")):
                 blocked = "Saved call details — review manually"
-            if row["symbol"] in pins:
-                pin = json.loads(pins[row["symbol"]])
+            for key in (row["symbol"], row["symbol"] + ":" + row["account"]):
+                if key not in pins:
+                    continue
+                pin = json.loads(pins[key])
                 if not isinstance(pin, dict) or not pin.get("account") or pin["account"] == row["account"]:
                     blocked = "Saved option pin — review manually"
         except (ValueError, TypeError):
