@@ -120,3 +120,38 @@ async def synchronize_marks():
     finally:
         if tradier:
             await tradier.close()
+
+
+MARKET_START = date(2025, 1, 1)
+MARKET_BLOCK = 80
+
+
+async def daily_market_moves(connect, start, end, history):
+    """Compare each index with its prior session. Never borrow a future close."""
+    from .dashboard_review import load, save
+
+    key = f"daily_market_v1:{start}"
+    with closing(connect()) as db:
+        cached = load(db, key, {})
+    if cached.get("through") == end.isoformat():
+        return cached["moves"]
+
+    async def fetch(symbol):
+        try:
+            return historical_closes(await history(symbol, start - timedelta(days=8), end))
+        except (ValueError, TypeError, KeyError, httpx.HTTPError, TimeoutError):
+            return {}
+
+    series = await asyncio.gather(*(fetch(symbol) for symbol in REACTION_INDICES))
+    sessions = sorted(set().union(*series))
+    moves = cached.get("moves", {})
+    for previous, day in zip(sessions, sessions[1:]):
+        if start <= day <= end:
+            for symbol, prices in zip(REACTION_INDICES, series):
+                if previous in prices and day in prices:
+                    moves.setdefault(day.isoformat(), {})[symbol] = round(
+                        100 * (prices[day] / prices[previous] - 1), 2)
+    if sessions and all(set(prices) == set(sessions) for prices in series):
+        with closing(connect()) as db, db:
+            save(db, key, {"through": end.isoformat(), "moves": moves})
+    return moves

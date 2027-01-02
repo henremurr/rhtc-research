@@ -11,6 +11,19 @@ from app.options.dashboard_review import load
 
 
 class CalendarReactionMarksTest(unittest.IsolatedAsyncioTestCase):
+    async def test_daily_market_moves_without_events(self):
+        from app.options.calendar_reaction_marks import daily_market_moves, MARKET_START
+
+        async def history(symbol, start, end):
+            return [("2024-12-31", 100), ("2025-01-02", {"^IXIC": 99, "^GSPC": 100, "^NYA": 101}[symbol])]
+
+        provider = AsyncMock(side_effect=history)
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {"RHTC_DATA_DIR": directory}):
+            for _ in range(2):
+                moves = await daily_market_moves(api.connect_watchlist_db, MARKET_START, date(2025, 1, 2), provider)
+                self.assertEqual(moves, {"2025-01-02": {"^IXIC": -1, "^GSPC": 0, "^NYA": 1}})
+        self.assertEqual(provider.await_count, 3)
+
     async def test_persists_position_and_market_marks_without_overwriting(self):
         today = date(2026, 12, 7)
         events = [

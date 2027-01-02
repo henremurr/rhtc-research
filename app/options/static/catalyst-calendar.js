@@ -54,6 +54,47 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     item.append(node('i', '', 'catalyst-reaction catalyst-reaction-' + direction), label + ' reaction');
     get('[data-legend]').append(item);
   }
+  get('[data-legend]').append(node('span',
+    'Daily closes · Nasdaq / S&P 500 / NYSE · Red down, white flat, green up, hollow no close',
+    'review-status'));
+  const marketBlocks = new Map();
+  const marketStart = parse('2025-01-01');
+  const indices = [['^IXIC', 'Nasdaq'], ['^GSPC', 'S&P 500'], ['^NYA', 'NYSE']];
+  function marketDots(parent, day) {
+    if (day < marketStart) return;
+    const dots = node('span', '', 'calendar-market');
+    dots.setAttribute('role', 'img');
+    parent.append(dots);
+    function paint(values) {
+      dots.replaceChildren();
+      const labels = indices.map(([symbol, name]) => {
+        const pct = values?.[symbol];
+        const state = !Number.isFinite(pct) ? 'missing' : pct > 0 ? 'positive' : pct < 0 ? 'negative' : 'neutral';
+        dots.append(reactionDot(state));
+        return name + ' ' + (state === 'missing' ? 'no close' : (pct > 0 ? '+' : '') + pct.toFixed(2) + '%');
+      });
+      dots.title = labels.join(' · ');
+      dots.setAttribute('aria-label', dots.title);
+    }
+    paint();
+    if (!host.open || day > today || [0, 6].includes(day.getUTCDay())) return;
+    // Match the server's 80-day blocks so a month needs at most two requests.
+    const block = Math.floor((day - marketStart) / (86400000 * 80));
+    const start = iso(addDays(marketStart, block * 80));
+    if (!marketBlocks.has(start)) {
+      marketBlocks.set(start, request(path + '/catalysts/market-days?day=' + start).catch(() => {
+        marketBlocks.delete(start);
+        return {};
+      }));
+    }
+    marketBlocks.get(start).then(data => paint(data[iso(day)]));
+  }
+  host.addEventListener('toggle', () => {
+    if (host.open && base) {
+      marketBlocks.clear();
+      draw();
+    }
+  });
   for (const [key, label] of Object.entries(dimensions)) {
     const group = node('details');
     const summary = node('summary', label);
@@ -241,7 +282,10 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         dateButton.className = 'catalyst-date';
         dateButton.setAttribute('aria-label', 'Open ' + longDay.format(day));
         if (iso(day) === iso(today)) dateButton.setAttribute('aria-current', 'date');
-        cell.append(dateButton);
+        const row = node('div', '', 'calendar-date-row');
+        row.append(dateButton);
+        marketDots(row, day);
+        cell.append(row);
         const events = [...(byDay.get(iso(day))?.values() || [])];
         const limit = view === 'month' ? 3 : events.length;
         for (const variants of events.slice(0, limit)) cell.append(eventButton(variants));
@@ -261,11 +305,16 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       const finish = iso(past ? selected : end);
       heading.textContent = view === 'day' ? longDay.format(selected)
         : shortDay.format(past ? end : selected) + ' – ' + shortDay.format(past ? selected : end) + ', ' + (past ? selected : end).getUTCFullYear();
+      if (view === 'day') marketDots(heading, selected);
       const days = [...byDay.keys()].filter(day => day >= start && day <= finish).sort();
       if (past) days.reverse();
       for (const day of days) {
         const group = node('section', '', 'catalyst-agenda');
-        if (view === 'list') group.append(node('h4', longDay.format(parse(day))));
+        if (view === 'list') {
+          const title = node('h4', longDay.format(parse(day)));
+          marketDots(title, parse(day));
+          group.append(title);
+        }
         for (const variants of byDay.get(day).values()) group.append(eventButton(variants));
         surface.append(group);
       }

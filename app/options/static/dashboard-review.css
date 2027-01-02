@@ -203,3 +203,12 @@
 .catalyst-dialog[data-manual-event] > form, [data-manual-event] label { display: grid; gap: 10px; justify-content: stretch; }
 [data-manual-event] textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
 #catalyst-event-title { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.calendar-date-row { display: flex; align-items: center; flex-wrap: wrap; }
+.calendar-market { display: inline-flex; gap: 3px; margin-inline: 4px; vertical-align: middle; }
+.calendar-market .catalyst-reaction { width: 8px; height: 8px; margin: 0; }
+.calendar-market .catalyst-reaction-missing { background: transparent; border: 1px solid var(--muted); }
+@media (max-width: 640px) {
+  .calendar-market { gap: 2px; margin-inline: 0; }
+  .calendar-market .catalyst-reaction { width: 6px; height: 6px; }
+}

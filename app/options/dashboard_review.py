@@ -515,6 +515,22 @@ def historical_catalyst(account, event_id, today):
                  and event.get("reaction_mark")), None)
 
 
+@router.get("/catalysts/market-days")
+async def calendar_market_days(day: date):
+    from . import api
+    from .calendar_reaction_marks import MARKET_BLOCK, MARKET_START, daily_market_moves
+    from .strategic_calendar import MARKET_ZONE, YahooAdjustedHistory
+
+    now = datetime.now(MARKET_ZONE)
+    last = now.date() - timedelta(days=int((now.hour, now.minute) < (16, 15)))
+    if day < MARKET_START or day > last or os.getenv("RHTC_CALENDAR_REACTIONS", "1") != "1":
+        return {}
+    start = day - timedelta(days=(day - MARKET_START).days % MARKET_BLOCK)
+    end = min(last, start + timedelta(days=MARKET_BLOCK - 1))
+    async with YahooAdjustedHistory(adjusted=False) as provider:
+        return await daily_market_moves(api.connect_watchlist_db, start, end, provider.daily_history)
+
+
 @router.post("/catalysts/reaction-explanation")
 async def reaction_explanation(response: Response, event_id: str = Query(pattern=r"^[0-9a-f]{64}$"),
                                account: str = ALL):
