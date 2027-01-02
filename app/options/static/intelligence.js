@@ -283,7 +283,8 @@ function mountIntelligence({
       mapButton.setAttribute("aria-pressed", String(map));
     }
     setView(true);
-    const guide = section(root, "How priorities work");
+    const guide = section(root === dashboardBrief ? dashboard : root, "How priorities work");
+    if (root === dashboardBrief) guide.classList.add("content-card");
     node("p", guide, "Read the highest scores first. Brighter tiles have higher scores. The number measures review priority out of 100, not the likelihood of a gain or loss.");
     for (const [label, meaning] of [
       ["Risk", "A warning such as falling revenue, rising debt, dilution, a flagged filing or a negative saved assessment."],

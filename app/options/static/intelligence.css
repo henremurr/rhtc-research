@@ -12,6 +12,7 @@
   padding: 9px 0;
 }
 .portfolio-section { padding: 0; margin: 10px 0 14px; }
+.portfolio-section > details + details { margin-top: 14px; }
 .portfolio-section > details[open] { padding: 0 16px 12px; }
 .portfolio-section > details[open] > summary {
   margin: 0 -16px 12px;
