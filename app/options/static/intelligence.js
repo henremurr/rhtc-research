@@ -297,6 +297,16 @@ function mountIntelligence({
     const refresh = button(controls, "Refresh", () => load());
     const ai = button(controls, "Generate executive briefing", generate);
     const print = button(controls, "Print / PDF", preview);
+    const auto = button(controls, "Auto Assign", () => autoAssign(filtered));
+    auto.dataset.autoAssign = "";
+    auto.title = "Rate all filtered tickers using the chart timeframe. Preserve Interesting stars.";
+    const clear = button(controls, "Clear all", () => clearRatings());
+    auto.disabled = clear.disabled = true;
+    function updateActions() {
+      auto.textContent = batch ? "Cancel assignment" : "Auto Assign";
+      auto.disabled = !batch && (!data || !filtered.length);
+      clear.disabled = !!batch || !data || !shown.length;
+    }
     const status = node("p", root);
     status.setAttribute("role", "status");
     const progress = node("div", root);
@@ -354,6 +364,7 @@ function mountIntelligence({
     }
     node("p", guide, "Select a ticker to see its point breakdown. Since last review checks up to 30 days in this browser. The optional AI briefing uses up to 10 visible tickers and may incur a charge.");
     let data,
+      filtered = [], clearRatings,
       shown = [],
       version = 0,
       working = false;
@@ -378,6 +389,7 @@ function mountIntelligence({
       list.replaceChildren();
       answer.replaceChildren();
       data = null;
+      updateActions();
       ai.disabled = print.disabled = refresh.disabled = true;
       try {
         const result = await read(+period.value || 30);
@@ -413,10 +425,7 @@ function mountIntelligence({
           "? This includes matches beyond the Show limit. Existing ratings may change. Interesting stars are protected.")) return;
       const job = batch = new AbortController();
       const results = new Map();
-      const updateButtons = () => list.querySelectorAll("[data-auto-assign]").forEach(el => {
-        el.textContent = batch ? "Cancel assignment" : "Auto Assign";
-      });
-      updateButtons();
+      updateActions();
       let next = 0, finished = 0;
       progress.textContent = "Loading financials for " + targets.length + " tickers…";
       try {
@@ -465,7 +474,7 @@ function mountIntelligence({
       } finally {
         if (job.signal.aborted) progress.textContent = "Assignment cancelled. No automatic ratings saved.";
         batch = null;
-        updateButtons();
+        updateActions();
       }
     }
     function render() {
@@ -474,7 +483,7 @@ function mountIntelligence({
       const refreshVotes = [];
       const done = (r) => r.evidence.every((e) => reviewIds(seen[r.ticker]).includes(e.id));
       const {unrestricted, shares, matches} = scopeShares();
-      const filtered = data.rows.filter(
+      filtered = data.rows.filter(
         (r) =>
           (unrestricted ? applied[0] !== "Holdings" || r.held : shares.has(r.ticker)) &&
           matchesSignal(r) &&
@@ -482,6 +491,18 @@ function mountIntelligence({
           (period.value !== "0" || !done(r)),
       );
       shown = filtered.slice(0, +count.value);
+      updateActions();
+      clearRatings = () => {
+        if (!window.confirm("Clear Bullish, Neutral, Bearish and Interesting symbols from only the cards shown by the current filters?")) return;
+        try {
+          seen = clearShownVotes(shown);
+        } catch {
+          status.textContent = "Unable to clear symbols in browser storage.";
+          return;
+        }
+        if (ratings.size) return render();
+        refreshVotes.forEach(update => update());
+      };
       status.textContent =
         (shown.length ? shown.length + " of " + filtered.length + " matches" : "No matching developments") +
         " · " +
@@ -535,20 +556,6 @@ function mountIntelligence({
         votes.classList.add("intel-votes");
         votes.setAttribute("role", "group");
         votes.setAttribute("aria-label", "Rate " + r.ticker);
-        const auto = button(votes, batch ? "Cancel assignment" : "Auto Assign", () => autoAssign(filtered));
-        auto.dataset.autoAssign = "";
-        auto.title = "Rate all filtered tickers using the chart timeframe. Preserve Interesting stars.";
-        button(votes, "Clear all", () => {
-          if (!window.confirm("Clear Bullish, Neutral, Bearish and Interesting symbols from only the cards shown by the current filters?")) return;
-          try {
-            seen = clearShownVotes(shown);
-          } catch {
-            status.textContent = "Unable to clear symbols in browser storage.";
-            return;
-          }
-          if (ratings.size) return render();
-          refreshVotes.forEach(update => update());
-        });
         const voteButtons = [];
         function ratingIcon(icon, label) {
           const el = document.createElement("span");
