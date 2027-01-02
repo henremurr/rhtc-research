@@ -301,6 +301,7 @@ function mountIntelligence({
     auto.dataset.autoAssign = "";
     auto.title = "Rate all filtered tickers using the chart timeframe. Preserve Interesting stars.";
     const clear = button(controls, "Clear all", () => clearRatings());
+    for (const control of [auto, clear]) control.classList.add("intel-bulk-action");
     auto.disabled = clear.disabled = true;
     function updateActions() {
       auto.textContent = batch ? "Cancel assignment" : "Auto Assign";

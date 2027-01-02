@@ -2608,6 +2608,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   --call-alternative-background: #204363;
   --call-alternative-border: #70b9ed;
 }
+:root .intel button.intel-bulk-action,
 #recorded-forecast, #screener-forecast,
 #stock-edgar-btn,
 :root .stock-edgar-grid h3 button,
@@ -2620,6 +2621,7 @@ body.news-mode :is(.screener-holding-totals, #trade-sheet-open) { display: none;
   background: var(--call-alternative-background);
   border-color: var(--call-alternative-border);
 }
+:root .intel button.intel-bulk-action:enabled:hover,
 #recorded-forecast:enabled:hover, #screener-forecast:enabled:hover,
 #stock-edgar-btn:enabled:hover,
 :root .stock-edgar-grid h3 button:enabled:hover,
