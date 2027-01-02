@@ -363,10 +363,7 @@ class ManualEvent(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
-@router.post("/catalysts/manual")
-def create_manual_event(entry: ManualEvent):
-    from . import api
-
+def _manual_event(entry: ManualEvent, event_id: str):
     try:
         day = date.fromisoformat(entry.day)
     except ValueError:
@@ -374,8 +371,28 @@ def create_manual_event(entry: ManualEvent):
     title = entry.text.strip()
     if day.year < 1900 or not title:
         raise HTTPException(422, "Enter event text and choose a date from 1900 onward.")
-    event = {"id": uuid4().hex, "date": day.isoformat(), "title": title,
+    return {"id": event_id, "date": day.isoformat(), "title": title,
              "category": "Manual", "status": "User entered"}
+
+
+@router.put("/catalysts/manual/{event_id}")
+def edit_manual_event(event_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")], entry: ManualEvent):
+    from . import api
+
+    event = _manual_event(entry, event_id)
+    with closing(api.connect_watchlist_db()) as db, db:
+        updated = db.execute("UPDATE app_state SET value=? WHERE key=?",
+                             (json.dumps(event), MANUAL_PREFIX + event_id))
+        if not updated.rowcount:
+            raise HTTPException(404, "This calendar event no longer exists.")
+    return event
+
+
+@router.post("/catalysts/manual")
+def create_manual_event(entry: ManualEvent):
+    from . import api
+
+    event = _manual_event(entry, uuid4().hex)
     with closing(api.connect_watchlist_db()) as db, db:
         db.execute("INSERT INTO app_state(key,value) VALUES (?,?)",
                    (MANUAL_PREFIX + event["id"], json.dumps(event)))

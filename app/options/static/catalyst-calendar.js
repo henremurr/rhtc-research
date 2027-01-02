@@ -390,12 +390,18 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
   const editor = get('[data-manual-event]');
   const form = editor.querySelector('form');
   const message = editor.querySelector('[role=status]');
-  get('[data-create-event]').onclick = () => {
+  let editingId;
+  const edit = get('[data-edit-event]');
+  get('[data-create-event]').onclick = () => openEditor();
+  function openEditor(item) {
+    editingId = item?.id;
+    get('#manual-event-title').textContent = item ? 'Edit calendar event' : 'Create calendar event';
     form.reset();
-    form.elements.day.value = selected ? iso(selected) : '';
+    form.elements.day.value = item?.date ?? (selected ? iso(selected) : '');
+    form.elements.text.value = item?.title ?? '';
     message.textContent = '';
     editor.showModal();
-  };
+  }
   editor.querySelector('[data-cancel]').onclick = () => editor.close();
   form.onsubmit = async e => {
     e.preventDefault();
@@ -409,12 +415,12 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     save.disabled = true;
     message.textContent = 'Saving…';
     try {
-      const event = await request(path + '/catalysts/manual', {method: 'POST',
+      const event = await request(path + '/catalysts/manual' + (editingId ? '/' + editingId : ''), {method: editingId ? 'PUT' : 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({day: form.elements.day.value, text})});
       editor.close();
       selected = parse(event.date);
-      if (base) base.manual_events = [event, ...(base.manual_events || [])];
+      if (base) base.manual_events = [event, ...(base.manual_events || []).filter(row => row.id !== event.id)];
       draw();
       feedback.textContent = 'Saved for ' + longDay.format(selected) + '.' +
         (Object.values(filters).some(set => set.size) ? ' Active filters may hide this event.' : '');
@@ -433,12 +439,18 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     removeError.textContent = '';
     remove.disabled = false;
     const item = variants[0].event;
+    edit.hidden = item.category !== 'Manual';
+    edit.disabled = false;
+    edit.onclick = () => {
+      dialog.close();
+      openEditor(item);
+    };
     remove.onclick = async () => {
       const manual = item.category === 'Manual';
       const prompt = manual ? 'Delete this manual event from all calendar views?'
         : 'Remove this occurrence from all calendar views? The underlying record and future dates will stay unchanged.';
       if (!window.confirm(prompt)) return;
-      remove.disabled = true;
+      edit.disabled = remove.disabled = true;
       try {
         if (manual) await request(path + '/catalysts/manual/' + item.id, {method: 'DELETE'});
         else await request(path + '/catalysts/' + item.id + '/dismiss', {method: 'POST'});
@@ -449,7 +461,7 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       } catch (error) {
         if (dialog.dataset.eventId === item.id) {
           removeError.textContent = error.message;
-          remove.disabled = false;
+          edit.disabled = remove.disabled = false;
         }
       }
     };

@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/options/static/app.css?v=watchlist-row-1">
   <link rel="stylesheet" href="/options/static/dashboard-review.css?v=manual-1">
-  <script src="/options/static/catalyst-calendar.js?v=15" defer></script>
+  <script src="/options/static/catalyst-calendar.js?v=16" defer></script>
   <script src="/options/static/dashboard-review.js?v=govinfo-1" defer></script>
   <style>
 .brief-positive::marker{color:#16834d}.brief-negative::marker{color:#c52d38}.brief-neutral::marker{color:#17202b}body[data-theme="dark"] .brief-positive::marker{color:#63d994}body[data-theme="dark"] .brief-negative::marker{color:#ff6674}body[data-theme="dark"] .brief-neutral::marker{color:#fff}
@@ -185,6 +185,7 @@
             <details class="review-fold"><summary>Calendar sources and coverage</summary><div data-catalyst-sources></div></details>
             <dialog class="catalyst-dialog" aria-labelledby="catalyst-event-title">
               <form method="dialog" class="review-actions">
+                <button type="button" data-edit-event hidden>Edit</button>
                 <button type="button" data-remove-event>Remove</button>
                 <button type="submit" autofocus>Close</button>
               </form>

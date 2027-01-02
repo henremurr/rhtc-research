@@ -63,7 +63,14 @@ class DashboardReviewTests(unittest.TestCase):
         self.assertEqual(saved["date"], data["day"])
         self.assertEqual(saved["title"], "Review <NET>")
         self.assertEqual(self.get_review("Fidelity IRA")["catalysts"]["manual_events"], [saved])
-        self.assertEqual(self.client.delete(url + "/" + saved["id"]).status_code, 200)
+        target = url + "/" + saved["id"]
+        change = {"day": "2028-03-01", "text": "Updated"}
+        self.assertEqual(self.client.put(target, json=change).status_code, 200)
+        self.assertEqual(self.client.put(target, json=dict(change, text=" ")).status_code, 422)
+        self.assertEqual(self.get_review()["catalysts"]["manual_events"],
+                         [dict(saved, date=change["day"], title="Updated")])
+        self.assertEqual(self.client.delete(target).status_code, 200)
+        self.assertEqual(self.client.put(target, json=change).status_code, 404)
         self.assertEqual(self.get_review()["catalysts"]["manual_events"], [])
 
     def get_review(self, account="Fidelity Brokerage"):
