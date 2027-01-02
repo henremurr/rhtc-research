@@ -55,11 +55,26 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
     get('[data-legend]').append(item);
   }
   get('[data-legend]').append(node('span',
-    'Daily closes · Nasdaq / S&P 500 / NYSE · Red down, white flat, green up, hollow no close',
+    'Daily closes, latest quote today · Nasdaq / S&P 500 / NYSE · Red down, white flat, green up, hollow unavailable',
     'review-status'));
   const marketBlocks = new Map();
   const marketStart = parse('2025-01-01');
   const indices = [['^IXIC', 'Nasdaq'], ['^GSPC', 'S&P 500'], ['^NYA', 'NYSE']];
+  const easternDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'America/New_York'});
+  let marketDay = easternDate.format(new Date());
+  let currentQuotes;
+  async function currentMarketMoves(day) {
+    const snapshot = await request('/options/api/market-snapshot', {cache: 'no-store'});
+    const values = {};
+    for (const [key, symbol] of [['COMP', '^IXIC'], ['SPX', '^GSPC'], ['NYA', '^NYA']]) {
+      const quote = snapshot.indices?.[key];
+      if (!Number.isFinite(quote?.trade_time_ms) || easternDate.format(quote.trade_time_ms) !== day
+          || !Number.isFinite(quote.price) || !Number.isFinite(quote.change)) continue;
+      const previous = quote.price - quote.change;
+      if (previous > 0) values[symbol] = Number((100 * quote.change / previous).toFixed(2));
+    }
+    return values;
+  }
   function marketDots(parent, day) {
     if (day < marketStart) return;
     const dots = node('span', '', 'calendar-market');
@@ -77,7 +92,11 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
       dots.setAttribute('aria-label', dots.title);
     }
     paint();
-    if (!host.open || day > today || [0, 6].includes(day.getUTCDay())) return;
+    if (!host.open || iso(day) > marketDay || [0, 6].includes(day.getUTCDay())) return;
+    if (iso(day) === marketDay) {
+      currentQuotes ??= currentMarketMoves(marketDay).catch(() => ({}));
+      currentQuotes.then(paint);
+    }
     // Match the server's 80-day blocks so a month needs at most two requests.
     const block = Math.floor((day - marketStart) / (86400000 * 80));
     const start = iso(addDays(marketStart, block * 80));
@@ -87,12 +106,19 @@ window.createCatalystCalendar = (host, {node, button, link, stamp, request, path
         return {};
       }));
     }
-    marketBlocks.get(start).then(data => paint(data[iso(day)]));
+    const historical = marketBlocks.get(start);
+    if (iso(day) === marketDay) {
+      Promise.all([historical, currentQuotes]).then(([data, quotes]) => paint({...data[iso(day)], ...quotes}));
+    } else {
+      historical.then(data => paint(data[iso(day)]));
+    }
   }
   host.addEventListener('toggle', () => {
-    if (host.open && base) {
+    if (host.open) {
+      marketDay = easternDate.format(new Date());
+      currentQuotes = undefined;
       marketBlocks.clear();
-      draw();
+      if (base) draw();
     }
   });
   for (const [key, label] of Object.entries(dimensions)) {
